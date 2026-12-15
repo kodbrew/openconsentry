@@ -1,0 +1,219 @@
+@import '@fontsource-variable/ibm-plex-sans';
+@import '@fontsource-variable/source-serif-4';
+@import '@fontsource/ibm-plex-mono/400.css';
+@import '@fontsource/ibm-plex-mono/500.css';
+@import 'tailwindcss';
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+/*
+ * OpenConsentry tokens
+ * Ink: navy-black for text and primary actions.
+ * Paper: cool neutral page; Sheet: the white surface documents are printed on.
+ * Seal: deep teal, reserved for "in effect" and "accepted".
+ * Amber: scheduled / outdated / test mode. Rose: declined, withdrawn, destructive.
+ */
+:root {
+  --paper: #f5f6f8;
+  --sheet: #ffffff;
+  --ink: #18203a;
+  --ink-2: #3c4560;
+  --muted: #6b7389;
+  --rule: #e2e5ec;
+  --rule-strong: #cfd4de;
+  --wash: #eef0f4;
+  --seal: #0e7a6d;
+  --seal-wash: #e3f3f0;
+  --amber: #a85f09;
+  --amber-wash: #fcf1e1;
+  --rose: #b4233c;
+  --rose-wash: #fbe9ec;
+  --focus: #3b5bdb;
+  --sidebar: #eef0f4;
+}
+
+.dark {
+  --paper: #0e1222;
+  --sheet: #151a2e;
+  --ink: #e8ebf3;
+  --ink-2: #c2c8d8;
+  --muted: #8d95ab;
+  --rule: #262d45;
+  --rule-strong: #343c58;
+  --wash: #1b2138;
+  --seal: #3fb9a7;
+  --seal-wash: #0f2e2c;
+  --amber: #e5a54b;
+  --amber-wash: #33260f;
+  --rose: #f0758a;
+  --rose-wash: #3a1720;
+  --focus: #8ea6ff;
+  --sidebar: #0b0f1d;
+}
+
+@theme inline {
+  --color-paper: var(--paper);
+  --color-sheet: var(--sheet);
+  --color-ink: var(--ink);
+  --color-ink-2: var(--ink-2);
+  --color-muted: var(--muted);
+  --color-rule: var(--rule);
+  --color-rule-strong: var(--rule-strong);
+  --color-wash: var(--wash);
+  --color-seal: var(--seal);
+  --color-seal-wash: var(--seal-wash);
+  --color-amber: var(--amber);
+  --color-amber-wash: var(--amber-wash);
+  --color-rose: var(--rose);
+  --color-rose-wash: var(--rose-wash);
+  --color-focus: var(--focus);
+  --color-sidebar: var(--sidebar);
+  --font-sans: 'IBM Plex Sans Variable', ui-sans-serif, system-ui, sans-serif;
+  --font-serif: 'Source Serif 4 Variable', Georgia, serif;
+  --font-mono: 'IBM Plex Mono', ui-monospace, monospace;
+}
+
+@layer base {
+  html {
+    color-scheme: light;
+  }
+  html.dark {
+    color-scheme: dark;
+  }
+  body {
+    @apply bg-paper text-ink font-sans antialiased;
+    font-size: 14px;
+    line-height: 1.5;
+    font-feature-settings: 'ss02';
+  }
+  :focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+  }
+  ::selection {
+    background: color-mix(in srgb, var(--seal) 22%, transparent);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}
+
+/* Typeset legal text: the document as the reader will see it. */
+.legal {
+  font-family: var(--font-serif);
+  font-size: 16px;
+  line-height: 1.7;
+  color: var(--ink);
+  max-width: 68ch;
+  font-optical-sizing: auto;
+}
+.legal > * + * {
+  margin-top: 0.85em;
+}
+.legal h1 {
+  font-size: 1.6em;
+  line-height: 1.25;
+  font-weight: 600;
+  margin-top: 1.4em;
+}
+.legal h2 {
+  font-size: 1.3em;
+  line-height: 1.3;
+  font-weight: 600;
+  margin-top: 1.5em;
+}
+.legal h3,
+.legal h4 {
+  font-size: 1.08em;
+  font-weight: 600;
+  margin-top: 1.3em;
+}
+.legal :is(h1, h2, h3, h4):first-child {
+  margin-top: 0;
+}
+.legal ul {
+  list-style: disc;
+  padding-left: 1.4em;
+}
+.legal ol {
+  list-style: decimal;
+  padding-left: 1.6em;
+}
+.legal li + li {
+  margin-top: 0.3em;
+}
+.legal li > p {
+  margin: 0;
+}
+.legal a {
+  color: var(--seal);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.legal blockquote {
+  border-left: 3px solid var(--rule-strong);
+  padding-left: 1em;
+  color: var(--ink-2);
+}
+.legal hr {
+  border: 0;
+  border-top: 1px solid var(--rule);
+  margin: 1.6em 0;
+}
+.legal table {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 0.92em;
+}
+.legal :is(th, td) {
+  border: 1px solid var(--rule);
+  padding: 0.4em 0.6em;
+  text-align: left;
+  vertical-align: top;
+}
+.legal th {
+  background: var(--wash);
+  font-weight: 600;
+}
+.legal code {
+  font-family: var(--font-mono);
+  font-size: 0.88em;
+}
+.legal ins {
+  background: var(--seal-wash);
+  text-decoration: none;
+  box-shadow: inset 0 -2px 0 color-mix(in srgb, var(--seal) 45%, transparent);
+}
+.legal del {
+  background: var(--rose-wash);
+  color: var(--rose);
+}
+
+.ProseMirror {
+  outline: none;
+  min-height: 420px;
+}
+.ProseMirror p.is-editor-empty:first-child::before {
+  content: attr(data-placeholder);
+  color: var(--muted);
+  float: left;
+  height: 0;
+  pointer-events: none;
+}
+.ProseMirror .selectedCell {
+  background: color-mix(in srgb, var(--focus) 12%, transparent);
+}
+
+/* Diagonal band shown while viewing test data. */
+.test-band {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    var(--amber) 0 10px,
+    color-mix(in srgb, var(--amber) 80%, black) 10px 20px
+  );
+}

@@ -1,0 +1,80 @@
+import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from 'react'
+import { en, type MessageKey } from './en'
+import { tr } from './tr'
+
+export type Locale = 'en' | 'tr'
+const dictionaries: Record<Locale, Record<MessageKey, string>> = { en, tr }
+
+function initialLocale(): Locale {
+  try {
+    const saved = localStorage.getItem('oc.locale')
+    if (saved === 'en' || saved === 'tr') return saved
+  } catch {
+    /* storage unavailable */
+  }
+  return navigator.language?.toLowerCase().startsWith('tr') ? 'tr' : 'en'
+}
+
+type Vars = Record<string, string | number>
+
+interface I18n {
+  locale: Locale
+  setLocale: (l: Locale) => void
+  t: (key: MessageKey, vars?: Vars) => string
+  date: (iso: string | null | undefined) => string
+  dateTime: (iso: string | null | undefined) => string
+  relative: (iso: string | null | undefined) => string
+  number: (n: number) => string
+}
+
+const Ctx = createContext<I18n | null>(null)
+
+export function I18nProvider({ children }: { children: ReactNode }) {
+  const [locale, setLocaleState] = useState<Locale>(initialLocale)
+  const setLocale = useCallback((l: Locale) => {
+    setLocaleState(l)
+    try {
+      localStorage.setItem('oc.locale', l)
+    } catch {
+      /* ignore */
+    }
+    document.documentElement.lang = l
+  }, [])
+  const value = useMemo<I18n>(() => {
+    const dict = dictionaries[locale]
+    const tag = locale === 'tr' ? 'tr-TR' : 'en-GB'
+    const dateFmt = new Intl.DateTimeFormat(tag, { day: 'numeric', month: 'short', year: 'numeric' })
+    const dtFmt = new Intl.DateTimeFormat(tag, { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })
+    const rel = new Intl.RelativeTimeFormat(tag, { numeric: 'auto' })
+    const num = new Intl.NumberFormat(tag)
+    return {
+      locale,
+      setLocale,
+      t: (key, vars) => {
+        let s = dict[key] ?? en[key] ?? key
+        if (vars) for (const [k, v] of Object.entries(vars)) s = s.replaceAll(`{${k}}`, String(v))
+        return s
+      },
+      date: (iso) => (iso ? dateFmt.format(new Date(iso)) : '—'),
+      dateTime: (iso) => (iso ? dtFmt.format(new Date(iso)) : '—'),
+      relative: (iso) => {
+        if (!iso) return '—'
+        const diff = (new Date(iso).getTime() - Date.now()) / 1000
+        const abs = Math.abs(diff)
+        if (abs < 60) return rel.format(Math.round(diff), 'second')
+        if (abs < 3600) return rel.format(Math.round(diff / 60), 'minute')
+        if (abs < 86400) return rel.format(Math.round(diff / 3600), 'hour')
+        if (abs < 86400 * 30) return rel.format(Math.round(diff / 86400), 'day')
+        return dateFmt.format(new Date(iso))
+      },
+      number: (n) => num.format(n),
+    }
+  }, [locale, setLocale])
+  return <Ctx.Provider value={value}>{children}</Ctx.Provider>
+}
+
+export function useI18n() {
+  const v = useContext(Ctx)
+  if (!v) throw new Error('I18nProvider missing')
+  return v
+}

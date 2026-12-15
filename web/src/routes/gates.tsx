@@ -1,0 +1,449 @@
+import { useEffect, useState, type FormEvent } from 'react'
+import { Link, useNavigate, useParams } from '@tanstack/react-router'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { toast } from 'sonner'
+import { ArrowDown, ArrowLeft, ArrowUp, Plus, ShieldCheck, Trash2, X } from 'lucide-react'
+import { del, get, post, put } from '@/lib/api'
+import { useWsApi } from '@/lib/ws'
+import { can, useWorkspace } from '@/lib/session'
+import type { DocumentSummary, Gate, GateResult } from '@/lib/types'
+import { useI18n } from '@/i18n'
+import { PageHeader } from '@/components/shell'
+import { DocStatusBadge } from '@/components/status'
+import { Table, Td, Th, Tr } from '@/components/table'
+import { Button } from '@/components/ui/button'
+import { Dialog } from '@/components/ui/dialog'
+import { Field, Input, NativeSelect, Textarea } from '@/components/ui/field'
+import { Badge, Empty, ErrorNote, Mono, Panel, PanelHeader, Skeleton } from '@/components/ui/misc'
+
+function useGateList() {
+  const api = useWsApi()
+  return useQuery({ queryKey: ['gates', api.slug], queryFn: () => get<{ gates: Gate[] }>(api.path('/gates')) })
+}
+
+function useDocumentList() {
+  const api = useWsApi()
+  return useQuery({ queryKey: ['documents', api.slug, 'active'], queryFn: () => get<{ documents: DocumentSummary[] }>(api.path('/documents')) })
+}
+
+export function GatesPage() {
+  const { t } = useI18n()
+  const { role, base } = useWorkspace()
+  const navigate = useNavigate()
+  const q = useGateList()
+  const docs = useDocumentList()
+  const [creating, setCreating] = useState(false)
+  const unpublished = new Set(docs.data?.documents.filter((d) => !d.current).map((d) => d.id))
+
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        title={t('nav.gates')}
+        description={t('gates.description')}
+        actions={
+          can(role, 'publisher') && (
+            <Button variant="primary" onClick={() => setCreating(true)}>
+              <Plus />
+              {t('gates.new')}
+            </Button>
+          )
+        }
+      />
+      <Panel>
+        {q.isError ? (
+          <div className="p-4">
+            <ErrorNote error={q.error} />
+          </div>
+        ) : !q.data ? (
+          <div className="space-y-2 p-4">
+            <Skeleton className="h-8" />
+            <Skeleton className="h-8" />
+          </div>
+        ) : q.data.gates.length === 0 ? (
+          <Empty
+            icon={<ShieldCheck />}
+            title={t('gates.empty')}
+            action={
+              can(role, 'publisher') && (
+                <Button variant="primary" onClick={() => setCreating(true)}>
+                  <Plus />
+                  {t('gates.new')}
+                </Button>
+              )
+            }
+          >
+            {t('gates.emptyHint')}
+          </Empty>
+        ) : (
+          <Table>
+            <thead>
+              <tr>
+                <Th>{t('gates.name')}</Th>
+                <Th>{t('gates.documents')}</Th>
+                <Th className="text-right">{t('gates.state')}</Th>
+              </tr>
+            </thead>
+            <tbody>
+              {q.data.gates.map((g) => {
+                const broken = g.documents.some((d) => d.required && unpublished.has(d.document_id))
+                return (
+                  <Tr key={g.id} onClick={() => navigate({ to: `${base}/gates/${g.id}` })}>
+                    <Td>
+                      <span className="font-medium">{g.name}</span>
+                      <div className="mt-0.5">
+                        <Mono className="text-muted">{g.key}</Mono>
+                      </div>
+                    </Td>
+                    <Td>
+                      <span className="flex flex-wrap gap-1.5">
+                        {g.documents.map((d) => (
+                          <Badge key={d.document_id} tone={d.required ? 'ink' : 'neutral'}>
+                            {d.name}
+                          </Badge>
+                        ))}
+                        {g.documents.length === 0 && <span className="text-muted">—</span>}
+                      </span>
+                    </Td>
+                    <Td className="text-right">
+                      {broken ? <Badge tone="rose">{t('gates.misconfigured')}</Badge> : <Badge tone="seal">{t('gates.ready')}</Badge>}
+                    </Td>
+                  </Tr>
+                )
+              })}
+            </tbody>
+          </Table>
+        )}
+      </Panel>
+      <CreateGateDialog open={creating} onOpenChange={setCreating} />
+    </div>
+  )
+}
+
+function CreateGateDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
+  const { t } = useI18n()
+  const { base } = useWorkspace()
+  const api = useWsApi()
+  const qc = useQueryClient()
+  const navigate = useNavigate()
+  const [name, setName] = useState('')
+  const [key, setKey] = useState('')
+  const [err, setErr] = useState<unknown>(null)
+  const submit = async (e: FormEvent) => {
+    e.preventDefault()
+    try {
+      const g = await post<Gate>(api.path('/gates'), { name, key, description: '', documents: [] })
+      await qc.invalidateQueries({ queryKey: ['gates', api.slug] })
+      onOpenChange(false)
+      navigate({ to: `${base}/gates/${g.id}` })
+    } catch (e) {
+      setErr(e)
+    }
+  }
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={onOpenChange}
+      title={t('gates.new')}
+      description={t('gates.newHint')}
+      footer={
+        <>
+          <Button onClick={() => onOpenChange(false)}>{t('common.cancel')}</Button>
+          <Button variant="primary" type="submit" form="new-gate">
+            {t('gates.create')}
+          </Button>
+        </>
+      }
+    >
+      <form id="new-gate" onSubmit={submit} className="space-y-4">
+        <ErrorNote error={err} />
+        <Field label={t('gates.name')}>
+          {(id) => <Input id={id} required autoFocus value={name} placeholder={t('gates.namePlaceholder')} onChange={(e) => setName(e.target.value)} />}
+        </Field>
+        <Field label={t('gates.key')} hint={t('gates.keyHint')}>
+          {(id) => (
+            <Input
+              id={id}
+              required
+              className="font-mono"
+              placeholder="signup"
+              pattern="[a-z0-9]([a-z0-9_\-]{0,62}[a-z0-9])?"
+              value={key}
+              onChange={(e) => setKey(e.target.value)}
+            />
+          )}
+        </Field>
+      </form>
+    </Dialog>
+  )
+}
+
+interface Row {
+  document_id: string
+  required: boolean
+}
+
+export function GatePage() {
+  const { t } = useI18n()
+  const { id } = useParams({ strict: false }) as { id: string }
+  const { role, base, ws } = useWorkspace()
+  const api = useWsApi()
+  const qc = useQueryClient()
+  const navigate = useNavigate()
+  const q = useQuery({ queryKey: ['gate', api.slug, id], queryFn: () => get<Gate>(api.path(`/gates/${id}`)) })
+  const docs = useDocumentList()
+  const editable = can(role, 'publisher')
+  const [name, setName] = useState('')
+  const [description, setDescription] = useState('')
+  const [rows, setRows] = useState<Row[]>([])
+  const [dirty, setDirty] = useState(false)
+  const [err, setErr] = useState<unknown>(null)
+  const [deleting, setDeleting] = useState(false)
+
+  useEffect(() => {
+    if (!q.data) return
+    setName(q.data.name)
+    setDescription(q.data.description)
+    setRows(q.data.documents.map((d) => ({ document_id: d.document_id, required: d.required })))
+    setDirty(false)
+  }, [q.data])
+
+  if (q.isError) return <ErrorNote error={q.error} />
+  if (!q.data) return <Skeleton className="h-96" />
+  const g = q.data
+  const byId = new Map(docs.data?.documents.map((d) => [d.id, d]))
+  const available = docs.data?.documents.filter((d) => !rows.some((r) => r.document_id === d.id)) ?? []
+  const change = (next: Row[]) => {
+    setRows(next)
+    setDirty(true)
+  }
+  const move = (i: number, by: number) => {
+    const next = [...rows]
+    const [r] = next.splice(i, 1)
+    next.splice(i + by, 0, r)
+    change(next)
+  }
+  const save = async () => {
+    setErr(null)
+    try {
+      await put(api.path(`/gates/${id}`), { key: g.key, name, description, documents: rows })
+      await qc.invalidateQueries({ queryKey: ['gate', api.slug, id] })
+      await qc.invalidateQueries({ queryKey: ['gates', api.slug] })
+      toast.success(t('gates.saved'))
+    } catch (e) {
+      setErr(e)
+    }
+  }
+
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        back={
+          <Link to="/w/$ws/gates" params={{ ws: ws.slug }} className="inline-flex items-center gap-1 text-[13px] text-muted hover:text-ink">
+            <ArrowLeft className="size-3.5" />
+            {t('nav.gates')}
+          </Link>
+        }
+        title={g.name}
+        description={<Mono>{g.key}</Mono>}
+        actions={
+          editable && (
+            <>
+              <Button variant="ghost" onClick={() => setDeleting(true)}>
+                <Trash2 />
+                {t('common.delete')}
+              </Button>
+              <Button variant="primary" disabled={!dirty} onClick={save}>
+                {t('common.save')}
+              </Button>
+            </>
+          )
+        }
+      />
+      <ErrorNote error={err} />
+      <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_24rem]">
+        <div className="space-y-6">
+          <Panel>
+            <PanelHeader title={t('gates.documents')} description={t('gates.documentsHint')} />
+            {rows.length === 0 ? (
+              <p className="px-4 py-6 text-center text-[13px] text-muted">{t('gates.noDocuments')}</p>
+            ) : (
+              <ol className="divide-y divide-rule">
+                {rows.map((r, i) => {
+                  const d = byId.get(r.document_id)
+                  return (
+                    <li key={r.document_id} className="flex flex-wrap items-center gap-3 px-4 py-2.5">
+                      <span className="w-5 text-right font-mono text-[12.5px] text-muted">{i + 1}</span>
+                      <span className="min-w-0 flex-1">
+                        <span className="font-medium">{d?.name ?? r.document_id}</span>
+                        {d && !d.current && (
+                          <Badge tone="rose" className="ml-2">
+                            {t('documents.notPublished')}
+                          </Badge>
+                        )}
+                        {d?.current && <span className="ml-2 text-[12.5px] text-muted">v{d.current.number}</span>}
+                      </span>
+                      <label className="flex items-center gap-2 text-[13px]">
+                        <input
+                          type="checkbox"
+                          className="size-4 accent-[var(--ink)]"
+                          checked={r.required}
+                          disabled={!editable}
+                          onChange={(e) => change(rows.map((x, j) => (j === i ? { ...x, required: e.target.checked } : x)))}
+                        />
+                        {t('gates.required')}
+                      </label>
+                      {editable && (
+                        <span className="flex">
+                          <Button size="icon" variant="ghost" aria-label={t('gates.up')} disabled={i === 0} onClick={() => move(i, -1)}>
+                            <ArrowUp />
+                          </Button>
+                          <Button size="icon" variant="ghost" aria-label={t('gates.down')} disabled={i === rows.length - 1} onClick={() => move(i, 1)}>
+                            <ArrowDown />
+                          </Button>
+                          <Button size="icon" variant="ghost" aria-label={t('common.remove')} onClick={() => change(rows.filter((_, j) => j !== i))}>
+                            <X />
+                          </Button>
+                        </span>
+                      )}
+                    </li>
+                  )
+                })}
+              </ol>
+            )}
+            {editable && available.length > 0 && (
+              <div className="border-t border-rule px-4 py-3">
+                <NativeSelect
+                  aria-label={t('gates.addDocument')}
+                  className="max-w-sm"
+                  value=""
+                  onChange={(e) => e.target.value && change([...rows, { document_id: e.target.value, required: true }])}
+                >
+                  <option value="">{t('gates.addDocument')}</option>
+                  {available.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.name}
+                    </option>
+                  ))}
+                </NativeSelect>
+              </div>
+            )}
+          </Panel>
+          <Panel>
+            <PanelHeader title={t('gates.details')} />
+            <div className="space-y-4 p-4">
+              <Field label={t('gates.name')}>
+                {(fid) => <Input id={fid} value={name} disabled={!editable} onChange={(e) => (setName(e.target.value), setDirty(true))} />}
+              </Field>
+              <Field label={t('gates.descriptionLabel')} hint={t('gates.descriptionHint')}>
+                {(fid) => (
+                  <Textarea id={fid} value={description} disabled={!editable} onChange={(e) => (setDescription(e.target.value), setDirty(true))} />
+                )}
+              </Field>
+            </div>
+          </Panel>
+        </div>
+        <GatePreview gate={g} />
+      </div>
+
+      <Dialog
+        open={deleting}
+        onOpenChange={setDeleting}
+        title={t('gates.deleteTitle', { name: g.name })}
+        description={t('gates.deleteHint')}
+        footer={
+          <>
+            <Button onClick={() => setDeleting(false)}>{t('common.cancel')}</Button>
+            <Button
+              variant="danger"
+              onClick={async () => {
+                try {
+                  await del(api.path(`/gates/${id}`))
+                  await qc.invalidateQueries({ queryKey: ['gates', api.slug] })
+                  navigate({ to: `${base}/gates` })
+                } catch (e) {
+                  toast.error((e as Error).message)
+                }
+              }}
+            >
+              {t('common.delete')}
+            </Button>
+          </>
+        }
+      />
+    </div>
+  )
+}
+
+/** Asks the server what this gate would decide for a customer, without recording anything. */
+function GatePreview({ gate }: { gate: Gate }) {
+  const { t } = useI18n()
+  const { ws } = useWorkspace()
+  const api = useWsApi()
+  const [customer, setCustomer] = useState('')
+  const [lang, setLang] = useState(ws.default_language)
+  const [res, setRes] = useState<GateResult | null>(null)
+  const [err, setErr] = useState<unknown>(null)
+  const [busy, setBusy] = useState(false)
+  const run = async (e: FormEvent) => {
+    e.preventDefault()
+    setBusy(true)
+    setErr(null)
+    try {
+      setRes(await post<GateResult>(api.path(`/gates/${gate.id}/preview`), { customer, mode: api.mode, language: lang }))
+    } catch (e) {
+      setErr(e)
+      setRes(null)
+    } finally {
+      setBusy(false)
+    }
+  }
+  const langs = [ws.default_language, ...ws.languages.filter((l) => l !== ws.default_language)]
+  return (
+    <Panel className="self-start">
+      <PanelHeader title={t('gates.preview')} description={t('gates.previewHint')} />
+      <form onSubmit={run} className="space-y-3 p-4">
+        <div className="flex gap-2">
+          <Input
+            aria-label={t('gates.previewCustomer')}
+            placeholder={t('gates.previewCustomer')}
+            className="font-mono"
+            value={customer}
+            onChange={(e) => setCustomer(e.target.value)}
+          />
+          {langs.length > 1 && (
+            <NativeSelect aria-label={t('settings.language')} className="w-20" value={lang} onChange={(e) => setLang(e.target.value)}>
+              {langs.map((l) => (
+                <option key={l} value={l}>
+                  {l.toUpperCase()}
+                </option>
+              ))}
+            </NativeSelect>
+          )}
+        </div>
+        <Button type="submit" loading={busy} className="w-full justify-center">
+          {t('gates.runPreview')}
+        </Button>
+        <p className="text-[12px] text-muted">{t('gates.previewEmpty')}</p>
+      </form>
+      <ErrorNote error={err} />
+      {res && (
+        <div className="border-t border-rule">
+          <div className={`px-4 py-3 text-[15px] font-semibold ${res.decision === 'allow' ? 'text-seal' : 'text-amber'}`}>
+            {res.decision === 'allow' ? t('gates.allow') : t('gates.consentRequired')}
+          </div>
+          <ul className="divide-y divide-rule border-t border-rule">
+            {res.documents.map((d) => (
+              <li key={d.document} className="flex items-center justify-between gap-2 px-4 py-2 text-[13px]">
+                <span className="min-w-0 truncate">
+                  {d.name} <span className="text-muted">v{d.version}</span>
+                  {!d.required && <span className="ml-1 text-muted">({t('gates.optional')})</span>}
+                </span>
+                <DocStatusBadge status={d.status} />
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </Panel>
+  )
+}

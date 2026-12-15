@@ -1,0 +1,254 @@
+export type Mode = 'live' | 'test'
+export type Role = 'viewer' | 'editor' | 'publisher' | 'admin'
+
+export interface User {
+  id: string
+  email: string
+  name: string
+  has_password: boolean
+  is_superadmin: boolean
+  sso: boolean
+  disabled_at: string | null
+  last_login_at: string | null
+  created_at: string
+}
+
+export interface Workspace {
+  id: string
+  slug: string
+  name: string
+  default_language: string
+  languages: string[]
+  allowed_origins: string[]
+  network_retention_days: number | null
+  created_at: string
+  archived_at: string | null
+  role?: Role
+}
+
+export interface Me {
+  user: User
+  workspaces: Workspace[]
+  csrf_token: string
+  local_auth: boolean
+}
+
+export interface Version {
+  id: string
+  document_id: string
+  number: number
+  status: 'draft' | 'published'
+  change_summary: string
+  revision: number
+  effective_at: string | null
+  published_at: string | null
+  published_by: string
+  updated_by: string
+  created_at: string
+  updated_at: string
+  languages: string[]
+}
+
+export interface Content {
+  language: string
+  title: string
+  body_html: string
+  sha256?: string
+}
+
+export interface Document {
+  id: string
+  workspace_id: string
+  key: string
+  name: string
+  kind: string
+  description: string
+  created_at: string
+  archived_at: string | null
+}
+
+export interface DocumentSummary extends Document {
+  current: Version | null
+  draft: Version | null
+  scheduled: Version | null
+  gate_count: number
+}
+
+export interface VersionStats {
+  version_id: string
+  accepted: number
+  declined: number
+  withdrawn: number
+  standing: number
+}
+
+export interface DocumentDetail {
+  document: Document
+  versions: Version[]
+  current_version_id: string | null
+  gates: { id: string; key: string; name: string; required: boolean }[]
+  stats: VersionStats[]
+  role: Role
+}
+
+export interface GateDocument {
+  document_id: string
+  document_key: string
+  name: string
+  required: boolean
+  position: number
+}
+
+export interface Gate {
+  id: string
+  workspace_id: string
+  key: string
+  name: string
+  description: string
+  created_at: string
+  updated_at: string
+  documents: GateDocument[]
+}
+
+export interface Customer {
+  id: string
+  workspace_id: string
+  mode: Mode
+  external_id: string
+  display_name: string
+  email: string
+  erased_at: string | null
+  created_at: string
+  last_seen_at: string
+}
+
+export interface CustomerRow extends Customer {
+  accepted: number
+  outdated: number
+  declined: number
+}
+
+export interface DocumentState {
+  document_id: string
+  document_key: string
+  document_name: string
+  action: '' | 'accepted' | 'declined' | 'withdrawn'
+  version_id: string | null
+  version_number: number | null
+  current_version: number | null
+  is_current: boolean
+  event_id: string | null
+  decided_at: string | null
+}
+
+export interface ConsentEvent {
+  id: string
+  workspace_id: string
+  mode: Mode
+  seq: number
+  customer_id: string
+  customer: string
+  document_id: string
+  document: string
+  version_id: string
+  version: number
+  language: string
+  sha256: string
+  action: 'accepted' | 'declined' | 'withdrawn'
+  gate: string
+  source: 'api' | 'client' | 'import'
+  ip: string
+  user_agent: string
+  metadata: Record<string, unknown> | null
+  subject_hash: string
+  ip_hash: string
+  ua_hash: string
+  metadata_hash: string
+  network_erased_at: string | null
+  personal_erased_at: string | null
+  occurred_at: string
+  recorded_at: string
+  prev_hash: string
+  hash: string
+  canonical: string
+}
+
+export interface ChainReport {
+  mode: Mode
+  events: number
+  head_seq: number
+  head_hash: string
+  ok: boolean
+  first_bad_seq?: number
+  problem?: string
+  personal_checked: number
+  checked_at: string
+}
+
+export interface Stats {
+  documents: number
+  published_documents: number
+  drafts: number
+  gates: number
+  customers: number
+  customers_outdated: number
+  events_30d: number
+  accepted_30d: number
+  declined_30d: number
+  withdrawn_30d: number
+  misconfigured_gates: number
+  daily: { day: string; accepted: number; declined: number }[]
+}
+
+export interface ApiKey {
+  id: string
+  mode: Mode
+  name: string
+  prefix: string
+  created_at: string
+  last_used_at: string | null
+  revoked_at: string | null
+}
+
+export interface Member {
+  user: User
+  role: Role
+  created_at: string
+}
+
+export interface AuditEntry {
+  id: number
+  user_email: string
+  action: string
+  target: string
+  details: Record<string, unknown>
+  created_at: string
+}
+
+export interface DocumentView {
+  document: string
+  document_id: string
+  name: string
+  kind: string
+  required: boolean
+  status: 'accepted' | 'missing' | 'outdated' | 'declined' | 'withdrawn'
+  version_id: string
+  version: number
+  effective_at: string
+  language: string
+  title: string
+  body_html?: string
+  sha256: string
+  accepted_version?: number
+}
+
+export interface GateResult {
+  decision: 'allow' | 'consent_required'
+  gate: string
+  customer: string
+  mode: Mode
+  language: string
+  pending: DocumentView[]
+  optional_pending: DocumentView[]
+  documents: DocumentView[]
+}

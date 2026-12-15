@@ -1,0 +1,9 @@
+{
+  "name": "openconsentry-workspace",
+  "private": true,
+  "workspaces": [
+    "web",
+    "sdk/js/*",
+    "examples/*"
+  ]
+}

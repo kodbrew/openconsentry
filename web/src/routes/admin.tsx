@@ -1,0 +1,332 @@
+import { useState, type FormEvent } from 'react'
+import { Link, Navigate, useNavigate } from '@tanstack/react-router'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { toast } from 'sonner'
+import { Archive, KeyRound, MoreHorizontal, Plus, RotateCcw, ShieldCheck, ShieldOff, UserX, UserCheck } from 'lucide-react'
+import { get, patch, post } from '@/lib/api'
+import { useMe } from '@/lib/session'
+import type { User, Workspace } from '@/lib/types'
+import { useI18n } from '@/i18n'
+import { PageHeader } from '@/components/shell'
+import { Table, Td, Th, Tr } from '@/components/table'
+import { SecretBox } from '@/components/copy'
+import { Button } from '@/components/ui/button'
+import { Dialog } from '@/components/ui/dialog'
+import { Field, Input } from '@/components/ui/field'
+import { Menu, MenuContent, MenuItem, MenuTrigger } from '@/components/ui/menu'
+import { Badge, ErrorNote, Mono, Panel, PanelHeader, Skeleton } from '@/components/ui/misc'
+
+export function AdminPage() {
+  const { t } = useI18n()
+  const me = useMe().data!
+  const [link, setLink] = useState<{ email: string; url: string } | null>(null)
+  if (!me.user.is_superadmin) return <Navigate to="/" />
+  return (
+    <div className="space-y-6">
+      <PageHeader title={t('admin.title')} description={t('admin.description')} />
+      <Workspaces />
+      <Users onLink={(email, url) => url && setLink({ email, url })} />
+      <Dialog
+        open={!!link}
+        onOpenChange={(o) => !o && setLink(null)}
+        title={t('team.linkTitle', { email: link?.email ?? '' })}
+        footer={
+          <Button variant="primary" onClick={() => setLink(null)}>
+            {t('common.done')}
+          </Button>
+        }
+      >
+        {link && <SecretBox value={link.url} note={t('team.linkNote')} />}
+      </Dialog>
+    </div>
+  )
+}
+
+function Workspaces() {
+  const { t, date } = useI18n()
+  const qc = useQueryClient()
+  const [creating, setCreating] = useState(false)
+  const q = useQuery({ queryKey: ['admin-workspaces'], queryFn: () => get<{ workspaces: Workspace[] }>('/api/admin/workspaces') })
+  const archive = async (w: Workspace, archived: boolean) => {
+    try {
+      await post(`/api/admin/workspaces/${w.slug}/archive`, { archived })
+      qc.invalidateQueries({ queryKey: ['admin-workspaces'] })
+      qc.invalidateQueries({ queryKey: ['me'] })
+    } catch (e) {
+      toast.error((e as Error).message)
+    }
+  }
+  return (
+    <Panel>
+      <PanelHeader
+        title={t('admin.workspaces')}
+        description={t('admin.workspacesHint')}
+        actions={
+          <Button size="sm" variant="primary" onClick={() => setCreating(true)}>
+            <Plus />
+            {t('admin.newWorkspace')}
+          </Button>
+        }
+      />
+      {!q.data ? (
+        <Skeleton className="m-4 h-16" />
+      ) : (
+        <Table>
+          <thead>
+            <tr>
+              <Th>{t('settings.name')}</Th>
+              <Th>{t('settings.languages')}</Th>
+              <Th>{t('admin.created')}</Th>
+              <Th />
+            </tr>
+          </thead>
+          <tbody>
+            {q.data.workspaces.map((w) => (
+              <Tr key={w.id} className={w.archived_at ? 'opacity-55' : undefined}>
+                <Td>
+                  {w.archived_at ? (
+                    <span className="font-medium">{w.name}</span>
+                  ) : (
+                    <Link to="/w/$ws" params={{ ws: w.slug }} className="font-medium hover:underline">
+                      {w.name}
+                    </Link>
+                  )}
+                  <div>
+                    <Mono className="text-muted">{w.slug}</Mono>
+                  </div>
+                </Td>
+                <Td className="font-mono text-[12.5px] uppercase">{w.languages.join(' ')}</Td>
+                <Td className="text-muted">{date(w.created_at)}</Td>
+                <Td className="text-right">
+                  {w.archived_at ? (
+                    <Button size="sm" variant="ghost" onClick={() => archive(w, false)}>
+                      <RotateCcw />
+                      {t('doc.restore')}
+                    </Button>
+                  ) : (
+                    <Button size="sm" variant="ghost" onClick={() => archive(w, true)}>
+                      <Archive />
+                      {t('doc.archive')}
+                    </Button>
+                  )}
+                </Td>
+              </Tr>
+            ))}
+          </tbody>
+        </Table>
+      )}
+      <CreateWorkspace open={creating} onOpenChange={setCreating} />
+    </Panel>
+  )
+}
+
+function CreateWorkspace({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
+  const { t } = useI18n()
+  const qc = useQueryClient()
+  const navigate = useNavigate()
+  const [name, setName] = useState('')
+  const [slug, setSlug] = useState('')
+  const [lang, setLang] = useState('tr')
+  const [err, setErr] = useState<unknown>(null)
+  const submit = async (e: FormEvent) => {
+    e.preventDefault()
+    try {
+      const w = await post<Workspace>('/api/admin/workspaces', { name, slug, default_language: lang, languages: [lang] })
+      await qc.invalidateQueries({ queryKey: ['me'] })
+      await qc.invalidateQueries({ queryKey: ['admin-workspaces'] })
+      onOpenChange(false)
+      navigate({ to: `/w/${w.slug}` })
+    } catch (e) {
+      setErr(e)
+    }
+  }
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={onOpenChange}
+      title={t('admin.newWorkspace')}
+      description={t('admin.newWorkspaceHint')}
+      footer={
+        <>
+          <Button onClick={() => onOpenChange(false)}>{t('common.cancel')}</Button>
+          <Button variant="primary" type="submit" form="new-ws">
+            {t('admin.createWorkspace')}
+          </Button>
+        </>
+      }
+    >
+      <form id="new-ws" onSubmit={submit} className="space-y-4">
+        <ErrorNote error={err} />
+        <Field label={t('settings.name')}>{(id) => <Input id={id} required autoFocus value={name} placeholder="KolayTakvim" onChange={(e) => setName(e.target.value)} />}</Field>
+        <Field label={t('admin.slug')} hint={t('admin.slugHint')}>
+          {(id) => <Input id={id} required className="font-mono" pattern="[a-z0-9]([a-z0-9\-]{0,38}[a-z0-9])?" value={slug} onChange={(e) => setSlug(e.target.value)} />}
+        </Field>
+        <Field label={t('settings.defaultLanguage')}>
+          {(id) => <Input id={id} required maxLength={2} className="w-20 font-mono" value={lang} onChange={(e) => setLang(e.target.value.toLowerCase())} />}
+        </Field>
+      </form>
+    </Dialog>
+  )
+}
+
+function Users({ onLink }: { onLink: (email: string, url: string) => void }) {
+  const { t, relative } = useI18n()
+  const me = useMe().data!
+  const qc = useQueryClient()
+  const [creating, setCreating] = useState(false)
+  const q = useQuery({ queryKey: ['admin-users'], queryFn: () => get<{ users: User[] }>('/api/admin/users') })
+  const update = async (u: User, body: Record<string, boolean>) => {
+    try {
+      const r = await patch<{ password_link?: string }>(`/api/admin/users/${u.id}`, body)
+      qc.invalidateQueries({ queryKey: ['admin-users'] })
+      if (r.password_link) onLink(u.email, r.password_link)
+    } catch (e) {
+      toast.error((e as Error).message)
+    }
+  }
+  const resetLink = async (u: User) => {
+    try {
+      const r = await post<{ password_link: string }>(`/api/admin/users/${u.id}/password-link`)
+      onLink(u.email, r.password_link)
+    } catch (e) {
+      toast.error((e as Error).message)
+    }
+  }
+  return (
+    <Panel>
+      <PanelHeader
+        title={t('admin.users')}
+        actions={
+          <Button size="sm" variant="primary" onClick={() => setCreating(true)}>
+            <Plus />
+            {t('admin.newUser')}
+          </Button>
+        }
+      />
+      {!q.data ? (
+        <Skeleton className="m-4 h-16" />
+      ) : (
+        <Table>
+          <thead>
+            <tr>
+              <Th>{t('team.member')}</Th>
+              <Th>{t('admin.access')}</Th>
+              <Th>{t('team.lastSignIn')}</Th>
+              <Th />
+            </tr>
+          </thead>
+          <tbody>
+            {q.data.users.map((u) => (
+              <Tr key={u.id} className={u.disabled_at ? 'opacity-55' : undefined}>
+                <Td>
+                  <span className="font-medium">{u.name || u.email}</span>
+                  {u.name && <div className="text-[12.5px] text-muted">{u.email}</div>}
+                </Td>
+                <Td>
+                  <span className="flex flex-wrap gap-1.5">
+                    {u.is_superadmin && <Badge tone="ink">{t('account.superadmin')}</Badge>}
+                    {u.sso && <Badge>{t('account.sso')}</Badge>}
+                    {u.disabled_at && <Badge tone="rose">{t('team.disabled')}</Badge>}
+                    {!u.last_login_at && !u.has_password && !u.sso && <Badge tone="amber">{t('team.pending')}</Badge>}
+                  </span>
+                </Td>
+                <Td className="text-muted">{u.last_login_at ? relative(u.last_login_at) : t('dev.never')}</Td>
+                <Td className="text-right">
+                  {u.id !== me.user.id && (
+                    <Menu>
+                      <MenuTrigger asChild>
+                        <Button size="icon" variant="ghost" aria-label={t('common.more')}>
+                          <MoreHorizontal />
+                        </Button>
+                      </MenuTrigger>
+                      <MenuContent>
+                        {u.is_superadmin ? (
+                          <MenuItem onSelect={() => update(u, { is_superadmin: false })}>
+                            <ShieldOff />
+                            {t('admin.revokeSuperadmin')}
+                          </MenuItem>
+                        ) : (
+                          <MenuItem onSelect={() => update(u, { is_superadmin: true })}>
+                            <ShieldCheck />
+                            {t('admin.makeSuperadmin')}
+                          </MenuItem>
+                        )}
+                        {me.local_auth && !u.sso && (
+                          <MenuItem onSelect={() => resetLink(u)}>
+                            <KeyRound />
+                            {t('admin.passwordLink')}
+                          </MenuItem>
+                        )}
+                        {u.disabled_at ? (
+                          <MenuItem onSelect={() => update(u, { disabled: false })}>
+                            <UserCheck />
+                            {t('admin.enable')}
+                          </MenuItem>
+                        ) : (
+                          <MenuItem danger onSelect={() => update(u, { disabled: true })}>
+                            <UserX />
+                            {t('admin.disable')}
+                          </MenuItem>
+                        )}
+                      </MenuContent>
+                    </Menu>
+                  )}
+                </Td>
+              </Tr>
+            ))}
+          </tbody>
+        </Table>
+      )}
+      <CreateUser open={creating} onOpenChange={setCreating} onCreated={onLink} />
+    </Panel>
+  )
+}
+
+function CreateUser({ open, onOpenChange, onCreated }: { open: boolean; onOpenChange: (o: boolean) => void; onCreated: (email: string, url: string) => void }) {
+  const { t } = useI18n()
+  const qc = useQueryClient()
+  const [email, setEmail] = useState('')
+  const [name, setName] = useState('')
+  const [superadmin, setSuperadmin] = useState(false)
+  const [err, setErr] = useState<unknown>(null)
+  const submit = async (e: FormEvent) => {
+    e.preventDefault()
+    try {
+      const r = await post<{ password_link: string }>('/api/admin/users', { email, name, is_superadmin: superadmin })
+      qc.invalidateQueries({ queryKey: ['admin-users'] })
+      onOpenChange(false)
+      onCreated(email, r.password_link)
+      setEmail('')
+      setName('')
+      setSuperadmin(false)
+    } catch (e) {
+      setErr(e)
+    }
+  }
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={onOpenChange}
+      title={t('admin.newUser')}
+      description={t('admin.newUserHint')}
+      footer={
+        <>
+          <Button onClick={() => onOpenChange(false)}>{t('common.cancel')}</Button>
+          <Button variant="primary" type="submit" form="new-user">
+            {t('admin.createUser')}
+          </Button>
+        </>
+      }
+    >
+      <form id="new-user" onSubmit={submit} className="space-y-4">
+        <ErrorNote error={err} />
+        <Field label={t('auth.email')}>{(id) => <Input id={id} type="email" required autoFocus value={email} onChange={(e) => setEmail(e.target.value)} />}</Field>
+        <Field label={t('account.name')}>{(id) => <Input id={id} value={name} onChange={(e) => setName(e.target.value)} />}</Field>
+        <label className="flex items-center gap-2 text-[13.5px]">
+          <input type="checkbox" className="size-4 accent-[var(--ink)]" checked={superadmin} onChange={(e) => setSuperadmin(e.target.checked)} />
+          {t('admin.superadminCheckbox')}
+        </label>
+      </form>
+    </Dialog>
+  )
+}
