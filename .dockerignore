@@ -1,0 +1,12 @@
+**/node_modules
+**/dist
+bin/
+internal/panel/ui/dist
+web/dist
+**/test-results
+**/playwright-report
+.git
+.env
+.env.*
+*.log
+docs/

@@ -1,0 +1,34 @@
+# syntax=docker/dockerfile:1
+
+# Panel (React) build.
+FROM node:24.12.0-alpine AS web
+WORKDIR /src
+COPY package.json package-lock.json ./
+COPY web/package.json web/
+COPY sdk/js/node/package.json sdk/js/node/
+COPY sdk/js/react/package.json sdk/js/react/
+COPY examples/signup/package.json examples/signup/
+RUN npm ci --workspace web --include-workspace-root=false --no-audit --no-fund
+COPY web/ web/
+RUN mkdir -p internal/panel/ui && npm run build --workspace web
+
+# Server build with the panel embedded.
+FROM golang:1.26.12-alpine AS build
+WORKDIR /src
+COPY go.mod go.sum ./
+COPY sdk/go/go.mod sdk/go/
+RUN go mod download
+COPY cmd/ cmd/
+COPY internal/ internal/
+COPY --from=web /src/internal/panel/ui/dist internal/panel/ui/dist
+ARG VERSION=dev
+RUN CGO_ENABLED=0 go build -trimpath -tags ui -ldflags "-s -w -X main.version=${VERSION}" -o /out/openconsentry ./cmd/openconsentry
+
+# Runtime: static binary, no shell, non-root.
+FROM gcr.io/distroless/static-debian12:nonroot
+COPY --from=build /out/openconsentry /openconsentry
+USER nonroot:nonroot
+EXPOSE 8080
+HEALTHCHECK --interval=10s --timeout=4s --start-period=10s --retries=3 CMD ["/openconsentry", "healthcheck"]
+ENTRYPOINT ["/openconsentry"]
+CMD ["serve"]

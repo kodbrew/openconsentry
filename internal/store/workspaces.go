@@ -287,6 +287,7 @@ type APIKey struct {
 	WorkspaceID uuid.UUID  `json:"workspace_id"`
 	Mode        Mode       `json:"mode"`
 	Name        string     `json:"name"`
+	Purpose     string     `json:"purpose"` // app | import
 	Prefix      string     `json:"prefix"`
 	CreatedBy   *uuid.UUID `json:"created_by"`
 	CreatedAt   time.Time  `json:"created_at"`
@@ -294,16 +295,28 @@ type APIKey struct {
 	RevokedAt   *time.Time `json:"revoked_at"`
 }
 
-const keyCols = `id, workspace_id, mode, name, prefix, created_by, created_at, last_used_at, revoked_at`
+const keyCols = `id, workspace_id, mode, name, purpose, prefix, created_by, created_at, last_used_at, revoked_at`
 
 func scanKey(r pgx.Row) (APIKey, error) {
 	var k APIKey
-	err := r.Scan(&k.ID, &k.WorkspaceID, &k.Mode, &k.Name, &k.Prefix, &k.CreatedBy, &k.CreatedAt, &k.LastUsedAt, &k.RevokedAt)
+	err := r.Scan(&k.ID, &k.WorkspaceID, &k.Mode, &k.Name, &k.Purpose, &k.Prefix, &k.CreatedBy, &k.CreatedAt, &k.LastUsedAt, &k.RevokedAt)
 	return k, err
 }
 
+// Key purposes.
+const (
+	KeyApp    = "app"    // applications: checks, decisions, customers, client tokens
+	KeyImport = "import" // only POST /v1/import/events
+)
+
 // CreateAPIKey stores a hashed key.
-func (s *Store) CreateAPIKey(ctx context.Context, q Q, workspaceID uuid.UUID, mode Mode, name, prefix string, hash []byte, by *uuid.UUID) (APIKey, error) {
+func (s *Store) CreateAPIKey(ctx context.Context, q Q, workspaceID uuid.UUID, mode Mode, name, purpose, prefix string, hash []byte, by *uuid.UUID) (APIKey, error) {
+	if purpose == "" {
+		purpose = KeyApp
+	}
+	if purpose != KeyApp && purpose != KeyImport {
+		return APIKey{}, apperr.Invalid("purpose must be app or import")
+	}
 	name = strings.TrimSpace(name)
 	if name == "" || len(name) > 80 {
 		return APIKey{}, apperr.Invalid("key name is required (max 80 characters)")
@@ -311,8 +324,8 @@ func (s *Store) CreateAPIKey(ctx context.Context, q Q, workspaceID uuid.UUID, mo
 	if !mode.Valid() {
 		return APIKey{}, apperr.Invalid("mode must be live or test")
 	}
-	return scanKey(q.QueryRow(ctx, `INSERT INTO api_keys (workspace_id, mode, name, prefix, secret_hash, created_by)
-		VALUES ($1, $2, $3, $4, $5, $6) RETURNING `+keyCols, workspaceID, mode, name, prefix, hash, by))
+	return scanKey(q.QueryRow(ctx, `INSERT INTO api_keys (workspace_id, mode, name, purpose, prefix, secret_hash, created_by)
+		VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING `+keyCols, workspaceID, mode, name, purpose, prefix, hash, by))
 }
 
 // ListAPIKeys returns a workspace's keys.
@@ -344,7 +357,7 @@ func (s *Store) RevokeAPIKey(ctx context.Context, q Q, workspaceID, id uuid.UUID
 
 // APIKeyByHash resolves an active key and its (non-archived) workspace.
 func (s *Store) APIKeyByHash(ctx context.Context, q Q, hash []byte) (APIKey, error) {
-	k, err := scanKey(q.QueryRow(ctx, `SELECT k.id, k.workspace_id, k.mode, k.name, k.prefix, k.created_by, k.created_at, k.last_used_at, k.revoked_at
+	k, err := scanKey(q.QueryRow(ctx, `SELECT k.id, k.workspace_id, k.mode, k.name, k.purpose, k.prefix, k.created_by, k.created_at, k.last_used_at, k.revoked_at
 		FROM api_keys k JOIN workspaces w ON w.id = k.workspace_id
 		WHERE k.secret_hash = $1 AND k.revoked_at IS NULL AND w.archived_at IS NULL`, hash))
 	return k, notFound(err, "api key")

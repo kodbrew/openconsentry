@@ -51,13 +51,14 @@ type Client struct {
 // Option configures a Client.
 type Option func(*Client)
 
-// WithHTTPClient replaces the default HTTP client (10 second timeout).
+// WithHTTPClient replaces the default HTTP client (5 second timeout per attempt;
+// a failed attempt is retried once).
 func WithHTTPClient(h *http.Client) Option { return func(c *Client) { c.http = h } }
 
 // New returns a client for baseURL (for example https://consent.example.com)
 // using a secret key (oc_live_… or oc_test_…).
 func New(baseURL, key string, opts ...Option) *Client {
-	c := &Client{baseURL: strings.TrimRight(baseURL, "/"), key: key, http: &http.Client{Timeout: 10 * time.Second}}
+	c := &Client{baseURL: strings.TrimRight(baseURL, "/"), key: key, http: &http.Client{Timeout: 5 * time.Second}}
 	for _, o := range opts {
 		o(c)
 	}
@@ -325,6 +326,47 @@ func (c *Client) ExportCustomer(ctx context.Context, id string) (json.RawMessage
 	return out, nil
 }
 
+// ImportEvent is one decision recorded by a previous system.
+type ImportEvent struct {
+	ID         string          `json:"id"` // the decision's id in the source system
+	Customer   string          `json:"customer"`
+	Document   string          `json:"document"`
+	Version    int             `json:"version"` // a published version number
+	Action     string          `json:"action"`  // accepted | declined | withdrawn
+	OccurredAt time.Time       `json:"occurred_at"`
+	Language   string          `json:"language,omitempty"`
+	Gate       string          `json:"gate,omitempty"`
+	IP         string          `json:"ip,omitempty"`
+	UserAgent  string          `json:"user_agent,omitempty"`
+	Metadata   json.RawMessage `json:"metadata,omitempty"`
+}
+
+// ImportResult reports each event's outcome in request order.
+type ImportResult struct {
+	Imported int `json:"imported"`
+	Existing int `json:"existing"`
+	Events   []struct {
+		ID      string `json:"id"`
+		Status  string `json:"status"` // imported | existing
+		EventID string `json:"event_id"`
+		Seq     int64  `json:"seq"`
+	} `json:"events"`
+}
+
+// ImportEvents imports past decisions. It needs a key created for import.
+// At most 1000 events per call; re-sending the same ids stores nothing new.
+func (c *Client) ImportEvents(ctx context.Context, system string, events []ImportEvent) (*ImportResult, error) {
+	var out ImportResult
+	body := struct {
+		System string        `json:"system"`
+		Events []ImportEvent `json:"events"`
+	}{system, events}
+	if err := c.do(ctx, http.MethodPost, "/v1/import/events", body, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
 // ClientToken lets a browser or mobile app check gates and record decisions
 // for one customer, for a short time, without the secret key.
 type ClientToken struct {
@@ -381,14 +423,43 @@ func langQuery(l string) string {
 	return "?language=" + url.QueryEscape(l)
 }
 
+// do sends a request and retries it once after a dropped connection, a
+// timeout or an unavailable server. Writes carry an idempotency key, so a
+// retry never records twice.
 func (c *Client) do(ctx context.Context, method, path string, body, out any) error {
-	var rd io.Reader
+	var payload []byte
 	if body != nil {
 		b, err := json.Marshal(body)
 		if err != nil {
 			return err
 		}
-		rd = bytes.NewReader(b)
+		payload = b
+	}
+	err := c.once(ctx, method, path, payload, out)
+	if err == nil || !retryable(err) || ctx.Err() != nil {
+		return err
+	}
+	return c.once(ctx, method, path, payload, out)
+}
+
+func retryable(err error) bool {
+	var e *Error
+	if errors.As(err, &e) {
+		return e.Status == http.StatusBadGateway || e.Status == http.StatusServiceUnavailable || e.Status == http.StatusGatewayTimeout
+	}
+	var de *decodeError
+	return !errors.As(err, &de)
+}
+
+type decodeError struct{ err error }
+
+func (e *decodeError) Error() string { return e.err.Error() }
+func (e *decodeError) Unwrap() error { return e.err }
+
+func (c *Client) once(ctx context.Context, method, path string, payload []byte, out any) error {
+	var rd io.Reader
+	if payload != nil {
+		rd = bytes.NewReader(payload)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, rd)
 	if err != nil {
@@ -396,7 +467,7 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any) err
 	}
 	req.Header.Set("Authorization", "Bearer "+c.key)
 	req.Header.Set("Accept", "application/json")
-	if body != nil {
+	if rd != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
 	resp, err := c.http.Do(req)
@@ -424,7 +495,7 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any) err
 		return nil
 	}
 	if err := json.Unmarshal(raw, out); err != nil {
-		return fmt.Errorf("openconsentry: decode %s %s: %w", method, path, err)
+		return &decodeError{fmt.Errorf("openconsentry: decode %s %s: %w", method, path, err)}
 	}
 	return nil
 }

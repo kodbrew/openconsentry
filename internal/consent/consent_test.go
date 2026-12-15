@@ -214,6 +214,14 @@ func TestOptionalNeverBlocksAndWithdraw(t *testing.T) {
 	if len(r.Pending) != 1 || len(r.OptionalPending) != 1 {
 		t.Fatalf("got %+v", r)
 	}
+	// Accepting only the required document allows; the untouched optional one is still offered.
+	if _, err := f.svc.Record(f.ctx, f.sc, consent.RecordInput{Customer: "u2", Gate: "checkout", Language: "tr", IdempotencyKey: "r",
+		Decisions: []consent.DecisionInput{{Document: "terms", VersionID: r.Pending[0].VersionID, SHA256: r.Pending[0].SHA256, Action: "accept"}}}, "client"); err != nil {
+		t.Fatal(err)
+	}
+	if r2 := f.check("checkout", "u2"); r2.Decision != consent.Allow || len(r2.Pending) != 0 || len(r2.OptionalPending) != 1 {
+		t.Fatalf("pending optional must not block: %+v", r2)
+	}
 	// Accept terms, decline marketing.
 	_, err := f.svc.Record(f.ctx, f.sc, consent.RecordInput{Customer: "u1", Gate: "checkout", Language: "tr", IdempotencyKey: "a",
 		Decisions: []consent.DecisionInput{

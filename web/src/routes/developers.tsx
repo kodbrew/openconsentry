@@ -73,6 +73,9 @@ function Keys() {
               <Tr key={k.id} className={k.revoked_at ? 'opacity-55' : undefined}>
                 <Td>
                   <span className="font-medium">{k.name}</span>
+                  {k.purpose === 'import' && (
+                    <Badge className="ml-2">{t('dev.purpose.import')}</Badge>
+                  )}
                   <div className="text-[12.5px] text-muted">{t('dev.created', { when: date(k.created_at) })}</div>
                 </Td>
                 <Td>
@@ -132,12 +135,14 @@ function CreateKey({ open, onOpenChange }: { open: boolean; onOpenChange: (o: bo
   const qc = useQueryClient()
   const [name, setName] = useState('')
   const [mode, setMode] = useState<Mode>('test')
+  const [purpose, setPurpose] = useState<'app' | 'import'>('app')
   const [secret, setSecret] = useState<string | null>(null)
   const [err, setErr] = useState<unknown>(null)
   const close = (o: boolean) => {
     if (!o) {
       setSecret(null)
       setName('')
+      setPurpose('app')
       setErr(null)
     }
     onOpenChange(o)
@@ -145,7 +150,7 @@ function CreateKey({ open, onOpenChange }: { open: boolean; onOpenChange: (o: bo
   const submit = async (e: FormEvent) => {
     e.preventDefault()
     try {
-      const r = await post<{ key: ApiKey; secret: string }>(api.path('/keys'), { name, mode })
+      const r = await post<{ key: ApiKey; secret: string }>(api.path('/keys'), { name, mode, purpose })
       setSecret(r.secret)
       qc.invalidateQueries({ queryKey: ['keys', api.slug] })
     } catch (e) {
@@ -191,6 +196,18 @@ function CreateKey({ open, onOpenChange }: { open: boolean; onOpenChange: (o: bo
               ]}
             />
             <p className="text-[13px] text-muted">{mode === 'live' ? t('dev.liveHint') : t('dev.testHint')}</p>
+          </div>
+          <div className="space-y-1.5">
+            <p className="text-[13px] font-medium">{t('dev.purpose')}</p>
+            <Segmented
+              value={purpose}
+              onChange={setPurpose}
+              options={[
+                { value: 'app', label: t('dev.purpose.app') },
+                { value: 'import', label: t('dev.purpose.import') },
+              ]}
+            />
+            <p className="text-[13px] text-muted">{purpose === 'import' ? t('dev.purposeImportHint') : t('dev.purposeAppHint')}</p>
           </div>
         </form>
       )}

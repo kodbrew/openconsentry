@@ -1,0 +1,219 @@
+package consent
+
+import (
+	"context"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/kodbrew/openconsentry/internal/apperr"
+	"github.com/kodbrew/openconsentry/internal/store"
+)
+
+// MaxImportBatch is the largest number of events one import request may carry.
+const MaxImportBatch = 1000
+
+// ImportInput carries decisions recorded by another system before OpenConsentry.
+type ImportInput struct {
+	// System names the source, e.g. "legacy-crm". With each event's id it
+	// identifies the decision, so re-running an import never duplicates it.
+	System string        `json:"system"`
+	Events []ImportEvent `json:"events"`
+}
+
+// ImportEvent is one past decision.
+type ImportEvent struct {
+	ID         string          `json:"id"`
+	Customer   string          `json:"customer"`
+	Document   string          `json:"document"`
+	Version    int             `json:"version"`
+	Action     string          `json:"action"` // accepted | declined | withdrawn
+	OccurredAt time.Time       `json:"occurred_at"`
+	Language   string          `json:"language"`
+	Gate       string          `json:"gate"`
+	IP         string          `json:"ip"`
+	UserAgent  string          `json:"user_agent"`
+	Metadata   json.RawMessage `json:"metadata"`
+}
+
+// ImportResult reports what happened to each event, in request order.
+type ImportResult struct {
+	Imported int                `json:"imported"`
+	Existing int                `json:"existing"`
+	Events   []ImportedEventRef `json:"events"`
+}
+
+// ImportedEventRef links a source event to the stored one.
+type ImportedEventRef struct {
+	ID      string    `json:"id"`
+	Status  string    `json:"status"` // imported | existing
+	EventID uuid.UUID `json:"event_id"`
+	Seq     int64     `json:"seq"`
+}
+
+func validImportID(id string) bool {
+	if id == "" || len(id) > 200 {
+		return false
+	}
+	for _, r := range id {
+		if r <= 0x20 || r == 0x7f {
+			return false
+		}
+	}
+	return true
+}
+
+// Import appends past decisions to the chain in request order. Each keeps its
+// original time as occurred_at, is marked source "import" with the system and
+// id it came from, and is hashed like any other event. An imported decision
+// becomes a customer's current state only if it is newer in time than what is
+// already recorded, so an import never overrides a later live decision.
+// The batch is all or nothing.
+func (s *Service) Import(ctx context.Context, sc Scope, in ImportInput) (ImportResult, error) {
+	if !store.ValidKey(in.System) {
+		return ImportResult{}, apperr.Invalid("system must be a key like legacy-crm (lowercase letters, digits, - and _)")
+	}
+	if len(in.Events) == 0 || len(in.Events) > MaxImportBatch {
+		return ImportResult{}, apperr.Invalid("between 1 and %d events are required", MaxImportBatch)
+	}
+	now := s.Store.Now()
+	metas := make([]string, len(in.Events))
+	seen := map[string]bool{}
+	for i, e := range in.Events {
+		bad := func(format string, args ...any) error {
+			return apperr.Invalid("events[%d]: "+format, append([]any{i}, args...)...).With("index", i)
+		}
+		if !validImportID(e.ID) {
+			return ImportResult{}, bad("id is required (1-200 characters, no spaces)")
+		}
+		if seen[e.ID] {
+			return ImportResult{}, bad("id %q appears twice in this request", e.ID)
+		}
+		seen[e.ID] = true
+		if err := store.ValidExternalID(e.Customer); err != nil {
+			return ImportResult{}, bad("%s", err.Error())
+		}
+		if !store.ValidKey(e.Document) || e.Version < 1 {
+			return ImportResult{}, bad("document and version are required")
+		}
+		if e.Action != "accepted" && e.Action != "declined" && e.Action != "withdrawn" {
+			return ImportResult{}, bad("action must be accepted, declined or withdrawn")
+		}
+		if e.OccurredAt.IsZero() || e.OccurredAt.After(now.Add(5*time.Minute)) {
+			return ImportResult{}, bad("occurred_at is required and cannot be in the future")
+		}
+		if e.Gate != "" && !store.ValidKey(e.Gate) {
+			return ImportResult{}, bad("gate is not a valid key")
+		}
+		md, err := validateMetadata(e.Metadata)
+		if err != nil {
+			return ImportResult{}, bad("%s", err.Error())
+		}
+		metas[i] = md
+	}
+
+	var res ImportResult
+	err := s.Store.Tx(ctx, func(tx pgx.Tx) error {
+		res = ImportResult{Events: make([]ImportedEventRef, len(in.Events))}
+		var news []store.NewEvent
+		var newIdx []int
+		for i, e := range in.Events {
+			occ := e.OccurredAt.UTC().Truncate(time.Microsecond)
+			doc, err := s.Store.DocumentByKey(ctx, tx, sc.Workspace.ID, e.Document)
+			if err != nil {
+				return withIndex(err, i)
+			}
+			v, err := s.Store.VersionByNumber(ctx, tx, doc.ID, e.Version)
+			if err != nil || v.Status != "published" {
+				return apperr.Invalid("events[%d]: document %q has no published version %d", i, e.Document, e.Version).With("index", i)
+			}
+			prev, found, err := s.importedEvent(ctx, tx, sc, in.System, e.ID)
+			if err != nil {
+				return err
+			}
+			if found {
+				if prev.DocumentID != doc.ID || prev.VersionID != v.ID || prev.Action != e.Action || !prev.OccurredAt.Equal(occ) ||
+					(prev.PersonalErased == nil && prev.ExternalID != e.Customer) {
+					return apperr.Conflict("import_conflict", "events[%d]: %s/%s was already imported with different content", i, in.System, e.ID).
+						With("index", i).With("event_id", prev.ID)
+				}
+				res.Existing++
+				res.Events[i] = ImportedEventRef{ID: e.ID, Status: "existing", EventID: prev.ID, Seq: prev.Seq}
+				continue
+			}
+			cs, err := s.Store.Contents(ctx, tx, v.ID)
+			if err != nil {
+				return err
+			}
+			c, ok := store.PickContent(cs, NormalizeLanguage(sc.Workspace, e.Language), sc.Workspace.DefaultLanguage)
+			if !ok {
+				return apperr.Invalid("events[%d]: version %d of %q has no text", i, e.Version, e.Document).With("index", i)
+			}
+			cust, err := s.Store.EnsureCustomer(ctx, tx, sc.Workspace.ID, sc.Mode, e.Customer)
+			if err != nil {
+				return withIndex(err, i)
+			}
+			sum, _ := hex.DecodeString(c.SHA256)
+			news = append(news, store.NewEvent{
+				Customer: cust, DocumentID: doc.ID, DocumentKey: doc.Key, VersionID: v.ID, VersionNumber: v.Number,
+				Language: c.Language, SHA256: sum, Action: e.Action, GateKey: e.Gate, Source: "import",
+				IP: clip(e.IP, 64), UserAgent: clip(e.UserAgent, 512), Metadata: metas[i], OccurredAt: occ,
+				ImportSystem: in.System, ImportID: e.ID,
+			})
+			newIdx = append(newIdx, i)
+		}
+		if len(news) == 0 {
+			return nil
+		}
+		evs, err := s.Store.AppendEvents(ctx, tx, sc.Workspace.ID, sc.Mode, news)
+		if err != nil {
+			return err
+		}
+		for j, ev := range evs {
+			i := newIdx[j]
+			res.Imported++
+			res.Events[i] = ImportedEventRef{ID: in.Events[i].ID, Status: "imported", EventID: ev.ID, Seq: ev.Seq}
+		}
+		var keyID *uuid.UUID
+		if sc.APIKeyID != uuid.Nil {
+			keyID = &sc.APIKeyID
+		}
+		target := ""
+		if keyID != nil {
+			target = keyID.String()
+		}
+		return s.Store.Audit(ctx, tx, &sc.Workspace.ID, nil, "events.imported", target, map[string]any{
+			"system": in.System, "mode": sc.Mode, "imported": res.Imported, "existing": res.Existing,
+			"first_seq": evs[0].Seq, "last_seq": evs[len(evs)-1].Seq,
+		})
+	})
+	if err != nil {
+		var pe *pgconn.PgError
+		if errors.As(err, &pe) && pe.Code == "23505" && pe.ConstraintName == "consent_events_import_idx" {
+			return ImportResult{}, apperr.Conflict("import_in_progress", "another request is importing the same events; retry to see them as existing")
+		}
+		return ImportResult{}, err
+	}
+	return res, nil
+}
+
+func (s *Service) importedEvent(ctx context.Context, q store.Q, sc Scope, system, id string) (store.Event, bool, error) {
+	e, err := s.Store.ImportedEvent(ctx, q, sc.Workspace.ID, sc.Mode, system, id)
+	if apperr.Is(err, "not_found") {
+		return store.Event{}, false, nil
+	}
+	return e, err == nil, err
+}
+
+func withIndex(err error, i int) error {
+	var ae *apperr.Error
+	if errors.As(err, &ae) {
+		return ae.With("index", i)
+	}
+	return err
+}

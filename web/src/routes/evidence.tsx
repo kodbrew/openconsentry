@@ -210,7 +210,16 @@ export function EventDetail({ event: e }: { event: ConsentEvent }) {
               {e.gate_name || e.gate} <Mono className="text-muted">{e.gate}</Mono>
             </span>,
           )}
-        {row(t('evidence.source'), t(`evidence.source.${e.source}`))}
+        {row(
+          t('evidence.source'),
+          e.source === 'import' && e.import_system ? (
+            <span>
+              {t('evidence.importedFrom', { system: e.import_system })} <Mono className="text-muted">{e.import_id}</Mono>
+            </span>
+          ) : (
+            t(`evidence.source.${e.source}`)
+          ),
+        )}
         {row(t('evidence.occurred'), dateTime(e.occurred_at))}
         {row(t('evidence.recorded'), dateTime(e.recorded_at))}
         {row(

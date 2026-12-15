@@ -57,6 +57,12 @@ export interface ConsentGateProps {
   onAllow?: (res: GateResult, receipt?: Receipt) => void
   /** Called when the check or the recording fails. The gate stays closed. */
   onError?: (err: unknown) => void
+  /**
+   * Also show optional documents (for example marketing consent) when the gate
+   * already allows. They are unticked and never block: Continue stays enabled.
+   * Off by default, so an allowed gate renders its children straight away.
+   */
+  offerOptional?: boolean
   /** Metadata stored with the decisions, e.g. { screen: 'signup' }. */
   metadata?: Record<string, unknown>
   className?: string
@@ -67,9 +73,11 @@ type State = { kind: 'loading' } | { kind: 'error' } | { kind: 'allowed' } | { k
 /**
  * Shows the gate's pending documents and blocks its children until the
  * customer accepts every required one. Each accept box unlocks only after the
- * text was scrolled to the end. Errors keep the gate closed.
+ * text was scrolled to the end. Optional documents are unticked boxes that
+ * never block; an unticked one is recorded as declined. Errors keep the gate
+ * closed.
  */
-export function ConsentGate({ client, gate, language, children, labels: custom, loading, onAllow, onError, metadata, className }: ConsentGateProps) {
+export function ConsentGate({ client, gate, language, children, labels: custom, loading, onAllow, onError, metadata, className, offerOptional }: ConsentGateProps) {
   const labels = { ...labelsEn, ...custom }
   const [state, setState] = useState<State>({ kind: 'loading' })
 
@@ -77,7 +85,9 @@ export function ConsentGate({ client, gate, language, children, labels: custom, 
     setState({ kind: 'loading' })
     try {
       const res = await client.checkGate(gate, { language })
-      if (isAllowed(res)) {
+      if (isAllowed(res) && offerOptional && res.optional_pending.length > 0) {
+        setState({ kind: 'consent', res })
+      } else if (isAllowed(res)) {
         setState({ kind: 'allowed' })
         onAllow?.(res)
       } else if (res.decision === 'consent_required') {
@@ -90,7 +100,7 @@ export function ConsentGate({ client, gate, language, children, labels: custom, 
       onError?.(e)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [client, gate, language])
+  }, [client, gate, language, offerOptional])
 
   useEffect(() => {
     void check()

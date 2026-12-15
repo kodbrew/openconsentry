@@ -1,0 +1,74 @@
+# Configuration
+
+OpenConsentry reads its configuration from environment variables. Any variable `X` can instead be read from a file named in `X_FILE`, for example `OC_DATABASE_URL_FILE=/run/secrets/oc_db`. That keeps secrets out of the environment and out of `docker inspect`.
+
+The server refuses to start when a value is invalid and lists every problem in one message.
+
+## Core
+
+| Variable | Default | |
+|---|---|---|
+| `OC_DATABASE_URL` | required | PostgreSQL URL, for example `postgres://oc_app:…@db:5432/openconsentry?sslmode=require`. Use the runtime role here ([deployment](deployment.md#database-roles)). |
+| `OC_PUBLIC_URL` | `http://localhost:8080` | The address people open the panel at. It must be an origin only (scheme and host), with no path. It is used in links, cookies and the OIDC redirect. |
+| `OC_LISTEN_ADDR` | `:8080` | Listen address. |
+| `OC_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error`. Logs are JSON on stdout. |
+| `OC_AUTO_MIGRATE` | `false` | Apply migrations at startup. Without it, `serve` refuses to start while migrations are pending; run `openconsentry migrate` (with the owner role) first. |
+| `OC_SHUTDOWN_DELAY` | `5s` | On SIGTERM, `/readyz` answers 503 for this long before the listener closes, so the proxy stops sending new requests. In-flight requests then get up to 20 s to finish. Ctrl-C skips the delay. |
+
+## Panel sign-in
+
+| Variable | Default | |
+|---|---|---|
+| `OC_AUTH_LOCAL` | `true` | Email and password accounts. At least one sign-in method must be on. |
+| `OC_SESSION_TTL` | `12h` | Idle lifetime of a panel session. |
+| `OC_SECURE_COOKIES` | `true` when `OC_PUBLIC_URL` is https | Set `Secure` on session cookies. |
+
+### OIDC (Authentik, Keycloak, Google, …)
+
+OIDC is on when `OC_OIDC_ISSUER` is set. Register the redirect URI `${OC_PUBLIC_URL}/auth/oidc/callback` with your provider.
+
+| Variable | Default | |
+|---|---|---|
+| `OC_OIDC_ISSUER` | | Issuer URL. Discovery is read from `/.well-known/openid-configuration`. |
+| `OC_OIDC_CLIENT_ID` | | Required with an issuer. |
+| `OC_OIDC_CLIENT_SECRET` | | Required with an issuer. Prefer `OC_OIDC_CLIENT_SECRET_FILE`. |
+| `OC_OIDC_SCOPES` | `openid email profile` | Add `groups` if your provider needs it to send the groups claim. |
+| `OC_OIDC_GROUPS_CLAIM` | `groups` | Claim holding the user's groups. |
+| `OC_OIDC_ADMIN_GROUP` | | When set, members of this group are instance superadmins and nobody else is. It is checked at every sign-in. |
+| `OC_OIDC_AUTO_CREATE` | `false` | Create an account (with no workspaces) for unknown identities that have a verified email. |
+| `OC_OIDC_LINK_EXISTING` | `false` | Allow an identity to claim an account that already has a password or has signed in. Linking removes the password. |
+| `OC_OIDC_BUTTON_LABEL` | `Single sign-on` | Text of the sign-in button. |
+
+With Authentik, create an OAuth2/OpenID provider (confidential client, signing key set) and an application for it. The issuer is then `https://auth.example.com/application/o/<slug>/`.
+
+To use OIDC only, set `OC_AUTH_LOCAL=false`. Create the first superadmin with `openconsentry user create --email you@example.com --superadmin --password-link`; their first OIDC sign-in with that verified email claims the account.
+
+## Client IP and proxies
+
+The server records the client's IP with each decision and limits sign-in attempts per IP. Behind a proxy it must know which forwarded header to trust.
+
+| Variable | Default | |
+|---|---|---|
+| `OC_TRUSTED_PROXIES` | none | Comma-separated addresses or CIDRs of your proxies, for example `10.0.0.0/8`. Forwarded headers are read only from these. |
+| `OC_CLIENT_IP_HEADER` | `x-forwarded-for` | `x-forwarded-for`, `cf-connecting-ip`, `x-real-ip` or `true-client-ip`. |
+
+For `x-forwarded-for`, the client is the right-most address that is not a trusted proxy.
+
+## API
+
+| Variable | Default | |
+|---|---|---|
+| `OC_CLIENT_TOKEN_TTL` | `15m` | Lifetime of browser client tokens (`oc_ct_…`). |
+
+Per-workspace settings live in the panel, not in the environment: languages, allowed browser origins, and how long raw IP addresses and user agents are kept (`network_retention_days`).
+
+## Tracing and outbound traffic
+
+| Variable | |
+|---|---|
+| `OTEL_EXPORTER_OTLP_ENDPOINT` or `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | Turns on OTLP/HTTP trace export. Without them, no traces are sent. |
+| `OTEL_SERVICE_NAME` | Defaults to `openconsentry`. |
+| `OTEL_TRACES_EXPORTER=none` | Turns tracing off even when an endpoint is set. |
+| `HTTPS_PROXY`, `NO_PROXY` | The only outbound calls are to your OIDC provider (discovery, token, keys) and the trace endpoint. Both honor the standard proxy variables. |
+
+Health and readiness probes are not traced or logged.

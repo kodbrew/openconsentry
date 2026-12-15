@@ -5,6 +5,7 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -36,6 +37,10 @@ func New(cfg config.Config, pool *pgxpool.Pool, log *slog.Logger, st *store.Stor
 	(&panel.Server{Store: st, Consent: svc, Log: log, Cfg: cfg, OIDC: oidcClient}).Routes(mux)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("ok")) })
 	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
+		if draining.Load() {
+			http.Error(w, "draining", http.StatusServiceUnavailable)
+			return
+		}
 		c, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 		defer cancel()
 		if err := pool.Ping(c); err != nil {
@@ -46,8 +51,15 @@ func New(cfg config.Config, pool *pgxpool.Pool, log *slog.Logger, st *store.Stor
 	})
 	mux.Handle("/", panelHeaders(ui.Handler()))
 
-	return obs.HTTP(httpx.SecurityHeaders(mux), log, "/healthz", "/readyz")
+	return obs.HTTP(httpx.SecurityHeaders(mux), log, "/healthz", "/readyz", "/v1/health")
 }
+
+var draining atomic.Bool
+
+// Drain makes /readyz answer 503 so a load balancer stops sending new
+// requests while in-flight ones finish. /v1/health is not affected: it
+// reports whether the service works, not whether this instance is leaving.
+func Drain() { draining.Store(true) }
 
 func panelHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

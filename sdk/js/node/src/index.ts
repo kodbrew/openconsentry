@@ -144,6 +144,30 @@ export interface ClientToken {
   mode: 'live' | 'test'
 }
 
+/** One decision recorded by a previous system. */
+export interface ImportEvent {
+  /** The decision's id in the source system. */
+  id: string
+  customer: string
+  document: string
+  /** Number of the published version whose text the customer saw. */
+  version: number
+  action: 'accepted' | 'declined' | 'withdrawn'
+  /** When it happened, RFC 3339. */
+  occurred_at: string
+  language?: string
+  gate?: string
+  ip?: string
+  user_agent?: string
+  metadata?: Record<string, unknown>
+}
+
+export interface ImportResult {
+  imported: number
+  existing: number
+  events: { id: string; status: 'imported' | 'existing'; event_id: string; seq: number }[]
+}
+
 export class OpenConsentryError extends Error {
   constructor(
     readonly status: number,
@@ -176,7 +200,7 @@ export interface Options {
   baseUrl: string
   /** oc_live_… or oc_test_… */
   apiKey: string
-  /** Request timeout in milliseconds (default 10 000). */
+  /** Timeout per attempt in milliseconds (default 5 000). A failed attempt is retried once. */
   timeoutMs?: number
   fetch?: typeof fetch
 }
@@ -191,7 +215,7 @@ export class OpenConsentry {
     if (!opts.apiKey) throw new Error('OpenConsentry: apiKey is required')
     this.base = opts.baseUrl.replace(/\/+$/, '')
     this.key = opts.apiKey
-    this.timeout = opts.timeoutMs ?? 10_000
+    this.timeout = opts.timeoutMs ?? 5_000
     this.fetcher = opts.fetch ?? fetch
   }
 
@@ -240,6 +264,14 @@ export class OpenConsentry {
     return this.request('POST', '/v1/client-tokens', { customer })
   }
 
+  /**
+   * Imports past decisions (needs a key created for import). At most 1000
+   * events per call; re-sending the same ids stores nothing new.
+   */
+  importEvents(input: { system: string; events: ImportEvent[] }): Promise<ImportResult> {
+    return this.request('POST', '/v1/import/events', input)
+  }
+
   /** Documents in effect, without their text. */
   async documents(language?: string): Promise<ConsentDocument[]> {
     return (await this.request<{ documents: ConsentDocument[] }>('GET', `/v1/documents${lang(language)}`)).documents
@@ -256,6 +288,17 @@ export class OpenConsentry {
   }
 
   private async request<T>(method: string, path: string, body?: unknown): Promise<T> {
+    try {
+      return await this.once<T>(method, path, body)
+    } catch (e) {
+      // One retry for a dropped connection, a timeout or an unavailable server.
+      // Writes carry an idempotency key, so a retry never records twice.
+      if (!retryable(e)) throw e
+      return this.once<T>(method, path, body)
+    }
+  }
+
+  private async once<T>(method: string, path: string, body?: unknown): Promise<T> {
     const ctrl = new AbortController()
     const timer = setTimeout(() => ctrl.abort(), this.timeout)
     try {
@@ -269,8 +312,7 @@ export class OpenConsentry {
         body: body === undefined ? undefined : JSON.stringify(body),
         signal: ctrl.signal,
       })
-      const text = await res.text()
-      const data = text ? JSON.parse(text) : {}
+      const data = parse(await res.text())
       if (!res.ok) {
         const e = data?.error ?? {}
         throw new OpenConsentryError(res.status, e.code ?? 'http_error', e.message ?? res.statusText, e.details)
@@ -280,6 +322,20 @@ export class OpenConsentry {
       clearTimeout(timer)
     }
   }
+}
+
+function parse(text: string): any {
+  if (!text) return {}
+  try {
+    return JSON.parse(text)
+  } catch {
+    return {}
+  }
+}
+
+function retryable(e: unknown): boolean {
+  if (e instanceof OpenConsentryError) return e.status === 502 || e.status === 503 || e.status === 504
+  return true // network error or timeout
 }
 
 function enc(s: string) {

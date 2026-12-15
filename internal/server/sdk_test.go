@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/kodbrew/openconsentry/internal/store"
 	openconsentry "github.com/kodbrew/openconsentry/sdk/go"
@@ -89,6 +90,24 @@ func TestGoSDK(t *testing.T) {
 	}
 	if err := oc.EraseCustomer(ctx, "u-1"); err != nil {
 		t.Fatal(err)
+	}
+
+	// Import needs an import key; the application key is refused.
+	var ik struct {
+		Secret string `json:"secret"`
+	}
+	root.must("POST", "/api/w/shop/keys", map[string]any{"name": "migration", "mode": "live", "purpose": "import"}, &ik)
+	past := []openconsentry.ImportEvent{{ID: "old-1", Customer: "u-old", Document: "terms", Version: 1, Action: "accepted",
+		OccurredAt: time.Date(2023, 6, 1, 8, 0, 0, 0, time.UTC)}}
+	if _, err := oc.ImportEvents(ctx, "legacy", past); !openconsentry.IsCode(err, "forbidden") {
+		t.Fatalf("app key importing: %v", err)
+	}
+	imp := openconsentry.New(e.srv.URL, ik.Secret)
+	for i, want := range []int{1, 0} {
+		r, err := imp.ImportEvents(ctx, "legacy", past)
+		if err != nil || r.Imported != want || len(r.Events) != 1 {
+			t.Fatalf("import run %d: %+v %v", i, r, err)
+		}
 	}
 }
 

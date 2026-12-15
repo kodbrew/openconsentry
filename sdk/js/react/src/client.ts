@@ -68,6 +68,7 @@ export interface BrowserClientOptions {
    * With a function, an expired token is replaced once and the call retried.
    */
   token: string | (() => Promise<string>)
+  /** Timeout per attempt in milliseconds (default 5 000). A failed attempt is retried once. */
   timeoutMs?: number
 }
 
@@ -80,7 +81,7 @@ export interface BrowserClient {
 
 export function createBrowserClient(opts: BrowserClientOptions): BrowserClient {
   const base = opts.baseUrl.replace(/\/+$/, '')
-  const timeout = opts.timeoutMs ?? 10_000
+  const timeout = opts.timeoutMs ?? 5_000
   let cached: string | null = typeof opts.token === 'string' ? opts.token : null
 
   const token = async (fresh: boolean) => {
@@ -89,7 +90,7 @@ export function createBrowserClient(opts: BrowserClientOptions): BrowserClient {
     return cached
   }
 
-  const request = async <T>(method: string, path: string, body?: unknown, retried = false): Promise<T> => {
+  const once = async <T>(method: string, path: string, body?: unknown, retried = false): Promise<T> => {
     const ctrl = new AbortController()
     const timer = setTimeout(() => ctrl.abort(), timeout)
     try {
@@ -100,15 +101,25 @@ export function createBrowserClient(opts: BrowserClientOptions): BrowserClient {
         signal: ctrl.signal,
         credentials: 'omit',
       })
-      const text = await res.text()
-      const data = text ? JSON.parse(text) : {}
+      const data = parse(await res.text())
       if (res.status === 401 && !retried && typeof opts.token === 'function') {
-        return request<T>(method, path, body, true)
+        return once<T>(method, path, body, true)
       }
       if (!res.ok) throw new ConsentError(res.status, data?.error?.code ?? 'http_error', data?.error?.message ?? res.statusText)
       return data as T
     } finally {
       clearTimeout(timer)
+    }
+  }
+
+  // One retry for a dropped connection, a timeout or an unavailable server.
+  // Writes carry an idempotency key, so a retry never records twice.
+  const request = async <T>(method: string, path: string, body?: unknown): Promise<T> => {
+    try {
+      return await once<T>(method, path, body)
+    } catch (e) {
+      if (!retryable(e)) throw e
+      return once<T>(method, path, body)
     }
   }
 
@@ -123,4 +134,18 @@ export function createBrowserClient(opts: BrowserClientOptions): BrowserClient {
 /** True only for a successful check that answered allow. */
 export function isAllowed(res: GateResult | null | undefined): boolean {
   return !!res && res.decision === 'allow'
+}
+
+function parse(text: string): any {
+  if (!text) return {}
+  try {
+    return JSON.parse(text)
+  } catch {
+    return {}
+  }
+}
+
+function retryable(e: unknown): boolean {
+  if (e instanceof ConsentError) return e.status === 502 || e.status === 503 || e.status === 504
+  return true // network error or timeout
 }

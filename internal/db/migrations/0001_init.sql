@@ -82,6 +82,8 @@ CREATE TABLE api_keys (
     workspace_id uuid NOT NULL REFERENCES workspaces ON DELETE CASCADE,
     mode         text NOT NULL CHECK (mode IN ('live', 'test')),
     name         text NOT NULL CHECK (length(name) BETWEEN 1 AND 80),
+    -- 'app' keys serve applications; 'import' keys can only import past decisions.
+    purpose      text NOT NULL DEFAULT 'app' CHECK (purpose IN ('app', 'import')),
     prefix       text NOT NULL,
     secret_hash  bytea NOT NULL UNIQUE,
     created_by   uuid REFERENCES users ON DELETE SET NULL,
@@ -215,6 +217,10 @@ CREATE TABLE consent_events (
     prev_hash       bytea NOT NULL CHECK (length(prev_hash) = 32),
     hash            bytea NOT NULL CHECK (length(hash) = 32),
     canonical       text NOT NULL,
+    -- For source = 'import': the system the decision came from and its id there.
+    import_system   text NOT NULL DEFAULT '',
+    import_id       text NOT NULL DEFAULT '',
+    CHECK ((source = 'import') = (import_system <> '' AND import_id <> '')),
     UNIQUE (workspace_id, mode, seq),
     FOREIGN KEY (workspace_id, mode, customer_id) REFERENCES customers (workspace_id, mode, id) ON DELETE RESTRICT,
     FOREIGN KEY (document_id, version_id) REFERENCES document_versions (document_id, id) ON DELETE RESTRICT
@@ -222,6 +228,9 @@ CREATE TABLE consent_events (
 CREATE INDEX consent_events_customer_idx ON consent_events (customer_id, seq);
 CREATE INDEX consent_events_recent_idx ON consent_events (workspace_id, mode, recorded_at DESC);
 CREATE INDEX consent_events_version_idx ON consent_events (version_id);
+-- Re-running an import never duplicates a decision.
+CREATE UNIQUE INDEX consent_events_import_idx ON consent_events (workspace_id, mode, import_system, import_id)
+    WHERE source = 'import';
 
 -- Raw personal values of an event. Erasable: retention clears ip/user_agent,
 -- customer erasure clears everything. The chain keeps verifying either way.

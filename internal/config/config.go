@@ -38,6 +38,7 @@ type Config struct {
 	OIDCButtonLabel  string
 
 	ClientTokenTTL time.Duration
+	ShutdownDelay  time.Duration // how long /readyz reports draining before the listener closes
 	AutoMigrate    bool
 	Version        string
 }
@@ -115,6 +116,13 @@ func Load() (Config, error) {
 		ClientTokenTTL:   dur("OC_CLIENT_TOKEN_TTL", 15*time.Minute),
 		ClientIPHeader:   strings.ToLower(str("OC_CLIENT_IP_HEADER", "x-forwarded-for")),
 		AutoMigrate:      boolean("OC_AUTO_MIGRATE", false),
+	}
+	if v := str("OC_SHUTDOWN_DELAY", "5s"); v != "" {
+		d, err := time.ParseDuration(v)
+		if err != nil || d < 0 {
+			errs = append(errs, "OC_SHUTDOWN_DELAY: not a duration")
+		}
+		c.ShutdownDelay = d
 	}
 	if c.DatabaseURL == "" {
 		errs = append(errs, "OC_DATABASE_URL is required")

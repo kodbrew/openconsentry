@@ -6,7 +6,8 @@ Version 1. Every path starts with `/v1`. Bodies are JSON. Unknown fields are rej
 
 | Caller | Header | Scope |
 |---|---|---|
-| Your server | `Authorization: Bearer oc_live_…` or `oc_test_…` | One workspace and one mode (live or test), chosen by the key |
+| Your server | `Authorization: Bearer oc_live_…` or `oc_test_…` (an application key) | One workspace and one mode (live or test), chosen by the key |
+| A one-off migration | An import key (`oc_live_…`/`oc_test_…` created with use "Import") | Only `POST /v1/import/events`. Application keys cannot import, and import keys can do nothing else. |
 | A browser or mobile app | `Authorization: Bearer oc_ct_…` (client token) | One customer of that workspace and mode, for 15 minutes by default (`OC_CLIENT_TOKEN_TTL`), from allowed origins only |
 
 Secret keys are created in the panel (Developers) and shown once. Client tokens come from `POST /v1/client-tokens`. Revoking a key also kills the client tokens it issued.
@@ -25,10 +26,16 @@ Live and test data are fully separate: customers, decisions and the evidence cha
 | 401 | `unauthorized` |
 | 403 | `forbidden` (origin not allowed, wrong token type) |
 | 404 | `not_found` |
-| 409 | `version_mismatch` (the shown version is no longer in effect), `idempotency_mismatch`, `gate_misconfigured`, `document_unpublished`, `document_archived`, `nothing_to_withdraw` |
+| 409 | `version_mismatch` (the shown version is no longer in effect), `idempotency_mismatch`, `gate_misconfigured`, `document_unpublished`, `document_archived`, `nothing_to_withdraw`, `import_conflict`, `import_in_progress` |
 | 5xx | server error |
 
 **Fail closed.** Treat any error, timeout or answer other than `allow` as "not allowed". The SDKs provide `isAllowed(res)` / `res.Allowed(err)` for this.
+
+**Timeouts and retries.** Use a short timeout (the SDKs use 5 s per attempt). Retry once after a dropped connection, a timeout or a 502/503/504, then give up and keep the gate closed. Never retry a 4xx. Writes carry an idempotency key, so the retry cannot record twice.
+
+## Health
+
+`GET /v1/health` needs no key. It answers 200 `{"status":"ok"}` when the service can serve checks and 503 `{"status":"unavailable"}` when it cannot reach its database. Use it in your application's readiness checks or dashboards.
 
 ## Gates
 
@@ -97,13 +104,14 @@ Each event has:
 - `document`, `document_name`, `version_id`, `version`, `language`, `sha256`
 - `action`: `accepted`, `declined` or `withdrawn`
 - `gate`, `gate_name`, `source` (`api`, `client` or `import`)
+- `import_system`, `import_id`: imported events only
 - `ip`, `user_agent`, `metadata`
 - `occurred_at`, `recorded_at`
 - `prev_hash`, `hash`, `canonical`
 - `subject_hash`, `ip_hash`, `ua_hash`, `metadata_hash`
 - `network_erased_at`, `personal_erased_at`
 
-`hash` is SHA-256 over `prev_hash` and `canonical`. Each workspace and mode has one chain. `document_name` and `gate_name` are display names read at query time; they are not evidence.
+`hash` is the SHA-256 of `canonical`, the event's fixed-order JSON, which includes `prev_hash`. Each workspace and mode has one chain. `document_name` and `gate_name` are display names read at query time; they are not evidence.
 
 ## Customers
 
@@ -143,6 +151,44 @@ The text comes in the requested language when the version has it, otherwise in t
 - The token works only from origins listed in the workspace settings (CORS).
 - The browser SDK asks your backend for a new token when one expires.
 
+## Importing past decisions
+
+`POST /v1/import/events` (import key only) brings in decisions recorded by a system you used before:
+
+```json
+{
+  "system": "legacy-crm",
+  "events": [
+    { "id": "48213", "customer": "user-42", "document": "terms", "version": 1, "action": "accepted",
+      "occurred_at": "2024-03-01T09:30:00Z", "language": "tr", "gate": "signup",
+      "ip": "203.0.113.9", "user_agent": "…", "metadata": { "channel": "web" } }
+  ]
+}
+```
+
+Before importing, publish the texts the old system showed as versions of each document. An event names the version whose text the customer saw. Each field:
+- **`system`**: a key such as `legacy-crm`. With each event's `id` it identifies a decision.
+- **`id`**: the decision's id in that system.
+- **`version`**: the version number, which must be published.
+- **`action`**: `accepted`, `declined` or `withdrawn`.
+- **`occurred_at`**: when it happened; it may not be in the future.
+- **`language`**, **`gate`**, **`ip`**, **`user_agent`** and **`metadata`** are optional.
+
+How imports behave:
+- **Kept as imported.** Each event is stored with `source: "import"` and `import_system`/`import_id`, keeps `occurred_at`, and gets `recorded_at` = now. Export and the panel show it as imported from that system. The caller cannot choose the source, and the native endpoints cannot set past times.
+- **Chain order.** Events enter the evidence chain at import time, in request order, and are hashed like any other event, including the import fields.
+- **Never overrides newer state.** An imported decision becomes a customer's current state only when it is newer in time than what is already recorded. A later decision made in OpenConsentry always stays in force, and within one import the newest decision in time wins.
+- **Idempotent.** Re-sending an event with the same `system` and `id` returns it as `existing` and stores nothing. The same id with different content is refused with 409 `import_conflict`.
+- **All or nothing.** A request carries up to 1000 events and at most 4 MB. If any event is invalid, nothing from it is stored, and the error's `details.index` names the bad event.
+
+The response is 201 when something was imported and 200 when everything already existed:
+
+```json
+{ "imported": 1, "existing": 0, "events": [ { "id": "48213", "status": "imported", "event_id": "…", "seq": 812 } ] }
+```
+
+Send batches oldest first and revoke the import key when you are done. Each batch is written to the workspace's audit log.
+
 ## SDKs
 
 | Package | Path | For |
@@ -154,7 +200,8 @@ The text comes in the requested language when the version has it, otherwise in t
 `<ConsentGate client gate="signup">…</ConsentGate>` renders its children only after an `allow`.
 
 - Each document's accept box unlocks once its text is scrolled to the end.
-- Optional documents are recorded as accept or decline.
+- Optional documents (for example marketing consent) are unticked boxes that never block. An unticked box is recorded as a decline, and a declined version is not offered again.
+- Optional documents appear only while a required one is pending. Pass `offerOptional` to also show them when the gate already allows; Continue stays enabled.
 - Errors keep the gate closed and offer a retry.
 
 `examples/signup` is a full app (a backend that issues tokens, plus a React page) with a Playwright test of the flow.

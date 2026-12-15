@@ -700,3 +700,98 @@ func TestRemovalWaitsForInFlightErase(t *testing.T) {
 		t.Fatalf("removal: %d", st)
 	}
 }
+
+func TestHealth(t *testing.T) {
+	e := newEnv(t)
+	if code, body := apiCall(t, e.srv.URL, "", "GET", "/v1/health", nil, nil); code != 200 || body["status"] != "ok" {
+		t.Fatalf("want 200 ok without a key, got %d %v", code, body)
+	}
+	e.st.Pool.Close()
+	if code, body := apiCall(t, e.srv.URL, "", "GET", "/v1/health", nil, nil); code != 503 || body["status"] != "unavailable" {
+		t.Fatalf("want 503 when the database is gone, got %d %v", code, body)
+	}
+}
+
+func TestImportKeys(t *testing.T) {
+	e := newEnv(t)
+	e.user("root@example.com", "correct horse battery", true)
+	admin := e.login("root@example.com", "correct horse battery")
+	admin.must("POST", "/api/admin/workspaces", map[string]any{"slug": "shop", "name": "Shop", "default_language": "tr"}, nil)
+	var doc store.Document
+	admin.must("POST", "/api/w/shop/documents", map[string]any{"key": "terms", "name": "Terms", "kind": "terms"}, &doc)
+	var draft store.Version
+	admin.must("POST", "/api/w/shop/documents/"+doc.ID.String()+"/draft", nil, &draft)
+	var saved struct {
+		Version store.Version `json:"version"`
+	}
+	admin.must("PUT", "/api/w/shop/documents/"+doc.ID.String()+"/draft", map[string]any{
+		"revision": draft.Revision, "contents": []map[string]any{{"language": "tr", "title": "Terms", "body_html": "<p>old</p>"}}}, &saved)
+	admin.must("POST", "/api/w/shop/documents/"+doc.ID.String()+"/draft/publish", map[string]any{"revision": saved.Version.Revision}, nil)
+	admin.must("POST", "/api/w/shop/gates", map[string]any{"key": "signup", "name": "Signup",
+		"documents": []map[string]any{{"document_id": doc.ID, "required": true}}}, nil)
+
+	var app, imp struct {
+		Secret string       `json:"secret"`
+		Key    store.APIKey `json:"key"`
+	}
+	admin.must("POST", "/api/w/shop/keys", map[string]any{"name": "backend", "mode": "live"}, &app)
+	admin.must("POST", "/api/w/shop/keys", map[string]any{"name": "migration", "mode": "live", "purpose": "import"}, &imp)
+	if app.Key.Purpose != "app" || imp.Key.Purpose != "import" {
+		t.Fatalf("purposes: %q %q", app.Key.Purpose, imp.Key.Purpose)
+	}
+	if st, _ := admin.do("POST", "/api/w/shop/keys", map[string]any{"name": "x", "mode": "live", "purpose": "root"}, nil); st != 400 {
+		t.Fatalf("unknown purpose: %d", st)
+	}
+
+	base := e.srv.URL
+	batch := map[string]any{"system": "legacy", "events": []map[string]any{{
+		"id": "1", "customer": "u9", "document": "terms", "version": 1, "action": "accepted", "occurred_at": "2024-05-01T10:00:00Z"}}}
+
+	// An import key can do nothing else; other credentials cannot import.
+	if st, _ := apiCall(t, base, imp.Secret, "POST", "/v1/gates/signup/check", map[string]any{"customer": "u9"}, nil); st != 403 {
+		t.Fatalf("import key on check: %d", st)
+	}
+	if st, _ := apiCall(t, base, imp.Secret, "POST", "/v1/client-tokens", map[string]any{"customer": "u9"}, nil); st != 403 {
+		t.Fatalf("import key minting client tokens: %d", st)
+	}
+	if st, _ := apiCall(t, base, app.Secret, "POST", "/v1/import/events", batch, nil); st != 403 {
+		t.Fatalf("app key importing: %d", st)
+	}
+	var tok struct {
+		Token string `json:"token"`
+	}
+	st, body := apiCall(t, base, app.Secret, "POST", "/v1/client-tokens", map[string]any{"customer": "u9"}, nil)
+	if st != 201 {
+		t.Fatalf("client token: %d %v", st, body)
+	}
+	tok.Token = body["token"].(string)
+	if st, _ := apiCall(t, base, tok.Token, "POST", "/v1/import/events", batch, nil); st != 401 {
+		t.Fatalf("client token importing: %d", st)
+	}
+	// The source cannot be chosen by the caller.
+	forged := map[string]any{"system": "legacy", "source": "api", "events": batch["events"]}
+	if st, _ := apiCall(t, base, imp.Secret, "POST", "/v1/import/events", forged, nil); st != 400 {
+		t.Fatalf("unknown field must be rejected: %d", st)
+	}
+
+	if st, body := apiCall(t, base, imp.Secret, "POST", "/v1/import/events", batch, nil); st != 201 || body["imported"].(float64) != 1 {
+		t.Fatalf("import: %d %v", st, body)
+	}
+	if st, body := apiCall(t, base, imp.Secret, "POST", "/v1/import/events", batch, nil); st != 200 || body["existing"].(float64) != 1 {
+		t.Fatalf("re-run: %d %v", st, body)
+	}
+
+	st, body = apiCall(t, base, app.Secret, "GET", "/v1/customers/u9/events", nil, nil)
+	evs, _ := body["events"].([]any)
+	if st != 200 || len(evs) != 1 {
+		t.Fatalf("events: %d %v", st, body)
+	}
+	ev := evs[0].(map[string]any)
+	occ, _ := time.Parse(time.RFC3339, ev["occurred_at"].(string))
+	if ev["source"] != "import" || ev["import_system"] != "legacy" || ev["import_id"] != "1" || !occ.Equal(time.Date(2024, 5, 1, 10, 0, 0, 0, time.UTC)) {
+		t.Fatalf("imported event: %v", ev)
+	}
+	if st, body := apiCall(t, base, app.Secret, "POST", "/v1/gates/signup/check", map[string]any{"customer": "u9"}, nil); st != 200 || body["decision"] != "allow" {
+		t.Fatalf("check after import: %d %v", st, body)
+	}
+}

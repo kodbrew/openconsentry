@@ -731,8 +731,9 @@ func (s *Server) listKeys(w http.ResponseWriter, r *http.Request) error {
 
 func (s *Server) createKey(w http.ResponseWriter, r *http.Request) error {
 	var b struct {
-		Name string     `json:"name"`
-		Mode store.Mode `json:"mode"`
+		Name    string     `json:"name"`
+		Mode    store.Mode `json:"mode"`
+		Purpose string     `json:"purpose"`
 	}
 	if err := httpx.Decode(r, &b); err != nil {
 		return err
@@ -744,10 +745,10 @@ func (s *Server) createKey(w http.ResponseWriter, r *http.Request) error {
 	var k store.APIKey
 	err := s.tx(r, func(tx pgx.Tx) error {
 		var err error
-		if k, err = s.Store.CreateAPIKey(r.Context(), tx, currentWS(r).ID, b.Mode, b.Name, prefix, auth.HashToken(secret), userID(r)); err != nil {
+		if k, err = s.Store.CreateAPIKey(r.Context(), tx, currentWS(r).ID, b.Mode, b.Name, b.Purpose, prefix, auth.HashToken(secret), userID(r)); err != nil {
 			return err
 		}
-		return s.audit(r, tx, "api_key.created", k.Prefix, map[string]any{"name": k.Name, "mode": k.Mode})
+		return s.audit(r, tx, "api_key.created", k.Prefix, map[string]any{"name": k.Name, "mode": k.Mode, "purpose": k.Purpose})
 	})
 	if err != nil {
 		return err

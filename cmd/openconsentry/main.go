@@ -39,7 +39,7 @@ Usage:
   openconsentry user create --email E [--name N] [--superadmin] [--password-link]
   openconsentry user password-link --email E
   openconsentry verify --workspace SLUG [--mode live|test]
-  openconsentry healthcheck [--url http://127.0.0.1:8080/healthz]
+  openconsentry healthcheck [--url http://127.0.0.1:8080/readyz]
   openconsentry version
 
 Configuration is read from environment variables (see docs/configuration.md).
@@ -117,8 +117,19 @@ func serve() error {
 	}
 	log := obs.NewLogger(os.Stdout, cfg.LogLevel)
 	slog.SetDefault(log)
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := context.WithCancel(context.Background())
 	defer stop()
+	sigc := make(chan os.Signal, 1)
+	signal.Notify(sigc, os.Interrupt, syscall.SIGTERM)
+	defer signal.Stop(sigc)
+	var got os.Signal
+	go func() {
+		select {
+		case got = <-sigc:
+			stop()
+		case <-ctx.Done():
+		}
+	}()
 
 	shutdownTracing, err := obs.SetupTracing(ctx, "openconsentry", version)
 	if err != nil {
@@ -194,7 +205,15 @@ func serve() error {
 		}
 	case <-ctx.Done():
 	}
-	log.Info("server stopping", "event", "server.stopping")
+	// Drain: report not-ready first so the proxy stops routing here, then let
+	// in-flight requests finish. Ctrl-C in a terminal skips the wait.
+	server.Drain()
+	delay := cfg.ShutdownDelay
+	if got == os.Interrupt {
+		delay = 0
+	}
+	log.Info("server draining", "event", "server.stopping", "delay_ms", delay.Milliseconds())
+	time.Sleep(delay)
 	sctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	return srv.Shutdown(sctx)

@@ -160,6 +160,9 @@ export interface ConsentEvent {
   action: 'accepted' | 'declined' | 'withdrawn'
   gate: string
   source: 'api' | 'client' | 'import'
+  /** Imported events only: the source system and the decision's id there. */
+  import_system?: string
+  import_id?: string
   ip: string
   user_agent: string
   metadata: Record<string, unknown> | null
@@ -207,6 +210,8 @@ export interface ApiKey {
   id: string
   mode: Mode
   name: string
+  /** app: used by applications; import: can only import past decisions. */
+  purpose: 'app' | 'import'
   prefix: string
   created_at: string
   last_used_at: string | null

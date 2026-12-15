@@ -51,6 +51,9 @@ type Event struct {
 	PrevHash       string     `json:"prev_hash"`
 	Hash           string     `json:"hash"`
 	Canonical      string     `json:"canonical"`
+	// For imported decisions: the source system and the decision's id there.
+	ImportSystem string `json:"import_system,omitempty"`
+	ImportID     string `json:"import_id,omitempty"`
 	// Display names, current at read time; not evidence.
 	DocumentName string `json:"document_name"`
 	GateName     string `json:"gate_name"`
@@ -85,6 +88,9 @@ type NewEvent struct {
 	UserAgent     string
 	Metadata      string
 	OccurredAt    time.Time // zero means now
+	// Imports only (Source "import").
+	ImportSystem string
+	ImportID     string
 }
 
 // canonicalV1 fixes field order for hashing. Do not reorder.
@@ -111,6 +117,9 @@ type canonicalV1 struct {
 	OccurredAt   string `json:"occurred_at"`
 	RecordedAt   string `json:"recorded_at"`
 	PrevHash     string `json:"prev_hash"`
+	// Present only on imported events, so other events hash as before.
+	ImportSystem string `json:"import_system,omitempty"`
+	ImportID     string `json:"import_id,omitempty"`
 }
 
 const tsLayout = "2006-01-02T15:04:05.000000Z"
@@ -126,6 +135,7 @@ func Canonical(e Event) []byte {
 		VersionID: e.VersionID.String(), Version: e.VersionNumber, Language: e.Language, SHA256: e.SHA256,
 		Action: e.Action, Gate: e.GateKey, Source: e.Source, IPHash: e.IPHash, UAHash: e.UAHash, MetadataHash: e.MetadataHash,
 		OccurredAt: e.OccurredAt.UTC().Format(tsLayout), RecordedAt: e.RecordedAt.UTC().Format(tsLayout), PrevHash: e.PrevHash,
+		ImportSystem: e.ImportSystem, ImportID: e.ImportID,
 	})
 	return bytes.TrimRight(buf.Bytes(), "\n")
 }
@@ -186,6 +196,7 @@ func (s *Store) AppendEvents(ctx context.Context, tx pgx.Tx, workspaceID uuid.UU
 			SubjectHash: hex.EncodeToString(subj), IPHash: hex.EncodeToString(iph), UAHash: hex.EncodeToString(uah),
 			MetadataHash: hex.EncodeToString(mdh), NetworkKey: hex.EncodeToString(netKey),
 			OccurredAt: occ.UTC().Truncate(time.Microsecond), RecordedAt: now, PrevHash: hex.EncodeToString(prev),
+			ImportSystem: n.ImportSystem, ImportID: n.ImportID,
 		}
 		canon := Canonical(e)
 		h := sha256.Sum256(canon)
@@ -193,11 +204,11 @@ func (s *Store) AppendEvents(ctx context.Context, tx pgx.Tx, workspaceID uuid.UU
 		e.Canonical = string(canon)
 		if _, err := tx.Exec(ctx, `INSERT INTO consent_events (id, workspace_id, mode, seq, customer_id, subject_hash,
 			document_id, document_key, version_id, version_number, language, sha256, action, gate_key, source,
-			ip_hash, ua_hash, metadata_hash, occurred_at, recorded_at, prev_hash, hash, canonical)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23)`,
+			ip_hash, ua_hash, metadata_hash, occurred_at, recorded_at, prev_hash, hash, canonical, import_system, import_id)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25)`,
 			e.ID, workspaceID, mode, seq, c.ID, subj, e.DocumentID, e.DocumentKey, e.VersionID, e.VersionNumber,
 			e.Language, n.SHA256, e.Action, e.GateKey, e.Source, iph, uah, mdh,
-			e.OccurredAt, e.RecordedAt, prev, h[:], e.Canonical); err != nil {
+			e.OccurredAt, e.RecordedAt, prev, h[:], e.Canonical, e.ImportSystem, e.ImportID); err != nil {
 			return nil, err
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO event_personal (event_id, customer_id, external_id, ip, user_agent, network_key, metadata, recorded_at)
@@ -205,12 +216,18 @@ func (s *Store) AppendEvents(ctx context.Context, tx pgx.Tx, workspaceID uuid.UU
 			return nil, err
 		}
 		// The newest decision is the latest in chain order (we hold the chain lock).
+		// An imported decision is appended now but happened earlier, so it only
+		// becomes the current state when it is newer in time than that state.
+		newer := `customer_documents.seq < EXCLUDED.seq`
+		if n.Source == "import" {
+			newer = `customer_documents.updated_at < EXCLUDED.updated_at`
+		}
 		if _, err := tx.Exec(ctx, `INSERT INTO customer_documents (customer_id, document_id, event_id, action, version_id, version_number, updated_at, seq)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 			ON CONFLICT (customer_id, document_id) DO UPDATE SET event_id = EXCLUDED.event_id, action = EXCLUDED.action,
 				version_id = EXCLUDED.version_id, version_number = EXCLUDED.version_number, updated_at = EXCLUDED.updated_at,
 				seq = EXCLUDED.seq
-			WHERE customer_documents.seq < EXCLUDED.seq`,
+			WHERE `+newer,
 			c.ID, e.DocumentID, e.ID, e.Action, e.VersionID, e.VersionNumber, e.OccurredAt, e.Seq); err != nil {
 			return nil, err
 		}
@@ -230,7 +247,7 @@ const eventCols = `e.id, e.workspace_id, e.mode, e.seq, e.customer_id, coalesce(
 	encode(e.subject_hash, 'hex'), encode(e.ip_hash, 'hex'), encode(e.ua_hash, 'hex'), encode(e.metadata_hash, 'hex'),
 	p.network_erased_at, p.erased_at,
 	e.occurred_at, e.recorded_at, encode(e.prev_hash, 'hex'), encode(e.hash, 'hex'), e.canonical,
-	coalesce(dn.name, ''), coalesce(gn.name, '')`
+	e.import_system, e.import_id, coalesce(dn.name, ''), coalesce(gn.name, '')`
 
 // eventFrom also joins the current document and gate names for display; they
 // are not part of the evidence and are not hashed.
@@ -243,8 +260,16 @@ func scanEvent(r pgx.Row) (Event, error) {
 	err := r.Scan(&e.ID, &e.WorkspaceID, &e.Mode, &e.Seq, &e.CustomerID, &e.ExternalID, &e.DocumentID, &e.DocumentKey,
 		&e.VersionID, &e.VersionNumber, &e.Language, &e.SHA256, &e.Action, &e.GateKey, &e.Source, &e.IP, &e.UserAgent,
 		&e.NetworkKey, &e.Metadata, &e.SubjectHash, &e.IPHash, &e.UAHash, &e.MetadataHash, &e.NetworkErased, &e.PersonalErased,
-		&e.OccurredAt, &e.RecordedAt, &e.PrevHash, &e.Hash, &e.Canonical, &e.DocumentName, &e.GateName)
+		&e.OccurredAt, &e.RecordedAt, &e.PrevHash, &e.Hash, &e.Canonical, &e.ImportSystem, &e.ImportID, &e.DocumentName, &e.GateName)
 	return e, err
+}
+
+// ImportedEvent finds an event imported from system with the given source id.
+func (s *Store) ImportedEvent(ctx context.Context, q Q, workspaceID uuid.UUID, mode Mode, system, id string) (Event, error) {
+	e, err := scanEvent(q.QueryRow(ctx, `SELECT `+eventCols+eventFrom+`
+		WHERE e.workspace_id = $1 AND e.mode = $2 AND e.source = 'import' AND e.import_system = $3 AND e.import_id = $4`,
+		workspaceID, mode, system, id))
+	return e, notFound(err, "imported event")
 }
 
 // EventsByIDs loads events in the given order.

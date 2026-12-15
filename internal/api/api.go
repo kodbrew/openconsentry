@@ -41,7 +41,9 @@ func scopeFrom(ctx context.Context) consent.Scope { return ctx.Value(scopeKey).(
 
 // Routes registers the API on mux.
 func (s *Server) Routes(mux *http.ServeMux) {
-	key := s.withKey
+	key := func(h handler) http.Handler { return s.withKey(store.KeyApp, h) }
+	mux.HandleFunc("GET /v1/health", s.health)
+	mux.Handle("POST /v1/import/events", s.withKey(store.KeyImport, s.importEvents))
 	mux.Handle("GET /v1/documents", key(s.listDocuments))
 	mux.Handle("GET /v1/documents/{key}", key(s.getDocument))
 	mux.Handle("GET /v1/documents/{key}/versions/{n}", key(s.getDocumentVersion))
@@ -68,6 +70,39 @@ func (s *Server) Routes(mux *http.ServeMux) {
 	}))
 }
 
+// health answers 200 when this instance can serve consent checks (its
+// database is reachable) and 503 otherwise. It needs no key, so applications
+// can use it in their own readiness checks.
+func (s *Server) health(w http.ResponseWriter, r *http.Request) {
+	c, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+	defer cancel()
+	w.Header().Set("Cache-Control", "no-store")
+	if err := s.Store.Pool.Ping(c); err != nil {
+		httpx.JSON(w, http.StatusServiceUnavailable, map[string]string{"status": "unavailable"})
+		return
+	}
+	httpx.JSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+// importEvents brings in decisions recorded before OpenConsentry. Only an
+// import key reaches it; the events are always stored as source "import".
+func (s *Server) importEvents(w http.ResponseWriter, r *http.Request) error {
+	var in consent.ImportInput
+	if err := httpx.Decode(r, &in); err != nil {
+		return err
+	}
+	res, err := s.Consent.Import(r.Context(), scopeFrom(r.Context()), in)
+	if err != nil {
+		return err
+	}
+	status := http.StatusOK
+	if res.Imported > 0 {
+		status = http.StatusCreated
+	}
+	httpx.JSON(w, status, res)
+	return nil
+}
+
 type handler func(w http.ResponseWriter, r *http.Request) error
 
 func bearer(r *http.Request) string {
@@ -84,7 +119,9 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, h handler) {
 	}
 }
 
-func (s *Server) withKey(h handler) http.Handler {
+// withKey authenticates a secret key of the given purpose. An import key
+// can do nothing but import, and an application key cannot import.
+func (s *Server) withKey(purpose string, h handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		tok := bearer(r)
 		if !strings.HasPrefix(tok, "oc_live_") && !strings.HasPrefix(tok, "oc_test_") {
@@ -94,6 +131,14 @@ func (s *Server) withKey(h handler) http.Handler {
 		k, err := s.Store.APIKeyByHash(r.Context(), s.Store.Pool, auth.HashToken(tok))
 		if err != nil {
 			httpx.Error(w, r, s.Log, apperr.Unauthorized("invalid API key"))
+			return
+		}
+		if k.Purpose != purpose {
+			msg := "this key can only import past decisions (POST /v1/import/events)"
+			if purpose == store.KeyImport {
+				msg = "importing needs a key created for import"
+			}
+			httpx.Error(w, r, s.Log, apperr.Forbidden("%s", msg))
 			return
 		}
 		ws, err := s.Store.WorkspaceByID(r.Context(), s.Store.Pool, k.WorkspaceID)
