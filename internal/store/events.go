@@ -216,11 +216,14 @@ func (s *Store) AppendEvents(ctx context.Context, tx pgx.Tx, workspaceID uuid.UU
 			return nil, err
 		}
 		// The newest decision is the latest in chain order (we hold the chain lock).
-		// An imported decision is appended now but happened earlier, so it only
-		// becomes the current state when it is newer in time than that state.
+		// An imported decision is appended now but happened elsewhere, earlier.
+		// It may replace only a state that itself came from an import, and only
+		// when newer in time: a decision recorded here always stands, so an
+		// import key can never re-open a gate the customer closed.
 		newer := `customer_documents.seq < EXCLUDED.seq`
 		if n.Source == "import" {
-			newer = `customer_documents.updated_at < EXCLUDED.updated_at`
+			newer = `customer_documents.updated_at < EXCLUDED.updated_at AND
+				(SELECT ce.source FROM consent_events ce WHERE ce.id = customer_documents.event_id) = 'import'`
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO customer_documents (customer_id, document_id, event_id, action, version_id, version_number, updated_at, seq)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8)

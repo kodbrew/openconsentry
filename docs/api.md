@@ -177,7 +177,7 @@ Before importing, publish the texts the old system showed as versions of each do
 How imports behave:
 - **Kept as imported.** Each event is stored with `source: "import"` and `import_system`/`import_id`, keeps `occurred_at`, and gets `recorded_at` = now. Export and the panel show it as imported from that system. The caller cannot choose the source, and the native endpoints cannot set past times.
 - **Chain order.** Events enter the evidence chain at import time, in request order, and are hashed like any other event, including the import fields.
-- **Never overrides newer state.** An imported decision becomes a customer's current state only when it is newer in time than what is already recorded. A later decision made in OpenConsentry always stays in force, and within one import the newest decision in time wins.
+- **Never overrides decisions made here.** An imported decision becomes a customer's current state only when no decision about that document was recorded in OpenConsentry. Among imported decisions, the newest in time wins. Once the customer decides in OpenConsentry, that decision stands, so an import key can never re-open a gate the customer closed. Imported events are still kept as evidence.
 - **Idempotent.** Re-sending an event with the same `system` and `id` returns it as `existing` and stores nothing. The same id with different content is refused with 409 `import_conflict`.
 - **All or nothing.** A request carries up to 1000 events and at most 4 MB. If any event is invalid, nothing from it is stored, and the error's `details.index` names the bad event.
 

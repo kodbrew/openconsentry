@@ -111,6 +111,20 @@ func TestImportNeverOverridesNewerState(t *testing.T) {
 	if r := f.check("signup", "u2"); r.Decision != consent.Allow {
 		t.Fatalf("want the newest imported decision to be current: %+v", r)
 	}
+	// A live withdrawal stands even against an import dated after it.
+	if _, err := f.svc.Withdraw(f.ctx, f.sc, consent.WithdrawInput{Customer: "u1", Document: "terms", IdempotencyKey: "w-live"}, "api"); err != nil {
+		t.Fatal(err)
+	}
+	v2 := f.check("signup", "u1").Pending[0].Version
+	if _, err := f.svc.Import(f.ctx, f.sc, consent.ImportInput{System: "legacy", Events: []consent.ImportEvent{
+		{ID: "late", Customer: "u1", Document: "terms", Version: v2, Action: "accepted", OccurredAt: time.Now().Add(-time.Second)},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if r := f.check("signup", "u1"); r.Decision != consent.ConsentRequired {
+		t.Fatalf("an import must never re-open a gate closed by a live withdrawal: %+v", r)
+	}
+
 	// A live decision after the import still takes over.
 	if _, err := f.svc.Withdraw(f.ctx, f.sc, consent.WithdrawInput{Customer: "u2", Document: "terms", IdempotencyKey: "x"}, "api"); err != nil {
 		t.Fatal(err)

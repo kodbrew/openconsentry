@@ -145,4 +145,4 @@ Decisions recorded elsewhere can be brought in with `POST /v1/import/events` ([A
 3. Send the decisions in batches, oldest first.
 4. Revoke the key when you are done.
 
-Imported decisions keep their original time, are marked as imported with their source, and never override a newer decision.
+Imported decisions keep their original time, are marked as imported with their source, and never override a decision made in OpenConsentry.

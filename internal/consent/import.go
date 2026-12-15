@@ -71,8 +71,9 @@ func validImportID(id string) bool {
 // Import appends past decisions to the chain in request order. Each keeps its
 // original time as occurred_at, is marked source "import" with the system and
 // id it came from, and is hashed like any other event. An imported decision
-// becomes a customer's current state only if it is newer in time than what is
-// already recorded, so an import never overrides a later live decision.
+// becomes a customer's current state only when the customer has no decision
+// recorded here and it is the newest imported one, so an import never
+// overrides a decision made in OpenConsentry.
 // The batch is all or nothing.
 func (s *Service) Import(ctx context.Context, sc Scope, in ImportInput) (ImportResult, error) {
 	if !store.ValidKey(in.System) {
@@ -104,7 +105,7 @@ func (s *Service) Import(ctx context.Context, sc Scope, in ImportInput) (ImportR
 		if e.Action != "accepted" && e.Action != "declined" && e.Action != "withdrawn" {
 			return ImportResult{}, bad("action must be accepted, declined or withdrawn")
 		}
-		if e.OccurredAt.IsZero() || e.OccurredAt.After(now.Add(5*time.Minute)) {
+		if e.OccurredAt.IsZero() || e.OccurredAt.After(now) {
 			return ImportResult{}, bad("occurred_at is required and cannot be in the future")
 		}
 		if e.Gate != "" && !store.ValidKey(e.Gate) {
