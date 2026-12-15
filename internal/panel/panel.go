@@ -150,12 +150,8 @@ func (s *Server) loadSession(r *http.Request) (store.User, sessionInfo, error) {
 		return store.User{}, sessionInfo{}, apperr.Unauthorized("sign in required")
 	}
 	h := auth.HashToken(c.Value)
-	sess, err := s.Store.SessionByHash(r.Context(), s.Store.Pool, h, s.Cfg.SessionTTL)
+	sess, u, err := s.Store.SessionByHash(r.Context(), s.Store.Pool, h, s.Cfg.SessionTTL)
 	if err != nil {
-		return store.User{}, sessionInfo{}, apperr.Unauthorized("sign in required")
-	}
-	u, err := s.Store.UserByID(r.Context(), s.Store.Pool, sess.UserID)
-	if err != nil || u.DisabledAt != nil {
 		return store.User{}, sessionInfo{}, apperr.Unauthorized("sign in required")
 	}
 	return u, sessionInfo{hash: h, csrf: sess.CSRFToken}, nil
@@ -207,9 +203,14 @@ func (s *Server) workspace(minRole string, h handler) http.Handler {
 		if err != nil {
 			return apperr.NotFound("workspace")
 		}
-		role, err := s.Store.MemberRole(r.Context(), s.Store.Pool, ws.ID, u.ID)
+		// Read the role with the epoch the session was checked against, so a
+		// rights change committed in between cannot widen this request.
+		role, superadmin, ok, err := s.Store.SessionRole(r.Context(), s.Store.Pool, ws.ID, u.ID, u.AuthEpoch)
 		if err != nil {
 			return err
+		}
+		if !ok || superadmin != u.IsSuperadmin {
+			return apperr.Unauthorized("sign in required")
 		}
 		if u.IsSuperadmin {
 			role = "admin"
@@ -612,8 +613,17 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) error {
 	}
 	hash := auth.HashPassword(b.New) // outside the transaction: hashing may queue
 	err := s.Store.Tx(r.Context(), func(tx pgx.Tx) error {
-		if _, err := s.Store.LockUser(r.Context(), tx, u.ID); err != nil {
+		locked, err := s.Store.LockUser(r.Context(), tx, u.ID)
+		if err != nil {
 			return err
+		}
+		// The current password was checked against the row this request
+		// started with. Every change that matters (password, SSO link,
+		// disable, rights) bumps the epoch, so an unchanged epoch and hash
+		// mean that check still holds under the lock.
+		if locked.AuthEpoch != u.AuthEpoch || locked.PasswordHash != u.PasswordHash ||
+			locked.SSO || locked.DisabledAt != nil {
+			return apperr.New(409, "account_changed", "the account changed; sign in again")
 		}
 		if err := s.Store.SetPassword(r.Context(), tx, u.ID, hash); err != nil {
 			return err

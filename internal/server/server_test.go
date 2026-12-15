@@ -535,3 +535,66 @@ func TestWorkspaceAdminCannotClaimInstanceInvite(t *testing.T) {
 	}
 	e.anon().must("POST", "/api/auth/setup", map[string]any{"token": linkToken(owner.PasswordLink), "password": "owner password 1"}, nil)
 }
+
+// waitLockWaiters blocks until n backends wait on a row lock.
+func waitLockWaiters(t *testing.T, e *env, n int) {
+	t.Helper()
+	for i := 0; i < 500; i++ {
+		var c int
+		if err := e.st.Pool.QueryRow(context.Background(),
+			`SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&c); err != nil {
+			t.Fatal(err)
+		}
+		if c >= n {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("expected %d lock waiters", n)
+}
+
+// A password change already past its credential check cannot land after the
+// account was promoted: it would hand the old session holder a superadmin.
+func TestPasswordChangeLosesRaceWithPromotion(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	e.user("root@example.com", "correct horse battery", true)
+	e.user("x@example.com", "x password 1111", false)
+	root := e.login("root@example.com", "correct horse battery")
+	x := e.login("x@example.com", "x password 1111")
+	xu, err := e.st.UserByEmail(ctx, e.st.Pool, "x@example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hold, err := e.st.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.st.LockUser(ctx, hold, xu.ID); err != nil {
+		t.Fatal(err)
+	}
+	promoted := make(chan int, 1)
+	go func() {
+		st, _ := root.do("PATCH", "/api/admin/users/"+xu.ID.String(), map[string]any{"is_superadmin": true}, nil)
+		promoted <- st
+	}()
+	waitLockWaiters(t, e, 1)
+	changed := make(chan int, 1)
+	go func() {
+		st, _ := x.do("POST", "/api/me/password", map[string]any{"current": "x password 1111", "new": "x password 2222"}, nil)
+		changed <- st
+	}()
+	waitLockWaiters(t, e, 2)
+	if err := hold.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if st := <-promoted; st != 200 {
+		t.Fatalf("promotion: %d", st)
+	}
+	if st := <-changed; st != 409 {
+		t.Fatalf("stale password change: %d, want 409", st)
+	}
+	if st := e.tryLogin("x@example.com", "x password 2222"); st == 200 {
+		t.Fatal("stale password change set a password")
+	}
+}

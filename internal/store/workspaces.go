@@ -195,6 +195,19 @@ func (s *Store) MemberRole(ctx context.Context, q Q, workspaceID, userID uuid.UU
 	return role, err
 }
 
+// SessionRole reads a user's role in a workspace and whether they are a
+// superadmin, in one statement that also requires the user's epoch to still be
+// epoch. ok is false when the account changed since the session was loaded.
+func (s *Store) SessionRole(ctx context.Context, q Q, workspaceID, userID uuid.UUID, epoch int64) (role string, superadmin, ok bool, err error) {
+	err = q.QueryRow(ctx, `SELECT coalesce(m.role, ''), u.is_superadmin FROM users u
+		LEFT JOIN workspace_members m ON m.user_id = u.id AND m.workspace_id = $1
+		WHERE u.id = $2 AND u.auth_epoch = $3 AND u.disabled_at IS NULL`, workspaceID, userID, epoch).Scan(&role, &superadmin)
+	if err == pgx.ErrNoRows {
+		return "", false, false, nil
+	}
+	return role, superadmin, err == nil, err
+}
+
 // Member is a user's membership.
 type Member struct {
 	User      User      `json:"user"`

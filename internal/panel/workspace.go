@@ -839,12 +839,19 @@ func (s *Server) addMember(w http.ResponseWriter, r *http.Request) error {
 				return err
 			}
 		}
-		if created && !u.HasPassword && !u.SSO {
+		pending := !u.HasPassword && !u.SSO && u.DisabledAt == nil
+		switch {
+		case created && pending:
 			scope := "workspace"
 			if currentUser(r).IsSuperadmin {
 				scope = "instance"
 			}
 			if link, err = s.passwordLink(r, tx, u, "setup", scope); err != nil {
+				return err
+			}
+		case !created && pending && currentUser(r).IsSuperadmin:
+			// SetMember voided any workspace-issued invite; hand over a fresh one.
+			if link, err = s.passwordLink(r, tx, u, "setup", "instance"); err != nil {
 				return err
 			}
 		}
@@ -930,7 +937,8 @@ func (s *Server) removeMember(w http.ResponseWriter, r *http.Request) error {
 				return apperr.Conflict("last_admin", "a workspace needs at least one admin")
 			}
 		}
-		u, err := s.Store.UserByID(r.Context(), tx, uid)
+		// Lock the account before deleting its links, in the same order as setup.
+		u, err := s.Store.LockUser(r.Context(), tx, uid)
 		if err != nil {
 			return err
 		}

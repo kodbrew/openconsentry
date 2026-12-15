@@ -36,6 +36,10 @@ type User struct {
 const userCols = `id, email, name, coalesce(password_hash, ''), is_superadmin,
 	coalesce(oidc_issuer, ''), coalesce(oidc_subject, ''), disabled_at, last_login_at, created_at, password_via_workspace, invited_by_workspace, auth_epoch`
 
+// userColsQ is userCols qualified with the alias u, for joins.
+const userColsQ = `u.id, u.email, u.name, coalesce(u.password_hash, ''), u.is_superadmin,
+	coalesce(u.oidc_issuer, ''), coalesce(u.oidc_subject, ''), u.disabled_at, u.last_login_at, u.created_at, u.password_via_workspace, u.invited_by_workspace, u.auth_epoch`
+
 func scanUser(r pgx.Row) (User, error) {
 	var u User
 	err := r.Scan(&u.ID, &u.Email, &u.Name, &u.PasswordHash, &u.IsSuperadmin,
@@ -273,15 +277,28 @@ func (s *Store) SetInvitedBy(ctx context.Context, q Q, id, workspaceID uuid.UUID
 	return err
 }
 
-// SessionByHash loads a live session and slides its expiry.
-func (s *Store) SessionByHash(ctx context.Context, q Q, idHash []byte, idle time.Duration) (Session, error) {
+// SessionByHash loads a live session together with its user and slides its
+// expiry. One statement reads both, so the user's rights match the epoch the
+// session was checked against; a disabled user has no session.
+func (s *Store) SessionByHash(ctx context.Context, q Q, idHash []byte, idle time.Duration) (Session, User, error) {
 	var ss Session
+	var u User
 	err := q.QueryRow(ctx, `UPDATE sessions SET last_seen_at = now(),
-			expires_at = LEAST(created_at + interval '30 days', now() + make_interval(secs => $2))
-		WHERE id_hash = $1 AND expires_at > now()
-			AND auth_epoch = (SELECT u.auth_epoch FROM users u WHERE u.id = sessions.user_id)
-		RETURNING user_id, csrf_token, expires_at`, idHash, idle.Seconds()).Scan(&ss.UserID, &ss.CSRFToken, &ss.ExpiresAt)
-	return ss, notFound(err, "session")
+			expires_at = LEAST(sessions.created_at + interval '30 days', now() + make_interval(secs => $2))
+		FROM users u
+		WHERE sessions.id_hash = $1 AND sessions.expires_at > now()
+			AND u.id = sessions.user_id AND sessions.auth_epoch = u.auth_epoch AND u.disabled_at IS NULL
+		RETURNING sessions.csrf_token, sessions.expires_at, `+userColsQ, idHash, idle.Seconds()).Scan(
+		&ss.CSRFToken, &ss.ExpiresAt,
+		&u.ID, &u.Email, &u.Name, &u.PasswordHash, &u.IsSuperadmin,
+		&u.OIDCIssuer, &u.OIDCSubject, &u.DisabledAt, &u.LastLoginAt, &u.CreatedAt, &u.PasswordViaWorkspace, &u.InvitedByWorkspace, &u.AuthEpoch)
+	if err != nil {
+		return ss, u, notFound(err, "session")
+	}
+	ss.UserID = u.ID
+	u.HasPassword = u.PasswordHash != ""
+	u.SSO = u.OIDCSubject != ""
+	return ss, u, nil
 }
 
 // DeleteSession removes a session.
