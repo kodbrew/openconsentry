@@ -20,7 +20,7 @@ func TestGoSDK(t *testing.T) {
 	root.must("POST", "/api/admin/workspaces", map[string]any{"slug": "shop", "name": "Shop", "default_language": "tr", "languages": []string{"en"}}, nil)
 	var doc store.Document
 	root.must("POST", "/api/w/shop/documents", map[string]any{"key": "terms", "name": "Koşullar"}, &doc)
-	publish := func(body string) {
+	publish := func(body string, effectiveAt any) {
 		var d store.Version
 		root.must("POST", "/api/w/shop/documents/"+doc.ID.String()+"/draft", nil, &d)
 		var saved struct {
@@ -28,9 +28,12 @@ func TestGoSDK(t *testing.T) {
 		}
 		root.must("PUT", "/api/w/shop/documents/"+doc.ID.String()+"/draft", map[string]any{"revision": d.Revision,
 			"contents": []map[string]any{{"language": "tr", "title": "Koşullar", "body_html": body}}}, &saved)
-		root.must("POST", "/api/w/shop/documents/"+doc.ID.String()+"/draft/publish", map[string]any{"revision": saved.Version.Revision}, nil)
+		root.must("POST", "/api/w/shop/documents/"+doc.ID.String()+"/draft/publish",
+			map[string]any{"revision": saved.Version.Revision, "effective_at": effectiveAt}, nil)
 	}
-	publish("<p>Birinci sürüm</p>")
+	// The first text was shown by an earlier system since 2023, so decisions
+	// from then can be imported below.
+	publish("<p>Birinci sürüm</p>", "2023-01-01T00:00:00Z")
 	root.must("POST", "/api/w/shop/gates", map[string]any{"key": "signup", "name": "Kayıt",
 		"documents": []map[string]any{{"document_id": doc.ID, "required": true}}}, nil)
 	var key struct {
@@ -52,7 +55,7 @@ func TestGoSDK(t *testing.T) {
 		t.Fatalf("after accept: %+v %v", res, err)
 	}
 
-	publish("<p>İkinci sürüm</p>")
+	publish("<p>İkinci sürüm</p>", nil)
 	res, err = oc.CheckGate(ctx, "signup", openconsentry.CheckInput{Customer: "u-1"})
 	if err != nil || res.Allowed(err) || res.Pending[0].Version != 2 || res.Pending[0].AcceptedVersion == nil || *res.Pending[0].AcceptedVersion != 1 {
 		t.Fatalf("after v2: %+v %v", res, err)

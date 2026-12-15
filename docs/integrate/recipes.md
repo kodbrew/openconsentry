@@ -91,7 +91,7 @@ const bundle = await oc.exportCustomer(user.id)
 await fs.writeFile(`evidence-${user.id}.json`, JSON.stringify(bundle, null, 2))
 ```
 
-The bundle is one self-contained JSON file: the customer and their current state, all their events with hashes, the exact text of every version they decided on, their key for checking personal fingerprints, the chain verification result, and written steps to re-check it with SHA-256 and HMAC-SHA256. Admins can also use **Export** on a customer in the panel. See [Evidence](../system/evidence#exporting-one-customer-s-evidence).
+The bundle is one self-contained JSON file: the customer and their current state, all their events with hashes, the exact text of every version they decided on, their key for checking personal fingerprints, the check of their events against the chain, and written steps to re-check it with SHA-256 and HMAC-SHA256. Admins can also use **Export** on a customer in the panel. See [Evidence](../system/evidence#exporting-one-customer-s-evidence).
 
 Export before you erase a customer if you need to keep proof: after erasure, the bundle can no longer be linked to the person.
 

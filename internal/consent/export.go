@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/kodbrew/openconsentry/internal/store"
 )
@@ -50,18 +51,28 @@ var verificationSteps = []string{
 	"For each event, SHA-256 of the UTF-8 bytes of canonical equals hash, and canonical contains prev_hash.",
 	"The canonical JSON fields equal the event fields (id, seq, customer_id, document, version_id, action, timestamps and the *_hash fields).",
 	"Personal values are not in the chain. HMAC-SHA256 keyed with customer_salt (hex-decoded) over the UTF-8 bytes of customer and metadata equals subject_hash and metadata_hash; keyed with the event's network_key over ip and user_agent it equals ip_hash and ua_hash. Erased values and their keys are gone and cannot be checked.",
-	"Events of this customer are a subset of the workspace chain; chain.head_hash is the hash of the latest event of the whole chain at generation time.",
+	"For an imported event, HMAC-SHA256 keyed with customer_salt over the UTF-8 bytes of import_system, one zero byte and import_id equals import_ref (lowercase hex). The import_id is erased with the customer.",
+	"Events of this customer are a subset of the workspace chain: each prev_hash is the hash of the chain event just before it. chain.head_seq and chain.head_hash are the latest event of the whole chain at generation time. chain.scope is \"customer\": the server checked this customer's events and the head, not the whole chain.",
 }
 
-// ExportCustomer builds the evidence package for one customer.
+// ExportCustomer builds the evidence package for one customer. Everything in
+// it comes from one snapshot. Its chain check covers this customer's events
+// and the chain head only; verifying the whole chain is a separate, costlier
+// operation (VerifyChain) that an export does not wait for.
 func (s *Service) ExportCustomer(ctx context.Context, sc Scope, customerID uuid.UUID) (Export, error) {
-	q := s.Store.Pool
+	var exp Export
+	err := s.Store.Snapshot(ctx, func(tx pgx.Tx) error {
+		var err error
+		exp, err = s.exportCustomer(ctx, tx, sc, customerID)
+		return err
+	})
+	return exp, err
+}
+
+func (s *Service) exportCustomer(ctx context.Context, q pgx.Tx, sc Scope, customerID uuid.UUID) (Export, error) {
 	c, err := s.Store.CustomerByID(ctx, q, sc.Workspace.ID, customerID)
 	if err != nil {
 		return Export{}, err
-	}
-	if c.Mode != sc.Mode {
-		sc.Mode = c.Mode
 	}
 	evs, err := s.Store.CustomerEvents(ctx, q, sc.Workspace.ID, c.ID)
 	if err != nil {
@@ -95,7 +106,7 @@ func (s *Service) ExportCustomer(ctx context.Context, sc Scope, customerID uuid.
 			EffectiveAt: v.EffectiveAt, PublishedAt: v.PublishedAt, Contents: cs,
 		})
 	}
-	chain, err := s.Store.VerifyChain(ctx, sc.Workspace.ID, c.Mode)
+	chain, err := s.Store.VerifyCustomerEvents(ctx, q, sc.Workspace.ID, c.Mode, c.Salt, evs)
 	if err != nil {
 		return Export{}, err
 	}

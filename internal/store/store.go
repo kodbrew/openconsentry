@@ -41,6 +41,12 @@ func (s *Store) Tx(ctx context.Context, fn func(tx pgx.Tx) error) error {
 	return pgx.BeginFunc(ctx, s.Pool, fn)
 }
 
+// Snapshot runs fn in a read-only transaction that sees one consistent
+// snapshot of the database.
+func (s *Store) Snapshot(ctx context.Context, fn func(tx pgx.Tx) error) error {
+	return pgx.BeginTxFunc(ctx, s.Pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, fn)
+}
+
 // Mode is live or test.
 type Mode string
 

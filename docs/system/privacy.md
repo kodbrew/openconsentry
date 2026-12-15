@@ -19,7 +19,7 @@ A keyed fingerprint can't be reversed or matched against guesses without its key
 
 Admins can erase a customer in the panel; your server can call `DELETE /v1/customers/{id}`. In one transaction:
 - the customer's salt, display name and email are deleted, and their id is replaced with `erased:<random>`;
-- every raw personal value of their events is deleted: customer id, IP, user agent, metadata, and the per-event keys;
+- every raw personal value of their events is deleted: customer id, IP, user agent, metadata, the per-event keys, and the source ids of their imported decisions;
 - their client tokens are revoked;
 - the erasure is written to the audit log.
 

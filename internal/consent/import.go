@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -56,16 +58,22 @@ type ImportedEventRef struct {
 	Seq     int64     `json:"seq"`
 }
 
+// validImportID accepts 1-200 printable characters without spaces. Ids should
+// be opaque (a row number or a random id) rather than an email or a name; the
+// id is kept in the erasable import_refs table, and the chain holds only its
+// HMAC.
 func validImportID(id string) bool {
-	if id == "" || len(id) > 200 {
+	if !utf8.ValidString(id) {
 		return false
 	}
+	n := 0
 	for _, r := range id {
-		if r <= 0x20 || r == 0x7f {
+		if r == ' ' || !unicode.IsPrint(r) {
 			return false
 		}
+		n++
 	}
-	return true
+	return n >= 1 && n <= 200
 }
 
 // Import appends past decisions to the chain in request order. Each keeps its
@@ -90,7 +98,7 @@ func (s *Service) Import(ctx context.Context, sc Scope, in ImportInput) (ImportR
 			return apperr.Invalid("events[%d]: "+format, append([]any{i}, args...)...).With("index", i)
 		}
 		if !validImportID(e.ID) {
-			return ImportResult{}, bad("id is required (1-200 characters, no spaces)")
+			return ImportResult{}, bad("id is required (1-200 printable characters, no spaces)")
 		}
 		if seen[e.ID] {
 			return ImportResult{}, bad("id %q appears twice in this request", e.ID)
@@ -110,6 +118,9 @@ func (s *Service) Import(ctx context.Context, sc Scope, in ImportInput) (ImportR
 		}
 		if e.Gate != "" && !store.ValidKey(e.Gate) {
 			return ImportResult{}, bad("gate is not a valid key")
+		}
+		if !storableText(e.Language) || !storableText(e.IP) || !storableText(e.UserAgent) {
+			return ImportResult{}, bad("language, ip and user_agent must be valid UTF-8 without NUL characters")
 		}
 		md, err := validateMetadata(e.Metadata)
 		if err != nil {
@@ -132,6 +143,14 @@ func (s *Service) Import(ctx context.Context, sc Scope, in ImportInput) (ImportR
 			v, err := s.Store.VersionByNumber(ctx, tx, doc.ID, e.Version)
 			if err != nil || v.Status != "published" {
 				return apperr.Invalid("events[%d]: document %q has no published version %d", i, e.Document, e.Version).With("index", i)
+			}
+			// Nobody can have decided on a text before it took effect.
+			if v.EffectiveAt == nil || v.EffectiveAt.After(now) {
+				return apperr.Invalid("events[%d]: version %d of %q is not in effect yet", i, e.Version, e.Document).With("index", i)
+			}
+			if occ.Before(*v.EffectiveAt) {
+				return apperr.Invalid("events[%d]: occurred_at is before version %d of %q took effect (%s)", i, e.Version, e.Document,
+					v.EffectiveAt.UTC().Format(time.RFC3339)).With("index", i).With("effective_at", v.EffectiveAt)
 			}
 			prev, found, err := s.importedEvent(ctx, tx, sc, in.System, e.ID)
 			if err != nil {
@@ -163,7 +182,7 @@ func (s *Service) Import(ctx context.Context, sc Scope, in ImportInput) (ImportR
 			news = append(news, store.NewEvent{
 				Customer: cust, DocumentID: doc.ID, DocumentKey: doc.Key, VersionID: v.ID, VersionNumber: v.Number,
 				Language: c.Language, SHA256: sum, Action: e.Action, GateKey: e.Gate, Source: "import",
-				IP: clip(e.IP, 64), UserAgent: clip(e.UserAgent, 512), Metadata: metas[i], OccurredAt: occ,
+				IP: clipText(e.IP, 64), UserAgent: clipText(e.UserAgent, 512), Metadata: metas[i], OccurredAt: occ,
 				ImportSystem: in.System, ImportID: e.ID,
 			})
 			newIdx = append(newIdx, i)
@@ -195,7 +214,7 @@ func (s *Service) Import(ctx context.Context, sc Scope, in ImportInput) (ImportR
 	})
 	if err != nil {
 		var pe *pgconn.PgError
-		if errors.As(err, &pe) && pe.Code == "23505" && pe.ConstraintName == "consent_events_import_idx" {
+		if errors.As(err, &pe) && pe.Code == "23505" && pe.ConstraintName == "import_refs_pkey" {
 			return ImportResult{}, apperr.Conflict("import_in_progress", "another request is importing the same events; retry to see them as existing")
 		}
 		return ImportResult{}, err

@@ -442,9 +442,21 @@ func (s *Store) PublishDraft(ctx context.Context, q Q, ws Workspace, documentID 
 	if in.EffectiveAt != nil {
 		eff = in.EffectiveAt.UTC().Truncate(time.Microsecond)
 		if eff.Before(now.Add(-time.Minute)) {
-			return Version{}, apperr.Invalid("effective time cannot be in the past")
-		}
-		if eff.Before(now) {
+			// A past effective time is for the texts an earlier system showed,
+			// so that their imported decisions can be dated when they happened.
+			// Once a decision about the document has been recorded here, its
+			// history in OpenConsentry is fixed: nothing may take effect before
+			// now. Recording locks the document too, so this check is ordered.
+			var recorded bool
+			if err := q.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM consent_events WHERE document_id = $1 AND source <> 'import')`,
+				documentID).Scan(&recorded); err != nil {
+				return Version{}, err
+			}
+			if recorded {
+				return Version{}, apperr.Conflict("backdate_not_allowed",
+					"decisions about this document have been recorded here, so a new version cannot take effect in the past")
+			}
+		} else if eff.Before(now) {
 			eff = now
 		}
 	}

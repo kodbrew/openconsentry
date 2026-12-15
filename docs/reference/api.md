@@ -64,7 +64,7 @@ The response:
 - `decision` is `allow` only when every required document's version in effect is accepted.
 - `status` is one of `missing`, `outdated`, `accepted`, `declined` or `withdrawn`.
 - `optional_pending` lists optional documents the customer has not answered for this version. They never block.
-- A gate whose required document has no version in effect returns 409 `gate_misconfigured`. It never returns allow.
+- A gate with no documents, or whose required document has no version in effect, returns 409 `gate_misconfigured`. It never returns allow.
 - `body_html` is sanitized when it is saved.
 
 `GET /v1/gates` lists the gates and their documents.
@@ -90,6 +90,8 @@ The response:
 
 - `version_id` and `sha256` must be the values the customer was shown. If either no longer matches, the server answers 409 `version_mismatch`.
 - `action` is `accept` or `decline`.
+- `gate` is optional. When given, the gate must exist (404 otherwise) and every document must belong to it (400 `invalid_request` otherwise).
+- `user_agent` is kept to its first 512 characters and `ip` to 64; bytes that are not valid UTF-8 are replaced.
 - `idempotency_key` is required, at most 200 characters, and scoped to the customer:
   - the same key with the same body returns the first receipt with `"replayed": true`;
   - the same key with a different body returns 409 `idempotency_mismatch`.
@@ -104,7 +106,7 @@ Each event has:
 - `document`, `document_name`, `version_id`, `version`, `language`, `sha256`
 - `action`: `accepted`, `declined` or `withdrawn`
 - `gate`, `gate_name`, `source` (`api`, `client` or `import`)
-- `import_system`, `import_id`: imported events only
+- `import_system`, `import_ref`, `import_id`: imported events only. `import_ref` is the HMAC of the system and the source id that the chain holds; `import_id` is the source id itself and is empty once the customer is erased
 - `ip`, `user_agent`, `metadata`
 - `occurred_at`, `recorded_at`
 - `prev_hash`, `hash`, `canonical`
@@ -166,19 +168,19 @@ The text comes in the requested language when the version has it, otherwise in t
 }
 ```
 
-Before importing, publish the texts the old system showed as versions of each document. An event names the version whose text the customer saw. Each field:
+Before importing, publish the texts the old system showed as versions of each document, each with the date from which the old system showed it as its effective date (a past effective date is allowed until the first decision about the document is recorded in OpenConsentry). An event names the version whose text the customer saw. Each field:
 - **`system`**: a key such as `legacy-crm`. With each event's `id` it identifies a decision.
-- **`id`**: the decision's id in that system.
+- **`id`**: the decision's id in that system: 1 to 200 printable characters, no spaces. Prefer an opaque id such as a row number. It is kept outside the evidence chain, which holds only an HMAC of it, and it is deleted when the customer is erased.
 - **`version`**: the version number, which must be published.
 - **`action`**: `accepted`, `declined` or `withdrawn`.
-- **`occurred_at`**: when it happened; it may not be in the future.
-- **`language`**, **`gate`**, **`ip`**, **`user_agent`** and **`metadata`** are optional.
+- **`occurred_at`**: when it happened. It may not be in the future, and not before the named version took effect.
+- **`language`**, **`gate`**, **`ip`**, **`user_agent`** and **`metadata`** are optional. Text must be valid UTF-8 without NUL characters. `user_agent` is kept to 512 characters and `ip` to 64.
 
 How imports behave:
-- **Kept as imported.** Each event is stored with `source: "import"` and `import_system`/`import_id`, keeps `occurred_at`, and gets `recorded_at` = now. Export and the panel show it as imported from that system. The caller cannot choose the source, and the native endpoints cannot set past times.
+- **Kept as imported.** Each event is stored with `source: "import"`, `import_system` and `import_ref`, keeps `occurred_at`, and gets `recorded_at` = now. Export and the panel show it as imported from that system. The caller cannot choose the source, and the native endpoints cannot set past times.
 - **Chain order.** Events enter the evidence chain at import time, in request order, and are hashed like any other event, including the import fields.
 - **Never overrides decisions made here.** An imported decision becomes a customer's current state only when no decision about that document was recorded in OpenConsentry. Among imported decisions, the newest in time wins. Once the customer decides in OpenConsentry, that decision stands, so an import key can never re-open a gate the customer closed. Imported events are still kept as evidence.
-- **Idempotent.** Re-sending an event with the same `system` and `id` returns it as `existing` and stores nothing. The same id with different content is refused with 409 `import_conflict`.
+- **Idempotent.** Re-sending an event with the same `system` and `id` returns it as `existing` and stores nothing. The same id with different content is refused with 409 `import_conflict`. Once the customer is erased their source ids are gone, so re-sending one imports it again, as a decision of a new customer.
 - **All or nothing.** A request carries up to 1000 events and at most 4 MB. If any event is invalid, nothing from it is stored, and the error's `details.index` names the bad event.
 
 The response is 201 when something was imported and 200 when everything already existed:

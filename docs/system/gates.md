@@ -24,7 +24,7 @@ The answer is **`allow`** only when every required document is satisfied; otherw
 
 Decisions are **per document, not per gate**. Accepting version 3 of the terms at sign-up also satisfies the terms at checkout.
 
-**A misconfigured gate stays closed.** If a required document has no version in effect (never published, or only scheduled), the check fails with `gate_misconfigured`. It never answers `allow` without the text, and the panel warns about such gates. An optional document without a version is simply not offered.
+**A misconfigured gate stays closed.** If the gate has no documents at all, or a required document has no version in effect (never published, or only scheduled), the check fails with 409 `gate_misconfigured`. It never answers `allow` without the text, and the panel warns about such gates. An optional document without a version is simply not offered.
 
 ## How a decision is recorded
 
@@ -32,7 +32,7 @@ The app sends, for each document: the document key, the `version_id`, the `sha25
 
 1. Finds or creates the customer, and locks them, which orders this against a concurrent erasure.
 2. Looks up the idempotency key. If it was seen before with the same request, it returns the first receipt (`replayed: true`); if with a different request, it refuses with `idempotency_mismatch`.
-3. Locks each document, so a publication can't slip in between the check and the write.
+3. If a gate was named, checks that it exists and that every decided document belongs to it; otherwise it refuses (404, or 400 `invalid_request`). Then it locks each document, so a publication can't slip in between the check and the write.
 4. Checks that `version_id` is still the version in effect and that `sha256` matches its text. If not, it refuses with `version_mismatch` and nothing is written. The person must see the new text.
 5. Appends one evidence event per decision to the chain and updates the customer's current state.
 6. If a gate was named, evaluates it again and returns the new answer with the receipt, so the app knows at once whether to continue.

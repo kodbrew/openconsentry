@@ -220,10 +220,13 @@ CREATE TABLE consent_events (
     prev_hash       bytea NOT NULL CHECK (length(prev_hash) = 32),
     hash            bytea NOT NULL CHECK (length(hash) = 32),
     canonical       text NOT NULL,
-    -- For source = 'import': the system the decision came from and its id there.
+    -- For source = 'import': the system the decision came from, and import_ref,
+    -- the hex HMAC of system || 0x00 || its id there, keyed with the customer's
+    -- salt. The id itself may be personal data, so it lives only in the
+    -- erasable import_refs table.
     import_system   text NOT NULL DEFAULT '',
-    import_id       text NOT NULL DEFAULT '',
-    CHECK ((source = 'import') = (import_system <> '' AND import_id <> '')),
+    import_ref      text NOT NULL DEFAULT '',
+    CHECK ((source = 'import') = (import_system <> '' AND import_ref <> '')),
     UNIQUE (workspace_id, mode, seq),
     FOREIGN KEY (workspace_id, mode, customer_id) REFERENCES customers (workspace_id, mode, id) ON DELETE RESTRICT,
     FOREIGN KEY (document_id, version_id) REFERENCES document_versions (document_id, id) ON DELETE RESTRICT
@@ -231,9 +234,6 @@ CREATE TABLE consent_events (
 CREATE INDEX consent_events_customer_idx ON consent_events (customer_id, seq);
 CREATE INDEX consent_events_recent_idx ON consent_events (workspace_id, mode, recorded_at DESC);
 CREATE INDEX consent_events_version_idx ON consent_events (version_id);
--- Re-running an import never duplicates a decision.
-CREATE UNIQUE INDEX consent_events_import_idx ON consent_events (workspace_id, mode, import_system, import_id)
-    WHERE source = 'import';
 
 -- Raw personal values of an event. Erasable: retention clears ip/user_agent,
 -- customer erasure clears everything. The chain keeps verifying either way.
@@ -252,6 +252,21 @@ CREATE TABLE event_personal (
 );
 CREATE INDEX event_personal_customer_idx ON event_personal (customer_id);
 CREATE INDEX event_personal_retention_idx ON event_personal (recorded_at) WHERE network_erased_at IS NULL;
+
+-- Source ids of imported decisions. Re-running an import never duplicates a
+-- decision: the primary key finds the event a source id was stored as. Not
+-- evidence (the chain holds only import_ref) and erasable: erasing a customer
+-- deletes their rows, after which the same source id imports as a new customer.
+CREATE TABLE import_refs (
+    workspace_id uuid NOT NULL REFERENCES workspaces ON DELETE RESTRICT,
+    mode         text NOT NULL CHECK (mode IN ('live', 'test')),
+    system       text NOT NULL,
+    import_id    text NOT NULL CHECK (length(import_id) BETWEEN 1 AND 200),
+    event_id     uuid NOT NULL UNIQUE REFERENCES consent_events ON DELETE RESTRICT,
+    customer_id  uuid NOT NULL REFERENCES customers ON DELETE RESTRICT,
+    PRIMARY KEY (workspace_id, mode, system, import_id)
+);
+CREATE INDEX import_refs_customer_idx ON import_refs (customer_id);
 
 CREATE TABLE chain_heads (
     workspace_id uuid NOT NULL REFERENCES workspaces ON DELETE RESTRICT,
@@ -355,13 +370,21 @@ CREATE TRIGGER document_versions_guard
     BEFORE UPDATE OR DELETE ON document_versions
     FOR EACH ROW EXECUTE FUNCTION oc_guard_version();
 
+-- Content belongs to one version for good: moving a row to another version
+-- would let a draft's text replace a published one.
 CREATE FUNCTION oc_guard_content() RETURNS trigger LANGUAGE plpgsql AS $$
-DECLARE
-    st text;
 BEGIN
-    SELECT status INTO st FROM document_versions
-     WHERE id = CASE WHEN TG_OP = 'INSERT' THEN NEW.version_id ELSE OLD.version_id END;
-    IF st = 'published' THEN
+    IF TG_OP = 'UPDATE' AND NEW.version_id IS DISTINCT FROM OLD.version_id THEN
+        RAISE EXCEPTION 'openconsentry: content cannot move to another version'
+            USING ERRCODE = 'insufficient_privilege';
+    END IF;
+    IF TG_OP IN ('UPDATE', 'DELETE') AND EXISTS (
+        SELECT 1 FROM document_versions WHERE id = OLD.version_id AND status = 'published') THEN
+        RAISE EXCEPTION 'openconsentry: content of a published version is immutable'
+            USING ERRCODE = 'insufficient_privilege';
+    END IF;
+    IF TG_OP IN ('INSERT', 'UPDATE') AND EXISTS (
+        SELECT 1 FROM document_versions WHERE id = NEW.version_id AND status = 'published') THEN
         RAISE EXCEPTION 'openconsentry: content of a published version is immutable'
             USING ERRCODE = 'insufficient_privilege';
     END IF;

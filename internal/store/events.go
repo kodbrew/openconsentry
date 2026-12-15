@@ -51,9 +51,13 @@ type Event struct {
 	PrevHash       string     `json:"prev_hash"`
 	Hash           string     `json:"hash"`
 	Canonical      string     `json:"canonical"`
-	// For imported decisions: the source system and the decision's id there.
+	// For imported decisions: the source system, and ImportRef, the HMAC of
+	// the system and the decision's id there keyed with the customer's salt.
 	ImportSystem string `json:"import_system,omitempty"`
-	ImportID     string `json:"import_id,omitempty"`
+	ImportRef    string `json:"import_ref,omitempty"`
+	// ImportID is the decision's id in the source system, from the erasable
+	// import_refs table; empty once the customer is erased. Not evidence.
+	ImportID string `json:"import_id,omitempty"`
 	// Display names, current at read time; not evidence.
 	DocumentName string `json:"document_name"`
 	GateName     string `json:"gate_name"`
@@ -119,7 +123,7 @@ type canonicalV1 struct {
 	PrevHash     string `json:"prev_hash"`
 	// Present only on imported events, so other events hash as before.
 	ImportSystem string `json:"import_system,omitempty"`
-	ImportID     string `json:"import_id,omitempty"`
+	ImportRef    string `json:"import_ref,omitempty"`
 }
 
 const tsLayout = "2006-01-02T15:04:05.000000Z"
@@ -135,7 +139,7 @@ func Canonical(e Event) []byte {
 		VersionID: e.VersionID.String(), Version: e.VersionNumber, Language: e.Language, SHA256: e.SHA256,
 		Action: e.Action, Gate: e.GateKey, Source: e.Source, IPHash: e.IPHash, UAHash: e.UAHash, MetadataHash: e.MetadataHash,
 		OccurredAt: e.OccurredAt.UTC().Format(tsLayout), RecordedAt: e.RecordedAt.UTC().Format(tsLayout), PrevHash: e.PrevHash,
-		ImportSystem: e.ImportSystem, ImportID: e.ImportID,
+		ImportSystem: e.ImportSystem, ImportRef: e.ImportRef,
 	})
 	return bytes.TrimRight(buf.Bytes(), "\n")
 }
@@ -145,6 +149,13 @@ func PersonalHash(salt []byte, value string) []byte {
 	m := hmac.New(sha256.New, salt)
 	m.Write([]byte(value))
 	return m.Sum(nil)
+}
+
+// ImportRef is the hex HMAC that stands in the chain for an imported
+// decision's source id: keyed with the customer's salt over system, a zero
+// byte and the id, so it links to nothing once the customer is erased.
+func ImportRef(salt []byte, system, id string) string {
+	return hex.EncodeToString(PersonalHash(salt, system+"\x00"+id))
 }
 
 var zeroHash = make([]byte, 32)
@@ -188,6 +199,10 @@ func (s *Store) AppendEvents(ctx context.Context, tx pgx.Tx, workspaceID uuid.UU
 		iph := PersonalHash(netKey, n.IP)
 		uah := PersonalHash(netKey, n.UserAgent)
 		mdh := PersonalHash(c.Salt, md)
+		ref := ""
+		if n.Source == "import" {
+			ref = ImportRef(c.Salt, n.ImportSystem, n.ImportID)
+		}
 		e := Event{
 			ID: uuid.Must(uuid.NewV7()), WorkspaceID: workspaceID, Mode: mode, Seq: seq,
 			CustomerID: c.ID, ExternalID: c.ExternalID, DocumentID: n.DocumentID, DocumentKey: n.DocumentKey,
@@ -196,7 +211,7 @@ func (s *Store) AppendEvents(ctx context.Context, tx pgx.Tx, workspaceID uuid.UU
 			SubjectHash: hex.EncodeToString(subj), IPHash: hex.EncodeToString(iph), UAHash: hex.EncodeToString(uah),
 			MetadataHash: hex.EncodeToString(mdh), NetworkKey: hex.EncodeToString(netKey),
 			OccurredAt: occ.UTC().Truncate(time.Microsecond), RecordedAt: now, PrevHash: hex.EncodeToString(prev),
-			ImportSystem: n.ImportSystem, ImportID: n.ImportID,
+			ImportSystem: n.ImportSystem, ImportRef: ref, ImportID: n.ImportID,
 		}
 		canon := Canonical(e)
 		h := sha256.Sum256(canon)
@@ -204,12 +219,19 @@ func (s *Store) AppendEvents(ctx context.Context, tx pgx.Tx, workspaceID uuid.UU
 		e.Canonical = string(canon)
 		if _, err := tx.Exec(ctx, `INSERT INTO consent_events (id, workspace_id, mode, seq, customer_id, subject_hash,
 			document_id, document_key, version_id, version_number, language, sha256, action, gate_key, source,
-			ip_hash, ua_hash, metadata_hash, occurred_at, recorded_at, prev_hash, hash, canonical, import_system, import_id)
+			ip_hash, ua_hash, metadata_hash, occurred_at, recorded_at, prev_hash, hash, canonical, import_system, import_ref)
 			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25)`,
 			e.ID, workspaceID, mode, seq, c.ID, subj, e.DocumentID, e.DocumentKey, e.VersionID, e.VersionNumber,
 			e.Language, n.SHA256, e.Action, e.GateKey, e.Source, iph, uah, mdh,
-			e.OccurredAt, e.RecordedAt, prev, h[:], e.Canonical, e.ImportSystem, e.ImportID); err != nil {
+			e.OccurredAt, e.RecordedAt, prev, h[:], e.Canonical, e.ImportSystem, e.ImportRef); err != nil {
 			return nil, err
+		}
+		if n.Source == "import" {
+			// The primary key refuses a source id that a concurrent import stored first.
+			if _, err := tx.Exec(ctx, `INSERT INTO import_refs (workspace_id, mode, system, import_id, event_id, customer_id)
+				VALUES ($1, $2, $3, $4, $5, $6)`, workspaceID, mode, n.ImportSystem, n.ImportID, e.ID, c.ID); err != nil {
+				return nil, err
+			}
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO event_personal (event_id, customer_id, external_id, ip, user_agent, network_key, metadata, recorded_at)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`, e.ID, c.ID, c.ExternalID, n.IP, n.UserAgent, netKey, md, now); err != nil {
@@ -250,11 +272,12 @@ const eventCols = `e.id, e.workspace_id, e.mode, e.seq, e.customer_id, coalesce(
 	encode(e.subject_hash, 'hex'), encode(e.ip_hash, 'hex'), encode(e.ua_hash, 'hex'), encode(e.metadata_hash, 'hex'),
 	p.network_erased_at, p.erased_at,
 	e.occurred_at, e.recorded_at, encode(e.prev_hash, 'hex'), encode(e.hash, 'hex'), e.canonical,
-	e.import_system, e.import_id, coalesce(dn.name, ''), coalesce(gn.name, '')`
+	e.import_system, e.import_ref, coalesce(ir.import_id, ''), coalesce(dn.name, ''), coalesce(gn.name, '')`
 
 // eventFrom also joins the current document and gate names for display; they
 // are not part of the evidence and are not hashed.
 const eventFrom = ` FROM consent_events e LEFT JOIN event_personal p ON p.event_id = e.id
+	LEFT JOIN import_refs ir ON ir.event_id = e.id
 	LEFT JOIN documents dn ON dn.id = e.document_id
 	LEFT JOIN gates gn ON gn.workspace_id = e.workspace_id AND gn.key = e.gate_key `
 
@@ -263,14 +286,15 @@ func scanEvent(r pgx.Row) (Event, error) {
 	err := r.Scan(&e.ID, &e.WorkspaceID, &e.Mode, &e.Seq, &e.CustomerID, &e.ExternalID, &e.DocumentID, &e.DocumentKey,
 		&e.VersionID, &e.VersionNumber, &e.Language, &e.SHA256, &e.Action, &e.GateKey, &e.Source, &e.IP, &e.UserAgent,
 		&e.NetworkKey, &e.Metadata, &e.SubjectHash, &e.IPHash, &e.UAHash, &e.MetadataHash, &e.NetworkErased, &e.PersonalErased,
-		&e.OccurredAt, &e.RecordedAt, &e.PrevHash, &e.Hash, &e.Canonical, &e.ImportSystem, &e.ImportID, &e.DocumentName, &e.GateName)
+		&e.OccurredAt, &e.RecordedAt, &e.PrevHash, &e.Hash, &e.Canonical, &e.ImportSystem, &e.ImportRef, &e.ImportID, &e.DocumentName, &e.GateName)
 	return e, err
 }
 
 // ImportedEvent finds an event imported from system with the given source id.
+// Source ids of erased customers are gone, so they are not found.
 func (s *Store) ImportedEvent(ctx context.Context, q Q, workspaceID uuid.UUID, mode Mode, system, id string) (Event, error) {
 	e, err := scanEvent(q.QueryRow(ctx, `SELECT `+eventCols+eventFrom+`
-		WHERE e.workspace_id = $1 AND e.mode = $2 AND e.source = 'import' AND e.import_system = $3 AND e.import_id = $4`,
+		WHERE ir.workspace_id = $1 AND ir.mode = $2 AND ir.system = $3 AND ir.import_id = $4`,
 		workspaceID, mode, system, id))
 	return e, notFound(err, "imported event")
 }
@@ -365,8 +389,12 @@ func (s *Store) LockIdempotencyKey(ctx context.Context, tx pgx.Tx, customerID uu
 	return err
 }
 
-// ChainReport is the result of verifying a chain.
+// ChainReport is the result of verifying a chain, or, in an export, one
+// customer's events in it.
 type ChainReport struct {
+	// Scope is "chain" for a full verification and "customer" for the check
+	// of one customer's events in an export.
+	Scope    string `json:"scope"`
 	Mode     Mode   `json:"mode"`
 	Events   int64  `json:"events"`
 	HeadSeq  int64  `json:"head_seq"`
@@ -376,12 +404,152 @@ type ChainReport struct {
 	// PersonalChecked counts events whose raw personal values were checked against their HMACs.
 	PersonalChecked int64  `json:"personal_checked"`
 	Problem         string `json:"problem,omitempty"`
+	// StateCustomerID and StateDocument name the first customer and document
+	// whose stored current state differs from what the chain's events give.
+	StateCustomerID string `json:"state_customer_id,omitempty"`
+	StateDocument   string `json:"state_document,omitempty"`
 	CheckedAt       string `json:"checked_at"`
 }
 
-// VerifyChain recomputes every hash of a workspace/mode chain in one snapshot.
+// personalMatches reports whether an event's raw personal values, which exist
+// while the customer's salt does, still match the HMACs in the chain.
+func personalMatches(e Event, salt []byte) bool {
+	ph := func(key []byte, v string) string { return hex.EncodeToString(PersonalHash(key, v)) }
+	if ph(salt, e.ExternalID) != e.SubjectHash || ph(salt, e.Metadata) != e.MetadataHash {
+		return false
+	}
+	if e.NetworkErased == nil {
+		nk, _ := hex.DecodeString(e.NetworkKey)
+		if ph(nk, e.IP) != e.IPHash || ph(nk, e.UserAgent) != e.UAHash {
+			return false
+		}
+	}
+	if e.Source == "import" && ImportRef(salt, e.ImportSystem, e.ImportID) != e.ImportRef {
+		return false
+	}
+	return true
+}
+
+// checkEvent checks what can be checked of one event on its own: the hash of
+// its stored canonical form, that the stored fields match it, and its
+// personal HMACs while the salt exists. It returns a problem or "".
+func checkEvent(e Event, salt []byte, personal *int64) string {
+	problem := ""
+	if string(Canonical(e)) != e.Canonical {
+		problem = "stored fields do not match canonical form"
+	}
+	h := sha256.Sum256([]byte(e.Canonical))
+	if hex.EncodeToString(h[:]) != e.Hash && problem == "" {
+		problem = "hash does not match"
+	}
+	if salt != nil && e.PersonalErased == nil {
+		if !personalMatches(e, salt) && problem == "" {
+			problem = "personal data does not match its hash"
+		}
+		*personal++
+	}
+	return problem
+}
+
+// docState is a customer's current decision on one document as the recording
+// code keeps it in customer_documents.
+type docState struct {
+	eventID       uuid.UUID
+	action        string
+	versionID     uuid.UUID
+	versionNumber int
+	seq           int64
+	updatedAt     time.Time
+	source        string
+	documentKey   string
+}
+
+type docStateKey struct{ customer, document uuid.UUID }
+
+// applyState replays one event onto the current-state map with exactly the
+// rule AppendEvents applies: a decision recorded here replaces the state when
+// newer in chain order; an import replaces only a state that itself came from
+// an import and is older in time, and never one recorded here. Accepted,
+// declined and withdrawn are all stored the same way.
+func applyState(state map[docStateKey]docState, e Event) {
+	k := docStateKey{e.CustomerID, e.DocumentID}
+	cur, ok := state[k]
+	if ok {
+		if e.Source == "import" {
+			if cur.source != "import" || !cur.updatedAt.Before(e.OccurredAt) {
+				return
+			}
+		} else if cur.seq >= e.Seq {
+			return
+		}
+	}
+	state[k] = docState{eventID: e.ID, action: e.Action, versionID: e.VersionID, versionNumber: e.VersionNumber,
+		seq: e.Seq, updatedAt: e.OccurredAt, source: e.Source, documentKey: e.DocumentKey}
+}
+
+// compareState compares the replayed state with customer_documents for the
+// chain's customers and returns the first difference, ordered by customer and
+// document id.
+func compareState(ctx context.Context, tx pgx.Tx, workspaceID uuid.UUID, mode Mode, want map[docStateKey]docState) (cust uuid.UUID, doc, problem string, err error) {
+	rows, err := tx.Query(ctx, `SELECT cd.customer_id, cd.document_id, coalesce(d.key, ''), cd.event_id, cd.action,
+		cd.version_id, cd.version_number, cd.seq, cd.updated_at
+		FROM customer_documents cd JOIN customers c ON c.id = cd.customer_id
+		LEFT JOIN documents d ON d.id = cd.document_id
+		WHERE c.workspace_id = $1 AND c.mode = $2`, workspaceID, mode)
+	if err != nil {
+		return uuid.Nil, "", "", err
+	}
+	type found struct {
+		k       docStateKey
+		key     string
+		problem string
+	}
+	var diffs []found
+	seen := map[docStateKey]bool{}
+	for rows.Next() {
+		var k docStateKey
+		var got docState
+		if err := rows.Scan(&k.customer, &k.document, &got.documentKey, &got.eventID, &got.action, &got.versionID,
+			&got.versionNumber, &got.seq, &got.updatedAt); err != nil {
+			rows.Close()
+			return uuid.Nil, "", "", err
+		}
+		seen[k] = true
+		w, ok := want[k]
+		switch {
+		case !ok:
+			diffs = append(diffs, found{k, got.documentKey, "current state has a row no event explains"})
+		case w.eventID != got.eventID || w.action != got.action || w.versionID != got.versionID ||
+			w.versionNumber != got.versionNumber || w.seq != got.seq || !w.updatedAt.Equal(got.updatedAt):
+			diffs = append(diffs, found{k, got.documentKey, "current state does not match the latest event"})
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return uuid.Nil, "", "", err
+	}
+	for k, w := range want {
+		if !seen[k] {
+			diffs = append(diffs, found{k, w.documentKey, "current state is missing a decision"})
+		}
+	}
+	if len(diffs) == 0 {
+		return uuid.Nil, "", "", nil
+	}
+	first := diffs[0]
+	for _, d := range diffs[1:] {
+		if c := bytes.Compare(d.k.customer[:], first.k.customer[:]); c < 0 ||
+			(c == 0 && bytes.Compare(d.k.document[:], first.k.document[:]) < 0) {
+			first = d
+		}
+	}
+	return first.k.customer, first.key, first.problem, nil
+}
+
+// VerifyChain recomputes every hash of a workspace/mode chain in one snapshot,
+// and checks that the current-state table matches what the events give.
 func (s *Store) VerifyChain(ctx context.Context, workspaceID uuid.UUID, mode Mode) (ChainReport, error) {
-	rep := ChainReport{Mode: mode, CheckedAt: s.Now().Format(time.RFC3339)}
+	rep := ChainReport{Scope: "chain", Mode: mode, CheckedAt: s.Now().Format(time.RFC3339)}
 	slot := workspaceID.String() + "|" + string(mode)
 	if _, busy := s.verifying.LoadOrStore(slot, true); busy {
 		return rep, apperr.New(429, "verification_running", "this chain is being verified; try again shortly")
@@ -428,6 +596,7 @@ func (s *Store) VerifyChain(ctx context.Context, workspaceID uuid.UUID, mode Mod
 				rep.FirstBad, rep.Problem = seq, p
 			}
 		}
+		state := map[docStateKey]docState{}
 		for rows.Next() {
 			e, err := scanEvent(rows)
 			if err != nil {
@@ -440,28 +609,16 @@ func (s *Store) VerifyChain(ctx context.Context, workspaceID uuid.UUID, mode Mod
 			if e.PrevHash != prev {
 				fail(e.Seq, "previous hash does not match")
 			}
-			canon := Canonical(e)
-			if string(canon) != e.Canonical {
-				fail(e.Seq, "stored fields do not match canonical form")
+			if p := checkEvent(e, salts[e.CustomerID], &rep.PersonalChecked); p != "" {
+				fail(e.Seq, p)
 			}
-			h := sha256.Sum256([]byte(e.Canonical))
-			if hex.EncodeToString(h[:]) != e.Hash {
-				fail(e.Seq, "hash does not match")
-			}
-			if salt, ok := salts[e.CustomerID]; ok && e.PersonalErased == nil {
-				ph := func(key []byte, v string) string { return hex.EncodeToString(PersonalHash(key, v)) }
-				nk, _ := hex.DecodeString(e.NetworkKey)
-				if ph(salt, e.ExternalID) != e.SubjectHash || ph(salt, e.Metadata) != e.MetadataHash ||
-					(e.NetworkErased == nil && (ph(nk, e.IP) != e.IPHash || ph(nk, e.UserAgent) != e.UAHash)) {
-					fail(e.Seq, "personal data does not match its hash")
-				}
-				rep.PersonalChecked++
-			}
+			applyState(state, e)
 			prev = e.Hash
 		}
 		if err := rows.Err(); err != nil {
 			return err
 		}
+		rows.Close()
 		rep.Events = n
 		if n != headSeq {
 			fail(n, "chain head count differs")
@@ -469,10 +626,93 @@ func (s *Store) VerifyChain(ctx context.Context, workspaceID uuid.UUID, mode Mod
 		if prev != rep.HeadHash {
 			fail(n, "chain head hash differs")
 		}
+		cust, doc, problem, err := compareState(ctx, tx, workspaceID, mode, state)
+		if err != nil {
+			return err
+		}
+		if problem != "" && rep.Problem == "" {
+			rep.Problem = problem + ": customer " + cust.String() + ", document " + doc
+			rep.StateCustomerID, rep.StateDocument = cust.String(), doc
+		}
 		return nil
 	})
 	rep.OK = err == nil && rep.Problem == ""
 	return rep, err
+}
+
+// VerifyCustomerEvents checks one customer's events inside q, which should be
+// a repeatable-read snapshot: each event's hash and canonical form, that its
+// prev_hash is the stored hash of the event before it in the chain, and its
+// personal HMACs while the salt exists. It also checks that the chain head
+// names the stored hash of the event at its position. It does not walk the
+// whole chain and does not wait for a running VerifyChain.
+func (s *Store) VerifyCustomerEvents(ctx context.Context, q Q, workspaceID uuid.UUID, mode Mode, salt []byte, evs []Event) (ChainReport, error) {
+	rep := ChainReport{Scope: "customer", Mode: mode, CheckedAt: s.Now().Format(time.RFC3339), HeadHash: hex.EncodeToString(zeroHash)}
+	var headHash []byte
+	err := q.QueryRow(ctx, `SELECT seq, hash FROM chain_heads WHERE workspace_id = $1 AND mode = $2`, workspaceID, mode).Scan(&rep.HeadSeq, &headHash)
+	if err != nil && err != pgx.ErrNoRows {
+		return rep, err
+	}
+	if err == nil {
+		rep.HeadHash = hex.EncodeToString(headHash)
+	}
+	var seqs []int64
+	if rep.HeadSeq > 0 {
+		seqs = append(seqs, rep.HeadSeq)
+	}
+	for _, e := range evs {
+		if e.Seq > 1 {
+			seqs = append(seqs, e.Seq-1)
+		}
+	}
+	prevs := map[int64]string{0: hex.EncodeToString(zeroHash)}
+	if len(seqs) > 0 {
+		rows, err := q.Query(ctx, `SELECT seq, encode(hash, 'hex') FROM consent_events WHERE workspace_id = $1 AND mode = $2 AND seq = ANY($3)`,
+			workspaceID, mode, seqs)
+		if err != nil {
+			return rep, err
+		}
+		for rows.Next() {
+			var seq int64
+			var h string
+			if err := rows.Scan(&seq, &h); err != nil {
+				rows.Close()
+				return rep, err
+			}
+			prevs[seq] = h
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return rep, err
+		}
+	}
+	fail := func(seq int64, p string) {
+		if rep.Problem == "" {
+			rep.FirstBad, rep.Problem = seq, p
+		}
+	}
+	if h, ok := prevs[rep.HeadSeq]; !ok || h != rep.HeadHash {
+		fail(rep.HeadSeq, "chain head hash differs")
+	}
+	for _, e := range evs {
+		rep.Events++
+		if e.Mode != mode || e.WorkspaceID != workspaceID {
+			fail(e.Seq, "event belongs to another chain")
+		}
+		if e.Seq > rep.HeadSeq {
+			fail(e.Seq, "event is beyond the chain head")
+		}
+		if p, ok := prevs[e.Seq-1]; !ok {
+			fail(e.Seq, "previous event is missing")
+		} else if p != e.PrevHash {
+			fail(e.Seq, "previous hash does not match")
+		}
+		if p := checkEvent(e, salt, &rep.PersonalChecked); p != "" {
+			fail(e.Seq, p)
+		}
+	}
+	rep.OK = rep.Problem == ""
+	return rep, nil
 }
 
 // Stats is a workspace overview.
@@ -515,8 +755,10 @@ func (s *Store) WorkspaceStats(ctx context.Context, q Q, workspaceID uuid.UUID, 
 		(SELECT count(*) FROM consent_events WHERE workspace_id = $1 AND mode = $2 AND recorded_at > now() - interval '30 days' AND action = 'accepted'),
 		(SELECT count(*) FROM consent_events WHERE workspace_id = $1 AND mode = $2 AND recorded_at > now() - interval '30 days' AND action = 'declined'),
 		(SELECT count(*) FROM consent_events WHERE workspace_id = $1 AND mode = $2 AND recorded_at > now() - interval '30 days' AND action = 'withdrawn'),
-		(SELECT count(DISTINCT gd.gate_id) FROM gate_documents gd WHERE gd.workspace_id = $1 AND gd.required
-			AND NOT EXISTS (SELECT 1 FROM cur WHERE cur.document_id = gd.document_id))`,
+		(SELECT count(*) FROM gates g WHERE g.workspace_id = $1 AND (
+			NOT EXISTS (SELECT 1 FROM gate_documents gd WHERE gd.gate_id = g.id)
+			OR EXISTS (SELECT 1 FROM gate_documents gd WHERE gd.gate_id = g.id AND gd.required
+				AND NOT EXISTS (SELECT 1 FROM cur WHERE cur.document_id = gd.document_id))))`,
 		workspaceID, mode).Scan(&st.Documents, &st.PublishedDocs, &st.Drafts, &st.Gates, &st.Customers, &st.OutdatedCusts,
 		&st.Events30d, &st.Accepted30d, &st.Declined30d, &st.Withdrawn30d, &st.MisconfigGates)
 	if err != nil {

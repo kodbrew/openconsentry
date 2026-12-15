@@ -2,7 +2,7 @@
 
 If your app already collected consent somewhere else, bring those decisions in. Then customers who accepted before are not asked again for the same text.
 
-1. **Publish the old texts.** For each document, publish the text your old system showed as a version, oldest first. Its effective date will be today; that's fine, because each imported decision keeps its own date.
+1. **Publish the old texts.** For each document, publish the text your old system showed as a version, oldest first. Under **When should it take effect?** choose **On another date** and enter the date from which the old system showed that text. An imported decision can't be dated before its version took effect, so this is what lets old decisions keep their real dates. A past date is accepted only until the first decision about the document is recorded in OpenConsentry, so do this before your app goes live with the document.
 2. **Create an import key.** Under **Developers → New key**, choose **Import**. This key can do nothing but import, and application keys cannot import.
 3. **Send the decisions** in batches of up to 1000, oldest first:
 
@@ -24,6 +24,7 @@ If your app already collected consent somewhere else, bring those decisions in. 
 
 - **Safe to re-run.** The `system` plus the event `id` identify a decision. Sending it again changes nothing, and the same id with different content is refused.
 - **Marked as imported.** Imported decisions keep their original time and appear as "Imported from legacy-crm" in the panel and in exports.
+- **Ids are personal data too, sometimes.** Use an opaque id from the old system, such as a row number. The id is not written into the evidence chain (only a keyed fingerprint of it is), and it is deleted when the customer is erased.
 - **Never overrides decisions made here.** An imported decision never overrides one made in OpenConsentry: once a customer decides here, imports can't change that.
 - **Old versions still apply.** Customers whose imported acceptance is of an older version than the one in effect are asked again at their next gate, as usual.
 

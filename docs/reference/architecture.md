@@ -37,7 +37,7 @@ templates, e-signatures, billing.
 | Workspace | Isolation boundary: documents, gates, customers, keys, members. |
 | Mode | `live` or `test`. Chosen by the API key. Customers and evidence are separated per mode; documents and gates are shared. |
 | Document | A stable legal text with a key (`terms`, `privacy`) and a free-text kind label. Has versions. |
-| Version | Numbered (1, 2, 3, …). A document has at most one draft. Publishing freezes the HTML of every language and its SHA-256. `effective_at` may be in the future. The *current* version is the latest published version whose `effective_at` has passed. |
+| Version | Numbered (1, 2, 3, …). A document has at most one draft. Publishing freezes the HTML of every language and its SHA-256. `effective_at` may be in the future, and in the past only until the first decision about the document is recorded (for texts an earlier system showed). The *current* version is the latest published version whose `effective_at` has passed. |
 | Gate | A named point in the application (`signup`, `checkout`). Lists documents, each `required` or `optional`. |
 | Customer | An end user of the application, identified by the application's own stable `external_id` within a workspace and mode. Optional display fields (name, email) help search in the panel. |
 | Consent event | `accepted`, `declined` or `withdrawn` for one document version. Append-only. |
@@ -54,8 +54,8 @@ For a gate, customer and language:
   `consent_required` with the pending documents (full current content).
 - Optional documents never block. Those with no decision on the current version
   are returned as `optional_pending` so the SDK can offer them once.
-- A required document without a current version makes the gate fail closed
-  (`gate_misconfigured`), and the panel warns about it.
+- A gate without documents, or a required document without a current version,
+  makes the gate fail closed (`gate_misconfigured`), and the panel warns about it.
 - Acceptance is per document, not per gate: accepting version 3 of the terms at
   signup also satisfies the terms at checkout.
 
@@ -208,7 +208,9 @@ Known limits, accepted:
   mode, where the canonical form is fixed-order JSON that includes `prev_hash`
   (see [Evidence](../system/evidence)). `chain_heads` is locked during the insert so the chain is
   linear.
-- `openconsentry verify` and the panel recompute the chain. An export includes
+- `openconsentry verify` and the panel recompute the chain and replay it into
+  the current state, which must equal `customer_documents`. An export checks
+  only its customer's events and the chain head, and includes
   events, the exact HTML of each referenced version, their hashes and the chain
   positions so a third party can recompute them.
 - Every hour the service logs each chain's head (`event=chain.anchor`). Kept in

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/kodbrew/openconsentry/internal/auth"
 	"github.com/kodbrew/openconsentry/internal/config"
@@ -747,7 +748,9 @@ func TestImportKeys(t *testing.T) {
 	}
 	admin.must("PUT", "/api/w/shop/documents/"+doc.ID.String()+"/draft", map[string]any{
 		"revision": draft.Revision, "contents": []map[string]any{{"language": "tr", "title": "Terms", "body_html": "<p>old</p>"}}}, &saved)
-	admin.must("POST", "/api/w/shop/documents/"+doc.ID.String()+"/draft/publish", map[string]any{"revision": saved.Version.Revision}, nil)
+	// The text was in effect in the earlier system since 2024.
+	admin.must("POST", "/api/w/shop/documents/"+doc.ID.String()+"/draft/publish",
+		map[string]any{"revision": saved.Version.Revision, "effective_at": "2024-01-01T00:00:00Z"}, nil)
 	admin.must("POST", "/api/w/shop/gates", map[string]any{"key": "signup", "name": "Signup",
 		"documents": []map[string]any{{"document_id": doc.ID, "required": true}}}, nil)
 
@@ -814,5 +817,42 @@ func TestImportKeys(t *testing.T) {
 	}
 	if st, body := apiCall(t, base, app.Secret, "POST", "/v1/gates/signup/check", map[string]any{"customer": "u9"}, nil); st != 200 || body["decision"] != "allow" {
 		t.Fatalf("check after import: %d %v", st, body)
+	}
+	// A browser's User-Agent header may hold any bytes. It is stored cut to
+	// 512 characters and as valid UTF-8, never failing the request.
+	st, chk := apiCall(t, base, app.Secret, "POST", "/v1/gates/signup/check", map[string]any{"customer": "u7"}, nil)
+	pend := chk["pending"].([]any)[0].(map[string]any)
+	st, body = apiCall(t, base, app.Secret, "POST", "/v1/client-tokens", map[string]any{"customer": "u7"}, nil)
+	if st != 201 {
+		t.Fatalf("client token: %d %v", st, body)
+	}
+	ua := "Mozilla/5.0 \xff" + strings.Repeat("ş", 600)
+	st, body = apiCall(t, base, body["token"].(string), "POST", "/v1/client/consents", map[string]any{"gate": "signup",
+		"decisions":       []map[string]any{{"document": "terms", "version_id": pend["version_id"], "sha256": pend["sha256"], "action": "accept"}},
+		"idempotency_key": "k1"}, map[string]string{"User-Agent": ua})
+	if st != 201 {
+		t.Fatalf("client record with a raw user agent: %d %v", st, body)
+	}
+	stored := body["events"].([]any)[0].(map[string]any)["user_agent"].(string)
+	if !utf8.ValidString(stored) || utf8.RuneCountInString(stored) != 512 || !strings.HasPrefix(stored, "Mozilla/5.0 \uFFFD") {
+		t.Fatalf("stored user agent: %q", stored)
+	}
+
+	// The chain holds only an HMAC of the source id.
+	if ref, _ := ev["import_ref"].(string); len(ref) != 64 || strings.Contains(ev["canonical"].(string), `"1"`) {
+		t.Fatalf("import_ref: %v", ev)
+	}
+
+	// Bad events are refused with 400 and the index of the event.
+	for name, bad := range map[string]map[string]any{
+		"before the version took effect": {"id": "2", "customer": "u8", "document": "terms", "version": 1, "action": "accepted", "occurred_at": "2023-12-31T23:00:00Z"},
+		"NUL in the user agent":          {"id": "3", "customer": "u8", "document": "terms", "version": 1, "action": "accepted", "occurred_at": "2024-05-01T10:00:00Z", "user_agent": "ua\u0000"},
+	} {
+		ok := map[string]any{"id": "4", "customer": "u8", "document": "terms", "version": 1, "action": "accepted", "occurred_at": "2024-05-01T10:00:00Z"}
+		st, body := apiCall(t, base, imp.Secret, "POST", "/v1/import/events", map[string]any{"system": "legacy", "events": []map[string]any{ok, bad}}, nil)
+		details, _ := body["error"].(map[string]any)["details"].(map[string]any)
+		if st != 400 || details["index"] != float64(1) {
+			t.Errorf("%s: %d %v", name, st, body)
+		}
 	}
 }

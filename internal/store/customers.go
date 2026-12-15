@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -49,6 +50,9 @@ func ValidExternalID(id string) error {
 	}
 	if id == "" || len(id) > 200 || strings.TrimSpace(id) != id {
 		return apperr.Invalid("customer must be 1-200 characters without surrounding spaces")
+	}
+	if !utf8.ValidString(id) {
+		return apperr.Invalid("customer must be valid UTF-8")
 	}
 	for _, r := range id {
 		if r < 0x20 || r == 0x7f {
@@ -288,8 +292,9 @@ func (s *Store) ClientTokenByHash(ctx context.Context, q Q, hash []byte) (Client
 	return t, notFound(err, "client token")
 }
 
-// EraseCustomer removes a customer's personal data: their id, profile, salt and
-// the raw values of their events. Decisions and the chain remain, unlinkable.
+// EraseCustomer removes a customer's personal data: their id, profile, salt,
+// the raw values of their events and the source ids of their imported events.
+// Decisions and the chain remain, unlinkable.
 func (s *Store) EraseCustomer(ctx context.Context, q Q, workspaceID, customerID uuid.UUID) error {
 	tag, err := q.Exec(ctx, `UPDATE customers SET external_id = 'erased:' || id::text, display_name = '', email = '',
 		salt = NULL, erased_at = now() WHERE workspace_id = $1 AND id = $2 AND erased_at IS NULL`, workspaceID, customerID)
@@ -301,6 +306,11 @@ func (s *Store) EraseCustomer(ctx context.Context, q Q, workspaceID, customerID 
 	}
 	if _, err := q.Exec(ctx, `UPDATE event_personal SET external_id = NULL, ip = NULL, user_agent = NULL, network_key = NULL, metadata = NULL,
 		erased_at = now(), network_erased_at = coalesce(network_erased_at, now()) WHERE customer_id = $1`, customerID); err != nil {
+		return err
+	}
+	// Source ids of imported decisions may be personal too; the chain keeps
+	// only their HMAC, which links to nothing once the salt is gone.
+	if _, err := q.Exec(ctx, `DELETE FROM import_refs WHERE customer_id = $1`, customerID); err != nil {
 		return err
 	}
 	_, err = q.Exec(ctx, `DELETE FROM client_tokens WHERE customer_id = $1`, customerID)

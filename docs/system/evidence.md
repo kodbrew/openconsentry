@@ -35,7 +35,7 @@ canonical₁ ─sha256─▶ h₁  canonical₂ ─sha256─▶ h₂  canonical�
  "prev_hash":"8c0d…"}
 ```
 
-Imported events also carry `import_system` and `import_id`.
+Imported events also carry `import_system` and `import_ref`. The decision's id in the source system may itself be personal (some systems use an email or a name), so the chain does not hold it. `import_ref` is the HMAC-SHA256, keyed with the customer's salt, of `import_system`, one zero byte and the id. The id itself (`import_id` in API responses and exports) is kept outside the chain and is deleted when the customer is erased.
 
 Because each event includes the previous hash, changing or deleting any event breaks every hash after it. Appends are serialized per chain, so the chain is always a single line, even with many instances writing at once.
 
@@ -46,9 +46,12 @@ Because each event includes the previous hash, changing or deleting any event br
 - every `canonical` matches the stored fields;
 - every `prev_hash` is the previous event's `hash`;
 - the chain ends at the recorded head;
-- where raw personal values still exist, their fingerprints match.
+- where raw personal values still exist, their fingerprints match (including an imported event's source id against its `import_ref`);
+- each customer's current state per document is what the events give. The check replays the events with the same rules recording uses: a decision made here replaces the state when it is later in the chain, and an imported one replaces only an imported state, and only when it happened later. The result must equal the stored current state, row for row. A difference names the customer and the document (`state_customer_id`, `state_document`).
 
 The result reports the number of events, the head, and the first broken `seq` with what is wrong.
+
+The current state is what gate checks read, so the last check matters: someone with the runtime role's password can't rewrite events, but could otherwise change a customer's current state without trace.
 
 When to run it:
 - before giving evidence to an auditor, a regulator or a court;
@@ -69,7 +72,7 @@ Someone with full database access could rewrite history and recompute every hash
 - all their events, with `canonical` and hashes;
 - the exact text of every version they decided on, in each language, with its fingerprint;
 - the customer's key (`customer_salt`), so their personal fingerprints can be checked;
-- the chain verification result;
+- the check of this customer's events: each one's `hash` and `canonical`, its link to the event before it in the chain, its personal fingerprints, and that the chain head is the stored hash of the event at its position (`chain.scope` is `customer`). An export does not verify the whole chain; that is **Verify evidence**, above;
 - written verification steps, so a third party can re-check everything with standard tools: SHA-256 and HMAC-SHA256.
 
 Give it to the person for a data request, or to whoever needs proof in a dispute.

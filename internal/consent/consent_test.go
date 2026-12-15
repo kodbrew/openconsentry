@@ -51,6 +51,23 @@ func (f *fixture) doc(key, body string) store.Document {
 	return d
 }
 
+// legacyDoc creates a document whose first version was in effect since
+// since, as the text an earlier system showed.
+func (f *fixture) legacyDoc(key, body string, since time.Time) store.Document {
+	f.t.Helper()
+	var d store.Document
+	err := f.st.Tx(f.ctx, func(tx pgx.Tx) error {
+		var err error
+		d, err = f.st.CreateDocument(f.ctx, tx, f.ws, store.DocumentInput{Key: key, Name: key}, nil)
+		return err
+	})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	f.publish(d, body, &since)
+	return d
+}
+
 func (f *fixture) publish(d store.Document, body string, eff *time.Time) store.Version {
 	f.t.Helper()
 	var v store.Version

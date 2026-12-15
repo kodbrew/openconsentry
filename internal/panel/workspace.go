@@ -363,7 +363,8 @@ func (s *Server) publishDraft(w http.ResponseWriter, r *http.Request) error {
 		if v, err = s.Store.PublishDraft(r.Context(), tx, currentWS(r), id, in, userID(r)); err != nil {
 			return err
 		}
-		return s.audit(r, tx, "version.published", d.Key, map[string]any{"version": v.Number, "effective_at": v.EffectiveAt})
+		return s.audit(r, tx, "version.published", d.Key, map[string]any{"version": v.Number, "effective_at": v.EffectiveAt,
+			"backdated": v.EffectiveAt != nil && v.PublishedAt != nil && v.EffectiveAt.Before(*v.PublishedAt)})
 	})
 	if err != nil {
 		return err

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -155,6 +156,11 @@ func (s *Service) checkGate(ctx context.Context, q store.Q, sc Scope, gateKey, e
 	if err != nil {
 		return GateResult{}, err
 	}
+	// A gate without documents asks for nothing. Letting everyone through would
+	// hide the mistake, so it fails closed like a gate whose text is missing.
+	if len(g.Documents) == 0 {
+		return GateResult{}, apperr.New(http.StatusConflict, "gate_misconfigured", "gate %q has no documents", g.Key)
+	}
 	cust, err := s.Store.EnsureCustomer(ctx, q, sc.Workspace.ID, sc.Mode, externalID)
 	if err != nil {
 		return GateResult{}, err
@@ -276,11 +282,25 @@ func validateMetadata(raw json.RawMessage) (string, error) {
 	return string(b), nil
 }
 
-func clip(s string, n int) string {
-	if len(s) > n {
-		return s[:n]
+// clipText makes free text safe to store: invalid UTF-8 sequences and NUL
+// characters, which PostgreSQL text cannot hold, become U+FFFD, and the text
+// is cut to at most n characters (never inside a character).
+func clipText(s string, n int) string {
+	s = strings.ReplaceAll(strings.ToValidUTF8(s, "\uFFFD"), "\x00", "\uFFFD")
+	i := 0
+	for j := range s {
+		if i == n {
+			return s[:j]
+		}
+		i++
 	}
 	return s
+}
+
+// storableText reports whether s can be stored as PostgreSQL text as it is:
+// valid UTF-8 without NUL characters.
+func storableText(s string) bool {
+	return utf8.ValidString(s) && !strings.ContainsRune(s, 0)
 }
 
 // Record stores accept/decline decisions after verifying each one targets the current version and hash.
@@ -341,11 +361,27 @@ func (s *Service) Record(ctx context.Context, sc Scope, in RecordInput, source s
 			rec = Receipt{Events: evs, Replayed: true}
 			return nil
 		}
+		// A decision recorded at a gate must be about one of its documents, so
+		// the evidence never names a gate that did not show the text.
+		var inGate map[uuid.UUID]bool
+		if in.Gate != "" {
+			g, err := s.Store.GateByKey(ctx, tx, sc.Workspace.ID, in.Gate)
+			if err != nil {
+				return err
+			}
+			inGate = map[uuid.UUID]bool{}
+			for _, gd := range g.Documents {
+				inGate[gd.DocumentID] = true
+			}
+		}
 		var news []store.NewEvent
 		for _, d := range in.Decisions {
 			doc, err := s.Store.DocumentByKey(ctx, tx, sc.Workspace.ID, d.Document)
 			if err != nil {
 				return err
+			}
+			if inGate != nil && !inGate[doc.ID] {
+				return apperr.Invalid("document %q is not part of gate %q", doc.Key, in.Gate).With("document", doc.Key)
 			}
 			// Lock the document so a concurrent publication is ordered before or after this check.
 			if _, err := tx.Exec(ctx, `SELECT 1 FROM documents WHERE id = $1 FOR SHARE`, doc.ID); err != nil {
@@ -371,7 +407,7 @@ func (s *Service) Record(ctx context.Context, sc Scope, in RecordInput, source s
 			news = append(news, store.NewEvent{
 				Customer: cust, DocumentID: doc.ID, DocumentKey: doc.Key, VersionID: r.version.ID, VersionNumber: r.version.Number,
 				Language: r.content.Language, SHA256: sum, Action: action, GateKey: in.Gate, Source: source,
-				IP: clip(in.IP, 64), UserAgent: clip(in.UserAgent, 512), Metadata: md,
+				IP: clipText(in.IP, 64), UserAgent: clipText(in.UserAgent, 512), Metadata: md,
 			})
 		}
 		evs, err := s.Store.AppendEvents(ctx, tx, sc.Workspace.ID, sc.Mode, news)
@@ -468,7 +504,7 @@ func (s *Service) Withdraw(ctx context.Context, sc Scope, in WithdrawInput, sour
 		evs, err := s.Store.AppendEvents(ctx, tx, sc.Workspace.ID, sc.Mode, []store.NewEvent{{
 			Customer: cust, DocumentID: doc.ID, DocumentKey: doc.Key, VersionID: versionID, VersionNumber: accepted.VersionNumber,
 			Language: accepted.Language, SHA256: sum, Action: "withdrawn", Source: source,
-			IP: clip(in.IP, 64), UserAgent: clip(in.UserAgent, 512), Metadata: md,
+			IP: clipText(in.IP, 64), UserAgent: clipText(in.UserAgent, 512), Metadata: md,
 		}})
 		if err != nil {
 			return err

@@ -95,7 +95,7 @@ Every write needs an `idempotency_key` (at most 200 characters, scoped to the cu
 | 404 | `not_found` | Unknown gate, document or customer. |
 | 409 | `version_mismatch` | A newer version took effect. Check the gate again, show the new text. |
 | 409 | `idempotency_mismatch` | You reused a key with a different body. |
-| 409 | `gate_misconfigured` | A required document has no version in effect. Fix it in the panel. Treat as not allowed. |
+| 409 | `gate_misconfigured` | The gate has no documents, or a required document has no version in effect. Fix it in the panel. Treat as not allowed. |
 | 409 | `document_unpublished`, `document_archived` | The document cannot be used right now. |
 | 409 | `nothing_to_withdraw` | The customer has no standing acceptance. |
 | 409 | `import_conflict`, `import_in_progress` | Import only. |
