@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 410" width="520" height="410" role="img" aria-labelledby="t d">
+<title id="t">How a gate works</title>
+<desc id="d">Your app calls checkGate('signup', user-42). OpenConsentry answers consent_required with Terms v2 (title, text, fingerprint). Your app shows Terms v2 and the user accepts. Your app calls record(accept Terms v2); OpenConsentry stores evidence and answers allow. Your app continues.</desc>
+<style>
+text { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif; font-size: 13.5px; fill: #dfdfd6; }
+.code { font-family: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace; font-size: 13px; }
+.muted { fill: #a0a0a8; font-size: 13px; }
+.strong { font-weight: 600; font-size: 14px; }
+.node { fill: #16171c; stroke: #4a4e55; stroke-width: 1.5; }
+.accent { fill: #2c2d3a; stroke: #a8b1ff; stroke-width: 1.5; }
+.note { fill: #22232a; }
+.life { stroke: #4a4e55; stroke-width: 1.5; stroke-dasharray: 1 5; stroke-linecap: round; }
+.line { stroke: #a0a0a8; stroke-width: 1.5; stroke-linecap: round; }
+.dash { stroke-dasharray: 6 5; }
+.head { fill: #a0a0a8; }
+</style>
+<line class="life" x1="80" y1="48" x2="80" y2="400"/>
+<line class="life" x1="360" y1="48" x2="360" y2="400"/>
+<rect class="node" x="10" y="8" width="140" height="40" rx="8"/>
+<text class="strong" x="80" y="33" text-anchor="middle">Your app</text>
+<rect class="accent" x="280" y="8" width="160" height="40" rx="8"/>
+<text class="strong" x="360" y="33" text-anchor="middle">OpenConsentry</text>
+
+<rect class="accent" x="355" y="100" width="10" height="50" rx="2"/>
+<text class="code" x="218" y="90" text-anchor="middle">checkGate('signup', user-42)</text>
+<line class="line" x1="80" y1="100" x2="348" y2="100"/><polygon class="head" points="355,100 346,95.5 346,104.5"/>
+<text class="code" x="218" y="140" text-anchor="middle">consent_required</text>
+<line class="line dash" x1="355" y1="150" x2="87" y2="150"/><polygon class="head" points="80,150 89,145.5 89,154.5"/>
+<text class="muted" x="218" y="172" text-anchor="middle">[Terms v2 (title, text, fingerprint)]</text>
+
+<rect class="note" x="4" y="192" width="210" height="32" rx="8"/><text x="109.0" y="212.7" text-anchor="middle">shows Terms v2, user accepts</text>
+
+<rect class="accent" x="355" y="272" width="10" height="58" rx="2"/>
+<text class="code" x="218" y="262" text-anchor="middle">record(accept Terms v2)</text>
+<line class="line" x1="80" y1="272" x2="348" y2="272"/><polygon class="head" points="355,272 346,267.5 346,276.5"/>
+<rect class="note" x="376" y="272" width="136" height="32" rx="8"/><text x="444.0" y="292.7" text-anchor="middle">stores evidence</text>
+<text class="code" x="218" y="320" text-anchor="middle">allow</text>
+<line class="line dash" x1="355" y1="330" x2="87" y2="330"/><polygon class="head" points="80,330 89,325.5 89,334.5"/>
+
+<rect class="note" x="30" y="350" width="100" height="32" rx="8"/><text x="80.0" y="370.7" text-anchor="middle">continues</text>
+</svg>
