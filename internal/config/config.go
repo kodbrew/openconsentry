@@ -6,6 +6,7 @@ package config
 import (
 	"fmt"
 	"github.com/kodbrew/openconsentry/internal/httpx"
+	"github.com/kodbrew/openconsentry/internal/netguard"
 	"net/netip"
 	"net/url"
 	"os"
@@ -37,10 +38,35 @@ type Config struct {
 	OIDCLinkExisting bool
 	OIDCButtonLabel  string
 
+	// Machine translation of documents. A provider is on when its key is set.
+	TranslateDeepLKey    string
+	TranslateDeepLURL    string // API base, e.g. https://api.deepl.com
+	TranslateOpenAIKey   string
+	TranslateOpenAIURL   string // API base including the version, e.g. https://api.openai.com/v1
+	TranslateOpenAIModel string
+	// Development only: allow http and internal provider addresses.
+	TranslateAllowInsecureURL bool
+
 	ClientTokenTTL time.Duration
 	ShutdownDelay  time.Duration // how long /readyz reports draining before the listener closes
 	AutoMigrate    bool
 	Version        string
+}
+
+// DefaultOpenAIModel is the model used for translation when
+// OC_TRANSLATE_OPENAI_MODEL is not set.
+const DefaultOpenAIModel = "gpt-6.1-terra"
+
+// TranslationProviders lists the configured machine translation providers.
+func (c Config) TranslationProviders() []string {
+	ps := []string{}
+	if c.TranslateDeepLKey != "" {
+		ps = append(ps, "deepl")
+	}
+	if c.TranslateOpenAIKey != "" {
+		ps = append(ps, "openai")
+	}
+	return ps
 }
 
 // OIDCEnabled reports whether OIDC login is configured.
@@ -116,6 +142,35 @@ func Load() (Config, error) {
 		ClientTokenTTL:   dur("OC_CLIENT_TOKEN_TTL", 15*time.Minute),
 		ClientIPHeader:   strings.ToLower(str("OC_CLIENT_IP_HEADER", "x-forwarded-for")),
 		AutoMigrate:      boolean("OC_AUTO_MIGRATE", false),
+
+		TranslateDeepLKey:    str("OC_TRANSLATE_DEEPL_KEY", ""),
+		TranslateOpenAIKey:   str("OC_TRANSLATE_OPENAI_KEY", ""),
+		TranslateOpenAIURL:   strings.TrimRight(str("OC_TRANSLATE_OPENAI_URL", "https://api.openai.com/v1"), "/"),
+		TranslateOpenAIModel: str("OC_TRANSLATE_OPENAI_MODEL", DefaultOpenAIModel),
+	}
+	// DeepL Free keys end in ":fx" and are served from a separate host.
+	deeplURL := "https://api.deepl.com"
+	if strings.HasSuffix(c.TranslateDeepLKey, ":fx") {
+		deeplURL = "https://api-free.deepl.com"
+	}
+	c.TranslateDeepLURL = strings.TrimRight(str("OC_TRANSLATE_DEEPL_URL", deeplURL), "/")
+	c.TranslateAllowInsecureURL = boolean("OC_TRANSLATE_ALLOW_INSECURE_URL", false)
+	for _, e := range []struct{ name, url, key string }{
+		{"OC_TRANSLATE_DEEPL_URL", c.TranslateDeepLURL, c.TranslateDeepLKey},
+		{"OC_TRANSLATE_OPENAI_URL", c.TranslateOpenAIURL, c.TranslateOpenAIKey},
+	} {
+		if e.key == "" {
+			continue // the provider is off; its URL is never used
+		}
+		if c.TranslateAllowInsecureURL {
+			if u, err := url.Parse(e.url); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+				errs = append(errs, e.name+" must be an http or https URL")
+			}
+			continue
+		}
+		if err := netguard.CheckURL(e.url); err != nil {
+			errs = append(errs, fmt.Sprintf("%s %s (OC_TRANSLATE_ALLOW_INSECURE_URL=true lifts this for development only)", e.name, err))
+		}
 	}
 	if v := str("OC_SHUTDOWN_DELAY", "5s"); v != "" {
 		d, err := time.ParseDuration(v)

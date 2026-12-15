@@ -60,6 +60,9 @@ CREATE TABLE workspaces (
     allowed_origins  text[] NOT NULL DEFAULT '{}',
     -- Days after which raw IP and User-Agent values are erased (NULL keeps them).
     network_retention_days integer CHECK (network_retention_days IS NULL OR network_retention_days BETWEEN 1 AND 36500),
+    -- Editors may send document text to a machine translation provider.
+    -- Only an instance superadmin turns this on.
+    ai_translation   boolean NOT NULL DEFAULT false,
     created_at       timestamptz NOT NULL DEFAULT now(),
     archived_at      timestamptz,
     CHECK (default_language = ANY (languages))

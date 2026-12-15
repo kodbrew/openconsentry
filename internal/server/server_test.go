@@ -26,13 +26,19 @@ type env struct {
 	st  *store.Store
 }
 
-func newEnv(t *testing.T) *env {
+func newEnv(t *testing.T) *env { return newEnvWith(t, nil) }
+
+// newEnvWith lets a test adjust the configuration before the server starts.
+func newEnvWith(t *testing.T, adjust func(*config.Config)) *env {
 	pool := testdb.New(t)
 	st := store.New(pool)
 	e := &env{t: t, st: st}
 	e.srv = httptest.NewUnstartedServer(nil)
 	e.srv.Start()
 	cfg := config.Config{PublicURL: e.srv.URL, LocalAuth: true, SessionTTL: time.Hour, ClientTokenTTL: time.Minute, LogLevel: "error"}
+	if adjust != nil {
+		adjust(&cfg)
+	}
 	e.srv.Config.Handler = server.New(cfg, pool, obs.NewLogger(io.Discard, "error"), st)
 	t.Cleanup(e.srv.Close)
 	return e

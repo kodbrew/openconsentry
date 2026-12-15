@@ -26,6 +26,7 @@ import (
 	"github.com/kodbrew/openconsentry/internal/httpx"
 	"github.com/kodbrew/openconsentry/internal/obs"
 	"github.com/kodbrew/openconsentry/internal/store"
+	"github.com/kodbrew/openconsentry/internal/translate"
 )
 
 // Server is the panel backend.
@@ -35,8 +36,11 @@ type Server struct {
 	Log     *slog.Logger
 	Cfg     config.Config
 	OIDC    *auth.OIDC // nil when disabled
+	// Translator holds the machine translation providers; nil or empty when none is configured.
+	Translator *translate.Service
 
-	limiter *limiter
+	limiter         *limiter
+	translateBudget *budget
 }
 
 type ctxKey int
@@ -74,6 +78,7 @@ func (s *Server) serve(h handler) http.HandlerFunc {
 // Routes registers panel routes.
 func (s *Server) Routes(mux *http.ServeMux) {
 	s.limiter = newLimiter(10 * time.Minute)
+	s.translateBudget = newBudget(translateSpan, translatePerSpan, limiterMaxKeys)
 
 	mux.HandleFunc("GET /api/auth/config", s.serve(s.authConfig))
 	mux.HandleFunc("POST /api/auth/login", s.serve(s.login))
@@ -91,6 +96,7 @@ func (s *Server) Routes(mux *http.ServeMux) {
 	a := s.superadmin
 	mux.Handle("GET /api/admin/workspaces", a(s.adminListWorkspaces))
 	mux.Handle("POST /api/admin/workspaces", a(s.adminCreateWorkspace))
+	mux.Handle("PATCH /api/admin/workspaces/{ws}", a(s.adminUpdateWorkspace))
 	mux.Handle("POST /api/admin/workspaces/{ws}/archive", a(s.adminArchiveWorkspace))
 	mux.Handle("GET /api/admin/users", a(s.adminListUsers))
 	mux.Handle("POST /api/admin/users", a(s.adminCreateUser))
@@ -113,6 +119,7 @@ func (s *Server) Routes(mux *http.ServeMux) {
 	mux.Handle("PUT /api/w/{ws}/documents/{id}/draft", w("editor", s.saveDraft))
 	mux.Handle("DELETE /api/w/{ws}/documents/{id}/draft", w("editor", s.discardDraft))
 	mux.Handle("POST /api/w/{ws}/documents/{id}/draft/publish", w("publisher", s.publishDraft))
+	mux.Handle("POST /api/w/{ws}/documents/{id}/translate", w("editor", s.translateDocument))
 	mux.Handle("POST /api/w/{ws}/preview", w("editor", s.preview))
 
 	mux.Handle("GET /api/w/{ws}/gates", w("viewer", s.listGates))
@@ -646,7 +653,9 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request) error {
 		wss = []store.WorkspaceWithRole{}
 	}
 	si := r.Context().Value(sessionKey).(sessionInfo)
-	httpx.JSON(w, 200, map[string]any{"user": u, "workspaces": wss, "csrf_token": si.csrf, "local_auth": s.Cfg.LocalAuth})
+	// Provider names only, never keys or addresses.
+	httpx.JSON(w, 200, map[string]any{"user": u, "workspaces": wss, "csrf_token": si.csrf, "local_auth": s.Cfg.LocalAuth,
+		"translation_providers": s.Translator.Names()})
 	return nil
 }
 

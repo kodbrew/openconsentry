@@ -33,6 +33,10 @@ Typical use: call erase when a user deletes their account, or when you answer a 
 
 IP addresses and user agents are useful evidence for a while, but not forever. In the workspace settings, set **network data retention** to a number of days. An hourly job then deletes the raw IP and user agent of older events, together with their per-event keys. The rest of the record stays, and the chain keeps verifying.
 
+## Machine translation
+
+When an instance admin allows machine translation for a workspace, editors can send a document's title and text to DeepL or OpenAI. That is document text, not personal data: customer records, decisions and evidence are never sent. OpenAI requests are made with `store: false`. If your legal texts themselves contain personal data, such as a named contact person, that text goes to the provider too. See [documents](documents.md#machine-translation).
+
 ## Logs and traces
 
 Server logs never contain IP addresses, emails, customer ids, tokens or request bodies. Traces carry only the method, route pattern and status. So logs can be shipped and kept without becoming a second copy of personal data.

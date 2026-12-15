@@ -145,3 +145,29 @@ func (l *limiter) succeeded(ip, account string, real bool) {
 	l.ips.popLast(ip)
 	l.acct(real).forget(account)
 }
+
+// budget allows at most max events per key within a sliding window. Keys live
+// in a capped LRU, so memory stays bounded.
+type budget struct {
+	mu   sync.Mutex
+	span time.Duration
+	max  int
+	win  *window
+	now  func() time.Time
+}
+
+func newBudget(span time.Duration, max, keys int) *budget {
+	return &budget{span: span, max: max, win: newWindow(keys), now: time.Now}
+}
+
+// take records one event for key if it is under its budget.
+func (b *budget) take(key string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	now := b.now()
+	if b.win.count(key, now.Add(-b.span)) >= b.max {
+		return false
+	}
+	b.win.add(key, now)
+	return true
+}

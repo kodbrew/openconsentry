@@ -30,6 +30,17 @@ A workspace has a default language and optional others. A version holds one titl
 - **Fallback.** A customer who asks for a language the version doesn't have gets the default-language text. The evidence records which language was actually shown.
 - **Language variants.** `tr-TR` and `tr` are treated alike; only the first two letters count.
 
+## Machine translation
+
+An editor can have a language of the draft translated by DeepL or ChatGPT (OpenAI). The panel offers it on an empty language ("Translate from Turkish with DeepL") and in the editor toolbar ("Translate from Turkish…") for a language that already has text, after asking before it replaces that text.
+
+- **What is sent, and where.** The title and the cleaned text of the default language, as they are in the draft, go to the provider the editor picks, together with the two language codes. Nothing else: no customer, consent, evidence or workspace data, and no names or emails of panel users. The first translation in a browser session says where the text goes.
+- **Nothing is published by the machine.** The translation comes back to the editor and goes into the draft's language like typed text, with the note "Machine translation. Read it carefully before publishing." The draft then saves as usual, and customers see it only once someone publishes the version.
+- **The answer is cleaned too.** It goes through the same HTML cleaning as any saved text, so a provider cannot add scripts or other markup.
+- **Who may use it.** The server needs at least one provider key ([configuration](../reference/configuration.md#machine-translation)), the workspace must allow it, and the person must be an editor or above. Only an instance admin allows it, per workspace, under **Instance administration**; workspace admins see the setting in **Settings** but cannot change it. Turning it on or off is written to the audit log.
+- **Limits.** At most 200 KB of HTML per translation, 30 translations per workspace in 10 minutes, and two minutes per call.
+- **Audit.** Every call that sent text is logged as `document.translated` with the provider, the two languages and whether it worked, never the text.
+
 ## What text is allowed
 
 When a draft is saved, its HTML is cleaned to a fixed set of tags:

@@ -55,3 +55,19 @@ func TestLimiterWindowExpires(t *testing.T) {
 		t.Fatal("window did not expire")
 	}
 }
+
+func TestBudget(t *testing.T) {
+	now := time.Unix(1000, 0)
+	b := newBudget(time.Minute, 2, 10)
+	b.now = func() time.Time { return now }
+	if !b.take("a") || !b.take("a") || b.take("a") {
+		t.Fatal("third event within the window must be refused")
+	}
+	if !b.take("b") {
+		t.Fatal("keys have separate budgets")
+	}
+	now = now.Add(61 * time.Second)
+	if !b.take("a") {
+		t.Fatal("budget must refill after the window")
+	}
+}

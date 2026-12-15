@@ -21,15 +21,16 @@ type Workspace struct {
 	Languages       []string   `json:"languages"`
 	AllowedOrigins  []string   `json:"allowed_origins"`
 	RetentionDays   *int       `json:"network_retention_days"`
+	AITranslation   bool       `json:"ai_translation"`
 	CreatedAt       time.Time  `json:"created_at"`
 	ArchivedAt      *time.Time `json:"archived_at"`
 }
 
-const wsCols = `id, slug, name, default_language, languages, allowed_origins, network_retention_days, created_at, archived_at`
+const wsCols = `id, slug, name, default_language, languages, allowed_origins, network_retention_days, ai_translation, created_at, archived_at`
 
 func scanWS(r pgx.Row) (Workspace, error) {
 	var w Workspace
-	err := r.Scan(&w.ID, &w.Slug, &w.Name, &w.DefaultLanguage, &w.Languages, &w.AllowedOrigins, &w.RetentionDays, &w.CreatedAt, &w.ArchivedAt)
+	err := r.Scan(&w.ID, &w.Slug, &w.Name, &w.DefaultLanguage, &w.Languages, &w.AllowedOrigins, &w.RetentionDays, &w.AITranslation, &w.CreatedAt, &w.ArchivedAt)
 	return w, err
 }
 
@@ -127,6 +128,25 @@ func (s *Store) SetWorkspaceArchived(ctx context.Context, q Q, id uuid.UUID, arc
 	return err
 }
 
+// SetWorkspaceAITranslation turns machine translation on or off for a
+// workspace and reports whether the value changed.
+func (s *Store) SetWorkspaceAITranslation(ctx context.Context, q Q, id uuid.UUID, on bool) (Workspace, bool, error) {
+	var before bool
+	if err := q.QueryRow(ctx, `SELECT ai_translation FROM workspaces WHERE id = $1 FOR UPDATE`, id).Scan(&before); err != nil {
+		return Workspace{}, false, notFound(err, "workspace")
+	}
+	w, err := scanWS(q.QueryRow(ctx, `UPDATE workspaces SET ai_translation = $2 WHERE id = $1 RETURNING `+wsCols, id, on))
+	return w, before != on, notFound(err, "workspace")
+}
+
+// LockWorkspaceAITranslation share-locks a workspace row and returns whether
+// machine translation is allowed there. Turning it off waits for the caller.
+func (s *Store) LockWorkspaceAITranslation(ctx context.Context, q Q, id uuid.UUID) (bool, error) {
+	var on bool
+	err := q.QueryRow(ctx, `SELECT ai_translation FROM workspaces WHERE id = $1 FOR SHARE`, id).Scan(&on)
+	return on, notFound(err, "workspace")
+}
+
 // WorkspaceByID loads a workspace.
 func (s *Store) WorkspaceByID(ctx context.Context, q Q, id uuid.UUID) (Workspace, error) {
 	w, err := scanWS(q.QueryRow(ctx, `SELECT `+wsCols+` FROM workspaces WHERE id = $1`, id))
@@ -157,7 +177,7 @@ func (s *Store) ListWorkspaces(ctx context.Context, q Q) ([]WorkspaceWithRole, e
 // ListUserWorkspaces returns the workspaces a user belongs to.
 func (s *Store) ListUserWorkspaces(ctx context.Context, q Q, userID uuid.UUID) ([]WorkspaceWithRole, error) {
 	rows, err := q.Query(ctx, `SELECT w.id, w.slug, w.name, w.default_language, w.languages, w.allowed_origins,
-		w.network_retention_days, w.created_at, w.archived_at, m.role
+		w.network_retention_days, w.ai_translation, w.created_at, w.archived_at, m.role
 		FROM workspaces w JOIN workspace_members m ON m.workspace_id = w.id
 		WHERE m.user_id = $1 ORDER BY w.name`, userID)
 	if err != nil {
@@ -169,7 +189,7 @@ func (s *Store) ListUserWorkspaces(ctx context.Context, q Q, userID uuid.UUID) (
 func collectWSRole(rows pgx.Rows) ([]WorkspaceWithRole, error) {
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (WorkspaceWithRole, error) {
 		var w WorkspaceWithRole
-		err := r.Scan(&w.ID, &w.Slug, &w.Name, &w.DefaultLanguage, &w.Languages, &w.AllowedOrigins, &w.RetentionDays, &w.CreatedAt, &w.ArchivedAt, &w.Role)
+		err := r.Scan(&w.ID, &w.Slug, &w.Name, &w.DefaultLanguage, &w.Languages, &w.AllowedOrigins, &w.RetentionDays, &w.AITranslation, &w.CreatedAt, &w.ArchivedAt, &w.Role)
 		return w, err
 	})
 }

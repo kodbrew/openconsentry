@@ -32,7 +32,7 @@ An instance **superadmin** creates workspaces and manages all accounts. With SSO
 
 ### Audit log
 
-Every change made in the panel is logged with who and when: documents, versions, gates, keys, members, settings, erasures. Imports are logged too. Admins see it under **Team**.
+Every change made in the panel is logged with who and when: documents, versions, gates, keys, members, settings, erasures, and the machine translation permission. Imports are logged too, and so is every machine translation (provider and languages, never the text). Admins see it under **Team**.
 
 ## API keys
 
@@ -61,7 +61,7 @@ It can't name a different customer, read documents in bulk, export or erase.
 
 - **Client IP:** forwarded headers are trusted only from the proxies you list in `OC_TRUSTED_PROXIES`. Otherwise the connection's address is used, so a client can't fake its IP.
 - **Security headers:** responses carry a strict content security policy for the panel, `X-Content-Type-Options`, `Referrer-Policy` and `frame-ancestors 'none'`.
-- **Outbound calls:** the server calls only your OIDC provider and, if set, your trace collector. It honours `HTTPS_PROXY`.
+- **Outbound calls:** the server calls only your OIDC provider, your trace collector if set, and the machine translation providers that have a key. It honours `HTTPS_PROXY`. Translation provider addresses must be public `https` addresses: this is checked at startup and again for every direct connection, and redirects are not followed.
 
 ## Known limits
 

@@ -62,6 +62,29 @@ For `x-forwarded-for`, the client is the right-most address that is not a truste
 
 Per-workspace settings live in the panel, not in the environment: languages, allowed browser origins, and how long raw IP addresses and user agents are kept (`network_retention_days`).
 
+## Machine translation
+
+Editors can have document text translated by DeepL or an OpenAI-compatible API. Translation is off until at least one provider has a key, and even then only in workspaces an instance admin allows it for (**Instance administration → AI translation**). See [documents](../system/documents.md#machine-translation) for what is sent.
+
+| Variable | Default | |
+|---|---|---|
+| `OC_TRANSLATE_DEEPL_KEY` | | DeepL API key. Prefer `OC_TRANSLATE_DEEPL_KEY_FILE`. |
+| `OC_TRANSLATE_DEEPL_URL` | `https://api.deepl.com`, or `https://api-free.deepl.com` when the key ends in `:fx` | DeepL API base. |
+| `OC_TRANSLATE_OPENAI_KEY` | | OpenAI API key. Prefer `OC_TRANSLATE_OPENAI_KEY_FILE`. |
+| `OC_TRANSLATE_OPENAI_URL` | `https://api.openai.com/v1` | API base of OpenAI or a compatible service that implements the Responses API (`POST {base}/responses`) with JSON schema output. |
+| `OC_TRANSLATE_OPENAI_MODEL` | `gpt-6.1-terra` | Model used for translation. |
+| `OC_TRANSLATE_ALLOW_INSECURE_URL` | `false` | **Development only.** Allows `http` and internal addresses for the two URLs above, for a local fake. Never set it in production. |
+
+Keys are never logged, shown in the panel or returned by any endpoint; the panel only learns which providers exist.
+
+The URLs of providers that have a key must use `https` and must not point to a loopback, private, link-local, shared (100.64.0.0/10) or unspecified address. The server checks literal addresses and resolves host names once at startup, and refuses to start if any address is internal. A name that cannot be resolved at startup is accepted (traffic may leave only through a proxy); every direct connection is checked again when it is made, so a later DNS change cannot point a provider inside your network. A connection to your `HTTPS_PROXY` is not checked, since proxies often sit on a private address. Redirects from a provider are never followed.
+
+**DeepL** gets the HTML with `tag_handling=html`. Languages are matched against DeepL's language list (`/v3/languages`, cached for a day): when the list is available, a pair it does not support is refused before any text is sent. English is translated into British English (`en-GB`), Portuguese into European Portuguese (`pt-PT`) and Chinese into simplified Chinese (`zh-Hans`). DeepL limits the size of one request; very long documents may need a smaller text.
+
+**OpenAI** gets fixed instructions (translate faithfully, keep every tag and attribute, return only the result) and the text, through the Responses API with `store: false`.
+
+A translation call may take up to two minutes. If a reverse proxy sits in front of OpenConsentry, give `/api/w/*/documents/*/translate` a read timeout of at least that.
+
 ## Tracing and outbound traffic
 
 | Variable | |
@@ -71,7 +94,7 @@ Per-workspace settings live in the panel, not in the environment: languages, all
 | `OTEL_SERVICE_NAME` | Defaults to `openconsentry`. |
 | `OTEL_RESOURCE_ATTRIBUTES` | Extra resource attributes, for example `deployment.environment=prod`. |
 | `OTEL_TRACES_EXPORTER=none` | Turns tracing off even when an endpoint is set. |
-| `HTTPS_PROXY`, `NO_PROXY` | The only outbound calls are to your OIDC provider (discovery, token, keys) and the trace endpoint. Both honor the standard proxy variables. |
+| `HTTPS_PROXY`, `NO_PROXY` | The only outbound calls are to your OIDC provider (discovery, token, keys), the trace endpoint and the machine translation providers that have a key. All honor the standard proxy variables. |
 
 Health and readiness probes are not traced or logged.
 

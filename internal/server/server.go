@@ -19,6 +19,7 @@ import (
 	"github.com/kodbrew/openconsentry/internal/panel"
 	"github.com/kodbrew/openconsentry/internal/panel/ui"
 	"github.com/kodbrew/openconsentry/internal/store"
+	"github.com/kodbrew/openconsentry/internal/translate"
 )
 
 // New returns the complete handler.
@@ -34,7 +35,7 @@ func New(cfg config.Config, pool *pgxpool.Pool, log *slog.Logger, st *store.Stor
 	}
 	mux := http.NewServeMux()
 	(&api.Server{Store: st, Consent: svc, Log: log, ClientIP: cfg.ClientIP(), ClientTokenTTL: cfg.ClientTokenTTL}).Routes(mux)
-	(&panel.Server{Store: st, Consent: svc, Log: log, Cfg: cfg, OIDC: oidcClient}).Routes(mux)
+	(&panel.Server{Store: st, Consent: svc, Log: log, Cfg: cfg, OIDC: oidcClient, Translator: translate.New(cfg)}).Routes(mux)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("ok")) })
 	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
 		if draining.Load() {
