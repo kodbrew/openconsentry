@@ -4,11 +4,7 @@ A **document** is a legal text that lives a long time: "Terms of use", "Privacy 
 
 ## The life of a version
 
-```
- draft ──publish──▶ scheduled ──effective date passes──▶ in effect ──newer one takes effect──▶ superseded
-   │
-   └─discard (only when an earlier version is published)
-```
+<VersionLifecycle />
 
 - **Draft.** A document has at most one draft. Starting a draft copies the latest version's texts, so you edit rather than retype. Editors can save drafts as often as they like.
 - **Publish.** A publisher freezes the draft. From then on its text, in every language, can never change; database triggers enforce this, not just the app. Publishing records who published it and when.

@@ -5,6 +5,7 @@ import GateSequence from './diagrams/GateSequence.vue'
 import SystemContext from './diagrams/SystemContext.vue'
 import DataModel from './diagrams/DataModel.vue'
 import HashChain from './diagrams/HashChain.vue'
+import VersionLifecycle from './diagrams/VersionLifecycle.vue'
 
 export default {
   extends: DefaultTheme,
@@ -13,5 +14,6 @@ export default {
     app.component('SystemContext', SystemContext)
     app.component('DataModel', DataModel)
     app.component('HashChain', HashChain)
+    app.component('VersionLifecycle', VersionLifecycle)
   },
 } satisfies Theme
