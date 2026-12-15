@@ -359,6 +359,7 @@ func (s *Server) completeSetup(w http.ResponseWriter, r *http.Request) error {
 	if err := auth.CheckPasswordPolicy(b.Password); err != nil {
 		return apperr.Invalid("%s", err.Error())
 	}
+	hash := auth.HashPassword(b.Password) // outside the transaction: hashing may queue
 	var u store.User
 	err := s.Store.Tx(r.Context(), func(tx pgx.Tx) error {
 		t, err := s.Store.ConsumeUserToken(r.Context(), tx, auth.HashToken(b.Token))
@@ -371,6 +372,9 @@ func (s *Server) completeSetup(w http.ResponseWriter, r *http.Request) error {
 		}
 		if cur.SSO {
 			return apperr.Forbidden("this account signs in with single sign-on")
+		}
+		if cur.DisabledAt != nil {
+			return apperr.Forbidden("this account is disabled")
 		}
 		// A link from a workspace admin is only good for the pending account it was
 		// issued for; if the account has since gained a password, a sign-in or wider
@@ -390,7 +394,7 @@ func (s *Server) completeSetup(w http.ResponseWriter, r *http.Request) error {
 				return apperr.New(400, "invalid_token", "this link is invalid or has expired")
 			}
 		}
-		if err := s.Store.SetPasswordFromLink(r.Context(), tx, t.UserID, auth.HashPassword(b.Password), t.Scope == "workspace"); err != nil {
+		if err := s.Store.SetPasswordFromLink(r.Context(), tx, t.UserID, hash, t.Scope == "workspace"); err != nil {
 			return err
 		}
 		if strings.TrimSpace(b.Name) != "" {
@@ -600,8 +604,9 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) error {
 		return apperr.Invalid("%s", err.Error())
 	}
 	si := r.Context().Value(sessionKey).(sessionInfo)
+	hash := auth.HashPassword(b.New) // outside the transaction: hashing may queue
 	err := s.Store.Tx(r.Context(), func(tx pgx.Tx) error {
-		if err := s.Store.SetPassword(r.Context(), tx, u.ID, auth.HashPassword(b.New)); err != nil {
+		if err := s.Store.SetPassword(r.Context(), tx, u.ID, hash); err != nil {
 			return err
 		}
 		// Sign out other sessions.

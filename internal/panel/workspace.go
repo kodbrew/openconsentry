@@ -821,16 +821,17 @@ func (s *Server) addMember(w http.ResponseWriter, r *http.Request) error {
 		}
 		// An account whose password came from another workspace admin's link must be
 		// re-secured before it joins a second workspace.
-		if !created && u.PasswordViaWorkspace {
-			if !currentUser(r).IsSuperadmin {
-				return apperr.Conflict("needs_instance_admin", "ask an instance administrator to add %s", u.Email)
-			}
-			if link, err = s.resetWorkspacePassword(r, tx, u); err != nil {
-				return err
-			}
+		if !created && u.PasswordViaWorkspace && !currentUser(r).IsSuperadmin {
+			return apperr.Conflict("needs_instance_admin", "ask an instance administrator to add %s", u.Email)
 		}
 		if err := s.Store.SetMember(r.Context(), tx, ws.ID, u.ID, b.Role); err != nil {
 			return err
+		}
+		// Issue the fresh link only after every change that revokes links.
+		if !created && u.PasswordViaWorkspace {
+			if link, err = s.resetWorkspacePassword(r, tx, u); err != nil {
+				return err
+			}
 		}
 		if created && !u.HasPassword && !u.SSO {
 			scope := "workspace"

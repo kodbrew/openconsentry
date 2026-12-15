@@ -235,12 +235,8 @@ func (s *Store) SetMember(ctx context.Context, q Q, workspaceID, userID uuid.UUI
 	if err != nil || !inserted {
 		return err
 	}
-	// A new membership widens the account: outstanding password links are void.
-	return s.revokeUserTokens(ctx, q, userID)
-}
-
-func (s *Store) revokeUserTokens(ctx context.Context, q Q, userID uuid.UUID) error {
-	_, err := q.Exec(ctx, `DELETE FROM user_tokens WHERE user_id = $1`, userID)
+	// A new membership widens the account: links from workspace admins are void.
+	_, err = q.Exec(ctx, `DELETE FROM user_tokens WHERE user_id = $1 AND scope = 'workspace'`, userID)
 	return err
 }
 
@@ -249,7 +245,9 @@ func (s *Store) RemoveMember(ctx context.Context, q Q, workspaceID, userID uuid.
 	if _, err := q.Exec(ctx, `DELETE FROM workspace_members WHERE workspace_id = $1 AND user_id = $2`, workspaceID, userID); err != nil {
 		return err
 	}
-	return s.revokeUserTokens(ctx, q, userID)
+	// Links that this workspace's admins issued die with the membership.
+	_, err := q.Exec(ctx, `DELETE FROM user_tokens WHERE user_id = $1 AND workspace_id = $2`, userID, workspaceID)
+	return err
 }
 
 // CountAdmins counts admin members of a workspace.

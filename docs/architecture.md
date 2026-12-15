@@ -165,6 +165,16 @@ confined to that workspace; an account whose password came from such a link
 gets a fresh link from an instance admin before it becomes superadmin or joins
 another workspace.
 
+Known limits, accepted:
+
+- A workspace admin can create member accounts. Removing that admin does not
+  remove or reset those accounts; review the member list when an admin leaves.
+- The per-account sign-in limit (10 per 10 minutes) also blocks the right
+  password, so anyone who knows an email can keep that account's password
+  sign-in blocked. Single sign-on is unaffected. Pushing more than 100,000
+  unknown emails through the limiter in one window could tell real accounts
+  from unknown ones; that needs thousands of source networks.
+
 ## 5. Evidence integrity
 
 - `consent_events` is insert-only: a trigger rejects UPDATE, DELETE and

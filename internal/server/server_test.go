@@ -406,3 +406,51 @@ func TestWorkspaceLinkDiesWhenAccountMoves(t *testing.T) {
 		t.Fatalf("link survived the move to another workspace: %d", st)
 	}
 }
+
+// Links handed back after a re-secure actually work; instance links survive
+// promotion and new memberships; disabling an account kills its links.
+func TestReturnedLinksWork(t *testing.T) {
+	e := newEnv(t)
+	e.user("root@example.com", "correct horse battery", true)
+	e.user("wsadmin@example.com", "workspace admin pw", false)
+	root := e.login("root@example.com", "correct horse battery")
+	root.must("POST", "/api/admin/workspaces", map[string]any{"slug": "w1", "name": "W1"}, nil)
+	root.must("POST", "/api/admin/workspaces", map[string]any{"slug": "w2", "name": "W2"}, nil)
+	root.must("POST", "/api/w/w1/members", map[string]any{"email": "wsadmin@example.com", "role": "admin"}, nil)
+	wa := e.login("wsadmin@example.com", "workspace admin pw")
+	anon := e.anon()
+	type linkResp struct {
+		User         store.User `json:"user"`
+		PasswordLink string     `json:"password_link"`
+	}
+
+	// Superadmin adds a workspace-origin account elsewhere: old password void, new link works.
+	var v linkResp
+	wa.must("POST", "/api/w/w1/members", map[string]any{"email": "v@example.com", "role": "viewer"}, &v)
+	anon.must("POST", "/api/auth/setup", map[string]any{"token": linkToken(v.PasswordLink), "password": "v password 1111"}, nil)
+	var moved linkResp
+	root.must("POST", "/api/w/w2/members", map[string]any{"email": "v@example.com", "role": "viewer"}, &moved)
+	if moved.PasswordLink == "" {
+		t.Fatal("re-secure must return a link")
+	}
+	if st := e.tryLogin("v@example.com", "v password 1111"); st != 401 {
+		t.Fatalf("old password survived: %d", st)
+	}
+	anon.must("POST", "/api/auth/setup", map[string]any{"token": linkToken(moved.PasswordLink), "password": "v password 2222"}, nil)
+
+	// Instance invite survives promotion and a new membership.
+	var x linkResp
+	root.must("POST", "/api/admin/users", map[string]any{"email": "x@example.com"}, &x)
+	root.must("PATCH", "/api/admin/users/"+x.User.ID.String(), map[string]any{"is_superadmin": true}, nil)
+	wa.must("POST", "/api/w/w1/members", map[string]any{"email": "x@example.com", "role": "viewer"}, nil)
+	anon.must("POST", "/api/auth/setup", map[string]any{"token": linkToken(x.PasswordLink), "password": "x password 1111"}, nil)
+
+	// Disabling kills links; a disabled account cannot set a password.
+	var y linkResp
+	root.must("POST", "/api/admin/users", map[string]any{"email": "y@example.com"}, &y)
+	root.must("PATCH", "/api/admin/users/"+y.User.ID.String(), map[string]any{"disabled": true}, nil)
+	root.must("PATCH", "/api/admin/users/"+y.User.ID.String(), map[string]any{"disabled": false}, nil)
+	if st, _ := anon.do("POST", "/api/auth/setup", map[string]any{"token": linkToken(y.PasswordLink), "password": "y password 1111"}, nil); st != 400 {
+		t.Fatalf("link survived disabling: %d", st)
+	}
+}
