@@ -459,3 +459,24 @@ func TestReturnedLinksWork(t *testing.T) {
 		t.Fatalf("link survived disabling: %d", st)
 	}
 }
+
+func TestAccountsCreatedByAdmin(t *testing.T) {
+	e := newEnv(t)
+	e.user("root@example.com", "correct horse battery", true)
+	e.user("wsadmin@example.com", "workspace admin pw", false)
+	root := e.login("root@example.com", "correct horse battery")
+	root.must("POST", "/api/admin/workspaces", map[string]any{"slug": "w1", "name": "W1"}, nil)
+	var m struct {
+		User store.User `json:"user"`
+	}
+	root.must("POST", "/api/w/w1/members", map[string]any{"email": "wsadmin@example.com", "role": "admin"}, &m)
+	wa := e.login("wsadmin@example.com", "workspace admin pw")
+	wa.must("POST", "/api/w/w1/members", map[string]any{"email": "made@example.com", "role": "viewer"}, nil)
+	var out struct {
+		Accounts []store.CreatedAccount `json:"accounts"`
+	}
+	root.must("GET", "/api/w/w1/members/"+m.User.ID.String()+"/created", nil, &out)
+	if len(out.Accounts) != 1 || out.Accounts[0].Email != "made@example.com" || !out.Accounts[0].StillMember {
+		t.Fatalf("created accounts: %+v", out.Accounts)
+	}
+}

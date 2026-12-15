@@ -842,7 +842,7 @@ func (s *Server) addMember(w http.ResponseWriter, r *http.Request) error {
 				return err
 			}
 		}
-		return s.audit(r, tx, "member.added", u.Email, map[string]any{"role": b.Role})
+		return s.audit(r, tx, "member.added", u.Email, map[string]any{"role": b.Role, "created": created, "user_id": u.ID.String()})
 	})
 	if err != nil {
 		return err
@@ -995,5 +995,23 @@ func (s *Server) listAudit(w http.ResponseWriter, r *http.Request) error {
 		es = []store.AuditEntry{}
 	}
 	httpx.JSON(w, 200, map[string]any{"entries": es})
+	return nil
+}
+
+// membersCreatedBy lists accounts that a member created in this workspace, so the
+// remaining admins can review them when that member leaves or loses admin rights.
+func (s *Server) membersCreatedBy(w http.ResponseWriter, r *http.Request) error {
+	uid, err := pathUUID(r, "user", "member")
+	if err != nil {
+		return err
+	}
+	us, err := s.Store.AccountsCreatedBy(r.Context(), s.Store.Pool, currentWS(r).ID, uid)
+	if err != nil {
+		return err
+	}
+	if us == nil {
+		us = []store.CreatedAccount{}
+	}
+	httpx.JSON(w, 200, map[string]any{"accounts": us})
 	return nil
 }

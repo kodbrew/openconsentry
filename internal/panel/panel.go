@@ -134,6 +134,7 @@ func (s *Server) Routes(mux *http.ServeMux) {
 	mux.Handle("PATCH /api/w/{ws}/members/{user}", w("admin", s.updateMember))
 	mux.Handle("DELETE /api/w/{ws}/members/{user}", w("admin", s.removeMember))
 	mux.Handle("POST /api/w/{ws}/members/{user}/password-link", w("admin", s.memberPasswordLink))
+	mux.Handle("GET /api/w/{ws}/members/{user}/created", w("admin", s.membersCreatedBy))
 	mux.Handle("GET /api/w/{ws}/audit", w("admin", s.listAudit))
 
 	mux.Handle("/api/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

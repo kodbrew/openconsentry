@@ -368,3 +368,30 @@ func (s *Store) LockWorkspace(ctx context.Context, tx pgx.Tx, id uuid.UUID) erro
 	_, err := tx.Exec(ctx, `SELECT 1 FROM workspaces WHERE id = $1 FOR UPDATE`, id)
 	return err
 }
+
+// CreatedAccount is an account a member created through the panel.
+type CreatedAccount struct {
+	ID          uuid.UUID  `json:"id"`
+	Email       string     `json:"email"`
+	Name        string     `json:"name"`
+	CreatedAt   time.Time  `json:"created_at"`
+	LastLoginAt *time.Time `json:"last_login_at"`
+	StillMember bool       `json:"still_member"`
+}
+
+// AccountsCreatedBy lists the accounts creatorID created in a workspace, from the audit log.
+func (s *Store) AccountsCreatedBy(ctx context.Context, q Q, workspaceID, creatorID uuid.UUID) ([]CreatedAccount, error) {
+	rows, err := q.Query(ctx, `SELECT DISTINCT ON (u.id) u.id, u.email, u.name, u.created_at, u.last_login_at,
+			EXISTS (SELECT 1 FROM workspace_members m WHERE m.workspace_id = $1 AND m.user_id = u.id)
+		FROM audit_log a JOIN users u ON u.id = (a.details->>'user_id')::uuid
+		WHERE a.workspace_id = $1 AND a.user_id = $2 AND a.action = 'member.added' AND a.details->>'created' = 'true'
+		ORDER BY u.id`, workspaceID, creatorID)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (CreatedAccount, error) {
+		var c CreatedAccount
+		err := r.Scan(&c.ID, &c.Email, &c.Name, &c.CreatedAt, &c.LastLoginAt, &c.StillMember)
+		return c, err
+	})
+}
