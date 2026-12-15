@@ -188,6 +188,10 @@ func (s *Server) adminUpdateUser(w http.ResponseWriter, r *http.Request) error {
 			if err := s.Store.SetSuperadmin(r.Context(), tx, id, *b.Superadmin); err != nil {
 				return err
 			}
+			if err := s.Store.Audit(r.Context(), tx, nil, userID(r), "user.superadmin_changed", u.Email,
+				map[string]any{"superadmin": *b.Superadmin, "via": "panel"}); err != nil {
+				return err
+			}
 			if *b.Superadmin {
 				if link, err = s.resetWorkspacePassword(r, tx, u); err != nil {
 					return err

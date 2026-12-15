@@ -19,7 +19,8 @@ type fakeProviders struct {
 	srv *httptest.Server
 
 	mu      sync.Mutex
-	fail    int // answer every call with this status when set
+	fail    int    // answer every call with this status when set
+	during  func() // runs while a translation request is at the provider
 	deepl   []map[string]any
 	deeplH  []http.Header
 	openai  []map[string]any
@@ -50,6 +51,9 @@ func newFakeProviders(t *testing.T) *fakeProviders {
 				{"lang":"en-US","usable_as_source":false,"usable_as_target":true},
 				{"lang":"de","usable_as_source":true,"usable_as_target":true}]`)
 		case "/deepl/v2/translate":
+			if f.during != nil {
+				f.during()
+			}
 			f.deepl = append(f.deepl, body)
 			f.deeplH = append(f.deeplH, r.Header.Clone())
 			var out []map[string]string
@@ -252,6 +256,39 @@ func TestTranslation(t *testing.T) {
 	}
 	if n := auditCount(t, e, "workspace.ai_translation_changed"); n != 2 {
 		t.Fatalf("toggle audit entries: %d", n)
+	}
+}
+
+// Text that left the server is audited even when the caller loses the role
+// that allowed it while the provider is still working.
+func TestTranslationAuditedWhenRoleLostMidCall(t *testing.T) {
+	f := newFakeProviders(t)
+	e := newEnvWith(t, f.configure)
+	e.user("root@example.com", "correct horse battery", true)
+	e.user("ed@example.com", "editor password 1", false)
+	root := e.login("root@example.com", "correct horse battery")
+	root.must("POST", "/api/admin/workspaces", map[string]any{"slug": "shop", "name": "Shop", "default_language": "tr", "languages": []string{"tr", "en"}}, nil)
+	root.must("POST", "/api/w/shop/members", map[string]any{"email": "ed@example.com", "role": "editor"}, nil)
+	root.must("PATCH", "/api/admin/workspaces/shop", map[string]any{"ai_translation": true}, nil)
+	var doc store.Document
+	root.must("POST", "/api/w/shop/documents", map[string]any{"key": "terms", "name": "Terms"}, &doc)
+	ed := e.login("ed@example.com", "editor password 1")
+
+	f.mu.Lock()
+	f.during = func() {
+		if _, err := e.st.Pool.Exec(context.Background(), `UPDATE workspace_members SET role = 'viewer'
+			WHERE user_id = (SELECT id FROM users WHERE email = 'ed@example.com')`); err != nil {
+			t.Error(err)
+		}
+	}
+	f.mu.Unlock()
+	ed.do("POST", "/api/w/shop/documents/"+doc.ID.String()+"/translate",
+		map[string]any{"from": "tr", "to": "en", "provider": "deepl", "title": "Başlık", "html": "<p>Metin</p>"}, nil)
+	if len(f.deepl) != 1 {
+		t.Fatalf("provider calls: %d", len(f.deepl))
+	}
+	if n := auditCount(t, e, "document.translated"); n != 1 {
+		t.Fatalf("translation audit entries after losing the role: %d", n)
 	}
 }
 

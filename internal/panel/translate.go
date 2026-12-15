@@ -112,10 +112,13 @@ func (s *Server) translateDocument(w http.ResponseWriter, r *http.Request) error
 			"%s cannot translate this language pair", providerLabel(b.Provider)).With("language", unsupported.Language)
 	}
 	// The text may have left this server: record that, whether or not it
-	// worked and even if the caller went away meanwhile, so the entry can't be
-	// skipped by cancelling the request.
+	// worked, even if the caller went away meanwhile and even if their rights
+	// changed during the call, so the entry can't be skipped by cancelling the
+	// request or by losing the role. Hence a plain transaction: the rights were
+	// checked before anything was sent, and re-checking them here could only
+	// lose the record.
 	ar := r.WithContext(context.WithoutCancel(r.Context()))
-	auditErr := s.tx(ar, func(tx pgx.Tx) error {
+	auditErr := s.Store.Tx(ar.Context(), func(tx pgx.Tx) error {
 		return s.audit(ar, tx, "document.translated", doc.Key, map[string]any{
 			"provider": b.Provider, "from": from, "to": to, "ok": terr == nil})
 	})

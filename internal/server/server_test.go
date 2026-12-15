@@ -856,3 +856,55 @@ func TestImportKeys(t *testing.T) {
 		}
 	}
 }
+
+// Every change to how an account signs in or what it may do leaves an entry.
+func TestAccountChangesAreAudited(t *testing.T) {
+	e := newEnv(t)
+	e.user("root@example.com", "correct horse battery", true)
+	root := e.login("root@example.com", "correct horse battery")
+	root.must("POST", "/api/admin/workspaces", map[string]any{"slug": "w1", "name": "W1"}, nil)
+	var created struct {
+		User         store.User `json:"user"`
+		PasswordLink string     `json:"password_link"`
+	}
+	root.must("POST", "/api/admin/users", map[string]any{"email": "x@example.com"}, &created)
+	e.anon().must("POST", "/api/auth/setup", map[string]any{"token": linkToken(created.PasswordLink), "password": "x password 1111"}, nil)
+	x := e.login("x@example.com", "x password 1111")
+	x.must("POST", "/api/me/password", map[string]any{"current": "x password 1111", "new": "x password 2222"}, nil)
+	root.must("PATCH", "/api/admin/users/"+created.User.ID.String(), map[string]any{"is_superadmin": true}, nil)
+	root.must("PATCH", "/api/admin/users/"+created.User.ID.String(), map[string]any{"is_superadmin": false}, nil)
+
+	// A workspace admin's invite is logged in that workspace.
+	var m struct {
+		PasswordLink string `json:"password_link"`
+	}
+	e.user("wsadmin@example.com", "workspace admin pw", false)
+	root.must("POST", "/api/w/w1/members", map[string]any{"email": "wsadmin@example.com", "role": "admin"}, nil)
+	e.login("wsadmin@example.com", "workspace admin pw").must("POST", "/api/w/w1/members", map[string]any{"email": "v@example.com", "role": "viewer"}, &m)
+	e.anon().must("POST", "/api/auth/setup", map[string]any{"token": linkToken(m.PasswordLink), "password": "v password 1111"}, nil)
+
+	for action, want := range map[string]int{"user.setup_completed": 2, "user.password_changed": 1, "user.superadmin_changed": 2} {
+		if n := auditCount(t, e, action); n != want {
+			t.Errorf("%s: %d entries, want %d", action, n, want)
+		}
+	}
+	var details string
+	if err := e.st.Pool.QueryRow(context.Background(), `SELECT string_agg(details::text, ' ' ORDER BY id) FROM audit_log
+		WHERE action = 'user.superadmin_changed'`).Scan(&details); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(details, `"superadmin": true`) || !strings.Contains(details, `"superadmin": false`) {
+		t.Fatalf("superadmin details: %s", details)
+	}
+	var inWorkspace int
+	if err := e.st.Pool.QueryRow(context.Background(), `SELECT count(*) FROM audit_log a JOIN workspaces w ON w.id = a.workspace_id
+		WHERE a.action = 'user.setup_completed' AND w.slug = 'w1'`).Scan(&inWorkspace); err != nil {
+		t.Fatal(err)
+	}
+	if inWorkspace != 1 {
+		t.Fatalf("workspace invite completion logged in the workspace: %d", inWorkspace)
+	}
+	if strings.Contains(details, "password 1111") {
+		t.Fatal("password in audit details")
+	}
+}

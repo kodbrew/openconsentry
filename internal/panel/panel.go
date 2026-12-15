@@ -482,6 +482,11 @@ func (s *Server) completeSetup(w http.ResponseWriter, r *http.Request) error {
 		if err := s.Store.SetPasswordFromLink(r.Context(), tx, cur.ID, hash, t.Scope == "workspace"); err != nil {
 			return err
 		}
+		// A workspace link shows up in that workspace's log, where its admin issued it.
+		if err := s.Store.Audit(r.Context(), tx, t.WorkspaceID, &cur.ID, "user.setup_completed", cur.Email,
+			map[string]any{"purpose": t.Purpose, "scope": t.Scope}); err != nil {
+			return err
+		}
 		if strings.TrimSpace(b.Name) != "" {
 			if err := s.Store.UpdateUserName(r.Context(), tx, cur.ID, b.Name); err != nil {
 				return err
@@ -622,6 +627,10 @@ func (s *Server) resolveOIDCUser(r *http.Request, id auth.Identity) (store.User,
 			if err := s.Store.SetSuperadmin(ctx, tx, u.ID, isAdmin); err != nil {
 				return err
 			}
+			if err := s.Store.Audit(ctx, tx, nil, nil, "user.superadmin_changed", u.Email,
+				map[string]any{"superadmin": isAdmin, "via": "oidc_group"}); err != nil {
+				return err
+			}
 		}
 		u, err = s.Store.UserByID(ctx, tx, u.ID)
 		return err
@@ -709,6 +718,9 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) error {
 			return apperr.New(409, "account_changed", "the account changed; sign in again")
 		}
 		if err := s.Store.SetPassword(r.Context(), tx, u.ID, hash); err != nil {
+			return err
+		}
+		if err := s.Store.Audit(r.Context(), tx, nil, &u.ID, "user.password_changed", u.Email, nil); err != nil {
 			return err
 		}
 		// The new epoch ends every session; sign this browser in again.
