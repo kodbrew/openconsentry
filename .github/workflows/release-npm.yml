@@ -4,8 +4,8 @@
 # repository and this workflow file (release-npm.yml) as its trusted publisher
 # on npmjs.com.
 #
-# Two jobs: "build" installs dependencies, tests, builds and packs the three
-# tarballs with a read-only token. "publish" is the only job with id-token:
+# Two jobs: "build" installs dependencies (without their install scripts),
+# tests, builds and packs the three tarballs with a read-only token. "publish" is the only job with id-token:
 # write; it installs nothing and runs no package scripts, it only publishes
 # the tarballs that "build" produced.
 #
@@ -39,7 +39,10 @@ jobs:
             have=$(node -p "require('./$p/package.json').version")
             [ "$have" = "$want" ] || { echo "$p is $have, tag says $want"; exit 1; }
           done
-      - run: npm ci
+      # No dependency install scripts: the SDKs build with tsc alone, and the
+      # only packages with install scripts (esbuild for the docs, fsevents on
+      # macOS) are not used here.
+      - run: npm ci --ignore-scripts
       - run: npm test --workspace @openconsentry/node
       - run: npm run build --workspace @openconsentry/node
       - run: npm run build --workspace @openconsentry/react
