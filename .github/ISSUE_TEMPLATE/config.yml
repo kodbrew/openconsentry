@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/kodbrew/openconsentry/security/advisories/new
+    about: Report vulnerabilities privately. Never open a public issue for a security problem.
+  - name: Questions and documentation
+    url: https://kodbrew.github.io/openconsentry/
+    about: The documentation answers most questions about setup, SDKs and the API.
