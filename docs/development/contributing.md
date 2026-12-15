@@ -12,7 +12,7 @@ Set up your machine with [Setting up](./setup).
 
 ## Making a change
 
-1. Fork the repository and create a branch from `main`.
+1. Fork the repository and create a branch from `master`.
 2. Make a focused change. One topic per pull request.
 3. Run the checks and tests ([Tests](./testing)):
 
@@ -51,7 +51,7 @@ Every commit must carry a `Signed-off-by` line, which certifies that you wrote t
 git commit -s -m "Reject imports dated in the future"
 ```
 
-This appends `Signed-off-by: Your Name <you@example.com>` using your git name and email. To add it to commits you have already made: `git rebase --signoff main`.
+This appends `Signed-off-by: Your Name <you@example.com>` using your git name and email. To add it to commits you have already made: `git rebase --signoff master`.
 
 ## Licenses
 

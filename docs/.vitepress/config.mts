@@ -92,7 +92,7 @@ export default defineConfig({
     ],
     socialLinks: [{ icon: 'github', link: 'https://github.com/kodbrew/openconsentry' }],
     search: { provider: 'local' },
-    editLink: { pattern: 'https://github.com/kodbrew/openconsentry/edit/main/docs/:path' },
+    editLink: { pattern: 'https://github.com/kodbrew/openconsentry/edit/master/docs/:path' },
     footer: { message: 'Server under AGPL-3.0, SDKs under Apache-2.0.' },
   },
 })

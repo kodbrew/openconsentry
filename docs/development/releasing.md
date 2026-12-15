@@ -7,7 +7,7 @@ How OpenConsentry's pieces are released: the Docker image, the Go SDK, the npm p
 | Server (Docker image) | Built by hand with `make image` or `docker build`; no workflow publishes it |
 | Go SDK | A git tag `sdk/go/vX.Y.Z` |
 | JavaScript SDKs | A git tag `sdk-js-vX.Y.Z`, handled by the `Release npm packages` workflow |
-| Documentation | The `Docs` workflow on pushes to `main` |
+| Documentation | The `Docs` workflow on pushes to `master` |
 
 Before any release run `make check` and `make test`, and make sure CI is green on the commit you are tagging.
 
@@ -88,7 +88,7 @@ The `publish` job has the condition `vars.NPM_PUBLISH_ENABLED == 'true'`. Until 
 
 ## Documentation
 
-`.github/workflows/docs.yml` builds this site and publishes it to GitHub Pages (`https://kodbrew.github.io/openconsentry/`). It runs on pushes to `main` that touch `docs/**`, `sdk/**/README.md` or the workflow itself, and manually (`workflow_dispatch`). It:
+`.github/workflows/docs.yml` builds this site and publishes it to GitHub Pages (`https://kodbrew.github.io/openconsentry/`). It runs on pushes to `master` that touch `docs/**`, `sdk/**/README.md` or the workflow itself, and manually (`workflow_dispatch`). It:
 
 1. checks out, sets up Node 24, runs `npm ci`;
 2. runs `npm run build --workspace docs` (VitePress fails on dead internal links);

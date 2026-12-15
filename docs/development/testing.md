@@ -73,7 +73,7 @@ Playwright starts the example backend (port 5198) and Vite (port 5199) itself. I
 
 ## What CI runs
 
-`.github/workflows/ci.yml` runs on pushes to `main` and on pull requests:
+`.github/workflows/ci.yml` runs on pushes to `master` and on pull requests:
 
 | Job | Steps |
 |---|---|
