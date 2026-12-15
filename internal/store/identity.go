@@ -86,11 +86,12 @@ func (s *Store) UserByOIDC(ctx context.Context, q Q, issuer, subject string) (Us
 // Link revocation policy:
 //   - Any change to how a user authenticates (password set or cleared, SSO
 //     linked, account disabled) revokes all of their password links.
-//   - Any widening of what the account may do (superadmin, a new workspace)
-//     revokes the links workspace admins issued; links from instance admins
-//     stay valid, they were meant for the account whatever its rights.
+//   - Granting superadmin revokes every link: a link handed out for a lesser
+//     account must not become a key to the instance. The caller issues a fresh
+//     instance link when the account still needs one.
+//   - A new workspace membership revokes the links workspace admins issued;
+//     instance links stay valid.
 const revokeTokens = `, _revoke AS (DELETE FROM user_tokens WHERE user_id = $1)`
-const revokeWorkspaceTokens = `, _revoke AS (DELETE FROM user_tokens WHERE user_id = $1 AND scope = 'workspace')`
 
 // LinkOIDC binds an OIDC identity to a user, refreshes its name and drops any password.
 func (s *Store) LinkOIDC(ctx context.Context, q Q, id uuid.UUID, issuer, subject, name string) error {
@@ -102,7 +103,11 @@ func (s *Store) LinkOIDC(ctx context.Context, q Q, id uuid.UUID, issuer, subject
 
 // SetSuperadmin sets the superadmin flag.
 func (s *Store) SetSuperadmin(ctx context.Context, q Q, id uuid.UUID, v bool) error {
-	_, err := q.Exec(ctx, `WITH _u AS (UPDATE users SET is_superadmin = $2 WHERE id = $1 RETURNING 1)`+revokeWorkspaceTokens+`
+	revoke := ""
+	if v {
+		revoke = revokeTokens
+	}
+	_, err := q.Exec(ctx, `WITH _u AS (UPDATE users SET is_superadmin = $2 WHERE id = $1 RETURNING 1)`+revoke+`
 		SELECT 1`, id, v)
 	return err
 }

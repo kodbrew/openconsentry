@@ -438,12 +438,17 @@ func TestReturnedLinksWork(t *testing.T) {
 	}
 	anon.must("POST", "/api/auth/setup", map[string]any{"token": linkToken(moved.PasswordLink), "password": "v password 2222"}, nil)
 
-	// Instance invite survives promotion and a new membership.
+	// Promotion revokes the old invite and returns a fresh one; an instance invite
+	// survives a new membership.
 	var x linkResp
 	root.must("POST", "/api/admin/users", map[string]any{"email": "x@example.com"}, &x)
-	root.must("PATCH", "/api/admin/users/"+x.User.ID.String(), map[string]any{"is_superadmin": true}, nil)
+	var promoted linkResp
+	root.must("PATCH", "/api/admin/users/"+x.User.ID.String(), map[string]any{"is_superadmin": true}, &promoted)
+	if st, _ := anon.do("POST", "/api/auth/setup/peek", map[string]any{"token": linkToken(x.PasswordLink)}, nil); st != 400 {
+		t.Fatalf("pre-promotion invite survived: %d", st)
+	}
 	wa.must("POST", "/api/w/w1/members", map[string]any{"email": "x@example.com", "role": "viewer"}, nil)
-	anon.must("POST", "/api/auth/setup", map[string]any{"token": linkToken(x.PasswordLink), "password": "x password 1111"}, nil)
+	anon.must("POST", "/api/auth/setup", map[string]any{"token": linkToken(promoted.PasswordLink), "password": "x password 1111"}, nil)
 
 	// Disabling kills links; a disabled account cannot set a password.
 	var y linkResp

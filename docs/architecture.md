@@ -158,8 +158,10 @@ workspaces. `OC_OIDC_ADMIN_GROUP`, when set, is authoritative for superadmin.
 The first superadmin is created with `openconsentry user create --superadmin`.
 
 Password links are one-time, valid for 7 days, and carry the token in the URL
-fragment so it never reaches access logs or traces. Any change to an account's
-password, superadmin flag or SSO link revokes its outstanding links. Links that
+fragment so it never reaches access logs or traces. Setting or clearing a
+password, linking SSO, disabling the account or granting superadmin revokes all
+of its outstanding links (a promoted pending account gets a fresh one); a new
+workspace membership revokes the links workspace admins issued. Links that
 a workspace admin hands out work only while the account is still pending and
 confined to that workspace; an account whose password came from such a link
 gets a fresh link from an instance admin before it becomes superadmin or joins

@@ -181,6 +181,12 @@ func (s *Server) adminUpdateUser(w http.ResponseWriter, r *http.Request) error {
 				if link, err = s.resetWorkspacePassword(r, tx, u); err != nil {
 					return err
 				}
+				// A pending account's invite was revoked: hand out a fresh one.
+				if link == "" && !u.HasPassword && !u.SSO {
+					if link, err = s.passwordLink(r, tx, u, "setup", "instance"); err != nil {
+						return err
+					}
+				}
 			}
 		}
 		if b.Disabled != nil {
