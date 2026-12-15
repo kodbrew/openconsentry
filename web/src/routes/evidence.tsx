@@ -1,22 +1,26 @@
 import { useState } from 'react'
 import { Link, useNavigate, useSearch } from '@tanstack/react-router'
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
-import { Fingerprint, Link2, ShieldAlert, ShieldCheck } from 'lucide-react'
+import { Fingerprint, KeyRound, Link2, ShieldAlert, ShieldCheck } from 'lucide-react'
 import { get, post } from '@/lib/api'
-import { useWsApi } from '@/lib/ws'
+import { keepWhileFiltering, useWsApi } from '@/lib/ws'
+import { languageName } from '@/lib/languages'
+import { cn } from '@/lib/utils'
 import { can, useWorkspace } from '@/lib/session'
 import type { ChainReport, ConsentEvent, DocumentSummary } from '@/lib/types'
 import { useI18n } from '@/i18n'
 import { PageHeader } from '@/components/shell'
 import { ActionBadge } from '@/components/status'
-import { Table, Td, Th, Tr } from '@/components/table'
+import { Table, TableSkeleton, Td, Th, Tr } from '@/components/table'
 import { CopyButton } from '@/components/copy'
 import { Button } from '@/components/ui/button'
 import { Dialog } from '@/components/ui/dialog'
-import { NativeSelect } from '@/components/ui/field'
-import { Badge, Empty, ErrorNote, Mono, Panel, Skeleton } from '@/components/ui/misc'
+import { Select } from '@/components/ui/select'
+import { Badge, Empty, ErrorNote, Mono, Panel } from '@/components/ui/misc'
 
-type EvSearch = { action?: string; document?: string }
+type EvSearch = { action?: string; document?: string; days?: number }
+
+const periods = [7, 30, 90, 365] as const
 
 export function EvidencePage() {
   const { t, dateTime } = useI18n()
@@ -34,10 +38,17 @@ export function EvidencePage() {
     initialPageParam: 0,
     queryFn: ({ pageParam }) =>
       get<{ events: ConsentEvent[] }>(
-        api.withMode('/events', { action: search.action, document: search.document, before: pageParam ? String(pageParam) : undefined }),
+        api.withMode('/events', {
+          action: search.action,
+          document: search.document,
+          days: search.days ? String(search.days) : undefined,
+          before: pageParam ? String(pageParam) : undefined,
+        }),
       ),
     getNextPageParam: (last) => (last.events.length === 50 ? last.events[last.events.length - 1].seq : undefined),
+    placeholderData: keepWhileFiltering(api.slug, api.mode),
   })
+  const filtered = !!(search.action || search.document || search.days)
   const rows = q.data?.pages.flatMap((p) => p.events) ?? []
   const setSearch = (patch: Partial<EvSearch>) => navigate({ to: `${base}/evidence`, search: { ...search, ...patch }, replace: true })
 
@@ -46,35 +57,89 @@ export function EvidencePage() {
       <PageHeader title={t('nav.evidence')} description={t('evidence.description')} />
       {can(role, 'publisher') && <ChainCheck />}
       <div className="flex flex-wrap gap-2">
-        <NativeSelect aria-label={t('evidence.action')} className="w-auto" value={search.action ?? ''} onChange={(e) => setSearch({ action: e.target.value || undefined })}>
-          <option value="">{t('evidence.allActions')}</option>
-          <option value="accepted">{t('status.accepted')}</option>
-          <option value="declined">{t('status.declined')}</option>
-          <option value="withdrawn">{t('status.withdrawn')}</option>
-        </NativeSelect>
-        <NativeSelect aria-label={t('evidence.document')} className="w-auto" value={search.document ?? ''} onChange={(e) => setSearch({ document: e.target.value || undefined })}>
-          <option value="">{t('customers.anyDocument')}</option>
-          {docs.data?.documents.map((d) => (
-            <option key={d.id} value={d.id}>
-              {d.name}
-            </option>
-          ))}
-        </NativeSelect>
+        <Select
+          aria-label={t('evidence.period')}
+          className="min-w-40 flex-1 sm:w-auto sm:flex-none"
+          value={search.days ? String(search.days) : ''}
+          onChange={(v) => setSearch({ days: v ? Number(v) : undefined })}
+          options={[
+            { value: '', label: t('evidence.anyTime') },
+            ...periods.map((d) => ({ value: String(d), label: t(d === 365 ? 'evidence.lastYear' : 'evidence.lastDays', { n: d }) })),
+            // A period typed into the address that is not in the list still shows.
+            ...(search.days && !(periods as readonly number[]).includes(search.days) ? [{ value: String(search.days), label: t('evidence.lastDays', { n: search.days }) }] : []),
+          ]}
+        />
+        <Select
+          aria-label={t('evidence.action')}
+          className="min-w-40 flex-1 sm:w-auto sm:flex-none"
+          value={search.action ?? ''}
+          onChange={(v) => setSearch({ action: v || undefined })}
+          options={[
+            { value: '', label: t('evidence.allActions') },
+            { value: 'accepted', label: t('status.accepted') },
+            { value: 'declined', label: t('status.declined') },
+            { value: 'withdrawn', label: t('status.withdrawn') },
+          ]}
+        />
+        <Select
+          aria-label={t('evidence.document')}
+          className="min-w-40 flex-1 sm:w-auto sm:flex-none"
+          value={search.document ?? ''}
+          onChange={(v) => setSearch({ document: v || undefined })}
+          options={[{ value: '', label: t('customers.anyDocument') }, ...(docs.data?.documents.map((d) => ({ value: d.id, label: d.name })) ?? [])]}
+        />
+        {filtered && !(q.data && rows.length === 0) && (
+          <Button variant="ghost" onClick={() => navigate({ to: `${base}/evidence`, search: {}, replace: true })}>
+            {t('common.clearFilters')}
+          </Button>
+        )}
       </div>
-      <Panel>
+      <Panel className={cn('transition-opacity', q.isPlaceholderData && 'opacity-60')}>
         {q.isError ? (
           <div className="p-4">
             <ErrorNote error={q.error} />
           </div>
         ) : !q.data ? (
-          <div className="space-y-2 p-4">
-            <Skeleton className="h-8" />
-            <Skeleton className="h-8" />
-          </div>
+          <TableSkeleton
+            rows={8}
+            columns={[
+              { label: '#', className: 'w-16', bar: 'w-6' },
+              { label: t('evidence.customer'), bar: 'w-20' },
+              { label: t('evidence.document'), bar: 'w-44' },
+              { label: t('evidence.action'), shape: 'badge' },
+              { label: t('evidence.source'), bar: 'w-24' },
+              { label: t('evidence.when'), className: 'text-right', bar: 'w-28' },
+            ]}
+          />
         ) : rows.length === 0 ? (
-          <Empty icon={<Fingerprint />} title={t('evidence.empty')}>
-            {t('evidence.emptyHint')}
-          </Empty>
+          filtered ? (
+            <Empty
+              icon={<Fingerprint />}
+              title={t('evidence.noMatch')}
+              action={
+                <Button size="sm" onClick={() => navigate({ to: `${base}/evidence`, search: {}, replace: true })}>
+                  {t('common.clearFilters')}
+                </Button>
+              }
+            >
+              {t('evidence.noMatchHint')}
+            </Empty>
+          ) : (
+            <Empty
+              icon={<Fingerprint />}
+              title={t('evidence.empty')}
+              action={
+                <Button asChild size="sm">
+                  <Link to="/w/$ws/developers" params={{ ws: ws.slug }}>
+                    <KeyRound />
+                    {t('empty.connectApp')}
+                  </Link>
+                </Button>
+              }
+            >
+              {t('evidence.emptyHint')}
+            </Empty>
+          )
         ) : (
           <>
             <Table>
@@ -178,7 +243,7 @@ function ChainCheck() {
 
 /** Everything recorded for one decision, including what makes it verifiable. */
 export function EventDetail({ event: e }: { event: ConsentEvent }) {
-  const { t, dateTime } = useI18n()
+  const { t, dateTime, locale } = useI18n()
   const row = (label: string, value: React.ReactNode) => (
     <div className="grid grid-cols-[9rem_minmax(0,1fr)] gap-3 border-b border-rule py-2 last:border-b-0">
       <dt className="text-[13px] text-muted">{label}</dt>
@@ -199,7 +264,7 @@ export function EventDetail({ event: e }: { event: ConsentEvent }) {
         {row(
           t('evidence.document'),
           <span>
-            {e.document_name || e.document} v{e.version} ({e.language.toUpperCase()}) <Mono className="text-muted">{e.document}</Mono>
+            {e.document_name || e.document} v{e.version} · {languageName(e.language, locale)} <Mono className="text-muted">{e.document}</Mono>
           </span>,
         )}
         {row(t('evidence.textHash'), hash(e.sha256))}

@@ -48,15 +48,3 @@ export function Field({
     </div>
   )
 }
-
-export function NativeSelect({
-  className,
-  children,
-  ...props
-}: React.SelectHTMLAttributes<HTMLSelectElement>) {
-  return (
-    <select className={cn(control, 'h-9 appearance-none bg-[length:16px] pr-8', className)} {...props}>
-      {children}
-    </select>
-  )
-}

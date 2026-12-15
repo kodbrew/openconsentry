@@ -253,6 +253,21 @@ func TestEndToEnd(t *testing.T) {
 	if !rep.OK || rep.Events != 1 {
 		t.Fatalf("verify: %+v", rep)
 	}
+	// The overview cards open the evidence list filtered to the same window.
+	var evs struct {
+		Events []store.Event `json:"events"`
+	}
+	admin.must("GET", "/api/w/shop/events?mode=live&days=30", nil, &evs)
+	if len(evs.Events) != 1 {
+		t.Fatalf("events in 30 days: %d", len(evs.Events))
+	}
+	admin.must("GET", "/api/w/shop/events?mode=live&days=30&action=withdrawn", nil, &evs)
+	if len(evs.Events) != 0 {
+		t.Fatalf("withdrawn in 30 days: %d", len(evs.Events))
+	}
+	if st, _ := admin.do("GET", "/api/w/shop/events?mode=live&days=0", nil, nil); st != 400 {
+		t.Fatalf("days=0 must be rejected: %d", st)
+	}
 
 	// Roles: a viewer can read but not publish; outsiders do not see the workspace.
 	var added struct {

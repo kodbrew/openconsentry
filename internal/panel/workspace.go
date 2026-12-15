@@ -660,6 +660,14 @@ func (s *Server) listEvents(w http.ResponseWriter, r *http.Request) error {
 		}
 		f.BeforeSeq = n
 	}
+	if v := q.Get("days"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > 3650 {
+			return apperr.Invalid("days must be a number from 1 to 3650")
+		}
+		since := time.Now().Add(-time.Duration(n) * 24 * time.Hour)
+		f.Since = &since
+	}
 	for name, dst := range map[string]**uuid.UUID{"document": &f.DocumentID, "customer": &f.CustomerID} {
 		if v := q.Get(name); v != "" {
 			id, err := uuid.Parse(v)

@@ -8,13 +8,15 @@ import { useMe } from '@/lib/session'
 import type { User, Workspace } from '@/lib/types'
 import { useI18n } from '@/i18n'
 import { PageHeader } from '@/components/shell'
-import { Table, Td, Th, Tr } from '@/components/table'
+import { Table, TableSkeleton, Td, Th, Tr } from '@/components/table'
 import { SecretBox } from '@/components/copy'
 import { Button } from '@/components/ui/button'
 import { Dialog } from '@/components/ui/dialog'
 import { Field, Input } from '@/components/ui/field'
+import { LanguagePicker } from '@/components/ui/language-picker'
+import { languageName } from '@/lib/languages'
 import { Menu, MenuContent, MenuItem, MenuTrigger } from '@/components/ui/menu'
-import { Badge, ErrorNote, Mono, Panel, PanelHeader, Skeleton } from '@/components/ui/misc'
+import { Badge, ErrorNote, Mono, Panel, PanelHeader } from '@/components/ui/misc'
 
 export function AdminPage() {
   const { t } = useI18n()
@@ -43,7 +45,7 @@ export function AdminPage() {
 }
 
 function Workspaces() {
-  const { t, date } = useI18n()
+  const { t, date, locale } = useI18n()
   const qc = useQueryClient()
   const [creating, setCreating] = useState(false)
   const q = useQuery({ queryKey: ['admin-workspaces'], queryFn: () => get<{ workspaces: Workspace[] }>('/api/admin/workspaces') })
@@ -69,7 +71,15 @@ function Workspaces() {
         }
       />
       {!q.data ? (
-        <Skeleton className="m-4 h-16" />
+        <TableSkeleton
+          rows={2}
+          columns={[
+            { label: t('settings.name'), bar: 'w-32', sub: 'w-20' },
+            { label: t('settings.languages'), bar: 'w-28' },
+            { label: t('admin.created'), bar: 'w-20' },
+            { className: 'text-right', shape: 'control', bar: 'w-24' },
+          ]}
+        />
       ) : (
         <Table>
           <thead>
@@ -95,7 +105,7 @@ function Workspaces() {
                     <Mono className="text-muted">{w.slug}</Mono>
                   </div>
                 </Td>
-                <Td className="font-mono text-[12.5px] uppercase">{w.languages.join(' ')}</Td>
+                <Td>{[w.default_language, ...w.languages.filter((l) => l !== w.default_language)].map((l) => languageName(l, locale)).join(', ')}</Td>
                 <Td className="text-muted">{date(w.created_at)}</Td>
                 <Td className="text-right">
                   {w.archived_at ? (
@@ -161,8 +171,8 @@ function CreateWorkspace({ open, onOpenChange }: { open: boolean; onOpenChange: 
         <Field label={t('admin.slug')} hint={t('admin.slugHint')}>
           {(id) => <Input id={id} required className="font-mono" pattern="[a-z0-9]([a-z0-9\-]{0,38}[a-z0-9])?" value={slug} onChange={(e) => setSlug(e.target.value)} />}
         </Field>
-        <Field label={t('settings.defaultLanguage')}>
-          {(id) => <Input id={id} required maxLength={2} className="w-20 font-mono" value={lang} onChange={(e) => setLang(e.target.value.toLowerCase())} />}
+        <Field label={t('settings.defaultLanguage')} hint={t('admin.languageHint')}>
+          {(id) => <LanguagePicker id={id} className="max-w-64" value={lang} onChange={setLang} />}
         </Field>
       </form>
     </Dialog>
@@ -204,7 +214,15 @@ function Users({ onLink }: { onLink: (email: string, url: string) => void }) {
         }
       />
       {!q.data ? (
-        <Skeleton className="m-4 h-16" />
+        <TableSkeleton
+          rows={3}
+          columns={[
+            { label: t('team.member'), bar: 'w-32', sub: 'w-44' },
+            { label: t('admin.access'), shape: 'badge' },
+            { label: t('team.lastSignIn'), bar: 'w-20' },
+            { shape: 'control', bar: 'w-8' },
+          ]}
+        />
       ) : (
         <Table>
           <thead>

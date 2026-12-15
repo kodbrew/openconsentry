@@ -37,9 +37,12 @@ const documents = createRoute({ getParentRoute: () => ws, path: '/documents', co
 const document = createRoute({
   getParentRoute: () => ws,
   path: '/documents/$id',
-  validateSearch: (s: Record<string, unknown>): { v?: number; tab?: 'edit' | 'compare' | 'read' } => ({
+  validateSearch: (s: Record<string, unknown>): { v?: number; tab?: 'edit' | 'compare' | 'read' | 'preview' } => ({
     v: typeof s.v === 'number' ? s.v : typeof s.v === 'string' && /^\d+$/.test(s.v) ? Number(s.v) : undefined,
-    tab: s.tab === 'edit' || s.tab === 'compare' || s.tab === 'read' ? (s.tab as 'edit' | 'compare' | 'read') : undefined,
+    tab:
+      s.tab === 'edit' || s.tab === 'compare' || s.tab === 'read' || s.tab === 'preview'
+        ? (s.tab as 'edit' | 'compare' | 'read' | 'preview')
+        : undefined,
   }),
   component: DocumentPage,
 })
@@ -60,10 +63,14 @@ const customer = createRoute({ getParentRoute: () => ws, path: '/customers/$id',
 const evidence = createRoute({
   getParentRoute: () => ws,
   path: '/evidence',
-  validateSearch: (s: Record<string, unknown>): { action?: string; document?: string } => ({
-    action: typeof s.action === 'string' ? s.action : undefined,
-    document: typeof s.document === 'string' ? s.document : undefined,
-  }),
+  validateSearch: (s: Record<string, unknown>): { action?: string; document?: string; days?: number } => {
+    const days = typeof s.days === 'number' ? s.days : typeof s.days === 'string' && /^\d+$/.test(s.days) ? Number(s.days) : undefined
+    return {
+      action: typeof s.action === 'string' ? s.action : undefined,
+      document: typeof s.document === 'string' ? s.document : undefined,
+      days: days && days > 0 && days <= 3650 ? Math.floor(days) : undefined,
+    }
+  },
   component: EvidencePage,
 })
 const developers = createRoute({ getParentRoute: () => ws, path: '/developers', component: DevelopersPage })

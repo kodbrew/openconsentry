@@ -10,11 +10,13 @@ import type { DocumentSummary, Gate, GateResult } from '@/lib/types'
 import { useI18n } from '@/i18n'
 import { PageHeader } from '@/components/shell'
 import { DocStatusBadge } from '@/components/status'
-import { Table, Td, Th, Tr } from '@/components/table'
+import { Table, TableSkeleton, Td, Th, Tr } from '@/components/table'
 import { Button } from '@/components/ui/button'
 import { Dialog } from '@/components/ui/dialog'
-import { Field, Input, NativeSelect, Textarea } from '@/components/ui/field'
-import { Badge, Empty, ErrorNote, Mono, Panel, PanelHeader, Skeleton } from '@/components/ui/misc'
+import { Field, Input, Textarea } from '@/components/ui/field'
+import { Select } from '@/components/ui/select'
+import { LanguageLabel } from '@/components/ui/language-picker'
+import { Badge, Bar, Empty, ErrorNote, Mono, Panel, PanelHeader } from '@/components/ui/misc'
 
 function useGateList() {
   const api = useWsApi()
@@ -55,24 +57,28 @@ export function GatesPage() {
             <ErrorNote error={q.error} />
           </div>
         ) : !q.data ? (
-          <div className="space-y-2 p-4">
-            <Skeleton className="h-8" />
-            <Skeleton className="h-8" />
-          </div>
+          <TableSkeleton
+            rows={3}
+            columns={[
+              { label: t('gates.name'), bar: 'w-32', sub: 'w-16' },
+              { label: t('gates.documents'), bar: 'w-56', shape: 'badge' },
+              { label: t('gates.state'), className: 'text-right', shape: 'badge' },
+            ]}
+          />
         ) : q.data.gates.length === 0 ? (
           <Empty
             icon={<ShieldCheck />}
             title={t('gates.empty')}
             action={
               can(role, 'publisher') && (
-                <Button variant="primary" onClick={() => setCreating(true)}>
+                <Button variant="primary" size="sm" onClick={() => setCreating(true)}>
                   <Plus />
                   {t('gates.new')}
                 </Button>
               )
             }
           >
-            {t('gates.emptyHint')}
+            {can(role, 'publisher') ? t('gates.emptyHint') : t('gates.emptyHintViewer')}
           </Empty>
         ) : (
           <Table>
@@ -208,7 +214,7 @@ export function GatePage() {
   }, [q.data])
 
   if (q.isError) return <ErrorNote error={q.error} />
-  if (!q.data) return <Skeleton className="h-96" />
+  if (!q.data) return <GateSkeleton editable={editable} />
   const g = q.data
   const byId = new Map(docs.data?.documents.map((d) => [d.id, d]))
   const available = docs.data?.documents.filter((d) => !rows.some((r) => r.document_id === d.id)) ?? []
@@ -312,19 +318,14 @@ export function GatePage() {
             )}
             {editable && available.length > 0 && (
               <div className="border-t border-rule px-4 py-3">
-                <NativeSelect
+                <Select
                   aria-label={t('gates.addDocument')}
                   className="max-w-sm"
                   value=""
-                  onChange={(e) => e.target.value && change([...rows, { document_id: e.target.value, required: true }])}
-                >
-                  <option value="">{t('gates.addDocument')}</option>
-                  {available.map((d) => (
-                    <option key={d.id} value={d.id}>
-                      {d.name}
-                    </option>
-                  ))}
-                </NativeSelect>
+                  placeholder={t('gates.addDocument')}
+                  onChange={(v) => v && change([...rows, { document_id: v, required: true }])}
+                  options={available.map((d) => ({ value: d.id, label: d.name }))}
+                />
               </div>
             )}
           </Panel>
@@ -374,6 +375,76 @@ export function GatePage() {
   )
 }
 
+/** The gate page's frame while it loads. */
+function GateSkeleton({ editable }: { editable: boolean }) {
+  const { t } = useI18n()
+  const { ws } = useWorkspace()
+  return (
+    <div className="space-y-6" aria-busy="true">
+      <PageHeader
+        back={
+          <Link to="/w/$ws/gates" params={{ ws: ws.slug }} className="inline-flex items-center gap-1 text-[13px] text-muted hover:text-ink">
+            <ArrowLeft className="size-3.5" />
+            {t('nav.gates')}
+          </Link>
+        }
+        title={<Bar className="w-40" />}
+        description={<Bar className="w-16" />}
+        actions={
+          editable && (
+            <>
+              <Button variant="ghost" disabled>
+                <Trash2 />
+                {t('common.delete')}
+              </Button>
+              <Button variant="primary" disabled>
+                {t('common.save')}
+              </Button>
+            </>
+          )
+        }
+      />
+      <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_24rem]">
+        <div className="space-y-6">
+          <Panel>
+            <PanelHeader title={t('gates.documents')} description={t('gates.documentsHint')} />
+            <ol className="divide-y divide-rule">
+              {[0, 1, 2].map((i) => (
+                <li key={i} className="flex items-center gap-3 px-4 py-2.5">
+                  <span className="w-5" />
+                  <span className="min-w-0 flex-1">
+                    <Bar className="w-44" />
+                  </span>
+                  <Bar className={editable ? 'h-8 w-48 rounded-md' : 'w-20'} />
+                </li>
+              ))}
+            </ol>
+          </Panel>
+          <Panel>
+            <PanelHeader title={t('gates.details')} />
+            <div className="space-y-4 p-4">
+              <Field label={t('gates.name')}>{(fid) => <Input id={fid} disabled />}</Field>
+              <Field label={t('gates.descriptionLabel')} hint={t('gates.descriptionHint')}>
+                {(fid) => <Textarea id={fid} disabled />}
+              </Field>
+            </div>
+          </Panel>
+        </div>
+        <Panel className="self-start">
+          <PanelHeader title={t('gates.preview')} description={t('gates.previewHint')} />
+          <div className="space-y-3 p-4">
+            <Input disabled aria-label={t('gates.previewCustomer')} placeholder={t('gates.previewCustomer')} />
+            <Button disabled className="w-full justify-center">
+              {t('gates.runPreview')}
+            </Button>
+            <p className="text-[12px] text-muted">{t('gates.previewEmpty')}</p>
+          </div>
+        </Panel>
+      </div>
+    </div>
+  )
+}
+
 /** Asks the server what this gate would decide for a customer, without recording anything. */
 function GatePreview({ gate }: { gate: Gate }) {
   const { t } = useI18n()
@@ -411,13 +482,14 @@ function GatePreview({ gate }: { gate: Gate }) {
             onChange={(e) => setCustomer(e.target.value)}
           />
           {langs.length > 1 && (
-            <NativeSelect aria-label={t('settings.language')} className="w-20" value={lang} onChange={(e) => setLang(e.target.value)}>
-              {langs.map((l) => (
-                <option key={l} value={l}>
-                  {l.toUpperCase()}
-                </option>
-              ))}
-            </NativeSelect>
+            <Select
+              aria-label={t('settings.language')}
+              className="w-36 shrink-0"
+              align="end"
+              value={lang}
+              onChange={setLang}
+              options={langs.map((l) => ({ value: l, label: <LanguageLabel code={l} /> }))}
+            />
           )}
         </div>
         <Button type="submit" loading={busy} className="w-full justify-center">

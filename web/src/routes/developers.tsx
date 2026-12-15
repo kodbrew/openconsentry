@@ -8,12 +8,12 @@ import { can, useWorkspace } from '@/lib/session'
 import type { ApiKey, Gate, Mode } from '@/lib/types'
 import { useI18n } from '@/i18n'
 import { PageHeader } from '@/components/shell'
-import { Table, Td, Th, Tr } from '@/components/table'
+import { Table, TableSkeleton, Td, Th, Tr } from '@/components/table'
 import { CopyButton, SecretBox } from '@/components/copy'
 import { Button } from '@/components/ui/button'
 import { Dialog } from '@/components/ui/dialog'
 import { Field, Input } from '@/components/ui/field'
-import { Badge, Empty, ErrorNote, Mono, Panel, PanelHeader, Segmented, Skeleton } from '@/components/ui/misc'
+import { Badge, Empty, ErrorNote, Mono, Panel, PanelHeader, Segmented } from '@/components/ui/misc'
 
 export function DevelopersPage() {
   const { t } = useI18n()
@@ -52,9 +52,27 @@ function Keys() {
           <ErrorNote error={q.error} />
         </div>
       ) : !q.data ? (
-        <Skeleton className="m-4 h-16" />
+        <TableSkeleton
+          rows={3}
+          columns={[
+            { label: t('dev.keyName'), bar: 'w-28', sub: 'w-32' },
+            { label: t('dev.mode'), shape: 'badge', bar: 'w-12' },
+            { label: t('dev.prefix'), bar: 'w-24' },
+            { label: t('dev.lastUsed'), bar: 'w-20' },
+            { className: 'text-right', shape: 'control', bar: 'w-20' },
+          ]}
+        />
       ) : keys.length === 0 ? (
-        <Empty icon={<KeyRound />} title={t('dev.noKeys')}>
+        <Empty
+          icon={<KeyRound />}
+          title={t('dev.noKeys')}
+          action={
+            <Button size="sm" variant="primary" onClick={() => setCreating(true)}>
+              <Plus />
+              {t('dev.newKey')}
+            </Button>
+          }
+        >
           {t('dev.noKeysHint')}
         </Empty>
       ) : (

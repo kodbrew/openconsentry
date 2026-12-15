@@ -2,26 +2,28 @@ import { useState } from 'react'
 import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router'
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
-import { ArrowLeft, Download, Search, ShieldOff, UsersRound } from 'lucide-react'
+import { ArrowLeft, Download, History, KeyRound, Search, ShieldOff, UsersRound } from 'lucide-react'
 import { get, post } from '@/lib/api'
-import { useWsApi } from '@/lib/ws'
+import { keepWhileFiltering, useWsApi } from '@/lib/ws'
+import { cn } from '@/lib/utils'
 import { can, useWorkspace } from '@/lib/session'
 import type { ConsentEvent, Customer, CustomerRow, DocumentState, DocumentSummary } from '@/lib/types'
 import { useI18n } from '@/i18n'
 import { PageHeader } from '@/components/shell'
 import { ActionBadge, DocStatusBadge } from '@/components/status'
-import { Table, Td, Th, Tr } from '@/components/table'
+import { Table, TableSkeleton, Td, Th, Tr } from '@/components/table'
 import { EventDetail } from '@/routes/evidence'
 import { Button } from '@/components/ui/button'
 import { Dialog } from '@/components/ui/dialog'
-import { Field, Input, NativeSelect } from '@/components/ui/field'
-import { Badge, Empty, ErrorNote, Mono, Panel, PanelHeader, Skeleton } from '@/components/ui/misc'
+import { Field, Input } from '@/components/ui/field'
+import { Select } from '@/components/ui/select'
+import { Badge, BadgeBar, Bar, Empty, ErrorNote, Mono, Panel, PanelHeader } from '@/components/ui/misc'
 
 type ListSearch = { q?: string; status?: 'outdated' | 'current'; document?: string; doc_status?: string }
 
 export function CustomersPage() {
   const { t, relative, number } = useI18n()
-  const { base } = useWorkspace()
+  const { base, ws } = useWorkspace()
   const api = useWsApi()
   const navigate = useNavigate()
   const search = useSearch({ strict: false }) as ListSearch
@@ -40,9 +42,14 @@ export function CustomersPage() {
         api.withMode('/customers', { q: search.q, status: search.status, document: search.document, doc_status: search.doc_status, before: pageParam || undefined }),
       ),
     getNextPageParam: (last) => (last.customers.length === 50 ? last.customers[last.customers.length - 1].last_seen_at : undefined),
+    placeholderData: keepWhileFiltering(api.slug, api.mode),
   })
   const rows = q.data?.pages.flatMap((p) => p.customers) ?? []
   const filtered = !!(search.q || search.status || search.document)
+  const clear = () => {
+    setText('')
+    navigate({ to: `${base}/customers`, search: {}, replace: true })
+  }
 
   return (
     <div className="space-y-6">
@@ -58,59 +65,90 @@ export function CustomersPage() {
           <Search className="pointer-events-none absolute top-2.5 left-3 size-4 text-muted" />
           <Input className="pl-9" placeholder={t('customers.searchPlaceholder')} value={text} onChange={(e) => setText(e.target.value)} />
         </form>
-        <NativeSelect
+        <Select
           aria-label={t('customers.filterStatus')}
-          className="w-auto"
+          className="min-w-40 flex-1 sm:w-auto sm:flex-none"
           value={search.status ?? ''}
-          onChange={(e) => setSearch({ status: (e.target.value || undefined) as ListSearch['status'] })}
-        >
-          <option value="">{t('customers.allStatuses')}</option>
-          <option value="current">{t('customers.upToDate')}</option>
-          <option value="outdated">{t('customers.needsUpdate')}</option>
-        </NativeSelect>
-        <NativeSelect
+          onChange={(v) => setSearch({ status: v || undefined })}
+          options={[
+            { value: '', label: t('customers.allStatuses') },
+            { value: 'current', label: t('customers.upToDate') },
+            { value: 'outdated', label: t('customers.needsUpdate') },
+          ]}
+        />
+        <Select
           aria-label={t('customers.filterDocument')}
-          className="w-auto"
+          className="min-w-40 flex-1 sm:w-auto sm:flex-none"
           value={search.document ?? ''}
-          onChange={(e) => setSearch({ document: e.target.value || undefined, doc_status: e.target.value ? search.doc_status ?? 'accepted' : undefined })}
-        >
-          <option value="">{t('customers.anyDocument')}</option>
-          {docs.data?.documents.map((d) => (
-            <option key={d.id} value={d.id}>
-              {d.name}
-            </option>
-          ))}
-        </NativeSelect>
+          onChange={(v) => setSearch({ document: v || undefined, doc_status: v ? search.doc_status ?? 'accepted' : undefined })}
+          options={[{ value: '', label: t('customers.anyDocument') }, ...(docs.data?.documents.map((d) => ({ value: d.id, label: d.name })) ?? [])]}
+        />
         {search.document && (
-          <NativeSelect
+          <Select
             aria-label={t('customers.filterDocStatus')}
-            className="w-auto"
+            className="min-w-36 flex-1 sm:w-auto sm:flex-none"
             value={search.doc_status ?? 'accepted'}
-            onChange={(e) => setSearch({ doc_status: e.target.value })}
-          >
-            <option value="accepted">{t('status.accepted')}</option>
-            <option value="outdated">{t('status.outdated')}</option>
-            <option value="declined">{t('status.declined')}</option>
-            <option value="withdrawn">{t('status.withdrawn')}</option>
-            <option value="none">{t('status.missing')}</option>
-          </NativeSelect>
+            onChange={(v) => setSearch({ doc_status: v })}
+            options={[
+              { value: 'accepted', label: t('status.accepted') },
+              { value: 'outdated', label: t('status.outdated') },
+              { value: 'declined', label: t('status.declined') },
+              { value: 'withdrawn', label: t('status.withdrawn') },
+              { value: 'none', label: t('status.missing') },
+            ]}
+          />
+        )}
+        {filtered && !(q.data && rows.length === 0) && (
+          <Button variant="ghost" onClick={clear}>
+            {t('common.clearFilters')}
+          </Button>
         )}
       </div>
-      <Panel>
+      <Panel className={cn('transition-opacity', q.isPlaceholderData && 'opacity-60')}>
         {q.isError ? (
           <div className="p-4">
             <ErrorNote error={q.error} />
           </div>
         ) : !q.data ? (
-          <div className="space-y-2 p-4">
-            <Skeleton className="h-8" />
-            <Skeleton className="h-8" />
-            <Skeleton className="h-8" />
-          </div>
+          <TableSkeleton
+            rows={8}
+            columns={[
+              { label: t('customers.customer'), bar: 'w-24', sub: 'w-40' },
+              { label: t('customers.accepted'), className: 'text-right', bar: 'w-5' },
+              { label: t('customers.outdated'), className: 'text-right', bar: 'w-5' },
+              { label: t('customers.declined'), className: 'text-right', bar: 'w-5' },
+              { label: t('customers.lastSeen'), className: 'text-right', bar: 'w-20' },
+            ]}
+          />
         ) : rows.length === 0 ? (
-          <Empty icon={<UsersRound />} title={filtered ? t('customers.noMatch') : t('customers.empty')}>
-            {!filtered && t('customers.emptyHint')}
-          </Empty>
+          filtered ? (
+            <Empty
+              icon={<UsersRound />}
+              title={t('customers.noMatch')}
+              action={
+                <Button size="sm" onClick={clear}>
+                  {t('common.clearFilters')}
+                </Button>
+              }
+            >
+              {t('customers.noMatchHint')}
+            </Empty>
+          ) : (
+            <Empty
+              icon={<UsersRound />}
+              title={t('customers.empty')}
+              action={
+                <Button asChild size="sm">
+                  <Link to="/w/$ws/developers" params={{ ws: ws.slug }}>
+                    <KeyRound />
+                    {t('empty.connectApp')}
+                  </Link>
+                </Button>
+              }
+            >
+              {t('customers.emptyHint')}
+            </Empty>
+          )
         ) : (
           <>
             <Table>
@@ -191,7 +229,7 @@ export function CustomerPage() {
   }
 
   if (q.isError) return <ErrorNote error={q.error} />
-  if (!q.data) return <Skeleton className="h-96" />
+  if (!q.data) return <CustomerSkeleton />
   const { customer: c, documents, events } = q.data
   const erased = !!c.erased_at
 
@@ -300,7 +338,9 @@ export function CustomerPage() {
       <Panel>
         <PanelHeader title={t('customers.history')} description={t('customers.historyHint')} />
         {events.length === 0 ? (
-          <Empty title={t('customers.noHistory')} />
+          <Empty icon={<History />} title={t('customers.noHistory')}>
+            {t('customers.noHistoryHint')}
+          </Empty>
         ) : (
           <ol className="divide-y divide-rule">
             {events.map((e) => (
@@ -334,6 +374,91 @@ export function CustomerPage() {
         }}
         id={id}
       />
+    </div>
+  )
+}
+
+/** The customer page's frame while it loads: same header, panels and column headers. */
+function CustomerSkeleton() {
+  const { t } = useI18n()
+  const { ws, role } = useWorkspace()
+  return (
+    <div className="space-y-6" aria-busy="true">
+      <PageHeader
+        back={
+          <Link to="/w/$ws/customers" params={{ ws: ws.slug }} className="inline-flex items-center gap-1 text-[13px] text-muted hover:text-ink">
+            <ArrowLeft className="size-3.5" />
+            {t('nav.customers')}
+          </Link>
+        }
+        title={
+          <span className="flex items-center gap-2.5">
+            <span className="font-mono text-[20px]">
+              <Bar className="w-40" />
+            </span>
+          </span>
+        }
+        description={<Bar className="w-72 max-w-full" />}
+        actions={
+          <>
+            <Button disabled>
+              <Download />
+              {t('customers.export')}
+            </Button>
+            {can(role, 'admin') && (
+              <Button variant="dangerOutline" disabled>
+                <ShieldOff />
+                {t('customers.erase')}
+              </Button>
+            )}
+          </>
+        }
+      />
+      <Panel>
+        <PanelHeader title={t('customers.standing')} description={t('customers.standingHint')} />
+        <ul className="divide-y divide-rule sm:hidden">
+          {[0, 1, 2].map((i) => (
+            <li key={i} className="space-y-1.5 px-4 py-3">
+              <p className="text-[14px]">
+                <Bar className="w-44" />
+              </p>
+              <p className="flex items-center gap-2.5 text-[13px]">
+                <BadgeBar />
+                <Bar className="w-8" />
+              </p>
+            </li>
+          ))}
+        </ul>
+        <TableSkeleton
+          className="hidden sm:block"
+          rows={3}
+          columns={[
+            { label: t('evidence.document'), bar: 'w-44' },
+            { label: t('customers.state'), shape: 'badge' },
+            { label: t('customers.version'), bar: 'w-8' },
+            { label: t('customers.decided'), className: 'text-right', bar: 'w-20' },
+          ]}
+        />
+      </Panel>
+      <Panel>
+        <PanelHeader title={t('customers.history')} description={t('customers.historyHint')} />
+        <ol className="divide-y divide-rule">
+          {[0, 1, 2, 3].map((i) => (
+            <li key={i} className="flex flex-wrap items-center gap-3 px-4 py-2.5 text-[13.5px]">
+              <span className="text-[12px] sm:w-14">
+                <Bar className="w-8" />
+              </span>
+              <BadgeBar />
+              <span className="min-w-0 flex-1">
+                <Bar className="w-48" />
+              </span>
+              <span className="w-full text-[12.5px] sm:w-auto">
+                <Bar className="w-28" />
+              </span>
+            </li>
+          ))}
+        </ol>
+      </Panel>
     </div>
   )
 }

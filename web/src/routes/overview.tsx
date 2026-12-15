@@ -1,7 +1,7 @@
-import { useState } from 'react'
+import { cloneElement, useState, type ReactElement, type ReactNode } from 'react'
 import { Link } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
-import { AlertTriangle, ArrowUpRight } from 'lucide-react'
+import { AlertTriangle, ArrowUpRight, Fingerprint, KeyRound } from 'lucide-react'
 import { get } from '@/lib/api'
 import { useWsApi } from '@/lib/ws'
 import { useWorkspace } from '@/lib/session'
@@ -9,8 +9,9 @@ import type { ConsentEvent, Role, Stats } from '@/lib/types'
 import { useI18n } from '@/i18n'
 import { PageHeader } from '@/components/shell'
 import { ActionBadge } from '@/components/status'
-import { Table, Td, Th, Tr } from '@/components/table'
-import { Empty, ErrorNote, Mono, Panel, PanelHeader, Skeleton } from '@/components/ui/misc'
+import { Table, TableSkeleton, Td, Th, Tr } from '@/components/table'
+import { Button } from '@/components/ui/button'
+import { Bar, Empty, ErrorNote, Mono, Panel, PanelHeader, Skeleton } from '@/components/ui/misc'
 
 interface Overview {
   stats: Stats
@@ -20,7 +21,7 @@ interface Overview {
 
 export function OverviewPage() {
   const { t, number } = useI18n()
-  const { ws, base } = useWorkspace()
+  const { ws } = useWorkspace()
   const api = useWsApi()
   const q = useQuery({ queryKey: ['overview', api.slug, api.mode], queryFn: () => get<Overview>(api.withMode('/overview')) })
 
@@ -44,15 +45,42 @@ export function OverviewPage() {
       )}
 
       <div className="grid gap-px overflow-hidden rounded-lg border border-rule bg-rule sm:grid-cols-2 lg:grid-cols-4">
-        <Figure label={t('overview.documents')} value={s && number(s.published_documents)} note={s && t('overview.drafts', { n: s.drafts })} to={`${base}/documents`} />
-        <Figure label={t('overview.customers')} value={s && number(s.customers)} note={s && t('overview.outdated', { n: s.customers_outdated })} warn={!!s && s.customers_outdated > 0} to={`${base}/customers`} />
-        <Figure label={t('overview.decisions30')} value={s && number(s.events_30d)} note={s && t('overview.split', { a: s.accepted_30d, d: s.declined_30d })} to={`${base}/evidence`} />
-        <Figure label={t('overview.withdrawn30')} value={s && number(s.withdrawn_30d)} note={s && t('overview.gates', { n: s.gates })} to={`${base}/evidence`} />
+        <Figure
+          label={t('overview.documents')}
+          value={s && number(s.published_documents)}
+          note={s && t('overview.drafts', { n: s.drafts })}
+          link={<Link to="/w/$ws/documents" params={{ ws: ws.slug }} />}
+        />
+        <Figure
+          label={t('overview.customers')}
+          value={s && number(s.customers)}
+          note={s && t('overview.outdated', { n: s.customers_outdated })}
+          warn={!!s && s.customers_outdated > 0}
+          link={
+            s && s.customers_outdated > 0 ? (
+              <Link to="/w/$ws/customers" params={{ ws: ws.slug }} search={{ status: 'outdated' }} />
+            ) : (
+              <Link to="/w/$ws/customers" params={{ ws: ws.slug }} />
+            )
+          }
+        />
+        <Figure
+          label={t('overview.decisions30')}
+          value={s && number(s.events_30d)}
+          note={s && t('overview.split', { a: s.accepted_30d, d: s.declined_30d })}
+          link={<Link to="/w/$ws/evidence" params={{ ws: ws.slug }} search={{ days: 30 }} />}
+        />
+        <Figure
+          label={t('overview.withdrawn30')}
+          value={s && number(s.withdrawn_30d)}
+          note={s && t('overview.gates', { n: s.gates })}
+          link={<Link to="/w/$ws/evidence" params={{ ws: ws.slug }} search={{ action: 'withdrawn', days: 30 }} />}
+        />
       </div>
 
       <Panel>
         <PanelHeader title={t('overview.activity')} description={t('overview.activityHint')} />
-        <div className="px-4 py-4">{s ? <Activity days={s.daily} /> : <Skeleton className="h-32" />}</div>
+        <div className="px-4 py-4">{s ? <Activity days={s.daily} /> : <ActivitySkeleton />}</div>
       </Panel>
 
       <Panel>
@@ -66,12 +94,30 @@ export function OverviewPage() {
           }
         />
         {!q.data ? (
-          <div className="space-y-2 p-4">
-            <Skeleton className="h-6" />
-            <Skeleton className="h-6" />
-          </div>
+          <TableSkeleton
+            rows={8}
+            columns={[
+              { label: t('evidence.customer'), bar: 'w-20' },
+              { label: t('evidence.document'), bar: 'w-48' },
+              { label: t('evidence.action'), shape: 'badge' },
+              { label: t('evidence.when'), className: 'text-right', bar: 'w-16' },
+            ]}
+          />
         ) : q.data.recent_events.length === 0 ? (
-          <Empty title={t('overview.noEvents')}>{t('overview.noEventsHint')}</Empty>
+          <Empty
+            icon={<Fingerprint />}
+            title={t('overview.noEvents')}
+            action={
+              <Button asChild size="sm">
+                <Link to="/w/$ws/developers" params={{ ws: ws.slug }}>
+                  <KeyRound />
+                  {t('empty.connectApp')}
+                </Link>
+              </Button>
+            }
+          >
+            {t('overview.noEventsHint')}
+          </Empty>
         ) : (
           <Table>
             <thead>
@@ -118,13 +164,46 @@ function RelTime({ iso }: { iso: string }) {
   return <time title={dateTime(iso)}>{relative(iso)}</time>
 }
 
-function Figure({ label, value, note, to, warn }: { label: string; value?: string; note?: string; to: string; warn?: boolean }) {
+/** One headline number. `link` is an empty <Link> naming where the card leads; the card fills it. */
+function Figure({ label, value, note, link, warn }: { label: string; value?: string; note?: string; link: ReactElement<{ className?: string; children?: ReactNode }>; warn?: boolean }) {
+  const body = (
+    <>
+      <span className="flex items-start justify-between gap-2 text-[13px] text-muted">
+        {label}
+        <ArrowUpRight className="mt-0.5 size-3.5 shrink-0 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100" />
+      </span>
+      <span className="mt-1 block h-[26px] text-[26px] leading-none font-semibold tabular-nums">{value ?? <Bar className="h-6 w-14 align-top" />}</span>
+      <span className={`mt-2 block min-h-[1lh] text-[12.5px] ${warn ? 'text-amber' : 'text-muted'}`}>{note ?? <Bar className="w-28" />}</span>
+    </>
+  )
+  return cloneElement(link, { className: 'group block bg-sheet px-4 py-4 hover:bg-wash/50', children: body })
+}
+
+/** The chart's frame with its real legend, while the numbers load. */
+function ActivitySkeleton() {
+  const { t } = useI18n()
   return (
-    <Link to={to} className="group bg-sheet px-4 py-4 hover:bg-wash/50">
-      <p className="text-[13px] text-muted">{label}</p>
-      <p className="mt-1 text-[26px] leading-none font-semibold tabular-nums">{value ?? <Skeleton className="h-6 w-14" />}</p>
-      <p className={`mt-2 text-[12.5px] ${warn ? 'text-amber' : 'text-muted'}`}>{note ?? ' '}</p>
-    </Link>
+    <div aria-busy="true">
+      <p className="mb-2 h-5" />
+      <div className="flex gap-2">
+        <div className="w-4" />
+        <Skeleton className="h-32 flex-1" />
+      </div>
+      <div className="mt-2 flex justify-between pl-6 text-[12px] text-muted">
+        <Bar className="w-16" />
+        <span className="flex gap-3">
+          <span className="flex items-center gap-1.5">
+            <i className="size-2 rounded-sm bg-seal" />
+            {t('status.accepted')}
+          </span>
+          <span className="flex items-center gap-1.5">
+            <i className="size-2 rounded-sm bg-rose/70" />
+            {t('overview.chartDeclined')}
+          </span>
+        </span>
+        <Bar className="w-16" />
+      </div>
+    </div>
   )
 }
 

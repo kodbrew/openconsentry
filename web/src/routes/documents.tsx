@@ -1,19 +1,20 @@
 import { useState, type FormEvent } from 'react'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { FileText, Plus } from 'lucide-react'
+import { Archive, FileText, Plus } from 'lucide-react'
 import { get, post } from '@/lib/api'
 import { useWsApi } from '@/lib/ws'
+import { cn } from '@/lib/utils'
 import { can, useWorkspace } from '@/lib/session'
 import type { Document, DocumentSummary } from '@/lib/types'
 import { useI18n } from '@/i18n'
 import { PageHeader } from '@/components/shell'
 import { VersionBadge } from '@/components/status'
-import { Table, Td, Th, Tr } from '@/components/table'
+import { Table, TableSkeleton, Td, Th, Tr } from '@/components/table'
 import { Button } from '@/components/ui/button'
 import { Dialog } from '@/components/ui/dialog'
 import { Field, Input, Textarea } from '@/components/ui/field'
-import { Badge, Empty, ErrorNote, Mono, Panel, Segmented, Skeleton } from '@/components/ui/misc'
+import { Badge, Empty, ErrorNote, Mono, Panel, Segmented } from '@/components/ui/misc'
 
 export function DocumentsPage() {
   const { t, date } = useI18n()
@@ -25,6 +26,8 @@ export function DocumentsPage() {
   const q = useQuery({
     queryKey: ['documents', api.slug, archived],
     queryFn: () => get<{ documents: DocumentSummary[] }>(api.path('/documents' + (archived === 'archived' ? '?archived=1' : ''))),
+    // Switching between active and archived keeps the old rows until the new ones arrive.
+    placeholderData: (prev, prevQuery) => (prevQuery?.queryKey[1] === api.slug ? prev : undefined),
   })
 
   return (
@@ -49,33 +52,42 @@ export function DocumentsPage() {
           { value: 'archived', label: t('documents.archived') },
         ]}
       />
-      <Panel>
+      <Panel className={cn('transition-opacity', q.isPlaceholderData && 'opacity-60')}>
         {q.isError ? (
           <div className="p-4">
             <ErrorNote error={q.error} />
           </div>
         ) : !q.data ? (
-          <div className="space-y-2 p-4">
-            <Skeleton className="h-8" />
-            <Skeleton className="h-8" />
-            <Skeleton className="h-8" />
-          </div>
+          <TableSkeleton
+            rows={3}
+            columns={[
+              { label: t('documents.name'), bar: 'w-44', sub: 'w-24' },
+              { label: t('documents.inEffect'), bar: 'w-36' },
+              { label: t('documents.pending'), bar: 'w-24' },
+              { label: t('documents.gates'), className: 'text-right', bar: 'w-4' },
+            ]}
+          />
         ) : q.data.documents.length === 0 ? (
-          <Empty
-            icon={<FileText />}
-            title={archived === 'archived' ? t('documents.noArchived') : t('documents.empty')}
-            action={
-              archived === 'active' &&
-              can(role, 'editor') && (
-                <Button variant="primary" onClick={() => setCreating(true)}>
-                  <Plus />
-                  {t('documents.new')}
-                </Button>
-              )
-            }
-          >
-            {archived === 'active' && t('documents.emptyHint')}
-          </Empty>
+          archived === 'archived' ? (
+            <Empty icon={<Archive />} title={t('documents.noArchived')}>
+              {t('documents.noArchivedHint')}
+            </Empty>
+          ) : (
+            <Empty
+              icon={<FileText />}
+              title={t('documents.empty')}
+              action={
+                can(role, 'editor') && (
+                  <Button variant="primary" size="sm" onClick={() => setCreating(true)}>
+                    <Plus />
+                    {t('documents.new')}
+                  </Button>
+                )
+              }
+            >
+              {can(role, 'editor') ? t('documents.emptyHint') : t('documents.emptyHintViewer')}
+            </Empty>
+          )
         ) : (
           <Table>
             <thead>

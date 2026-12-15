@@ -9,13 +9,14 @@ import type { ApiKey, AuditEntry, Member, Role } from '@/lib/types'
 import { useI18n } from '@/i18n'
 import { en, type MessageKey } from '@/i18n/en'
 import { PageHeader } from '@/components/shell'
-import { Table, Td, Th, Tr } from '@/components/table'
+import { Table, TableSkeleton, Td, Th, Tr } from '@/components/table'
 import { SecretBox } from '@/components/copy'
 import { Button } from '@/components/ui/button'
 import { Dialog } from '@/components/ui/dialog'
-import { Field, Input, NativeSelect } from '@/components/ui/field'
+import { Field, Input } from '@/components/ui/field'
+import { Select } from '@/components/ui/select'
 import { Menu, MenuContent, MenuItem, MenuTrigger } from '@/components/ui/menu'
-import { Badge, ErrorNote, Mono, Panel, PanelHeader, Skeleton } from '@/components/ui/misc'
+import { Badge, Bar, ErrorNote, Mono, Panel, PanelHeader } from '@/components/ui/misc'
 
 const roles: Role[] = ['viewer', 'editor', 'publisher', 'admin']
 
@@ -86,7 +87,15 @@ export function TeamPage() {
             <ErrorNote error={q.error} />
           </div>
         ) : !q.data ? (
-          <Skeleton className="m-4 h-24" />
+          <TableSkeleton
+            rows={3}
+            columns={[
+              { label: t('team.member'), bar: 'w-32', sub: 'w-44' },
+              { label: t('team.role'), shape: isAdmin ? 'control' : 'badge' },
+              { label: t('team.lastSignIn'), bar: 'w-20' },
+              { bar: 'none' },
+            ]}
+          />
         ) : (
           <Table>
             <thead>
@@ -115,13 +124,14 @@ export function TeamPage() {
                     </Td>
                     <Td>
                       {isAdmin && !self ? (
-                        <NativeSelect aria-label={t('team.role')} className="h-8 w-auto" value={m.role} onChange={(e) => changeRole(m, e.target.value as Role)}>
-                          {roles.map((r) => (
-                            <option key={r} value={r}>
-                              {t(`role.${r}`)}
-                            </option>
-                          ))}
-                        </NativeSelect>
+                        <Select
+                          aria-label={t('team.role')}
+                          size="sm"
+                          className="w-auto min-w-32"
+                          value={m.role}
+                          onChange={(r) => changeRole(m, r)}
+                          options={roles.map((r) => ({ value: r, label: t(`role.${r}`), hint: t(`role.${r}.hint`) }))}
+                        />
                       ) : (
                         <Badge tone={m.role === 'admin' ? 'ink' : 'neutral'}>{t(`role.${m.role}`)}</Badge>
                       )}
@@ -302,13 +312,7 @@ function AddMember({ open, onOpenChange, localAuth, onAdded }: { open: boolean; 
         <Field label={t('account.name')}>{(id) => <Input id={id} value={name} onChange={(e) => setName(e.target.value)} />}</Field>
         <Field label={t('team.role')} hint={t(`role.${role}.hint`)}>
           {(id) => (
-            <NativeSelect id={id} value={role} onChange={(e) => setRole(e.target.value as Role)}>
-              {roles.map((r) => (
-                <option key={r} value={r}>
-                  {t(`role.${r}`)}
-                </option>
-              ))}
-            </NativeSelect>
+            <Select id={id} value={role} onChange={setRole} options={roles.map((r) => ({ value: r, label: t(`role.${r}`) }))} />
           )}
         </Field>
       </form>
@@ -347,7 +351,17 @@ function AuditLog() {
     <Panel>
       <PanelHeader title={t('team.audit')} description={t('team.auditHint')} />
       {!q.data ? (
-        <Skeleton className="m-4 h-16" />
+        <ol className="divide-y divide-rule" aria-busy="true">
+          {[0, 1, 2, 3, 4].map((i) => (
+            <li key={i} className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 px-4 py-2 text-[13px]">
+              <span className="w-36 shrink-0 text-[12.5px]">
+                <Bar className="w-28" />
+              </span>
+              <Bar className="w-32" />
+              <Bar className="w-40" />
+            </li>
+          ))}
+        </ol>
       ) : rows.length === 0 ? (
         <p className="px-4 py-3 text-[13px] text-muted">{t('team.auditEmpty')}</p>
       ) : (

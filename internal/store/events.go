@@ -296,8 +296,10 @@ type EventFilter struct {
 	CustomerID *uuid.UUID
 	DocumentID *uuid.UUID
 	Action     string
-	BeforeSeq  int64
-	Limit      int
+	// Since keeps events recorded after this moment, as the overview counts them.
+	Since     *time.Time
+	BeforeSeq int64
+	Limit     int
 }
 
 // ListEvents returns events newest first.
@@ -311,8 +313,8 @@ func (s *Store) ListEvents(ctx context.Context, q Q, workspaceID uuid.UUID, f Ev
 	rows, err := q.Query(ctx, `SELECT `+eventCols+eventFrom+`
 		WHERE e.workspace_id = $1 AND e.mode = $2 AND e.seq < $3
 		  AND ($4::uuid IS NULL OR e.customer_id = $4) AND ($5::uuid IS NULL OR e.document_id = $5)
-		  AND ($6 = '' OR e.action = $6)
-		ORDER BY e.seq DESC LIMIT $7`, workspaceID, f.Mode, f.BeforeSeq, f.CustomerID, f.DocumentID, f.Action, f.Limit)
+		  AND ($6 = '' OR e.action = $6) AND ($8::timestamptz IS NULL OR e.recorded_at > $8)
+		ORDER BY e.seq DESC LIMIT $7`, workspaceID, f.Mode, f.BeforeSeq, f.CustomerID, f.DocumentID, f.Action, f.Limit, f.Since)
 	if err != nil {
 		return nil, err
 	}

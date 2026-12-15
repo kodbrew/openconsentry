@@ -42,8 +42,26 @@ export function Tip({ content, children }: { content: ReactNode; children: React
   )
 }
 
+/** A loading placeholder block. It stays invisible for the first 150 ms (see .skeleton). */
 export function Skeleton({ className }: { className?: string }) {
-  return <div className={cn('animate-pulse rounded bg-wash', className)} />
+  return <div className={cn('skeleton rounded', className)} />
+}
+
+/**
+ * A placeholder for one line of text. It sits in the text flow, so a table
+ * cell or paragraph keeps the height it will have once the text arrives.
+ */
+export function Bar({ className }: { className?: string }) {
+  return <span aria-hidden className={cn('skeleton inline-block h-[0.85em] w-20 rounded-sm align-[-0.08em]', className)} />
+}
+
+/** A placeholder shaped and aligned exactly like a Badge, so rows of badges keep their height. */
+export function BadgeBar({ className }: { className?: string }) {
+  return (
+    <span aria-hidden className={cn('skeleton inline-flex h-5 w-16 items-center rounded border border-transparent text-xs', className)}>
+      {'\u00a0'}
+    </span>
+  )
 }
 
 export function Panel({ children, className }: { children: ReactNode; className?: string }) {
@@ -62,13 +80,29 @@ export function PanelHeader({ title, description, actions }: { title: ReactNode;
   )
 }
 
-export function Empty({ icon, title, children, action }: { icon?: ReactNode; title: ReactNode; children?: ReactNode; action?: ReactNode }) {
+/**
+ * What a list will show once it has something, and the one step that fills it.
+ * Compact on purpose: about the height of a few rows, not a hero.
+ */
+export function Empty({
+  icon,
+  title,
+  children,
+  action,
+  className,
+}: {
+  icon?: ReactNode
+  title: ReactNode
+  children?: ReactNode
+  action?: ReactNode
+  className?: string
+}) {
   return (
-    <div className="flex flex-col items-center px-6 py-14 text-center">
-      {icon && <div className="mb-3 text-muted [&_svg]:size-6">{icon}</div>}
-      <p className="text-[15px] font-medium">{title}</p>
-      {children && <p className="mt-1 max-w-md text-[13px] text-muted">{children}</p>}
-      {action && <div className="mt-4">{action}</div>}
+    <div className={cn('flex flex-col items-center px-6 py-7 text-center', className)}>
+      {icon && <div className="mb-2.5 grid size-9 place-items-center rounded-full bg-wash text-muted [&_svg]:size-[18px]">{icon}</div>}
+      <p className="text-[14px] font-medium">{title}</p>
+      {children && <p className="mt-1 max-w-sm text-[13px] text-muted">{children}</p>}
+      {action && <div className="mt-3.5 flex flex-wrap justify-center gap-2">{action}</div>}
     </div>
   )
 }

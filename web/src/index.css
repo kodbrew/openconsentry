@@ -214,6 +214,19 @@
 .ProseMirror .selectedCell {
   background: color-mix(in srgb, var(--focus) 12%, transparent);
 }
+.oc-editor[data-empty] .ProseMirror > p:first-child::before {
+  content: var(--oc-placeholder);
+  color: var(--muted);
+  float: left;
+  height: 0;
+  pointer-events: none;
+}
+.ProseMirror table {
+  table-layout: fixed;
+}
+.ProseMirror :is(th, td) > p {
+  margin: 0;
+}
 
 /* Diagonal band shown while viewing test data. */
 .test-band {
@@ -222,4 +235,27 @@
     var(--amber) 0 10px,
     color-mix(in srgb, var(--amber) 80%, black) 10px 20px
   );
+}
+
+/*
+ * Loading placeholders. The page keeps its final layout from the first frame;
+ * the grey bars only appear when loading takes longer than 150 ms, so fast
+ * responses never flash.
+ */
+@keyframes oc-skeleton-wait {
+  from,
+  to {
+    opacity: 0;
+  }
+}
+@keyframes oc-skeleton-pulse {
+  50% {
+    opacity: 0.5;
+  }
+}
+.skeleton {
+  background: var(--wash);
+  animation:
+    oc-skeleton-wait 150ms linear,
+    oc-skeleton-pulse 2s cubic-bezier(0.4, 0, 0.6, 1) 150ms infinite;
 }

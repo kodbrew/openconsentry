@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
-import { X } from 'lucide-react'
+import { Plus, X } from 'lucide-react'
 import { patch } from '@/lib/api'
 import { useWsApi } from '@/lib/ws'
 import { can, useWorkspace } from '@/lib/session'
@@ -9,11 +9,15 @@ import type { Workspace } from '@/lib/types'
 import { useI18n } from '@/i18n'
 import { PageHeader } from '@/components/shell'
 import { Button } from '@/components/ui/button'
-import { Field, Input, NativeSelect, Textarea } from '@/components/ui/field'
-import { ErrorNote, Mono, Panel, PanelHeader } from '@/components/ui/misc'
+import { Field, Input, Textarea } from '@/components/ui/field'
+import { Select } from '@/components/ui/select'
+import { LanguageLabel, LanguagePicker } from '@/components/ui/language-picker'
+import { languageName } from '@/lib/languages'
+import { cn } from '@/lib/utils'
+import { Badge, ErrorNote, Mono, Panel, PanelHeader } from '@/components/ui/misc'
 
 export function SettingsPage() {
-  const { t } = useI18n()
+  const { t, locale } = useI18n()
   const { ws, role } = useWorkspace()
   const api = useWsApi()
   const qc = useQueryClient()
@@ -21,7 +25,6 @@ export function SettingsPage() {
   const [name, setName] = useState(ws.name)
   const [langs, setLangs] = useState<string[]>([])
   const [def, setDef] = useState(ws.default_language)
-  const [newLang, setNewLang] = useState('')
   const [origins, setOrigins] = useState('')
   const [retain, setRetain] = useState<'forever' | 'days'>('forever')
   const [days, setDays] = useState('90')
@@ -37,10 +40,8 @@ export function SettingsPage() {
     setDays(String(ws.network_retention_days ?? 90))
   }, [ws])
 
-  const addLang = () => {
-    const l = newLang.trim().toLowerCase()
-    if (/^[a-z]{2}$/.test(l) && !langs.includes(l)) setLangs([...langs, l])
-    setNewLang('')
+  const addLang = (l: string) => {
+    if (!langs.includes(l)) setLangs([...langs, l])
   }
 
   const save = async (e: FormEvent) => {
@@ -94,13 +95,18 @@ export function SettingsPage() {
         <div className="space-y-4 p-4">
           <div className="flex flex-wrap gap-2">
             {langs.map((l) => (
-              <span key={l} className="inline-flex h-8 items-center gap-1.5 rounded-md border border-rule-strong pr-1 pl-2.5 font-mono text-[13px] uppercase">
-                {l}
+              <span key={l} className={cn('inline-flex h-8 items-center gap-1.5 rounded-md border border-rule-strong pl-2.5 text-[13px]', l === def || !editable ? 'pr-2.5' : 'pr-1')}>
+                <LanguageLabel code={l} />
                 {l === def ? (
-                  <span className="px-1 font-sans text-[11.5px] text-muted normal-case">{t('settings.default')}</span>
+                  <Badge className="ml-0.5">{t('settings.default')}</Badge>
                 ) : (
                   editable && (
-                    <button type="button" aria-label={t('common.remove')} className="rounded p-0.5 text-muted hover:bg-wash hover:text-ink" onClick={() => setLangs(langs.filter((x) => x !== l))}>
+                    <button
+                      type="button"
+                      aria-label={t('settings.removeLanguage', { lang: languageName(l, locale) })}
+                      className="rounded p-0.5 text-muted hover:bg-wash hover:text-ink"
+                      onClick={() => setLangs(langs.filter((x) => x !== l))}
+                    >
                       <X className="size-3.5" />
                     </button>
                   )
@@ -108,36 +114,24 @@ export function SettingsPage() {
               </span>
             ))}
             {editable && (
-              <span className="inline-flex gap-1">
-                <Input
-                  aria-label={t('settings.addLanguage')}
-                  placeholder="de"
-                  maxLength={2}
-                  className="h-8 w-16 font-mono"
-                  value={newLang}
-                  onChange={(e) => setNewLang(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault()
-                      addLang()
-                    }
-                  }}
-                />
-                <Button type="button" size="sm" onClick={addLang}>
+              <LanguagePicker exclude={langs} onChange={addLang}>
+                <Button type="button" size="sm" variant="ghost" className="border border-dashed border-rule-strong">
+                  <Plus />
                   {t('settings.addLanguage')}
                 </Button>
-              </span>
+              </LanguagePicker>
             )}
           </div>
           <Field label={t('settings.defaultLanguage')} hint={t('settings.defaultLanguageHint')}>
             {(id) => (
-              <NativeSelect id={id} className="w-32" value={def} disabled={!editable} onChange={(e) => setDef(e.target.value)}>
-                {langs.map((l) => (
-                  <option key={l} value={l}>
-                    {l.toUpperCase()}
-                  </option>
-                ))}
-              </NativeSelect>
+              <Select
+                id={id}
+                className="max-w-64"
+                value={def}
+                disabled={!editable}
+                onChange={setDef}
+                options={langs.map((l) => ({ value: l, label: <LanguageLabel code={l} /> }))}
+              />
             )}
           </Field>
         </div>

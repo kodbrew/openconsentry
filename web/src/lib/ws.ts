@@ -16,3 +16,13 @@ export function useWsApi() {
     },
   }
 }
+
+/**
+ * placeholderData for lists whose filters change: keeps showing the last
+ * result while the new one loads, but never carries rows over to another
+ * workspace or between live and test. Query keys start with [name, slug, mode].
+ */
+export function keepWhileFiltering<T>(slug: string, mode: string) {
+  return (prev: T | undefined, prevQuery?: { queryKey: readonly unknown[] }) =>
+    prevQuery && prevQuery.queryKey[1] === slug && prevQuery.queryKey[2] === mode ? prev : undefined
+}

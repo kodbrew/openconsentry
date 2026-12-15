@@ -1,77 +1,153 @@
-import { useEffect } from 'react'
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { EditorContent, useEditor, useEditorState, type Editor } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'
 import { TableKit } from '@tiptap/extension-table'
+import { Popover as P } from 'radix-ui'
 import {
   Bold,
-  Heading2,
-  Heading3,
+  Columns3,
   Italic,
   Link2,
   List,
   ListOrdered,
-  Pilcrow,
   Redo2,
+  Rows3,
   Table2,
+  Trash2,
   Underline,
   Undo2,
+  Unlink,
 } from 'lucide-react'
 import { useI18n } from '@/i18n'
 import { cn } from '@/lib/utils'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/field'
+import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from '@/components/ui/menu'
+import { Select } from '@/components/ui/select'
+import { Tip } from '@/components/ui/misc'
+
+// Kept outside the component so the editor is not reconfigured on every render.
+const extensions = [
+  StarterKit.configure({
+    heading: { levels: [1, 2, 3, 4] },
+    code: false,
+    codeBlock: false,
+    blockquote: false,
+    horizontalRule: false,
+    strike: false,
+    link: { openOnClick: false, protocols: ['mailto', 'tel'], HTMLAttributes: { rel: 'noreferrer', target: '_blank' } },
+  }),
+  TableKit.configure({ table: { resizable: false } }),
+]
+const editorProps = { attributes: { class: 'legal mx-auto min-h-[50vh] outline-none' } }
+
+const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
+const mod = isMac ? '⌘' : 'Ctrl+'
+
+/** Number of words in a piece of legal HTML or plain text. */
+export function countWords(text: string) {
+  const m = text.match(/[\p{L}\p{N}]+(?:['’-][\p{L}\p{N}]+)*/gu)
+  return m ? m.length : 0
+}
 
 /**
  * Rich text editor for legal texts. It only produces what the server keeps:
  * paragraphs, headings, lists, tables and links. Anything else is stripped on save.
+ *
+ * onChange fires only for edits made in the editor, never when a new value is
+ * loaded, so opening a draft can't mark it as changed.
  */
-export function LegalEditor({ value, onChange, readOnly }: { value: string; onChange: (html: string) => void; readOnly?: boolean }) {
+export function LegalEditor({
+  value,
+  onChange,
+  readOnly,
+  placeholder,
+  header,
+  toolbarEnd,
+  stickyClassName = 'top-14',
+  bodyClassName,
+  onWords,
+}: {
+  value: string
+  onChange: (html: string) => void
+  readOnly?: boolean
+  placeholder?: string
+  /** Rendered above the text, under the toolbar (the title field). */
+  header?: ReactNode
+  /** Rendered at the right end of the toolbar. */
+  toolbarEnd?: ReactNode
+  /** Tailwind classes that place the sticky toolbar under the page header. */
+  stickyClassName?: string
+  /** Classes for the box around the text (padding). */
+  bodyClassName?: string
+  onWords?: (n: number) => void
+}) {
+  const last = useRef(value)
+  const onChangeRef = useRef(onChange)
+  onChangeRef.current = onChange
+  const onWordsRef = useRef(onWords)
+  onWordsRef.current = onWords
+  const [initial] = useState(value)
+  const [initialEditable] = useState(!readOnly)
+
   const editor = useEditor({
-    extensions: [
-      StarterKit.configure({
-        heading: { levels: [1, 2, 3, 4] },
-        code: false,
-        codeBlock: false,
-        blockquote: false,
-        horizontalRule: false,
-        strike: false,
-        link: { openOnClick: false, protocols: ['mailto', 'tel'], HTMLAttributes: { rel: 'noreferrer', target: '_blank' } },
-      }),
-      TableKit.configure({ table: { resizable: false } }),
-    ],
-    content: value,
-    editable: !readOnly,
+    extensions,
+    content: initial,
+    editable: initialEditable,
     immediatelyRender: true,
     shouldRerenderOnTransaction: false,
-    editorProps: { attributes: { class: 'legal min-h-[420px] px-10 py-9 outline-none' } },
-    onUpdate: ({ editor }) => onChange(editor.isEmpty ? '' : editor.getHTML()),
+    editorProps,
+    onCreate: ({ editor }) => onWordsRef.current?.(countWords(editor.state.doc.textContent)),
+    onUpdate: ({ editor, transaction }) => {
+      if (!transaction.docChanged) return
+      onWordsRef.current?.(countWords(editor.state.doc.textContent))
+      const html = editor.isEmpty ? '' : editor.getHTML()
+      if (html === last.current) return
+      last.current = html
+      onChangeRef.current(html)
+    },
   })
 
-  // Replace the content when a different draft or language is loaded.
+  // Load a value that did not come from this editor (a reload after a conflict).
   useEffect(() => {
-    if (editor && value !== editor.getHTML() && !(value === '' && editor.isEmpty)) {
-      editor.commands.setContent(value, { emitUpdate: false })
-    }
+    if (!editor || value === last.current) return
+    last.current = value
+    editor.commands.setContent(value, { emitUpdate: false })
+    onWordsRef.current?.(countWords(editor.state.doc.textContent))
   }, [editor, value])
 
   useEffect(() => {
-    editor?.setEditable(!readOnly)
+    // The second argument keeps setEditable from announcing a change that never happened.
+    editor?.setEditable(!readOnly, false)
   }, [editor, readOnly])
 
+  const empty = useEditorState({ editor, selector: ({ editor: e }) => e?.isEmpty ?? true })
+
   return (
-    <div className="overflow-hidden rounded-lg border border-rule-strong bg-sheet focus-within:border-focus/60">
-      {!readOnly && editor && <Toolbar editor={editor} />}
-      <EditorContent editor={editor} />
+    <div className="oc-editor" data-empty={empty || undefined} style={{ '--oc-placeholder': JSON.stringify(placeholder ?? '') } as CSSProperties}>
+      {!readOnly && editor && <Toolbar editor={editor} end={toolbarEnd} className={stickyClassName} />}
+      {header}
+      <div className={bodyClassName}>
+        <EditorContent editor={editor} />
+      </div>
     </div>
   )
 }
 
-function Toolbar({ editor }: { editor: Editor }) {
+type Block = 'p' | 'h2' | 'h3' | 'h4'
+
+function Toolbar({ editor, end, className }: { editor: Editor; end?: ReactNode; className?: string }) {
   const { t } = useI18n()
   const s = useEditorState({
     editor,
     selector: ({ editor: e }) => ({
-      p: e.isActive('paragraph'),
-      h2: e.isActive('heading', { level: 2 }),
-      h3: e.isActive('heading', { level: 3 }),
+      block: (e.isActive('heading', { level: 2 })
+        ? 'h2'
+        : e.isActive('heading', { level: 3 })
+          ? 'h3'
+          : e.isActive('heading', { level: 4 })
+            ? 'h4'
+            : 'p') as Block,
       bold: e.isActive('bold'),
       italic: e.isActive('italic'),
       underline: e.isActive('underline'),
@@ -84,58 +160,208 @@ function Toolbar({ editor }: { editor: Editor }) {
     }),
   })
   const chain = () => editor.chain().focus()
-  const setLink = () => {
-    const prev = editor.getAttributes('link').href as string | undefined
-    const url = window.prompt(t('editor.linkPrompt'), prev ?? 'https://')
-    if (url === null) return
-    if (url.trim() === '') chain().extendMarkRange('link').unsetLink().run()
-    else chain().extendMarkRange('link').setLink({ href: url.trim() }).run()
+  const setBlock = (b: Block) => {
+    if (b === 'p') chain().setParagraph().run()
+    else chain().setHeading({ level: Number(b[1]) as 2 | 3 | 4 }).run()
   }
+
   return (
-    <div className="sticky top-0 z-10 flex flex-wrap items-center gap-0.5 border-b border-rule bg-sheet/95 px-2 py-1.5 backdrop-blur">
-      <Tool label={t('editor.paragraph')} active={s.p} onClick={() => chain().setParagraph().run()} icon={<Pilcrow />} />
-      <Tool label={t('editor.heading')} active={s.h2} onClick={() => chain().toggleHeading({ level: 2 }).run()} icon={<Heading2 />} />
-      <Tool label={t('editor.subheading')} active={s.h3} onClick={() => chain().toggleHeading({ level: 3 }).run()} icon={<Heading3 />} />
+    <div
+      role="toolbar"
+      aria-label={t('doc.toolbar')}
+      className={cn(
+        'sticky z-10 flex items-center gap-0.5 overflow-x-auto border-b border-rule bg-sheet/95 px-2 py-1.5 backdrop-blur',
+        '[scrollbar-width:none] [&::-webkit-scrollbar]:hidden',
+        className,
+      )}
+    >
+      <Tool label={t('editor.undo')} keys={`${mod}Z`} disabled={!s.undo} onClick={() => chain().undo().run()} icon={<Undo2 />} />
+      <Tool label={t('editor.redo')} keys={isMac ? '⇧⌘Z' : 'Ctrl+Y'} disabled={!s.redo} onClick={() => chain().redo().run()} icon={<Redo2 />} />
       <Sep />
-      <Tool label={t('editor.bold')} active={s.bold} onClick={() => chain().toggleBold().run()} icon={<Bold />} />
-      <Tool label={t('editor.italic')} active={s.italic} onClick={() => chain().toggleItalic().run()} icon={<Italic />} />
-      <Tool label={t('editor.underline')} active={s.underline} onClick={() => chain().toggleUnderline().run()} icon={<Underline />} />
-      <Tool label={t('editor.link')} active={s.link} onClick={setLink} icon={<Link2 />} />
+      <Select<Block>
+        size="sm"
+        aria-label={t('doc.textStyle')}
+        className="w-[7.5rem] shrink-0 border-transparent hover:bg-wash sm:w-[8.5rem]"
+        value={s.block}
+        onChange={setBlock}
+        options={[
+          { value: 'p', label: t('editor.paragraph') },
+          { value: 'h2', label: t('editor.heading') },
+          { value: 'h3', label: t('editor.subheading') },
+          { value: 'h4', label: t('doc.smallHeading') },
+        ]}
+      />
+      <Sep />
+      <Tool label={t('editor.bold')} keys={`${mod}B`} active={s.bold} onClick={() => chain().toggleBold().run()} icon={<Bold />} />
+      <Tool label={t('editor.italic')} keys={`${mod}I`} active={s.italic} onClick={() => chain().toggleItalic().run()} icon={<Italic />} />
+      <Tool label={t('editor.underline')} keys={`${mod}U`} active={s.underline} onClick={() => chain().toggleUnderline().run()} icon={<Underline />} />
+      <LinkTool editor={editor} active={s.link} />
       <Sep />
       <Tool label={t('editor.bullets')} active={s.ul} onClick={() => chain().toggleBulletList().run()} icon={<List />} />
       <Tool label={t('editor.numbers')} active={s.ol} onClick={() => chain().toggleOrderedList().run()} icon={<ListOrdered />} />
-      <Tool
-        label={s.table ? t('editor.removeTable') : t('editor.table')}
-        active={s.table}
-        onClick={() => (s.table ? chain().deleteTable().run() : chain().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run())}
-        icon={<Table2 />}
-      />
-      <span className="flex-1" />
-      <Tool label={t('editor.undo')} disabled={!s.undo} onClick={() => chain().undo().run()} icon={<Undo2 />} />
-      <Tool label={t('editor.redo')} disabled={!s.redo} onClick={() => chain().redo().run()} icon={<Redo2 />} />
+      <TableTool editor={editor} inTable={s.table} />
+      {end && (
+        <>
+          <span className="min-w-3 flex-1" />
+          <div className="flex shrink-0 items-center gap-2">{end}</div>
+        </>
+      )}
     </div>
   )
 }
 
-function Sep() {
-  return <span className="mx-1 h-5 w-px bg-rule" />
+function LinkTool({ editor, active }: { editor: Editor; active: boolean }) {
+  const { t } = useI18n()
+  const [open, setOpen] = useState(false)
+  const [url, setUrl] = useState('')
+  const apply = () => {
+    const href = url.trim()
+    const c = editor.chain().focus().extendMarkRange('link')
+    if (href === '') c.unsetLink().run()
+    else c.setLink({ href: /^(https?:|mailto:|tel:)/i.test(href) ? href : `https://${href}` }).run()
+    setOpen(false)
+  }
+  return (
+    <P.Root
+      open={open}
+      onOpenChange={(o) => {
+        if (o) setUrl((editor.getAttributes('link').href as string | undefined) ?? '')
+        setOpen(o)
+      }}
+    >
+      <Tip content={t('editor.link')}>
+        <P.Trigger asChild>
+          <button type="button" aria-label={t('editor.link')} aria-pressed={active} className={toolClass(active)}>
+            <Link2 />
+          </button>
+        </P.Trigger>
+      </Tip>
+      <P.Portal>
+        <P.Content
+          sideOffset={6}
+          align="start"
+          className="z-50 w-[min(22rem,calc(100vw-2rem))] rounded-md border border-rule bg-sheet p-3 shadow-lg shadow-ink/10"
+          onCloseAutoFocus={(e) => {
+            e.preventDefault()
+            editor.commands.focus()
+          }}
+        >
+          <form
+            className="space-y-2.5"
+            onSubmit={(e) => {
+              e.preventDefault()
+              apply()
+            }}
+          >
+            <label className="block text-[13px] font-medium" htmlFor="oc-link-url">
+              {t('doc.linkAddress')}
+            </label>
+            <Input id="oc-link-url" autoFocus value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://" />
+            <div className="flex items-center justify-between gap-2">
+              {active ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => {
+                    editor.chain().focus().extendMarkRange('link').unsetLink().run()
+                    setOpen(false)
+                  }}
+                >
+                  <Unlink />
+                  {t('doc.removeLink')}
+                </Button>
+              ) : (
+                <span />
+              )}
+              <Button type="submit" size="sm" variant="primary">
+                {t('doc.applyLink')}
+              </Button>
+            </div>
+          </form>
+        </P.Content>
+      </P.Portal>
+    </P.Root>
+  )
 }
 
-function Tool({ label, icon, onClick, active, disabled }: { label: string; icon: React.ReactNode; onClick: () => void; active?: boolean; disabled?: boolean }) {
+function TableTool({ editor, inTable }: { editor: Editor; inTable: boolean }) {
+  const { t } = useI18n()
+  const chain = () => editor.chain().focus()
+  if (!inTable)
+    return (
+      <Tool
+        label={t('editor.table')}
+        onClick={() => chain().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()}
+        icon={<Table2 />}
+      />
+    )
   return (
-    <button
-      type="button"
-      title={label}
-      aria-label={label}
-      aria-pressed={active}
-      disabled={disabled}
-      onClick={onClick}
-      className={cn(
-        'grid size-8 place-items-center rounded text-ink-2 hover:bg-wash disabled:opacity-40 [&_svg]:size-4',
-        active && 'bg-ink text-paper hover:bg-ink',
-      )}
-    >
-      {icon}
-    </button>
+    <Menu>
+      <Tip content={t('doc.tableMenu')}>
+        <MenuTrigger asChild>
+          <button type="button" aria-label={t('doc.tableMenu')} className={toolClass(true)}>
+            <Table2 />
+          </button>
+        </MenuTrigger>
+      </Tip>
+      <MenuContent align="start">
+        <MenuItem onSelect={() => chain().addRowAfter().run()}>
+          <Rows3 />
+          {t('doc.addRow')}
+        </MenuItem>
+        <MenuItem onSelect={() => chain().addColumnAfter().run()}>
+          <Columns3 />
+          {t('doc.addColumn')}
+        </MenuItem>
+        <MenuSeparator />
+        <MenuItem onSelect={() => chain().deleteRow().run()}>
+          <Rows3 />
+          {t('doc.deleteRow')}
+        </MenuItem>
+        <MenuItem onSelect={() => chain().deleteColumn().run()}>
+          <Columns3 />
+          {t('doc.deleteColumn')}
+        </MenuItem>
+        <MenuItem danger onSelect={() => chain().deleteTable().run()}>
+          <Trash2 />
+          {t('editor.removeTable')}
+        </MenuItem>
+      </MenuContent>
+    </Menu>
+  )
+}
+
+function Sep() {
+  return <span className="mx-1 h-5 w-px shrink-0 bg-rule" />
+}
+
+const toolClass = (active?: boolean) =>
+  cn(
+    'grid size-8 shrink-0 place-items-center rounded text-ink-2 hover:bg-wash hover:text-ink disabled:opacity-35 disabled:hover:bg-transparent [&_svg]:size-4',
+    active && 'bg-wash text-ink shadow-[inset_0_0_0_1px_var(--rule-strong)]',
+  )
+
+function Tool({
+  label,
+  keys,
+  icon,
+  onClick,
+  active,
+  disabled,
+}: {
+  label: string
+  keys?: string
+  icon: ReactNode
+  onClick: () => void
+  active?: boolean
+  disabled?: boolean
+}) {
+  return (
+    <Tip content={keys ? `${label} (${keys})` : label}>
+      <button type="button" aria-label={label} aria-pressed={active} disabled={disabled} onClick={onClick} className={toolClass(active)}>
+        {icon}
+      </button>
+    </Tip>
   )
 }
