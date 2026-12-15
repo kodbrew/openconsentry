@@ -421,17 +421,17 @@ type ChainReport struct {
 	// the rest of the chain.
 	Links []ChainLink `json:"links,omitempty"`
 	// Neighbours holds, in a customer export, the chain events next to the
-	// customer's events (and the head) that are not the customer's own: their
-	// canonical text and hash, so their links can be recomputed offline.
+	// customer's events (and the head) that are not the customer's own: only
+	// their position and hash. Their canonical text is checked by the server
+	// but not exported, since it describes other customers' decisions.
 	Neighbours []NeighbourEvent `json:"neighbours,omitempty"`
 }
 
 // NeighbourEvent is another customer's event next to one of the exported
-// customer's events. Its canonical text holds only ids and keyed hashes.
+// customer's events: its position and hash, nothing about its content.
 type NeighbourEvent struct {
-	Seq       int64  `json:"seq"`
-	Hash      string `json:"hash"`
-	Canonical string `json:"canonical"`
+	Seq  int64  `json:"seq"`
+	Hash string `json:"hash"`
 }
 
 // ChainLink ties one event to its neighbours in the chain.
@@ -440,8 +440,9 @@ type ChainLink struct {
 	// PrevEventHash is the stored hash of the event at seq-1 (64 zeros for
 	// the first event); it must equal this event's prev_hash.
 	PrevEventHash string `json:"prev_event_hash"`
-	// NextPrevHash is the stored prev_hash of the event at seq+1; it must
-	// equal this event's hash. Empty when this event is the chain head.
+	// NextPrevHash is the prev_hash in the verified canonical text of the
+	// event at seq+1; it must equal this event's hash. Empty when this event
+	// is the chain head.
 	NextPrevHash string `json:"next_prev_hash,omitempty"`
 }
 
@@ -745,8 +746,10 @@ func (s *Store) VerifyChain(ctx context.Context, workspaceID uuid.UUID, mode Mod
 // it (unless it is the head) names its hash as prev_hash. Neighbours are read
 // in full and checked like any event (hash and canonical form, without
 // personal values), so their links come from their hashed canonical text, not
-// from a column alone. The neighbours' canonical texts are returned in
-// Neighbours and the links in Links, so an export can be checked offline. It
+// from a column alone. Only the neighbours' positions and hashes are returned
+// in Neighbours, with the links in Links: an export must not describe other
+// customers' decisions, so checking the neighbours independently needs a full
+// chain verification. It
 // also checks that the chain head names the stored hash of the event at its
 // position. It does not walk the whole chain and does not wait for a running
 // VerifyChain.
@@ -814,7 +817,7 @@ func (s *Store) VerifyCustomerEvents(ctx context.Context, q Q, workspaceID uuid.
 				continue
 			}
 			hashes[n.Seq], prevHashes[n.Seq] = n.Hash, n.PrevHash
-			rep.Neighbours = append(rep.Neighbours, NeighbourEvent{Seq: n.Seq, Hash: n.Hash, Canonical: n.Canonical})
+			rep.Neighbours = append(rep.Neighbours, NeighbourEvent{Seq: n.Seq, Hash: n.Hash})
 		}
 	}
 	if h, ok := hashes[rep.HeadSeq]; !ok || h != rep.HeadHash {

@@ -20,8 +20,9 @@ Known gaps that were reviewed and left for later. Each entry: what, risk, propos
 - **Risk:** low. Nothing is written by the aborted import (it runs in one transaction) and it can be re-run, but the error is unfriendly.
 - **Proposed fix:** sort an import's events by customer before taking locks, or take one advisory lock per workspace and mode for the length of an import.
 
-## Exports show the neighbouring events of other customers
+## Exports don't carry the neighbours' records (decision)
 
-- **What:** to let an outside verifier check both chain links, a customer export carries the canonical text of the chain events right before and after the customer's own. Those texts hold other customers' internal ids, document, version, action and times, and keyed fingerprints.
-- **Risk:** low. No personal value is in them: the fingerprints are keyed with salts that are not exported, and the internal ids mean nothing outside the installation. The timing of other customers' decisions is visible.
-- **Proposed fix:** if this matters for a deployment, publish signed chain anchors and let an export prove its events against an anchor instead of carrying neighbours.
+- **What:** a customer export lists the chain events next to the customer's own by `seq` and `hash` only. The server checks those neighbours from their full canonical text, but an outside verifier holding only the export can't recompute them.
+- **Why:** owner decision. An export for one person must not reveal other customers' internal ids, documents, actions or times.
+- **Risk:** an independent check of the neighbouring links needs a full-chain verification (`openconsentry verify`) by the operator.
+- **Possible later fix:** signed chain anchors, so an export can prove its events against an anchor without any neighbour's content.

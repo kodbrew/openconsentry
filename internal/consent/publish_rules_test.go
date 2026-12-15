@@ -5,6 +5,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -742,9 +743,10 @@ func TestRecordWaitsForGateChange(t *testing.T) {
 	}
 }
 
-// An export reads its neighbours in full: their hashed canonical text, shipped
-// in the export, is what links them, so changing a neighbour's prev_hash
-// column alone is reported.
+// An export reads its neighbours in full: their hashed canonical text is what
+// links them, so changing a neighbour's prev_hash column alone is reported.
+// The export itself carries only each neighbour's position and hash: nothing
+// about other customers' decisions.
 func TestExportChecksNeighboursFromTheirText(t *testing.T) {
 	f := setup(t)
 	terms := f.doc("terms", "<p>v1</p>")
@@ -757,14 +759,34 @@ func TestExportChecksNeighboursFromTheirText(t *testing.T) {
 	if err != nil || !exp.Chain.OK || len(exp.Chain.Neighbours) != 2 {
 		t.Fatalf("export: %+v %v", exp.Chain, err)
 	}
+	var hashes [2]string
+	if err := f.st.Pool.QueryRow(f.ctx, `SELECT encode(hash, 'hex') FROM consent_events WHERE seq = 2`).Scan(&hashes[0]); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.st.Pool.QueryRow(f.ctx, `SELECT encode(hash, 'hex') FROM consent_events WHERE seq = 3`).Scan(&hashes[1]); err != nil {
+		t.Fatal(err)
+	}
 	for _, n := range exp.Chain.Neighbours {
-		sum := sha256.Sum256([]byte(n.Canonical))
-		if hex.EncodeToString(sum[:]) != n.Hash || (n.Seq != 2 && n.Seq != 3) {
+		if n.Seq < 2 || n.Seq > 3 || n.Hash != hashes[n.Seq-2] {
 			t.Fatalf("neighbour %+v", n)
 		}
-		if n.Seq == 2 && !strings.Contains(n.Canonical, `"prev_hash":"`+exp.Events[0].Hash+`"`) {
-			t.Fatalf("the next event's canonical text must name this event's hash: %s", n.Canonical)
+	}
+	if len(exp.Chain.Links) != 1 || exp.Chain.Links[0].NextPrevHash != exp.Events[0].Hash {
+		t.Fatalf("links: %+v", exp.Chain.Links)
+	}
+	// The other customers' decisions are not in the export.
+	raw, err := json.Marshal(exp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, u := range []string{"b", "c"} {
+		other, _ := f.svc.Status(f.ctx, f.sc, u)
+		if strings.Contains(string(raw), other.Customer.ID.String()) {
+			t.Fatalf("the export names customer %s", u)
 		}
+	}
+	if strings.Count(string(raw), `"canonical":`) != len(exp.Events) {
+		t.Fatalf("the export carries canonical text beyond its own events")
 	}
 	if _, err := f.st.Pool.Exec(f.ctx, `ALTER TABLE consent_events DISABLE TRIGGER consent_events_append_only`); err != nil {
 		t.Fatal(err)
