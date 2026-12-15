@@ -75,3 +75,19 @@ func TestDialerRefusesInternalTargetsOnly(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestIsInternalReservedRanges(t *testing.T) {
+	for _, s := range []string{
+		"192.0.0.8", "240.0.0.1", "255.255.255.255", "198.18.0.1", "100.64.1.1", "0.1.2.3",
+		"::7f00:1", "64:ff9b::7f00:1", "64:ff9b:1::1", "2002:7f00:1::", "2001::1", "fd00::1",
+	} {
+		if !IsInternal(netip.MustParseAddr(s)) {
+			t.Errorf("%s should be internal", s)
+		}
+	}
+	for _, s := range []string{"8.8.8.8", "2a00:1450:4001::1"} {
+		if IsInternal(netip.MustParseAddr(s)) {
+			t.Errorf("%s should be public", s)
+		}
+	}
+}

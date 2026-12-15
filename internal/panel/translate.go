@@ -111,14 +111,17 @@ func (s *Server) translateDocument(w http.ResponseWriter, r *http.Request) error
 		return apperr.New(http.StatusBadRequest, "translation_language_unsupported",
 			"%s cannot translate this language pair", providerLabel(b.Provider)).With("language", unsupported.Language)
 	}
+	// The text may have left this server: record that, whether or not it
+	// worked and even if the caller went away meanwhile, so the entry can't be
+	// skipped by cancelling the request.
+	ar := r.WithContext(context.WithoutCancel(r.Context()))
+	auditErr := s.tx(ar, func(tx pgx.Tx) error {
+		return s.audit(ar, tx, "document.translated", doc.Key, map[string]any{
+			"provider": b.Provider, "from": from, "to": to, "ok": terr == nil})
+	})
 	if terr != nil && r.Context().Err() != nil {
 		return r.Context().Err()
 	}
-	// The text left this server: record that, whether or not it worked.
-	auditErr := s.tx(r, func(tx pgx.Tx) error {
-		return s.audit(r, tx, "document.translated", doc.Key, map[string]any{
-			"provider": b.Provider, "from": from, "to": to, "ok": terr == nil})
-	})
 	if terr != nil {
 		reason := translate.ReasonUnavailable
 		status := 0
