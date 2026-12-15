@@ -5,6 +5,8 @@ package panel
 import (
 	"context"
 	"crypto/subtle"
+	"net/netip"
+	"sort"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -283,14 +285,19 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) error {
 	}
 	ip := httpx.ClientIP(r, s.Cfg.ClientIP())
 	email := store.NormalizeEmail(b.Email)
-	ipKey, emailKey := "ip:"+ip, "email:"+email
-	// Count the attempt before checking the password so parallel guesses cannot exceed the limit.
-	if !s.limiter.take(map[string]int{ipKey: 30, emailKey: 10}) {
-		return apperr.New(http.StatusTooManyRequests, "rate_limited", "too many attempts; try again in a few minutes")
-	}
 	u, err := s.Store.UserByEmail(r.Context(), s.Store.Pool, email)
 	if err != nil && !apperr.Is(err, "not_found") {
 		return err
+	}
+	// Count the attempt before checking the password so parallel guesses cannot exceed the limit.
+	// Per-account counters exist only for real accounts; unknown emails are covered by the IP counter.
+	ipKey, emailKey := "ip:"+ipBucket(ip), "email:"+email
+	limits := map[string]int{ipKey: 30}
+	if err == nil {
+		limits[emailKey] = 10
+	}
+	if !s.limiter.take(limits) {
+		return apperr.New(http.StatusTooManyRequests, "rate_limited", "too many attempts; try again in a few minutes")
 	}
 	// Accounts linked to single sign-on belong to the identity provider: no password sign-in.
 	ok := auth.VerifyPassword(u.PasswordHash, b.Password)
@@ -579,11 +586,15 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) error {
 
 // ---- rate limiting ----
 
-// limiter counts sign-in attempts per key in a sliding window.
+// limiter counts sign-in attempts per key in a sliding window. Memory is
+// bounded: expired entries are swept at most once a minute and, if the map is
+// still too large, the least recently used keys are evicted. It never refuses
+// requests just because the map is full.
 type limiter struct {
-	mu     sync.Mutex
-	window time.Duration
-	hits   map[string][]time.Time
+	mu        sync.Mutex
+	window    time.Duration
+	hits      map[string][]time.Time
+	lastSweep time.Time
 }
 
 const limiterMaxKeys = 100000
@@ -608,9 +619,28 @@ func (l *limiter) recent(key string, now time.Time) []time.Time {
 	return hs
 }
 
-func (l *limiter) sweep(now time.Time) {
+func (l *limiter) compact(now time.Time) {
+	if len(l.hits) <= limiterMaxKeys || now.Sub(l.lastSweep) < time.Minute {
+		return
+	}
+	l.lastSweep = now
 	for k := range l.hits {
 		l.recent(k, now)
+	}
+	if len(l.hits) <= limiterMaxKeys {
+		return
+	}
+	type kv struct {
+		k    string
+		last time.Time
+	}
+	all := make([]kv, 0, len(l.hits))
+	for k, hs := range l.hits {
+		all = append(all, kv{k, hs[len(hs)-1]})
+	}
+	sort.Slice(all, func(i, j int) bool { return all[i].last.Before(all[j].last) })
+	for _, e := range all[:len(all)-limiterMaxKeys*9/10] {
+		delete(l.hits, e.k)
 	}
 }
 
@@ -619,25 +649,7 @@ func (l *limiter) take(limits map[string]int) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := time.Now()
-	if len(l.hits) > limiterMaxKeys {
-		l.sweep(now)
-		// Still full: drop only keys with a single attempt; keys near their limit are kept.
-		for k, hs := range l.hits {
-			if len(l.hits) <= limiterMaxKeys*9/10 {
-				break
-			}
-			if len(hs) <= 1 {
-				delete(l.hits, k)
-			}
-		}
-		if len(l.hits) > limiterMaxKeys {
-			for k := range limits {
-				if _, known := l.hits[k]; !known {
-					return false // refuse new keys only; known keys keep being counted
-				}
-			}
-		}
-	}
+	l.compact(now)
 	for k, max := range limits {
 		if len(l.recent(k, now)) >= max {
 			return false
@@ -662,4 +674,14 @@ func (l *limiter) forget(key string) {
 	l.mu.Lock()
 	delete(l.hits, key)
 	l.mu.Unlock()
+}
+
+// ipBucket groups IPv6 addresses by /64 so one host cannot mint unlimited keys.
+func ipBucket(ip string) string {
+	a, err := netip.ParseAddr(ip)
+	if err != nil || a.Is4() {
+		return ip
+	}
+	p, _ := a.Prefix(64)
+	return p.String()
 }
