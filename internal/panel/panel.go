@@ -621,8 +621,12 @@ func (l *limiter) take(limits map[string]int) bool {
 	now := time.Now()
 	if len(l.hits) > limiterMaxKeys {
 		l.sweep(now)
-		if len(l.hits) > limiterMaxKeys {
-			return false // fail closed under a flood of distinct keys
+		// Still full: evict arbitrary keys rather than locking everyone out.
+		for k := range l.hits {
+			if len(l.hits) <= limiterMaxKeys*9/10 {
+				break
+			}
+			delete(l.hits, k)
 		}
 	}
 	for k, max := range limits {

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -40,6 +41,7 @@ type Event struct {
 	IPHash         string     `json:"ip_hash"`
 	UAHash         string     `json:"ua_hash"`
 	MetadataHash   string     `json:"metadata_hash"`
+	NetworkKey     string     `json:"network_key,omitempty"`
 	NetworkErased  *time.Time `json:"network_erased_at"`
 	PersonalErased *time.Time `json:"personal_erased_at"`
 	IdempotencyKey string     `json:"-"`
@@ -165,9 +167,13 @@ func (s *Store) AppendEvents(ctx context.Context, tx pgx.Tx, workspaceID uuid.UU
 		if md == "" {
 			md = "{}"
 		}
+		netKey := make([]byte, 32)
+		if _, err := rand.Read(netKey); err != nil {
+			return nil, err
+		}
 		subj := PersonalHash(c.Salt, c.ExternalID)
-		iph := PersonalHash(c.Salt, n.IP)
-		uah := PersonalHash(c.Salt, n.UserAgent)
+		iph := PersonalHash(netKey, n.IP)
+		uah := PersonalHash(netKey, n.UserAgent)
 		mdh := PersonalHash(c.Salt, md)
 		e := Event{
 			ID: uuid.Must(uuid.NewV7()), WorkspaceID: workspaceID, Mode: mode, Seq: seq,
@@ -175,7 +181,7 @@ func (s *Store) AppendEvents(ctx context.Context, tx pgx.Tx, workspaceID uuid.UU
 			VersionID: n.VersionID, VersionNumber: n.VersionNumber, Language: n.Language, SHA256: hex.EncodeToString(n.SHA256),
 			Action: n.Action, GateKey: n.GateKey, Source: n.Source, IP: n.IP, UserAgent: n.UserAgent, Metadata: md,
 			SubjectHash: hex.EncodeToString(subj), IPHash: hex.EncodeToString(iph), UAHash: hex.EncodeToString(uah),
-			MetadataHash: hex.EncodeToString(mdh), IdempotencyKey: n.IdempotencyKey,
+			MetadataHash: hex.EncodeToString(mdh), NetworkKey: hex.EncodeToString(netKey), IdempotencyKey: n.IdempotencyKey,
 			OccurredAt: occ.UTC().Truncate(time.Microsecond), RecordedAt: now, PrevHash: hex.EncodeToString(prev),
 		}
 		canon := Canonical(e)
@@ -191,8 +197,8 @@ func (s *Store) AppendEvents(ctx context.Context, tx pgx.Tx, workspaceID uuid.UU
 			e.OccurredAt, e.RecordedAt, prev, h[:], e.Canonical); err != nil {
 			return nil, err
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO event_personal (event_id, customer_id, external_id, ip, user_agent, metadata, recorded_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7)`, e.ID, c.ID, c.ExternalID, n.IP, n.UserAgent, md, now); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO event_personal (event_id, customer_id, external_id, ip, user_agent, network_key, metadata, recorded_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`, e.ID, c.ID, c.ExternalID, n.IP, n.UserAgent, netKey, md, now); err != nil {
 			return nil, err
 		}
 		// Imported history may be older than what we already know; keep the newest decision.
@@ -216,7 +222,7 @@ func (s *Store) AppendEvents(ctx context.Context, tx pgx.Tx, workspaceID uuid.UU
 
 const eventCols = `e.id, e.workspace_id, e.mode, e.seq, e.customer_id, coalesce(p.external_id, ''), e.document_id,
 	e.document_key, e.version_id, e.version_number, e.language, encode(e.sha256, 'hex'), e.action, e.gate_key, e.source,
-	coalesce(p.ip, ''), coalesce(p.user_agent, ''), coalesce(p.metadata, ''),
+	coalesce(p.ip, ''), coalesce(p.user_agent, ''), coalesce(encode(p.network_key, 'hex'), ''), coalesce(p.metadata, ''),
 	encode(e.subject_hash, 'hex'), encode(e.ip_hash, 'hex'), encode(e.ua_hash, 'hex'), encode(e.metadata_hash, 'hex'),
 	p.network_erased_at, p.erased_at, e.idempotency_key,
 	e.occurred_at, e.recorded_at, encode(e.prev_hash, 'hex'), encode(e.hash, 'hex'), e.canonical`
@@ -227,7 +233,7 @@ func scanEvent(r pgx.Row) (Event, error) {
 	var e Event
 	err := r.Scan(&e.ID, &e.WorkspaceID, &e.Mode, &e.Seq, &e.CustomerID, &e.ExternalID, &e.DocumentID, &e.DocumentKey,
 		&e.VersionID, &e.VersionNumber, &e.Language, &e.SHA256, &e.Action, &e.GateKey, &e.Source, &e.IP, &e.UserAgent,
-		&e.Metadata, &e.SubjectHash, &e.IPHash, &e.UAHash, &e.MetadataHash, &e.NetworkErased, &e.PersonalErased,
+		&e.NetworkKey, &e.Metadata, &e.SubjectHash, &e.IPHash, &e.UAHash, &e.MetadataHash, &e.NetworkErased, &e.PersonalErased,
 		&e.IdempotencyKey, &e.OccurredAt, &e.RecordedAt, &e.PrevHash, &e.Hash, &e.Canonical)
 	return e, err
 }
@@ -395,9 +401,10 @@ func (s *Store) VerifyChain(ctx context.Context, workspaceID uuid.UUID, mode Mod
 				fail(e.Seq, "hash does not match")
 			}
 			if salt, ok := salts[e.CustomerID]; ok && e.PersonalErased == nil {
-				ph := func(v string) string { return hex.EncodeToString(PersonalHash(salt, v)) }
-				if ph(e.ExternalID) != e.SubjectHash || ph(e.Metadata) != e.MetadataHash ||
-					(e.NetworkErased == nil && (ph(e.IP) != e.IPHash || ph(e.UserAgent) != e.UAHash)) {
+				ph := func(key []byte, v string) string { return hex.EncodeToString(PersonalHash(key, v)) }
+				nk, _ := hex.DecodeString(e.NetworkKey)
+				if ph(salt, e.ExternalID) != e.SubjectHash || ph(salt, e.Metadata) != e.MetadataHash ||
+					(e.NetworkErased == nil && (ph(nk, e.IP) != e.IPHash || ph(nk, e.UserAgent) != e.UAHash)) {
 					fail(e.Seq, "personal data does not match its hash")
 				}
 				rep.PersonalChecked++

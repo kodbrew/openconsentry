@@ -433,7 +433,8 @@ func (s *Service) Withdraw(ctx context.Context, sc Scope, in WithdrawInput, sour
 			rec = Receipt{Events: evs, Replayed: true}
 			return err
 		}
-		cust, err := s.Store.CustomerByExternalID(ctx, tx, sc.Workspace.ID, sc.Mode, in.Customer)
+		// Row lock: a concurrent erasure either completes first or waits for this append.
+		cust, err := s.Store.LockCustomerByExternalID(ctx, tx, sc.Workspace.ID, sc.Mode, in.Customer)
 		if err != nil {
 			return err
 		}

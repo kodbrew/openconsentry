@@ -76,6 +76,13 @@ func (s *Store) CustomerByExternalID(ctx context.Context, q Q, workspaceID uuid.
 	return c, notFound(err, "customer")
 }
 
+// LockCustomerByExternalID loads and row-locks a customer until the transaction ends.
+func (s *Store) LockCustomerByExternalID(ctx context.Context, q Q, workspaceID uuid.UUID, mode Mode, externalID string) (Customer, error) {
+	c, err := scanCustomer(q.QueryRow(ctx, `SELECT `+custCols+` FROM customers WHERE workspace_id = $1 AND mode = $2 AND external_id = $3 FOR UPDATE`,
+		workspaceID, mode, externalID))
+	return c, notFound(err, "customer")
+}
+
 // CustomerByID loads a customer.
 func (s *Store) CustomerByID(ctx context.Context, q Q, workspaceID uuid.UUID, id uuid.UUID) (Customer, error) {
 	c, err := scanCustomer(q.QueryRow(ctx, `SELECT `+custCols+` FROM customers WHERE workspace_id = $1 AND id = $2`, workspaceID, id))
@@ -292,7 +299,7 @@ func (s *Store) EraseCustomer(ctx context.Context, q Q, workspaceID, customerID 
 	if tag.RowsAffected() == 0 {
 		return apperr.NotFound("customer")
 	}
-	if _, err := q.Exec(ctx, `UPDATE event_personal SET external_id = NULL, ip = NULL, user_agent = NULL, metadata = NULL,
+	if _, err := q.Exec(ctx, `UPDATE event_personal SET external_id = NULL, ip = NULL, user_agent = NULL, network_key = NULL, metadata = NULL,
 		erased_at = now(), network_erased_at = coalesce(network_erased_at, now()) WHERE customer_id = $1`, customerID); err != nil {
 		return err
 	}
@@ -303,7 +310,7 @@ func (s *Store) EraseCustomer(ctx context.Context, q Q, workspaceID, customerID 
 // ApplyNetworkRetention clears raw IP and User-Agent values older than each
 // workspace's network_retention_days. It returns the number of events changed.
 func (s *Store) ApplyNetworkRetention(ctx context.Context, q Q) (int64, error) {
-	tag, err := q.Exec(ctx, `UPDATE event_personal p SET ip = NULL, user_agent = NULL, network_erased_at = now()
+	tag, err := q.Exec(ctx, `UPDATE event_personal p SET ip = NULL, user_agent = NULL, network_key = NULL, network_erased_at = now()
 		FROM consent_events e JOIN workspaces w ON w.id = e.workspace_id
 		WHERE p.event_id = e.id AND p.network_erased_at IS NULL AND w.network_retention_days IS NOT NULL
 		  AND p.recorded_at < now() - make_interval(days => w.network_retention_days)`)

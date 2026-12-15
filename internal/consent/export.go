@@ -49,7 +49,7 @@ var verificationSteps = []string{
 	"For each event, sha256 equals the sha256 of the referenced version content in the event language.",
 	"For each event, SHA-256 of the UTF-8 bytes of canonical equals hash, and canonical contains prev_hash.",
 	"The canonical JSON fields equal the event fields (id, seq, customer_id, document, version_id, action, timestamps and the *_hash fields).",
-	"Personal values are not in the chain. HMAC-SHA256 with key customer_salt (hex-decoded) over the UTF-8 bytes of customer, ip, user_agent and metadata equals subject_hash, ip_hash, ua_hash and metadata_hash. Erased values cannot be checked.",
+	"Personal values are not in the chain. HMAC-SHA256 keyed with customer_salt (hex-decoded) over the UTF-8 bytes of customer and metadata equals subject_hash and metadata_hash; keyed with the event's network_key over ip and user_agent it equals ip_hash and ua_hash. Erased values and their keys are gone and cannot be checked.",
 	"Events of this customer are a subset of the workspace chain; chain.head_hash is the hash of the latest event of the whole chain at generation time.",
 }
 

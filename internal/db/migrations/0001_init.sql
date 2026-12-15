@@ -211,6 +211,8 @@ CREATE TABLE event_personal (
     external_id       text,
     ip                text,
     user_agent        text,
+    -- Per-event key for the ip/user_agent HMACs; deleted with them by retention.
+    network_key       bytea CHECK (network_key IS NULL OR length(network_key) = 32),
     metadata          text,
     recorded_at       timestamptz NOT NULL,
     network_erased_at timestamptz,
