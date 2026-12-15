@@ -1,0 +1,19 @@
+# Local development database. Not for production.
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: openconsentry
+      POSTGRES_PASSWORD: openconsentry
+      POSTGRES_DB: openconsentry
+    ports:
+      - "127.0.0.1:5453:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "openconsentry"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+volumes:
+  pgdata:

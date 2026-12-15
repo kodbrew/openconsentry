@@ -1,0 +1,232 @@
+package store
+
+import (
+	"context"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/kodbrew/openconsentry/internal/apperr"
+)
+
+// User is a panel user.
+type User struct {
+	ID           uuid.UUID  `json:"id"`
+	Email        string     `json:"email"`
+	Name         string     `json:"name"`
+	PasswordHash string     `json:"-"`
+	HasPassword  bool       `json:"has_password"`
+	IsSuperadmin bool       `json:"is_superadmin"`
+	OIDCIssuer   string     `json:"-"`
+	OIDCSubject  string     `json:"-"`
+	SSO          bool       `json:"sso"`
+	DisabledAt   *time.Time `json:"disabled_at"`
+	LastLoginAt  *time.Time `json:"last_login_at"`
+	CreatedAt    time.Time  `json:"created_at"`
+}
+
+const userCols = `id, email, name, coalesce(password_hash, ''), is_superadmin,
+	coalesce(oidc_issuer, ''), coalesce(oidc_subject, ''), disabled_at, last_login_at, created_at`
+
+func scanUser(r pgx.Row) (User, error) {
+	var u User
+	err := r.Scan(&u.ID, &u.Email, &u.Name, &u.PasswordHash, &u.IsSuperadmin,
+		&u.OIDCIssuer, &u.OIDCSubject, &u.DisabledAt, &u.LastLoginAt, &u.CreatedAt)
+	u.HasPassword = u.PasswordHash != ""
+	u.SSO = u.OIDCSubject != ""
+	return u, err
+}
+
+// NormalizeEmail lowercases and trims an address.
+func NormalizeEmail(e string) string { return strings.ToLower(strings.TrimSpace(e)) }
+
+// CreateUser inserts a user. passwordHash may be empty.
+func (s *Store) CreateUser(ctx context.Context, q Q, email, name, passwordHash string, superadmin bool) (User, error) {
+	email = NormalizeEmail(email)
+	if !strings.Contains(email, "@") {
+		return User{}, apperr.Invalid("email is not valid")
+	}
+	var ph any
+	if passwordHash != "" {
+		ph = passwordHash
+	}
+	u, err := scanUser(q.QueryRow(ctx, `INSERT INTO users (email, name, password_hash, is_superadmin)
+		VALUES ($1, $2, $3, $4) RETURNING `+userCols, email, strings.TrimSpace(name), ph, superadmin))
+	if isUnique(err) {
+		return User{}, apperr.Conflict("email_taken", "a user with this email already exists")
+	}
+	if isCheck(err) {
+		return User{}, apperr.Invalid("email or name is not valid")
+	}
+	return u, err
+}
+
+// UserByID loads a user.
+func (s *Store) UserByID(ctx context.Context, q Q, id uuid.UUID) (User, error) {
+	u, err := scanUser(q.QueryRow(ctx, `SELECT `+userCols+` FROM users WHERE id = $1`, id))
+	return u, notFound(err, "user")
+}
+
+// UserByEmail loads a user by email.
+func (s *Store) UserByEmail(ctx context.Context, q Q, email string) (User, error) {
+	u, err := scanUser(q.QueryRow(ctx, `SELECT `+userCols+` FROM users WHERE email = $1`, NormalizeEmail(email)))
+	return u, notFound(err, "user")
+}
+
+// UserByOIDC loads a user by issuer and subject.
+func (s *Store) UserByOIDC(ctx context.Context, q Q, issuer, subject string) (User, error) {
+	u, err := scanUser(q.QueryRow(ctx, `SELECT `+userCols+` FROM users WHERE oidc_issuer = $1 AND oidc_subject = $2`, issuer, subject))
+	return u, notFound(err, "user")
+}
+
+// LinkOIDC binds an OIDC identity to a user and refreshes its name.
+func (s *Store) LinkOIDC(ctx context.Context, q Q, id uuid.UUID, issuer, subject, name string) error {
+	_, err := q.Exec(ctx, `UPDATE users SET oidc_issuer = $2, oidc_subject = $3,
+		name = CASE WHEN $4 = '' THEN name ELSE $4 END WHERE id = $1`, id, issuer, subject, strings.TrimSpace(name))
+	return err
+}
+
+// SetSuperadmin sets the superadmin flag.
+func (s *Store) SetSuperadmin(ctx context.Context, q Q, id uuid.UUID, v bool) error {
+	_, err := q.Exec(ctx, `UPDATE users SET is_superadmin = $2 WHERE id = $1`, id, v)
+	return err
+}
+
+// SetPassword replaces a password hash.
+func (s *Store) SetPassword(ctx context.Context, q Q, id uuid.UUID, hash string) error {
+	_, err := q.Exec(ctx, `UPDATE users SET password_hash = $2 WHERE id = $1`, id, hash)
+	return err
+}
+
+// SetUserDisabled enables or disables a user and drops their sessions.
+func (s *Store) SetUserDisabled(ctx context.Context, q Q, id uuid.UUID, disabled bool) error {
+	if _, err := q.Exec(ctx, `UPDATE users SET disabled_at = CASE WHEN $2 THEN now() ELSE NULL END WHERE id = $1`, id, disabled); err != nil {
+		return err
+	}
+	if disabled {
+		_, err := q.Exec(ctx, `DELETE FROM sessions WHERE user_id = $1`, id)
+		return err
+	}
+	return nil
+}
+
+// UpdateUserName changes the display name.
+func (s *Store) UpdateUserName(ctx context.Context, q Q, id uuid.UUID, name string) error {
+	_, err := q.Exec(ctx, `UPDATE users SET name = $2 WHERE id = $1`, id, strings.TrimSpace(name))
+	if isCheck(err) {
+		return apperr.Invalid("name is too long")
+	}
+	return err
+}
+
+// TouchLogin records a successful login.
+func (s *Store) TouchLogin(ctx context.Context, q Q, id uuid.UUID) error {
+	_, err := q.Exec(ctx, `UPDATE users SET last_login_at = now() WHERE id = $1`, id)
+	return err
+}
+
+// ListUsers returns all users.
+func (s *Store) ListUsers(ctx context.Context, q Q) ([]User, error) {
+	rows, err := q.Query(ctx, `SELECT `+userCols+` FROM users ORDER BY email`)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (User, error) { return scanUser(r) })
+}
+
+// CountUsers returns the number of users.
+func (s *Store) CountUsers(ctx context.Context, q Q) (int, error) {
+	var n int
+	err := q.QueryRow(ctx, `SELECT count(*) FROM users`).Scan(&n)
+	return n, err
+}
+
+// UserToken is a one-time password link.
+type UserToken struct {
+	UserID    uuid.UUID
+	Purpose   string
+	ExpiresAt time.Time
+	UsedAt    *time.Time
+}
+
+// CreateUserToken stores a hashed one-time token.
+func (s *Store) CreateUserToken(ctx context.Context, q Q, hash []byte, userID uuid.UUID, purpose string, ttl time.Duration) error {
+	_, err := q.Exec(ctx, `INSERT INTO user_tokens (token_hash, user_id, purpose, expires_at) VALUES ($1, $2, $3, $4)`,
+		hash, userID, purpose, s.Now().Add(ttl))
+	return err
+}
+
+// ConsumeUserToken marks a valid token used and returns it.
+func (s *Store) ConsumeUserToken(ctx context.Context, q Q, hash []byte) (UserToken, error) {
+	var t UserToken
+	err := q.QueryRow(ctx, `UPDATE user_tokens SET used_at = now()
+		WHERE token_hash = $1 AND used_at IS NULL AND expires_at > now()
+		RETURNING user_id, purpose, expires_at, used_at`, hash).Scan(&t.UserID, &t.Purpose, &t.ExpiresAt, &t.UsedAt)
+	if err == pgx.ErrNoRows {
+		return t, apperr.New(400, "invalid_token", "this link is invalid or has expired")
+	}
+	return t, err
+}
+
+// PeekUserToken returns a valid token without consuming it.
+func (s *Store) PeekUserToken(ctx context.Context, q Q, hash []byte) (UserToken, error) {
+	var t UserToken
+	err := q.QueryRow(ctx, `SELECT user_id, purpose, expires_at, used_at FROM user_tokens
+		WHERE token_hash = $1 AND used_at IS NULL AND expires_at > now()`, hash).Scan(&t.UserID, &t.Purpose, &t.ExpiresAt, &t.UsedAt)
+	if err == pgx.ErrNoRows {
+		return t, apperr.New(400, "invalid_token", "this link is invalid or has expired")
+	}
+	return t, err
+}
+
+// Session is a panel login session.
+type Session struct {
+	UserID    uuid.UUID
+	CSRFToken string
+	ExpiresAt time.Time
+}
+
+// CreateSession stores a hashed session id.
+func (s *Store) CreateSession(ctx context.Context, q Q, idHash []byte, userID uuid.UUID, csrf string, ttl time.Duration) error {
+	_, err := q.Exec(ctx, `INSERT INTO sessions (id_hash, user_id, csrf_token, expires_at) VALUES ($1, $2, $3, $4)`,
+		idHash, userID, csrf, s.Now().Add(ttl))
+	return err
+}
+
+// SessionByHash loads a live session and slides its expiry.
+func (s *Store) SessionByHash(ctx context.Context, q Q, idHash []byte, idle time.Duration) (Session, error) {
+	var ss Session
+	err := q.QueryRow(ctx, `UPDATE sessions SET last_seen_at = now(),
+			expires_at = LEAST(created_at + interval '30 days', now() + make_interval(secs => $2))
+		WHERE id_hash = $1 AND expires_at > now()
+		RETURNING user_id, csrf_token, expires_at`, idHash, idle.Seconds()).Scan(&ss.UserID, &ss.CSRFToken, &ss.ExpiresAt)
+	return ss, notFound(err, "session")
+}
+
+// DeleteSession removes a session.
+func (s *Store) DeleteSession(ctx context.Context, q Q, idHash []byte) error {
+	_, err := q.Exec(ctx, `DELETE FROM sessions WHERE id_hash = $1`, idHash)
+	return err
+}
+
+// DeleteUserSessions removes all sessions of a user.
+func (s *Store) DeleteUserSessions(ctx context.Context, q Q, userID uuid.UUID) error {
+	_, err := q.Exec(ctx, `DELETE FROM sessions WHERE user_id = $1`, userID)
+	return err
+}
+
+// PurgeExpired deletes expired sessions, tokens and client tokens.
+func (s *Store) PurgeExpired(ctx context.Context, q Q) error {
+	for _, sql := range []string{
+		`DELETE FROM sessions WHERE expires_at < now()`,
+		`DELETE FROM user_tokens WHERE expires_at < now() - interval '1 day'`,
+		`DELETE FROM client_tokens WHERE expires_at < now()`,
+	} {
+		if _, err := q.Exec(ctx, sql); err != nil {
+			return err
+		}
+	}
+	return nil
+}

@@ -1,0 +1,71 @@
+// Package store is the PostgreSQL data access layer.
+package store
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/kodbrew/openconsentry/internal/apperr"
+)
+
+// Q is satisfied by a pool, a connection and a transaction.
+type Q interface {
+	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
+// Store wraps the pool.
+type Store struct {
+	Pool *pgxpool.Pool
+	// Now returns the current time; tests may replace it.
+	Now func() time.Time
+}
+
+// New returns a Store.
+func New(pool *pgxpool.Pool) *Store {
+	return &Store{Pool: pool, Now: func() time.Time { return time.Now().UTC().Truncate(time.Microsecond) }}
+}
+
+// Tx runs fn in a transaction.
+func (s *Store) Tx(ctx context.Context, fn func(tx pgx.Tx) error) error {
+	return pgx.BeginFunc(ctx, s.Pool, fn)
+}
+
+// Mode is live or test.
+type Mode string
+
+const (
+	Live Mode = "live"
+	Test Mode = "test"
+)
+
+// Valid reports whether m is a known mode.
+func (m Mode) Valid() bool { return m == Live || m == Test }
+
+func notFound(err error, what string) error {
+	if errors.Is(err, pgx.ErrNoRows) {
+		return apperr.NotFound(what)
+	}
+	return err
+}
+
+func isUnique(err error) bool {
+	var pe *pgconn.PgError
+	return errors.As(err, &pe) && pe.Code == "23505"
+}
+
+func isFK(err error) bool {
+	var pe *pgconn.PgError
+	return errors.As(err, &pe) && pe.Code == "23503"
+}
+
+func isCheck(err error) bool {
+	var pe *pgconn.PgError
+	return errors.As(err, &pe) && (pe.Code == "23514" || pe.Code == "22001")
+}

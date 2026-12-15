@@ -1,0 +1,69 @@
+// Package server assembles the HTTP handler.
+package server
+
+import (
+	"context"
+	"log/slog"
+	"net/http"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
+
+	"github.com/kodbrew/openconsentry/internal/api"
+	"github.com/kodbrew/openconsentry/internal/auth"
+	"github.com/kodbrew/openconsentry/internal/config"
+	"github.com/kodbrew/openconsentry/internal/consent"
+	"github.com/kodbrew/openconsentry/internal/httpx"
+	"github.com/kodbrew/openconsentry/internal/panel"
+	"github.com/kodbrew/openconsentry/internal/panel/ui"
+	"github.com/kodbrew/openconsentry/internal/store"
+)
+
+// New returns the complete handler.
+func New(cfg config.Config, pool *pgxpool.Pool, log *slog.Logger, st *store.Store) http.Handler {
+	svc := &consent.Service{Store: st}
+	var oidcClient *auth.OIDC
+	if cfg.OIDCEnabled() {
+		oidcClient = auth.NewOIDC(auth.OIDCConfig{
+			Issuer: cfg.OIDCIssuer, ClientID: cfg.OIDCClientID, ClientSecret: cfg.OIDCClientSecret,
+			RedirectURL: cfg.PublicURL + "/auth/oidc/callback", Scopes: cfg.OIDCScopes, GroupsClaim: cfg.OIDCGroupsClaim,
+			SecureCookie: cfg.SecureCookies,
+		})
+	}
+	mux := http.NewServeMux()
+	(&api.Server{Store: st, Consent: svc, Log: log, TrustedProxies: cfg.TrustedProxies, ClientTokenTTL: cfg.ClientTokenTTL}).Routes(mux)
+	(&panel.Server{Store: st, Consent: svc, Log: log, Cfg: cfg, OIDC: oidcClient}).Routes(mux)
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("ok")) })
+	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
+		c, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		defer cancel()
+		if err := pool.Ping(c); err != nil {
+			http.Error(w, "database unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		_, _ = w.Write([]byte("ok"))
+	})
+	mux.Handle("/", panelHeaders(ui.Handler()))
+
+	return otelhttp.NewHandler(httpx.SecurityHeaders(mux), "http.server",
+		otelhttp.WithFilter(func(r *http.Request) bool { return r.URL.Path != "/healthz" && r.URL.Path != "/readyz" }),
+		otelhttp.WithSpanNameFormatter(func(_ string, r *http.Request) string {
+			if r.Pattern != "" {
+				return r.Pattern
+			}
+			return r.Method
+		}))
+}
+
+func panelHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "+
+			"img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+		next.ServeHTTP(w, r)
+	})
+}

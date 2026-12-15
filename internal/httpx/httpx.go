@@ -1,0 +1,130 @@
+// Package httpx contains small HTTP helpers shared by the API and the panel.
+package httpx
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/netip"
+	"strconv"
+	"strings"
+
+	"github.com/kodbrew/openconsentry/internal/apperr"
+	"github.com/kodbrew/openconsentry/internal/obs"
+)
+
+// MaxBody is the default request body limit.
+const MaxBody = 4 << 20
+
+// JSON writes v with status.
+func JSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	enc := json.NewEncoder(w)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(v)
+}
+
+// ErrorBody is the error response shape.
+type ErrorBody struct {
+	Error struct {
+		Code    string         `json:"code"`
+		Message string         `json:"message"`
+		Details map[string]any `json:"details,omitempty"`
+	} `json:"error"`
+}
+
+// Error writes err. Unknown errors become 500 and are logged.
+func Error(w http.ResponseWriter, r *http.Request, log *slog.Logger, err error) {
+	var body ErrorBody
+	if e, ok := apperr.As(err); ok {
+		body.Error.Code, body.Error.Message, body.Error.Details = e.Code, e.Message, e.Details
+		JSON(w, e.Status, body)
+		return
+	}
+	if errors.Is(err, context.Canceled) {
+		return
+	}
+	log.ErrorContext(r.Context(), "request failed", "event", "http.error", "http_method", r.Method,
+		"http_route", r.Pattern, obs.Err(err))
+	body.Error.Code, body.Error.Message = "internal", "internal error"
+	JSON(w, http.StatusInternalServerError, body)
+}
+
+// Decode reads a JSON body into v, rejecting unknown fields.
+func Decode(r *http.Request, v any) error {
+	ct := r.Header.Get("Content-Type")
+	if ct != "" && !strings.HasPrefix(ct, "application/json") {
+		return apperr.New(http.StatusUnsupportedMediaType, "unsupported_media_type", "use application/json")
+	}
+	dec := json.NewDecoder(io.LimitReader(r.Body, MaxBody))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(v); err != nil {
+		return apperr.Invalid("invalid JSON body: %s", strings.TrimPrefix(err.Error(), "json: "))
+	}
+	return nil
+}
+
+// QueryInt parses an integer query parameter.
+func QueryInt(r *http.Request, name string, def int) int {
+	v := r.URL.Query().Get(name)
+	if v == "" {
+		return def
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil {
+		return def
+	}
+	return n
+}
+
+// ClientIP returns the client address. X-Forwarded-For is honoured only when
+// the direct peer is a trusted proxy; the right-most untrusted hop wins.
+func ClientIP(r *http.Request, trusted []netip.Prefix) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	peer, err := netip.ParseAddr(host)
+	if err != nil {
+		return host
+	}
+	isTrusted := func(a netip.Addr) bool {
+		for _, p := range trusted {
+			if p.Contains(a.Unmap()) {
+				return true
+			}
+		}
+		return false
+	}
+	if !isTrusted(peer) {
+		return peer.Unmap().String()
+	}
+	hops := strings.Split(r.Header.Get("X-Forwarded-For"), ",")
+	for i := len(hops) - 1; i >= 0; i-- {
+		a, err := netip.ParseAddr(strings.TrimSpace(hops[i]))
+		if err != nil {
+			break
+		}
+		if !isTrusted(a) {
+			return a.Unmap().String()
+		}
+	}
+	return peer.Unmap().String()
+}
+
+// SecurityHeaders sets common response headers.
+func SecurityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Referrer-Policy", "strict-origin-when-cross-origin")
+		h.Set("X-Frame-Options", "DENY")
+		next.ServeHTTP(w, r)
+	})
+}

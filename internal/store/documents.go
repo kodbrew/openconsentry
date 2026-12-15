@@ -1,0 +1,502 @@
+package store
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"regexp"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/kodbrew/openconsentry/internal/apperr"
+	"github.com/kodbrew/openconsentry/internal/htmlsafe"
+)
+
+var keyRe = regexp.MustCompile(`^[a-z0-9]([a-z0-9_-]{0,62}[a-z0-9])?$`)
+
+// ValidKey reports whether k is a valid document or gate key.
+func ValidKey(k string) bool { return keyRe.MatchString(k) }
+
+// Document is a legal text with versions.
+type Document struct {
+	ID          uuid.UUID  `json:"id"`
+	WorkspaceID uuid.UUID  `json:"workspace_id"`
+	Key         string     `json:"key"`
+	Name        string     `json:"name"`
+	Kind        string     `json:"kind"`
+	Description string     `json:"description"`
+	CreatedAt   time.Time  `json:"created_at"`
+	ArchivedAt  *time.Time `json:"archived_at"`
+}
+
+const docCols = `id, workspace_id, key, name, kind, description, created_at, archived_at`
+
+func scanDoc(r pgx.Row) (Document, error) {
+	var d Document
+	err := r.Scan(&d.ID, &d.WorkspaceID, &d.Key, &d.Name, &d.Kind, &d.Description, &d.CreatedAt, &d.ArchivedAt)
+	return d, err
+}
+
+// Version is a document version without its contents.
+type Version struct {
+	ID            uuid.UUID  `json:"id"`
+	DocumentID    uuid.UUID  `json:"document_id"`
+	Number        int        `json:"number"`
+	Status        string     `json:"status"`
+	ChangeSummary string     `json:"change_summary"`
+	Revision      int        `json:"revision"`
+	EffectiveAt   *time.Time `json:"effective_at"`
+	PublishedAt   *time.Time `json:"published_at"`
+	PublishedBy   string     `json:"published_by"`
+	UpdatedBy     string     `json:"updated_by"`
+	CreatedAt     time.Time  `json:"created_at"`
+	UpdatedAt     time.Time  `json:"updated_at"`
+	Languages     []string   `json:"languages"`
+}
+
+const versionCols = `v.id, v.document_id, v.number, v.status, v.change_summary, v.revision, v.effective_at,
+	v.published_at, coalesce(pu.email, ''), coalesce(uu.email, ''), v.created_at, v.updated_at,
+	coalesce((SELECT array_agg(language ORDER BY language) FROM version_contents c WHERE c.version_id = v.id), '{}')`
+
+const versionFrom = ` FROM document_versions v
+	LEFT JOIN users pu ON pu.id = v.published_by
+	LEFT JOIN users uu ON uu.id = v.updated_by `
+
+func scanVersion(r pgx.Row) (Version, error) {
+	var v Version
+	err := r.Scan(&v.ID, &v.DocumentID, &v.Number, &v.Status, &v.ChangeSummary, &v.Revision, &v.EffectiveAt,
+		&v.PublishedAt, &v.PublishedBy, &v.UpdatedBy, &v.CreatedAt, &v.UpdatedAt, &v.Languages)
+	return v, err
+}
+
+// Content is one language of a version.
+type Content struct {
+	Language string `json:"language"`
+	Title    string `json:"title"`
+	BodyHTML string `json:"body_html"`
+	SHA256   string `json:"sha256,omitempty"`
+}
+
+// HashHTML returns the hex SHA-256 of the exact UTF-8 bytes of html.
+func HashHTML(html string) []byte {
+	h := sha256.Sum256([]byte(html))
+	return h[:]
+}
+
+// DocumentInput holds editable document metadata.
+type DocumentInput struct {
+	Key         string `json:"key"`
+	Name        string `json:"name"`
+	Kind        string `json:"kind"`
+	Description string `json:"description"`
+}
+
+func (in *DocumentInput) normalize() error {
+	in.Key = strings.TrimSpace(strings.ToLower(in.Key))
+	in.Name = strings.TrimSpace(in.Name)
+	in.Kind = strings.TrimSpace(in.Kind)
+	in.Description = strings.TrimSpace(in.Description)
+	if !ValidKey(in.Key) {
+		return apperr.Invalid("key must be lowercase letters, digits, dashes or underscores")
+	}
+	if in.Name == "" || len(in.Name) > 160 {
+		return apperr.Invalid("name is required (max 160 characters)")
+	}
+	if len(in.Kind) > 60 || len(in.Description) > 1000 {
+		return apperr.Invalid("kind or description is too long")
+	}
+	return nil
+}
+
+// CreateDocument creates a document and an empty first draft in the default language.
+func (s *Store) CreateDocument(ctx context.Context, q Q, ws Workspace, in DocumentInput, by *uuid.UUID) (Document, error) {
+	if err := in.normalize(); err != nil {
+		return Document{}, err
+	}
+	d, err := scanDoc(q.QueryRow(ctx, `INSERT INTO documents (workspace_id, key, name, kind, description)
+		VALUES ($1, $2, $3, $4, $5) RETURNING `+docCols, ws.ID, in.Key, in.Name, in.Kind, in.Description))
+	if isUnique(err) {
+		return d, apperr.Conflict("key_taken", "a document with this key already exists")
+	}
+	if err != nil {
+		return d, err
+	}
+	var vid uuid.UUID
+	if err := q.QueryRow(ctx, `INSERT INTO document_versions (workspace_id, document_id, number, status, created_by, updated_by)
+		VALUES ($1, $2, 1, 'draft', $3, $3) RETURNING id`, ws.ID, d.ID, by).Scan(&vid); err != nil {
+		return d, err
+	}
+	_, err = q.Exec(ctx, `INSERT INTO version_contents (version_id, language, title, body_html) VALUES ($1, $2, $3, '')`,
+		vid, ws.DefaultLanguage, in.Name)
+	return d, err
+}
+
+// UpdateDocument changes name, kind and description. The key is immutable.
+func (s *Store) UpdateDocument(ctx context.Context, q Q, workspaceID, id uuid.UUID, in DocumentInput) (Document, error) {
+	cur, err := s.DocumentByID(ctx, q, workspaceID, id)
+	if err != nil {
+		return cur, err
+	}
+	in.Key = cur.Key
+	if err := in.normalize(); err != nil {
+		return cur, err
+	}
+	d, err := scanDoc(q.QueryRow(ctx, `UPDATE documents SET name = $3, kind = $4, description = $5
+		WHERE workspace_id = $1 AND id = $2 RETURNING `+docCols, workspaceID, id, in.Name, in.Kind, in.Description))
+	return d, notFound(err, "document")
+}
+
+// SetDocumentArchived archives or restores a document. A document used by a gate cannot be archived.
+func (s *Store) SetDocumentArchived(ctx context.Context, q Q, workspaceID, id uuid.UUID, archived bool) error {
+	if archived {
+		var used bool
+		if err := q.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM gate_documents WHERE document_id = $1)`, id).Scan(&used); err != nil {
+			return err
+		}
+		if used {
+			return apperr.Conflict("document_in_use", "remove the document from all gates before archiving it")
+		}
+	}
+	tag, err := q.Exec(ctx, `UPDATE documents SET archived_at = CASE WHEN $3 THEN now() ELSE NULL END
+		WHERE workspace_id = $1 AND id = $2`, workspaceID, id, archived)
+	if err == nil && tag.RowsAffected() == 0 {
+		return apperr.NotFound("document")
+	}
+	return err
+}
+
+// DocumentByID loads a document of a workspace.
+func (s *Store) DocumentByID(ctx context.Context, q Q, workspaceID, id uuid.UUID) (Document, error) {
+	d, err := scanDoc(q.QueryRow(ctx, `SELECT `+docCols+` FROM documents WHERE workspace_id = $1 AND id = $2`, workspaceID, id))
+	return d, notFound(err, "document")
+}
+
+// DocumentByKey loads a document of a workspace by key.
+func (s *Store) DocumentByKey(ctx context.Context, q Q, workspaceID uuid.UUID, key string) (Document, error) {
+	d, err := scanDoc(q.QueryRow(ctx, `SELECT `+docCols+` FROM documents WHERE workspace_id = $1 AND key = $2`, workspaceID, key))
+	return d, notFound(err, "document")
+}
+
+// DocumentSummary is a list row.
+type DocumentSummary struct {
+	Document
+	Current        *Version `json:"current"`
+	Draft          *Version `json:"draft"`
+	Scheduled      *Version `json:"scheduled"`
+	GateCount      int      `json:"gate_count"`
+	AcceptedLatest int      `json:"accepted_latest"`
+}
+
+// ListDocuments returns the documents of a workspace with their current, draft and scheduled versions.
+func (s *Store) ListDocuments(ctx context.Context, q Q, workspaceID uuid.UUID, includeArchived bool) ([]DocumentSummary, error) {
+	rows, err := q.Query(ctx, `SELECT `+docCols+`,
+		(SELECT count(*) FROM gate_documents g WHERE g.document_id = documents.id)
+		FROM documents WHERE workspace_id = $1 AND ($2 OR archived_at IS NULL) ORDER BY name`, workspaceID, includeArchived)
+	if err != nil {
+		return nil, err
+	}
+	docs, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (DocumentSummary, error) {
+		var d DocumentSummary
+		err := r.Scan(&d.ID, &d.WorkspaceID, &d.Key, &d.Name, &d.Kind, &d.Description, &d.CreatedAt, &d.ArchivedAt, &d.GateCount)
+		return d, err
+	})
+	if err != nil {
+		return nil, err
+	}
+	for i := range docs {
+		vs, err := s.ListVersions(ctx, q, docs[i].ID)
+		if err != nil {
+			return nil, err
+		}
+		docs[i].Current, docs[i].Draft, docs[i].Scheduled = s.classify(vs)
+	}
+	return docs, nil
+}
+
+// classify picks the current, draft and next scheduled version from versions sorted by number desc.
+func (s *Store) classify(vs []Version) (cur, draft, scheduled *Version) {
+	now := s.Now()
+	for i := range vs {
+		v := &vs[i]
+		switch {
+		case v.Status == "draft":
+			draft = v
+		case v.EffectiveAt.After(now):
+			scheduled = v
+		case cur == nil:
+			cur = v
+		}
+	}
+	return
+}
+
+// ListVersions returns all versions of a document, newest first.
+func (s *Store) ListVersions(ctx context.Context, q Q, documentID uuid.UUID) ([]Version, error) {
+	rows, err := q.Query(ctx, `SELECT `+versionCols+versionFrom+` WHERE v.document_id = $1 ORDER BY v.number DESC`, documentID)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (Version, error) { return scanVersion(r) })
+}
+
+// VersionByNumber loads one version of a document.
+func (s *Store) VersionByNumber(ctx context.Context, q Q, documentID uuid.UUID, number int) (Version, error) {
+	v, err := scanVersion(q.QueryRow(ctx, `SELECT `+versionCols+versionFrom+` WHERE v.document_id = $1 AND v.number = $2`, documentID, number))
+	return v, notFound(err, "version")
+}
+
+// VersionByID loads one version of a document.
+func (s *Store) VersionByID(ctx context.Context, q Q, documentID, id uuid.UUID) (Version, error) {
+	v, err := scanVersion(q.QueryRow(ctx, `SELECT `+versionCols+versionFrom+` WHERE v.document_id = $1 AND v.id = $2`, documentID, id))
+	return v, notFound(err, "version")
+}
+
+// CurrentVersion returns the latest published version that is in effect, or not_found.
+func (s *Store) CurrentVersion(ctx context.Context, q Q, documentID uuid.UUID) (Version, error) {
+	v, err := scanVersion(q.QueryRow(ctx, `SELECT `+versionCols+versionFrom+`
+		WHERE v.document_id = $1 AND v.status = 'published' AND v.effective_at <= $2
+		ORDER BY v.number DESC LIMIT 1`, documentID, s.Now()))
+	return v, notFound(err, "published version")
+}
+
+// Contents returns all languages of a version.
+func (s *Store) Contents(ctx context.Context, q Q, versionID uuid.UUID) ([]Content, error) {
+	rows, err := q.Query(ctx, `SELECT language, title, body_html, coalesce(encode(sha256, 'hex'), '')
+		FROM version_contents WHERE version_id = $1 ORDER BY language`, versionID)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (Content, error) {
+		var c Content
+		err := r.Scan(&c.Language, &c.Title, &c.BodyHTML, &c.SHA256)
+		return c, err
+	})
+}
+
+// PickContent selects lang, else the fallback language, else the first content.
+func PickContent(cs []Content, lang, fallback string) (Content, bool) {
+	for _, want := range []string{lang, fallback} {
+		for _, c := range cs {
+			if c.Language == want {
+				return c, true
+			}
+		}
+	}
+	if len(cs) > 0 {
+		return cs[0], true
+	}
+	return Content{}, false
+}
+
+// StartDraft returns the document's draft, creating one from the latest published version if needed.
+func (s *Store) StartDraft(ctx context.Context, q Q, workspaceID, documentID uuid.UUID, by *uuid.UUID) (Version, error) {
+	if _, err := s.lockDocument(ctx, q, workspaceID, documentID); err != nil {
+		return Version{}, err
+	}
+	vs, err := s.ListVersions(ctx, q, documentID)
+	if err != nil {
+		return Version{}, err
+	}
+	for _, v := range vs {
+		if v.Status == "draft" {
+			return v, nil
+		}
+	}
+	next := 1
+	if len(vs) > 0 {
+		next = vs[0].Number + 1
+	}
+	var vid uuid.UUID
+	if err := q.QueryRow(ctx, `INSERT INTO document_versions (workspace_id, document_id, number, status, created_by, updated_by)
+		VALUES ($1, $2, $3, 'draft', $4, $4) RETURNING id`, workspaceID, documentID, next, by).Scan(&vid); err != nil {
+		return Version{}, err
+	}
+	if len(vs) > 0 {
+		if _, err := q.Exec(ctx, `INSERT INTO version_contents (version_id, language, title, body_html)
+			SELECT $1, language, title, body_html FROM version_contents WHERE version_id = $2`, vid, vs[0].ID); err != nil {
+			return Version{}, err
+		}
+	}
+	return s.VersionByID(ctx, q, documentID, vid)
+}
+
+func (s *Store) lockDocument(ctx context.Context, q Q, workspaceID, documentID uuid.UUID) (Document, error) {
+	d, err := scanDoc(q.QueryRow(ctx, `SELECT `+docCols+` FROM documents WHERE workspace_id = $1 AND id = $2 FOR UPDATE`, workspaceID, documentID))
+	if err != nil {
+		return d, notFound(err, "document")
+	}
+	if d.ArchivedAt != nil {
+		return d, apperr.Conflict("document_archived", "the document is archived")
+	}
+	return d, nil
+}
+
+// DraftInput replaces a draft's contents.
+type DraftInput struct {
+	Revision      int       `json:"revision"`
+	ChangeSummary string    `json:"change_summary"`
+	Contents      []Content `json:"contents"`
+}
+
+// SaveDraft replaces the draft contents if the revision matches.
+func (s *Store) SaveDraft(ctx context.Context, q Q, ws Workspace, documentID uuid.UUID, in DraftInput, by *uuid.UUID) (Version, error) {
+	if _, err := s.lockDocument(ctx, q, ws.ID, documentID); err != nil {
+		return Version{}, err
+	}
+	var vid uuid.UUID
+	var rev int
+	err := q.QueryRow(ctx, `SELECT id, revision FROM document_versions WHERE document_id = $1 AND status = 'draft'`, documentID).Scan(&vid, &rev)
+	if err != nil {
+		return Version{}, notFound(err, "draft")
+	}
+	if in.Revision != rev {
+		return Version{}, apperr.Conflict("stale_revision", "the draft was changed by someone else; reload it").With("revision", rev)
+	}
+	if len(strings.TrimSpace(in.ChangeSummary)) > 1000 {
+		return Version{}, apperr.Invalid("change summary is too long")
+	}
+	allowed := map[string]bool{}
+	for _, l := range ws.Languages {
+		allowed[l] = true
+	}
+	seen := map[string]bool{}
+	if len(in.Contents) == 0 {
+		return Version{}, apperr.Invalid("at least one language is required")
+	}
+	if _, err := q.Exec(ctx, `DELETE FROM version_contents WHERE version_id = $1`, vid); err != nil {
+		return Version{}, err
+	}
+	for _, c := range in.Contents {
+		c.Language = strings.ToLower(strings.TrimSpace(c.Language))
+		c.Title = strings.TrimSpace(c.Title)
+		if !allowed[c.Language] {
+			return Version{}, apperr.Invalid("language %q is not enabled for this workspace", c.Language)
+		}
+		if seen[c.Language] {
+			return Version{}, apperr.Invalid("language %q appears twice", c.Language)
+		}
+		seen[c.Language] = true
+		if c.Title == "" || len(c.Title) > 300 {
+			return Version{}, apperr.Invalid("title is required for %s (max 300 characters)", c.Language)
+		}
+		body := htmlsafe.Sanitize(c.BodyHTML)
+		if len(body) > 2_000_000 {
+			return Version{}, apperr.Invalid("document text is too long")
+		}
+		if _, err := q.Exec(ctx, `INSERT INTO version_contents (version_id, language, title, body_html) VALUES ($1, $2, $3, $4)`,
+			vid, c.Language, c.Title, body); err != nil {
+			return Version{}, err
+		}
+	}
+	if _, err := q.Exec(ctx, `UPDATE document_versions SET revision = revision + 1, change_summary = $2,
+		updated_by = $3, updated_at = now() WHERE id = $1`, vid, strings.TrimSpace(in.ChangeSummary), by); err != nil {
+		return Version{}, err
+	}
+	return s.VersionByID(ctx, q, documentID, vid)
+}
+
+// DiscardDraft deletes the draft. The first draft of a never-published document cannot be discarded.
+func (s *Store) DiscardDraft(ctx context.Context, q Q, workspaceID, documentID uuid.UUID) error {
+	if _, err := s.lockDocument(ctx, q, workspaceID, documentID); err != nil {
+		return err
+	}
+	var published bool
+	if err := q.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM document_versions WHERE document_id = $1 AND status = 'published')`, documentID).Scan(&published); err != nil {
+		return err
+	}
+	if !published {
+		return apperr.Conflict("no_published_version", "this is the only version; archive the document instead")
+	}
+	tag, err := q.Exec(ctx, `DELETE FROM document_versions WHERE document_id = $1 AND status = 'draft'`, documentID)
+	if err == nil && tag.RowsAffected() == 0 {
+		return apperr.NotFound("draft")
+	}
+	return err
+}
+
+// PublishInput publishes a draft.
+type PublishInput struct {
+	Revision    int        `json:"revision"`
+	EffectiveAt *time.Time `json:"effective_at"`
+}
+
+// PublishDraft freezes the draft as a published version.
+func (s *Store) PublishDraft(ctx context.Context, q Q, ws Workspace, documentID uuid.UUID, in PublishInput, by *uuid.UUID) (Version, error) {
+	if _, err := s.lockDocument(ctx, q, ws.ID, documentID); err != nil {
+		return Version{}, err
+	}
+	var vid uuid.UUID
+	var rev int
+	if err := q.QueryRow(ctx, `SELECT id, revision FROM document_versions WHERE document_id = $1 AND status = 'draft'`, documentID).Scan(&vid, &rev); err != nil {
+		return Version{}, notFound(err, "draft")
+	}
+	if in.Revision != rev {
+		return Version{}, apperr.Conflict("stale_revision", "the draft was changed after you reviewed it; review it again").With("revision", rev)
+	}
+	now := s.Now()
+	eff := now
+	if in.EffectiveAt != nil {
+		eff = in.EffectiveAt.UTC().Truncate(time.Microsecond)
+		if eff.Before(now.Add(-time.Minute)) {
+			return Version{}, apperr.Invalid("effective time cannot be in the past")
+		}
+		if eff.Before(now) {
+			eff = now
+		}
+	}
+	var lastEff *time.Time
+	if err := q.QueryRow(ctx, `SELECT max(effective_at) FROM document_versions WHERE document_id = $1 AND status = 'published'`, documentID).Scan(&lastEff); err != nil {
+		return Version{}, err
+	}
+	if lastEff != nil && eff.Before(*lastEff) {
+		return Version{}, apperr.Conflict("effective_order", "a newer version must take effect after %s", lastEff.Format(time.RFC3339)).
+			With("earliest", lastEff)
+	}
+	contents, err := s.Contents(ctx, q, vid)
+	if err != nil {
+		return Version{}, err
+	}
+	hasDefault := false
+	for _, c := range contents {
+		if c.Language == ws.DefaultLanguage {
+			hasDefault = true
+		}
+		if htmlsafe.IsBlank(c.BodyHTML) {
+			return Version{}, apperr.Invalid("the %s text is empty", c.Language).With("language", c.Language)
+		}
+		if _, err := q.Exec(ctx, `UPDATE version_contents SET sha256 = $3 WHERE version_id = $1 AND language = $2`,
+			vid, c.Language, HashHTML(c.BodyHTML)); err != nil {
+			return Version{}, err
+		}
+	}
+	if !hasDefault {
+		return Version{}, apperr.Invalid("the default language (%s) is required", ws.DefaultLanguage)
+	}
+	if _, err := q.Exec(ctx, `UPDATE document_versions SET status = 'published', effective_at = $2, published_at = $3,
+		published_by = $4, updated_at = $3 WHERE id = $1`, vid, eff, now, by); err != nil {
+		return Version{}, err
+	}
+	return s.VersionByID(ctx, q, documentID, vid)
+}
+
+// HexSHA formats a hash.
+func HexSHA(b []byte) string { return hex.EncodeToString(b) }
+
+// SortLanguages orders languages with the default first.
+func SortLanguages(langs []string, def string) []string {
+	out := append([]string(nil), langs...)
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i] == def {
+			return true
+		}
+		if out[j] == def {
+			return false
+		}
+		return out[i] < out[j]
+	})
+	return out
+}

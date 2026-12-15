@@ -1,0 +1,490 @@
+// Package consent implements gate decisions and recording of consent decisions.
+package consent
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/kodbrew/openconsentry/internal/apperr"
+	"github.com/kodbrew/openconsentry/internal/store"
+)
+
+// Service evaluates gates and records decisions.
+type Service struct {
+	Store *store.Store
+}
+
+// Scope is the authenticated workspace and mode of a request.
+type Scope struct {
+	Workspace store.Workspace
+	Mode      store.Mode
+}
+
+// Decision values.
+const (
+	Allow           = "allow"
+	ConsentRequired = "consent_required"
+)
+
+// Document statuses for a customer.
+const (
+	StatusAccepted  = "accepted"
+	StatusMissing   = "missing"
+	StatusOutdated  = "outdated"
+	StatusDeclined  = "declined"
+	StatusWithdrawn = "withdrawn"
+)
+
+// DocumentView is a document version as shown to an end user.
+type DocumentView struct {
+	Document    string    `json:"document"`
+	DocumentID  uuid.UUID `json:"document_id"`
+	Name        string    `json:"name"`
+	Kind        string    `json:"kind"`
+	Required    bool      `json:"required"`
+	Status      string    `json:"status"`
+	VersionID   uuid.UUID `json:"version_id"`
+	Version     int       `json:"version"`
+	EffectiveAt time.Time `json:"effective_at"`
+	Language    string    `json:"language"`
+	Title       string    `json:"title"`
+	BodyHTML    string    `json:"body_html,omitempty"`
+	SHA256      string    `json:"sha256"`
+	// AcceptedVersion is the version the customer last accepted, if any.
+	AcceptedVersion *int `json:"accepted_version,omitempty"`
+}
+
+// GateResult is the answer to a gate check.
+type GateResult struct {
+	Decision        string         `json:"decision"`
+	Gate            string         `json:"gate"`
+	Customer        string         `json:"customer"`
+	Mode            store.Mode     `json:"mode"`
+	Language        string         `json:"language"`
+	Pending         []DocumentView `json:"pending"`
+	OptionalPending []DocumentView `json:"optional_pending"`
+	Documents       []DocumentView `json:"documents"`
+	CheckedAt       time.Time      `json:"checked_at"`
+}
+
+// resolvedDoc is a document with its current version and the content in the requested language.
+type resolvedDoc struct {
+	doc     store.Document
+	version store.Version
+	content store.Content
+}
+
+func (s *Service) resolve(ctx context.Context, q store.Q, ws store.Workspace, documentID uuid.UUID, lang string) (resolvedDoc, error) {
+	d, err := s.Store.DocumentByID(ctx, q, ws.ID, documentID)
+	if err != nil {
+		return resolvedDoc{}, err
+	}
+	v, err := s.Store.CurrentVersion(ctx, q, d.ID)
+	if err != nil {
+		if apperr.Is(err, "not_found") {
+			return resolvedDoc{doc: d}, apperr.New(http.StatusConflict, "document_unpublished", "document %q has no version in effect", d.Key).
+				With("document", d.Key)
+		}
+		return resolvedDoc{}, err
+	}
+	cs, err := s.Store.Contents(ctx, q, v.ID)
+	if err != nil {
+		return resolvedDoc{}, err
+	}
+	c, ok := store.PickContent(cs, lang, ws.DefaultLanguage)
+	if !ok {
+		return resolvedDoc{}, apperr.New(http.StatusConflict, "document_unpublished", "document %q has no content", d.Key)
+	}
+	return resolvedDoc{doc: d, version: v, content: c}, nil
+}
+
+func view(r resolvedDoc, required bool, status string, withBody bool) DocumentView {
+	v := DocumentView{
+		Document: r.doc.Key, DocumentID: r.doc.ID, Name: r.doc.Name, Kind: r.doc.Kind, Required: required, Status: status,
+		VersionID: r.version.ID, Version: r.version.Number, EffectiveAt: *r.version.EffectiveAt,
+		Language: r.content.Language, Title: r.content.Title, SHA256: r.content.SHA256,
+	}
+	if withBody {
+		v.BodyHTML = r.content.BodyHTML
+	}
+	return v
+}
+
+// NormalizeLanguage returns lang if the workspace supports it, else the default language.
+func NormalizeLanguage(ws store.Workspace, lang string) string {
+	lang = strings.ToLower(strings.TrimSpace(lang))
+	if len(lang) > 2 {
+		lang = lang[:2] // "tr-TR" -> "tr"
+	}
+	for _, l := range ws.Languages {
+		if l == lang {
+			return l
+		}
+	}
+	return ws.DefaultLanguage
+}
+
+// CheckGate evaluates a gate for a customer. It fails closed: any error is returned, never "allow".
+func (s *Service) CheckGate(ctx context.Context, sc Scope, gateKey, externalID, lang string) (GateResult, error) {
+	var res GateResult
+	err := s.Store.Tx(ctx, func(tx pgx.Tx) error {
+		var err error
+		res, err = s.checkGate(ctx, tx, sc, gateKey, externalID, lang)
+		return err
+	})
+	return res, err
+}
+
+// CheckGateTx evaluates a gate inside the caller's transaction.
+func (s *Service) CheckGateTx(ctx context.Context, q store.Q, sc Scope, gateKey, externalID, lang string) (GateResult, error) {
+	return s.checkGate(ctx, q, sc, gateKey, externalID, lang)
+}
+
+func (s *Service) checkGate(ctx context.Context, q store.Q, sc Scope, gateKey, externalID, lang string) (GateResult, error) {
+	g, err := s.Store.GateByKey(ctx, q, sc.Workspace.ID, gateKey)
+	if err != nil {
+		return GateResult{}, err
+	}
+	cust, err := s.Store.EnsureCustomer(ctx, q, sc.Workspace.ID, sc.Mode, externalID)
+	if err != nil {
+		return GateResult{}, err
+	}
+	lang = NormalizeLanguage(sc.Workspace, lang)
+	res := GateResult{
+		Gate: g.Key, Customer: cust.ExternalID, Mode: sc.Mode, Language: lang, CheckedAt: s.Store.Now(),
+		Pending: []DocumentView{}, OptionalPending: []DocumentView{}, Documents: []DocumentView{},
+	}
+	for _, gd := range g.Documents {
+		r, err := s.resolve(ctx, q, sc.Workspace, gd.DocumentID, lang)
+		if err != nil {
+			if apperr.Is(err, "document_unpublished") {
+				if gd.Required {
+					return GateResult{}, apperr.New(http.StatusConflict, "gate_misconfigured",
+						"gate %q requires document %q which has no version in effect", g.Key, gd.DocumentKey).
+						With("document", gd.DocumentKey)
+				}
+				continue // an unpublished optional document is simply not offered
+			}
+			return GateResult{}, err
+		}
+		action, versionID, _, err := s.Store.LatestDecision(ctx, q, cust.ID, gd.DocumentID)
+		if err != nil {
+			return GateResult{}, err
+		}
+		status := StatusMissing
+		switch {
+		case action == "accepted" && versionID == r.version.ID:
+			status = StatusAccepted
+		case action == "accepted":
+			status = StatusOutdated
+		case action == "declined" && versionID == r.version.ID:
+			status = StatusDeclined
+		case action == "declined":
+			status = StatusMissing // declined an older version: ask about the new one
+		case action == "withdrawn":
+			status = StatusWithdrawn
+		}
+		dv := view(r, gd.Required, status, false)
+		if action == "accepted" {
+			n := 0
+			if v, err := s.Store.VersionByID(ctx, q, gd.DocumentID, versionID); err == nil {
+				n = v.Number
+				dv.AcceptedVersion = &n
+			}
+		}
+		res.Documents = append(res.Documents, dv)
+		if status == StatusAccepted {
+			continue
+		}
+		if gd.Required {
+			res.Pending = append(res.Pending, view(r, true, status, true))
+		} else if status == StatusMissing || status == StatusOutdated {
+			// Optional: offer once per version. A decline or withdrawal is respected until a new version.
+			res.OptionalPending = append(res.OptionalPending, view(r, false, status, true))
+		}
+	}
+	res.Decision = Allow
+	if len(res.Pending) > 0 {
+		res.Decision = ConsentRequired
+	}
+	return res, nil
+}
+
+// DecisionInput is one decision in a record request.
+type DecisionInput struct {
+	Document  string    `json:"document"`
+	VersionID uuid.UUID `json:"version_id"`
+	SHA256    string    `json:"sha256"`
+	Action    string    `json:"action"` // accept | decline
+}
+
+// RecordInput records decisions for one customer.
+type RecordInput struct {
+	Customer       string          `json:"customer"`
+	Gate           string          `json:"gate"`
+	Language       string          `json:"language"`
+	Decisions      []DecisionInput `json:"decisions"`
+	IdempotencyKey string          `json:"idempotency_key"`
+	IP             string          `json:"ip"`
+	UserAgent      string          `json:"user_agent"`
+	Metadata       json.RawMessage `json:"metadata"`
+}
+
+// Receipt is the result of recording.
+type Receipt struct {
+	Events   []store.Event `json:"events"`
+	Replayed bool          `json:"replayed"`
+	Gate     *GateResult   `json:"gate,omitempty"`
+}
+
+func requestHash(sc Scope, in RecordInput, source string) []byte {
+	b, _ := json.Marshal(struct {
+		Source string
+		In     RecordInput
+	}{source, in})
+	h := sha256.Sum256(b)
+	return h[:]
+}
+
+func validateMetadata(raw json.RawMessage) (string, error) {
+	if len(raw) == 0 || string(raw) == "null" {
+		return "{}", nil
+	}
+	if len(raw) > 4096 {
+		return "", apperr.Invalid("metadata must be at most 4 KB")
+	}
+	var m map[string]any
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return "", apperr.Invalid("metadata must be a JSON object")
+	}
+	b, _ := json.Marshal(m) // compact, sorted keys
+	return string(b), nil
+}
+
+func clip(s string, n int) string {
+	if len(s) > n {
+		return s[:n]
+	}
+	return s
+}
+
+// Record stores accept/decline decisions after verifying each one targets the current version and hash.
+// source is "api" or "client".
+func (s *Service) Record(ctx context.Context, sc Scope, in RecordInput, source string) (Receipt, error) {
+	if err := store.ValidExternalID(in.Customer); err != nil {
+		return Receipt{}, err
+	}
+	if len(in.Decisions) == 0 || len(in.Decisions) > 20 {
+		return Receipt{}, apperr.Invalid("between 1 and 20 decisions are required")
+	}
+	if in.IdempotencyKey == "" || len(in.IdempotencyKey) > 200 {
+		return Receipt{}, apperr.Invalid("idempotency_key is required (max 200 characters)")
+	}
+	if in.Gate != "" && !store.ValidKey(in.Gate) {
+		return Receipt{}, apperr.Invalid("gate is not a valid key")
+	}
+	md, err := validateMetadata(in.Metadata)
+	if err != nil {
+		return Receipt{}, err
+	}
+	seenDoc := map[string]bool{}
+	for _, d := range in.Decisions {
+		if d.Action != "accept" && d.Action != "decline" {
+			return Receipt{}, apperr.Invalid("action must be accept or decline")
+		}
+		if seenDoc[d.Document] {
+			return Receipt{}, apperr.Invalid("document %q appears twice", d.Document)
+		}
+		seenDoc[d.Document] = true
+	}
+	lang := NormalizeLanguage(sc.Workspace, in.Language)
+	rh := requestHash(sc, in, source)
+	var rec Receipt
+	err = s.Store.Tx(ctx, func(tx pgx.Tx) error {
+		if err := s.Store.LockIdempotencyKey(ctx, tx, sc.Workspace.ID, sc.Mode, in.IdempotencyKey); err != nil {
+			return err
+		}
+		prev, err := s.Store.LookupRequest(ctx, tx, sc.Workspace.ID, sc.Mode, in.IdempotencyKey)
+		if err != nil {
+			return err
+		}
+		if prev != nil {
+			if hex.EncodeToString(prev.RequestHash) != hex.EncodeToString(rh) {
+				return apperr.Conflict("idempotency_mismatch", "this idempotency_key was used with a different request")
+			}
+			evs, err := s.Store.EventsByIDs(ctx, tx, sc.Workspace.ID, prev.EventIDs)
+			if err != nil {
+				return err
+			}
+			rec = Receipt{Events: evs, Replayed: true}
+			return nil
+		}
+		cust, err := s.Store.EnsureCustomer(ctx, tx, sc.Workspace.ID, sc.Mode, in.Customer)
+		if err != nil {
+			return err
+		}
+		var news []store.NewEvent
+		for _, d := range in.Decisions {
+			doc, err := s.Store.DocumentByKey(ctx, tx, sc.Workspace.ID, d.Document)
+			if err != nil {
+				return err
+			}
+			// Lock the document so a concurrent publication is ordered before or after this check.
+			if _, err := tx.Exec(ctx, `SELECT 1 FROM documents WHERE id = $1 FOR SHARE`, doc.ID); err != nil {
+				return err
+			}
+			r, err := s.resolve(ctx, tx, sc.Workspace, doc.ID, lang)
+			if err != nil {
+				return err
+			}
+			if d.VersionID != r.version.ID {
+				return apperr.Conflict("version_mismatch", "document %q has a newer version; show it again", doc.Key).
+					With("document", doc.Key).With("current_version_id", r.version.ID)
+			}
+			if !strings.EqualFold(d.SHA256, r.content.SHA256) {
+				return apperr.Conflict("version_mismatch", "the text of %q does not match what is in effect; show it again", doc.Key).
+					With("document", doc.Key).With("current_version_id", r.version.ID)
+			}
+			sum, _ := hex.DecodeString(r.content.SHA256)
+			action := "accepted"
+			if d.Action == "decline" {
+				action = "declined"
+			}
+			news = append(news, store.NewEvent{
+				Customer: cust, DocumentID: doc.ID, DocumentKey: doc.Key, VersionID: r.version.ID, VersionNumber: r.version.Number,
+				Language: r.content.Language, SHA256: sum, Action: action, GateKey: in.Gate, Source: source,
+				IP: clip(in.IP, 64), UserAgent: clip(in.UserAgent, 512), Metadata: md, IdempotencyKey: in.IdempotencyKey,
+			})
+		}
+		evs, err := s.Store.AppendEvents(ctx, tx, sc.Workspace.ID, sc.Mode, news)
+		if err != nil {
+			return err
+		}
+		ids := make([]uuid.UUID, len(evs))
+		for i, e := range evs {
+			ids[i] = e.ID
+		}
+		if err := s.Store.SaveRequest(ctx, tx, sc.Workspace.ID, sc.Mode, in.IdempotencyKey, rh, ids); err != nil {
+			return err
+		}
+		rec = Receipt{Events: evs}
+		return nil
+	})
+	if err != nil {
+		return Receipt{}, err
+	}
+	if in.Gate != "" {
+		if g, err := s.CheckGate(ctx, sc, in.Gate, in.Customer, lang); err == nil {
+			rec.Gate = &g
+		}
+	}
+	return rec, nil
+}
+
+// WithdrawInput withdraws a customer's acceptance of a document.
+type WithdrawInput struct {
+	Customer       string          `json:"customer"`
+	Document       string          `json:"document"`
+	IdempotencyKey string          `json:"idempotency_key"`
+	IP             string          `json:"ip"`
+	UserAgent      string          `json:"user_agent"`
+	Metadata       json.RawMessage `json:"metadata"`
+}
+
+// Withdraw appends a withdrawal for the version the customer last accepted.
+func (s *Service) Withdraw(ctx context.Context, sc Scope, in WithdrawInput, source string) (Receipt, error) {
+	if err := store.ValidExternalID(in.Customer); err != nil {
+		return Receipt{}, err
+	}
+	if in.IdempotencyKey == "" || len(in.IdempotencyKey) > 200 {
+		return Receipt{}, apperr.Invalid("idempotency_key is required (max 200 characters)")
+	}
+	md, err := validateMetadata(in.Metadata)
+	if err != nil {
+		return Receipt{}, err
+	}
+	b, _ := json.Marshal(struct {
+		W  WithdrawInput
+		Sr string
+	}{in, source})
+	rh := sha256.Sum256(b)
+	var rec Receipt
+	err = s.Store.Tx(ctx, func(tx pgx.Tx) error {
+		if err := s.Store.LockIdempotencyKey(ctx, tx, sc.Workspace.ID, sc.Mode, in.IdempotencyKey); err != nil {
+			return err
+		}
+		prev, err := s.Store.LookupRequest(ctx, tx, sc.Workspace.ID, sc.Mode, in.IdempotencyKey)
+		if err != nil {
+			return err
+		}
+		if prev != nil {
+			if hex.EncodeToString(prev.RequestHash) != hex.EncodeToString(rh[:]) {
+				return apperr.Conflict("idempotency_mismatch", "this idempotency_key was used with a different request")
+			}
+			evs, err := s.Store.EventsByIDs(ctx, tx, sc.Workspace.ID, prev.EventIDs)
+			rec = Receipt{Events: evs, Replayed: true}
+			return err
+		}
+		cust, err := s.Store.CustomerByExternalID(ctx, tx, sc.Workspace.ID, sc.Mode, in.Customer)
+		if err != nil {
+			return err
+		}
+		doc, err := s.Store.DocumentByKey(ctx, tx, sc.Workspace.ID, in.Document)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `SELECT 1 FROM customer_documents WHERE customer_id = $1 AND document_id = $2 FOR UPDATE`, cust.ID, doc.ID); err != nil {
+			return err
+		}
+		action, versionID, eventID, err := s.Store.LatestDecision(ctx, tx, cust.ID, doc.ID)
+		if err != nil {
+			return err
+		}
+		if action != "accepted" {
+			return apperr.Conflict("nothing_to_withdraw", "the customer has no standing acceptance of %q", doc.Key)
+		}
+		accepted, err := s.Store.EventByID(ctx, tx, sc.Workspace.ID, eventID)
+		if err != nil {
+			return err
+		}
+		sum, _ := hex.DecodeString(accepted.SHA256)
+		evs, err := s.Store.AppendEvents(ctx, tx, sc.Workspace.ID, sc.Mode, []store.NewEvent{{
+			Customer: cust, DocumentID: doc.ID, DocumentKey: doc.Key, VersionID: versionID, VersionNumber: accepted.VersionNumber,
+			Language: accepted.Language, SHA256: sum, Action: "withdrawn", Source: source,
+			IP: clip(in.IP, 64), UserAgent: clip(in.UserAgent, 512), Metadata: md, IdempotencyKey: in.IdempotencyKey,
+		}})
+		if err != nil {
+			return err
+		}
+		if err := s.Store.SaveRequest(ctx, tx, sc.Workspace.ID, sc.Mode, in.IdempotencyKey, rh[:], []uuid.UUID{evs[0].ID}); err != nil {
+			return err
+		}
+		rec = Receipt{Events: evs}
+		return nil
+	})
+	return rec, err
+}
+
+// CustomerStatus is a customer's state across all documents.
+type CustomerStatus struct {
+	Customer  store.Customer        `json:"customer"`
+	Documents []store.DocumentState `json:"documents"`
+}
+
+// Status returns a customer's per-document state.
+func (s *Service) Status(ctx context.Context, sc Scope, externalID string) (CustomerStatus, error) {
+	c, err := s.Store.CustomerByExternalID(ctx, s.Store.Pool, sc.Workspace.ID, sc.Mode, externalID)
+	if err != nil {
+		return CustomerStatus{}, err
+	}
+	docs, err := s.Store.CustomerDocuments(ctx, s.Store.Pool, sc.Workspace.ID, c.ID)
+	return CustomerStatus{Customer: c, Documents: docs}, err
+}

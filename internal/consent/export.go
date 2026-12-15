@@ -1,0 +1,111 @@
+package consent
+
+import (
+	"context"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/kodbrew/openconsentry/internal/store"
+)
+
+// ExportVersion is the exact published text referenced by events.
+type ExportVersion struct {
+	VersionID   uuid.UUID       `json:"version_id"`
+	Document    string          `json:"document"`
+	DocumentID  uuid.UUID       `json:"document_id"`
+	Name        string          `json:"name"`
+	Version     int             `json:"version"`
+	EffectiveAt *time.Time      `json:"effective_at"`
+	PublishedAt *time.Time      `json:"published_at"`
+	Contents    []store.Content `json:"contents"`
+}
+
+// Export is a self-contained evidence package for one customer.
+type Export struct {
+	Format       string                `json:"format"`
+	GeneratedAt  time.Time             `json:"generated_at"`
+	Workspace    ExportWorkspace       `json:"workspace"`
+	Mode         store.Mode            `json:"mode"`
+	Customer     store.Customer        `json:"customer"`
+	Current      []store.DocumentState `json:"current_state"`
+	Events       []store.Event         `json:"events"`
+	Versions     []ExportVersion       `json:"versions"`
+	Chain        store.ChainReport     `json:"chain"`
+	Verification []string              `json:"verification"`
+}
+
+// ExportWorkspace identifies the workspace.
+type ExportWorkspace struct {
+	ID   uuid.UUID `json:"id"`
+	Slug string    `json:"slug"`
+	Name string    `json:"name"`
+}
+
+var verificationSteps = []string{
+	"For each version content, SHA-256 of the UTF-8 bytes of body_html equals its sha256.",
+	"For each event, sha256 equals the sha256 of the referenced version content in the event language.",
+	"For each event, SHA-256 of the UTF-8 bytes of canonical equals hash, and canonical contains prev_hash.",
+	"The canonical JSON fields equal the event fields (id, seq, customer, document, version_id, action, timestamps, ip, user_agent).",
+	"Events of this customer are a subset of the workspace chain; chain.head_hash is the hash of the latest event of the whole chain at generation time.",
+}
+
+// ExportCustomer builds the evidence package for one customer.
+func (s *Service) ExportCustomer(ctx context.Context, sc Scope, customerID uuid.UUID) (Export, error) {
+	q := s.Store.Pool
+	c, err := s.Store.CustomerByID(ctx, q, sc.Workspace.ID, customerID)
+	if err != nil {
+		return Export{}, err
+	}
+	if c.Mode != sc.Mode {
+		sc.Mode = c.Mode
+	}
+	evs, err := s.Store.CustomerEvents(ctx, q, sc.Workspace.ID, c.ID)
+	if err != nil {
+		return Export{}, err
+	}
+	cur, err := s.Store.CustomerDocuments(ctx, q, sc.Workspace.ID, c.ID)
+	if err != nil {
+		return Export{}, err
+	}
+	seen := map[uuid.UUID]bool{}
+	var versions []ExportVersion
+	for _, e := range evs {
+		if seen[e.VersionID] {
+			continue
+		}
+		seen[e.VersionID] = true
+		doc, err := s.Store.DocumentByID(ctx, q, sc.Workspace.ID, e.DocumentID)
+		if err != nil {
+			return Export{}, err
+		}
+		v, err := s.Store.VersionByID(ctx, q, e.DocumentID, e.VersionID)
+		if err != nil {
+			return Export{}, err
+		}
+		cs, err := s.Store.Contents(ctx, q, v.ID)
+		if err != nil {
+			return Export{}, err
+		}
+		versions = append(versions, ExportVersion{
+			VersionID: v.ID, Document: doc.Key, DocumentID: doc.ID, Name: doc.Name, Version: v.Number,
+			EffectiveAt: v.EffectiveAt, PublishedAt: v.PublishedAt, Contents: cs,
+		})
+	}
+	chain, err := s.Store.VerifyChain(ctx, sc.Workspace.ID, c.Mode)
+	if err != nil {
+		return Export{}, err
+	}
+	if evs == nil {
+		evs = []store.Event{}
+	}
+	if versions == nil {
+		versions = []ExportVersion{}
+	}
+	return Export{
+		Format: "openconsentry.export.v1", GeneratedAt: s.Store.Now(),
+		Workspace: ExportWorkspace{ID: sc.Workspace.ID, Slug: sc.Workspace.Slug, Name: sc.Workspace.Name},
+		Mode:      c.Mode, Customer: c, Current: cur, Events: evs, Versions: versions, Chain: chain,
+		Verification: verificationSteps,
+	}, nil
+}

@@ -1,0 +1,145 @@
+// Package config reads configuration from the environment.
+//
+// Every variable X may instead be provided as a file path in X_FILE.
+package config
+
+import (
+	"fmt"
+	"net/netip"
+	"net/url"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Config is the server configuration.
+type Config struct {
+	DatabaseURL    string
+	ListenAddr     string
+	PublicURL      string // external base URL of the panel, e.g. https://consent.example.com
+	LogLevel       string
+	SecureCookies  bool
+	TrustedProxies []netip.Prefix
+	SessionTTL     time.Duration
+
+	LocalAuth bool
+
+	OIDCIssuer       string
+	OIDCClientID     string
+	OIDCClientSecret string
+	OIDCScopes       []string
+	OIDCGroupsClaim  string
+	OIDCAdminGroup   string
+	OIDCAutoCreate   bool
+	OIDCButtonLabel  string
+
+	ClientTokenTTL time.Duration
+	AutoMigrate    bool
+	Version        string
+}
+
+// OIDCEnabled reports whether OIDC login is configured.
+func (c Config) OIDCEnabled() bool { return c.OIDCIssuer != "" }
+
+func get(name string) (string, error) {
+	if f := os.Getenv(name + "_FILE"); f != "" {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			return "", fmt.Errorf("%s_FILE: %w", name, err)
+		}
+		return strings.TrimSpace(string(b)), nil
+	}
+	return strings.TrimSpace(os.Getenv(name)), nil
+}
+
+// Load reads the configuration.
+func Load() (Config, error) {
+	var errs []string
+	str := func(name, def string) string {
+		v, err := get(name)
+		if err != nil {
+			errs = append(errs, err.Error())
+		}
+		if v == "" {
+			return def
+		}
+		return v
+	}
+	boolean := func(name string, def bool) bool {
+		v := str(name, "")
+		if v == "" {
+			return def
+		}
+		b, err := strconv.ParseBool(v)
+		if err != nil {
+			errs = append(errs, fmt.Sprintf("%s: not a boolean", name))
+		}
+		return b
+	}
+	dur := func(name string, def time.Duration) time.Duration {
+		v := str(name, "")
+		if v == "" {
+			return def
+		}
+		d, err := time.ParseDuration(v)
+		if err != nil || d <= 0 {
+			errs = append(errs, fmt.Sprintf("%s: not a duration", name))
+		}
+		return d
+	}
+	c := Config{
+		DatabaseURL:      str("OC_DATABASE_URL", ""),
+		ListenAddr:       str("OC_LISTEN_ADDR", ":8080"),
+		PublicURL:        strings.TrimRight(str("OC_PUBLIC_URL", "http://localhost:8080"), "/"),
+		LogLevel:         strings.ToLower(str("OC_LOG_LEVEL", "info")),
+		SessionTTL:       dur("OC_SESSION_TTL", 12*time.Hour),
+		LocalAuth:        boolean("OC_AUTH_LOCAL", true),
+		OIDCIssuer:       str("OC_OIDC_ISSUER", ""),
+		OIDCClientID:     str("OC_OIDC_CLIENT_ID", ""),
+		OIDCClientSecret: str("OC_OIDC_CLIENT_SECRET", ""),
+		OIDCScopes:       strings.Fields(strings.ReplaceAll(str("OC_OIDC_SCOPES", "openid email profile"), ",", " ")),
+		OIDCGroupsClaim:  str("OC_OIDC_GROUPS_CLAIM", "groups"),
+		OIDCAdminGroup:   str("OC_OIDC_ADMIN_GROUP", ""),
+		OIDCAutoCreate:   boolean("OC_OIDC_AUTO_CREATE", false),
+		OIDCButtonLabel:  str("OC_OIDC_BUTTON_LABEL", "Single sign-on"),
+		ClientTokenTTL:   dur("OC_CLIENT_TOKEN_TTL", 15*time.Minute),
+		AutoMigrate:      boolean("OC_AUTO_MIGRATE", false),
+	}
+	if c.DatabaseURL == "" {
+		errs = append(errs, "OC_DATABASE_URL is required")
+	}
+	u, err := url.Parse(c.PublicURL)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || (u.Path != "" && u.Path != "/") {
+		errs = append(errs, "OC_PUBLIC_URL must be an origin like https://consent.example.com")
+	} else {
+		c.SecureCookies = boolean("OC_SECURE_COOKIES", u.Scheme == "https")
+	}
+	for _, p := range strings.FieldsFunc(str("OC_TRUSTED_PROXIES", ""), func(r rune) bool { return r == ',' || r == ' ' }) {
+		pfx, err := netip.ParsePrefix(p)
+		if err != nil {
+			addr, err2 := netip.ParseAddr(p)
+			if err2 != nil {
+				errs = append(errs, fmt.Sprintf("OC_TRUSTED_PROXIES: %q is not an address or CIDR", p))
+				continue
+			}
+			pfx = netip.PrefixFrom(addr, addr.BitLen())
+		}
+		c.TrustedProxies = append(c.TrustedProxies, pfx)
+	}
+	switch c.LogLevel {
+	case "debug", "info", "warn", "error":
+	default:
+		errs = append(errs, "OC_LOG_LEVEL must be debug, info, warn or error")
+	}
+	if c.OIDCEnabled() && (c.OIDCClientID == "" || c.OIDCClientSecret == "") {
+		errs = append(errs, "OC_OIDC_CLIENT_ID and OC_OIDC_CLIENT_SECRET are required with OC_OIDC_ISSUER")
+	}
+	if !c.LocalAuth && !c.OIDCEnabled() {
+		errs = append(errs, "enable OC_AUTH_LOCAL or configure OC_OIDC_ISSUER")
+	}
+	if len(errs) > 0 {
+		return c, fmt.Errorf("configuration: %s", strings.Join(errs, "; "))
+	}
+	return c, nil
+}

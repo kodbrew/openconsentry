@@ -1,0 +1,345 @@
+package store
+
+import (
+	"context"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/kodbrew/openconsentry/internal/apperr"
+)
+
+// Workspace is an isolation boundary, usually one application.
+type Workspace struct {
+	ID              uuid.UUID  `json:"id"`
+	Slug            string     `json:"slug"`
+	Name            string     `json:"name"`
+	DefaultLanguage string     `json:"default_language"`
+	Languages       []string   `json:"languages"`
+	AllowedOrigins  []string   `json:"allowed_origins"`
+	CreatedAt       time.Time  `json:"created_at"`
+	ArchivedAt      *time.Time `json:"archived_at"`
+}
+
+const wsCols = `id, slug, name, default_language, languages, allowed_origins, created_at, archived_at`
+
+func scanWS(r pgx.Row) (Workspace, error) {
+	var w Workspace
+	err := r.Scan(&w.ID, &w.Slug, &w.Name, &w.DefaultLanguage, &w.Languages, &w.AllowedOrigins, &w.CreatedAt, &w.ArchivedAt)
+	return w, err
+}
+
+var (
+	slugRe   = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$`)
+	langRe   = regexp.MustCompile(`^[a-z]{2}$`)
+	originRe = regexp.MustCompile(`^https?://[a-z0-9.-]+(:[0-9]{1,5})?$`)
+)
+
+// WorkspaceInput holds editable workspace fields.
+type WorkspaceInput struct {
+	Slug            string   `json:"slug"`
+	Name            string   `json:"name"`
+	DefaultLanguage string   `json:"default_language"`
+	Languages       []string `json:"languages"`
+	AllowedOrigins  []string `json:"allowed_origins"`
+}
+
+func (in *WorkspaceInput) normalize() error {
+	in.Slug = strings.TrimSpace(strings.ToLower(in.Slug))
+	in.Name = strings.TrimSpace(in.Name)
+	in.DefaultLanguage = strings.TrimSpace(strings.ToLower(in.DefaultLanguage))
+	if in.DefaultLanguage == "" {
+		in.DefaultLanguage = "en"
+	}
+	if !slugRe.MatchString(in.Slug) {
+		return apperr.Invalid("slug must be 1-40 lowercase letters, digits or dashes")
+	}
+	if in.Name == "" || len(in.Name) > 120 {
+		return apperr.Invalid("name is required (max 120 characters)")
+	}
+	langs := []string{}
+	seen := map[string]bool{}
+	for _, l := range append([]string{in.DefaultLanguage}, in.Languages...) {
+		l = strings.TrimSpace(strings.ToLower(l))
+		if !langRe.MatchString(l) {
+			return apperr.Invalid("language %q must be a two-letter code", l)
+		}
+		if !seen[l] {
+			seen[l] = true
+			langs = append(langs, l)
+		}
+	}
+	in.Languages = langs
+	origins := []string{}
+	for _, o := range in.AllowedOrigins {
+		o = strings.TrimRight(strings.TrimSpace(strings.ToLower(o)), "/")
+		if o == "" {
+			continue
+		}
+		if !originRe.MatchString(o) {
+			return apperr.Invalid("origin %q must look like https://app.example.com", o)
+		}
+		origins = append(origins, o)
+	}
+	in.AllowedOrigins = origins
+	return nil
+}
+
+// CreateWorkspace inserts a workspace.
+func (s *Store) CreateWorkspace(ctx context.Context, q Q, in WorkspaceInput) (Workspace, error) {
+	if err := in.normalize(); err != nil {
+		return Workspace{}, err
+	}
+	w, err := scanWS(q.QueryRow(ctx, `INSERT INTO workspaces (slug, name, default_language, languages, allowed_origins)
+		VALUES ($1, $2, $3, $4, $5) RETURNING `+wsCols, in.Slug, in.Name, in.DefaultLanguage, in.Languages, in.AllowedOrigins))
+	if isUnique(err) {
+		return w, apperr.Conflict("slug_taken", "a workspace with this slug already exists")
+	}
+	return w, err
+}
+
+// UpdateWorkspace updates name, languages and origins. The slug is immutable.
+func (s *Store) UpdateWorkspace(ctx context.Context, q Q, id uuid.UUID, in WorkspaceInput) (Workspace, error) {
+	cur, err := s.WorkspaceByID(ctx, q, id)
+	if err != nil {
+		return cur, err
+	}
+	in.Slug = cur.Slug
+	if err := in.normalize(); err != nil {
+		return Workspace{}, err
+	}
+	w, err := scanWS(q.QueryRow(ctx, `UPDATE workspaces SET name = $2, default_language = $3, languages = $4, allowed_origins = $5
+		WHERE id = $1 RETURNING `+wsCols, id, in.Name, in.DefaultLanguage, in.Languages, in.AllowedOrigins))
+	return w, notFound(err, "workspace")
+}
+
+// SetWorkspaceArchived archives or restores a workspace.
+func (s *Store) SetWorkspaceArchived(ctx context.Context, q Q, id uuid.UUID, archived bool) error {
+	_, err := q.Exec(ctx, `UPDATE workspaces SET archived_at = CASE WHEN $2 THEN now() ELSE NULL END WHERE id = $1`, id, archived)
+	return err
+}
+
+// WorkspaceByID loads a workspace.
+func (s *Store) WorkspaceByID(ctx context.Context, q Q, id uuid.UUID) (Workspace, error) {
+	w, err := scanWS(q.QueryRow(ctx, `SELECT `+wsCols+` FROM workspaces WHERE id = $1`, id))
+	return w, notFound(err, "workspace")
+}
+
+// WorkspaceBySlug loads a workspace.
+func (s *Store) WorkspaceBySlug(ctx context.Context, q Q, slug string) (Workspace, error) {
+	w, err := scanWS(q.QueryRow(ctx, `SELECT `+wsCols+` FROM workspaces WHERE slug = $1`, slug))
+	return w, notFound(err, "workspace")
+}
+
+// WorkspaceWithRole is a workspace plus the viewer's role in it.
+type WorkspaceWithRole struct {
+	Workspace
+	Role string `json:"role"`
+}
+
+// ListWorkspaces returns all workspaces (for superadmins) with role "admin".
+func (s *Store) ListWorkspaces(ctx context.Context, q Q) ([]WorkspaceWithRole, error) {
+	rows, err := q.Query(ctx, `SELECT `+wsCols+`, 'admin' FROM workspaces ORDER BY name`)
+	if err != nil {
+		return nil, err
+	}
+	return collectWSRole(rows)
+}
+
+// ListUserWorkspaces returns the workspaces a user belongs to.
+func (s *Store) ListUserWorkspaces(ctx context.Context, q Q, userID uuid.UUID) ([]WorkspaceWithRole, error) {
+	rows, err := q.Query(ctx, `SELECT w.id, w.slug, w.name, w.default_language, w.languages, w.allowed_origins,
+		w.created_at, w.archived_at, m.role
+		FROM workspaces w JOIN workspace_members m ON m.workspace_id = w.id
+		WHERE m.user_id = $1 ORDER BY w.name`, userID)
+	if err != nil {
+		return nil, err
+	}
+	return collectWSRole(rows)
+}
+
+func collectWSRole(rows pgx.Rows) ([]WorkspaceWithRole, error) {
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (WorkspaceWithRole, error) {
+		var w WorkspaceWithRole
+		err := r.Scan(&w.ID, &w.Slug, &w.Name, &w.DefaultLanguage, &w.Languages, &w.AllowedOrigins, &w.CreatedAt, &w.ArchivedAt, &w.Role)
+		return w, err
+	})
+}
+
+// Roles in ascending order of power.
+var roleRank = map[string]int{"viewer": 1, "editor": 2, "publisher": 3, "admin": 4}
+
+// ValidRole reports whether r is a workspace role.
+func ValidRole(r string) bool { _, ok := roleRank[r]; return ok }
+
+// RoleAtLeast reports whether have grants want.
+func RoleAtLeast(have, want string) bool { return roleRank[have] >= roleRank[want] && roleRank[want] > 0 }
+
+// MemberRole returns a user's role in a workspace or "".
+func (s *Store) MemberRole(ctx context.Context, q Q, workspaceID, userID uuid.UUID) (string, error) {
+	var role string
+	err := q.QueryRow(ctx, `SELECT role FROM workspace_members WHERE workspace_id = $1 AND user_id = $2`, workspaceID, userID).Scan(&role)
+	if err == pgx.ErrNoRows {
+		return "", nil
+	}
+	return role, err
+}
+
+// Member is a user's membership.
+type Member struct {
+	User      User      `json:"user"`
+	Role      string    `json:"role"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+// ListMembers returns a workspace's members.
+func (s *Store) ListMembers(ctx context.Context, q Q, workspaceID uuid.UUID) ([]Member, error) {
+	rows, err := q.Query(ctx, `SELECT u.id, u.email, u.name, coalesce(u.password_hash, ''), u.is_superadmin,
+		coalesce(u.oidc_issuer, ''), coalesce(u.oidc_subject, ''), u.disabled_at, u.last_login_at, u.created_at,
+		m.role, m.created_at
+		FROM workspace_members m JOIN users u ON u.id = m.user_id
+		WHERE m.workspace_id = $1 ORDER BY u.email`, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (Member, error) {
+		var m Member
+		u := &m.User
+		err := r.Scan(&u.ID, &u.Email, &u.Name, &u.PasswordHash, &u.IsSuperadmin, &u.OIDCIssuer, &u.OIDCSubject,
+			&u.DisabledAt, &u.LastLoginAt, &u.CreatedAt, &m.Role, &m.CreatedAt)
+		u.HasPassword = u.PasswordHash != ""
+		u.SSO = u.OIDCSubject != ""
+		return m, err
+	})
+}
+
+// SetMember adds a member or changes their role.
+func (s *Store) SetMember(ctx context.Context, q Q, workspaceID, userID uuid.UUID, role string) error {
+	if !ValidRole(role) {
+		return apperr.Invalid("role must be viewer, editor, publisher or admin")
+	}
+	_, err := q.Exec(ctx, `INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, $3)
+		ON CONFLICT (workspace_id, user_id) DO UPDATE SET role = EXCLUDED.role`, workspaceID, userID, role)
+	return err
+}
+
+// RemoveMember removes a membership.
+func (s *Store) RemoveMember(ctx context.Context, q Q, workspaceID, userID uuid.UUID) error {
+	_, err := q.Exec(ctx, `DELETE FROM workspace_members WHERE workspace_id = $1 AND user_id = $2`, workspaceID, userID)
+	return err
+}
+
+// CountAdmins counts admin members of a workspace.
+func (s *Store) CountAdmins(ctx context.Context, q Q, workspaceID uuid.UUID) (int, error) {
+	var n int
+	err := q.QueryRow(ctx, `SELECT count(*) FROM workspace_members WHERE workspace_id = $1 AND role = 'admin'`, workspaceID).Scan(&n)
+	return n, err
+}
+
+// APIKey is a workspace secret key (the secret itself is never stored).
+type APIKey struct {
+	ID          uuid.UUID  `json:"id"`
+	WorkspaceID uuid.UUID  `json:"workspace_id"`
+	Mode        Mode       `json:"mode"`
+	Name        string     `json:"name"`
+	Prefix      string     `json:"prefix"`
+	CreatedBy   *uuid.UUID `json:"created_by"`
+	CreatedAt   time.Time  `json:"created_at"`
+	LastUsedAt  *time.Time `json:"last_used_at"`
+	RevokedAt   *time.Time `json:"revoked_at"`
+}
+
+const keyCols = `id, workspace_id, mode, name, prefix, created_by, created_at, last_used_at, revoked_at`
+
+func scanKey(r pgx.Row) (APIKey, error) {
+	var k APIKey
+	err := r.Scan(&k.ID, &k.WorkspaceID, &k.Mode, &k.Name, &k.Prefix, &k.CreatedBy, &k.CreatedAt, &k.LastUsedAt, &k.RevokedAt)
+	return k, err
+}
+
+// CreateAPIKey stores a hashed key.
+func (s *Store) CreateAPIKey(ctx context.Context, q Q, workspaceID uuid.UUID, mode Mode, name, prefix string, hash []byte, by *uuid.UUID) (APIKey, error) {
+	name = strings.TrimSpace(name)
+	if name == "" || len(name) > 80 {
+		return APIKey{}, apperr.Invalid("key name is required (max 80 characters)")
+	}
+	if !mode.Valid() {
+		return APIKey{}, apperr.Invalid("mode must be live or test")
+	}
+	return scanKey(q.QueryRow(ctx, `INSERT INTO api_keys (workspace_id, mode, name, prefix, secret_hash, created_by)
+		VALUES ($1, $2, $3, $4, $5, $6) RETURNING `+keyCols, workspaceID, mode, name, prefix, hash, by))
+}
+
+// ListAPIKeys returns a workspace's keys.
+func (s *Store) ListAPIKeys(ctx context.Context, q Q, workspaceID uuid.UUID) ([]APIKey, error) {
+	rows, err := q.Query(ctx, `SELECT `+keyCols+` FROM api_keys WHERE workspace_id = $1 ORDER BY revoked_at NULLS FIRST, created_at DESC`, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (APIKey, error) { return scanKey(r) })
+}
+
+// RevokeAPIKey revokes a key.
+func (s *Store) RevokeAPIKey(ctx context.Context, q Q, workspaceID, id uuid.UUID) error {
+	tag, err := q.Exec(ctx, `UPDATE api_keys SET revoked_at = now() WHERE workspace_id = $1 AND id = $2 AND revoked_at IS NULL`, workspaceID, id)
+	if err == nil && tag.RowsAffected() == 0 {
+		return apperr.NotFound("api key")
+	}
+	return err
+}
+
+// APIKeyByHash resolves an active key and its (non-archived) workspace.
+func (s *Store) APIKeyByHash(ctx context.Context, q Q, hash []byte) (APIKey, error) {
+	k, err := scanKey(q.QueryRow(ctx, `SELECT k.id, k.workspace_id, k.mode, k.name, k.prefix, k.created_by, k.created_at, k.last_used_at, k.revoked_at
+		FROM api_keys k JOIN workspaces w ON w.id = k.workspace_id
+		WHERE k.secret_hash = $1 AND k.revoked_at IS NULL AND w.archived_at IS NULL`, hash))
+	return k, notFound(err, "api key")
+}
+
+// TouchAPIKey updates last_used_at at most once a minute.
+func (s *Store) TouchAPIKey(ctx context.Context, q Q, id uuid.UUID) error {
+	_, err := q.Exec(ctx, `UPDATE api_keys SET last_used_at = now()
+		WHERE id = $1 AND (last_used_at IS NULL OR last_used_at < now() - interval '1 minute')`, id)
+	return err
+}
+
+// Audit writes an audit log entry.
+func (s *Store) Audit(ctx context.Context, q Q, workspaceID *uuid.UUID, userID *uuid.UUID, action, target string, details map[string]any) error {
+	if details == nil {
+		details = map[string]any{}
+	}
+	_, err := q.Exec(ctx, `INSERT INTO audit_log (workspace_id, user_id, action, target, details) VALUES ($1, $2, $3, $4, $5)`,
+		workspaceID, userID, action, target, details)
+	return err
+}
+
+// AuditEntry is one audit log row.
+type AuditEntry struct {
+	ID        int64          `json:"id"`
+	UserEmail string         `json:"user_email"`
+	Action    string         `json:"action"`
+	Target    string         `json:"target"`
+	Details   map[string]any `json:"details"`
+	CreatedAt time.Time      `json:"created_at"`
+}
+
+// ListAudit returns recent audit entries of a workspace.
+func (s *Store) ListAudit(ctx context.Context, q Q, workspaceID uuid.UUID, before int64, limit int) ([]AuditEntry, error) {
+	if before <= 0 {
+		before = 1 << 62
+	}
+	rows, err := q.Query(ctx, `SELECT a.id, coalesce(u.email, ''), a.action, a.target, a.details, a.created_at
+		FROM audit_log a LEFT JOIN users u ON u.id = a.user_id
+		WHERE a.workspace_id = $1 AND a.id < $2 ORDER BY a.id DESC LIMIT $3`, workspaceID, before, limit)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (AuditEntry, error) {
+		var a AuditEntry
+		err := r.Scan(&a.ID, &a.UserEmail, &a.Action, &a.Target, &a.Details, &a.CreatedAt)
+		return a, err
+	})
+}

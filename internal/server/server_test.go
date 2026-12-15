@@ -1,0 +1,328 @@
+package server_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/cookiejar"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/kodbrew/openconsentry/internal/auth"
+	"github.com/kodbrew/openconsentry/internal/config"
+	"github.com/kodbrew/openconsentry/internal/obs"
+	"github.com/kodbrew/openconsentry/internal/server"
+	"github.com/kodbrew/openconsentry/internal/store"
+	"github.com/kodbrew/openconsentry/internal/testdb"
+)
+
+type env struct {
+	t   *testing.T
+	srv *httptest.Server
+	st  *store.Store
+}
+
+func newEnv(t *testing.T) *env {
+	pool := testdb.New(t)
+	st := store.New(pool)
+	e := &env{t: t, st: st}
+	e.srv = httptest.NewUnstartedServer(nil)
+	e.srv.Start()
+	cfg := config.Config{PublicURL: e.srv.URL, LocalAuth: true, SessionTTL: time.Hour, ClientTokenTTL: time.Minute, LogLevel: "error"}
+	e.srv.Config.Handler = server.New(cfg, pool, obs.NewLogger(io.Discard, "error"), st)
+	t.Cleanup(e.srv.Close)
+	return e
+}
+
+func (e *env) user(email, pw string, super bool) {
+	e.t.Helper()
+	if _, err := e.st.CreateUser(context.Background(), e.st.Pool, email, "", auth.HashPassword(pw), super); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+// client is a browser-like session.
+type client struct {
+	e    *env
+	http *http.Client
+	csrf string
+}
+
+func (e *env) login(email, pw string) *client {
+	e.t.Helper()
+	jar, _ := cookiejar.New(nil)
+	c := &client{e: e, http: &http.Client{Jar: jar}}
+	st, _ := c.do("POST", "/api/auth/login", map[string]any{"email": email, "password": pw}, nil)
+	if st != 200 {
+		e.t.Fatalf("login %s: %d", email, st)
+	}
+	var me struct {
+		CSRF string `json:"csrf_token"`
+	}
+	c.do("GET", "/api/me", nil, &me)
+	c.csrf = me.CSRF
+	return c
+}
+
+func (c *client) do(method, path string, body any, out any) (int, map[string]any) {
+	c.e.t.Helper()
+	var rd io.Reader
+	if body != nil {
+		b, _ := json.Marshal(body)
+		rd = bytes.NewReader(b)
+	}
+	req, _ := http.NewRequest(method, c.e.srv.URL+path, rd)
+	req.Header.Set("Content-Type", "application/json")
+	if c.csrf != "" {
+		req.Header.Set("X-CSRF-Token", c.csrf)
+	}
+	req.Header.Set("Origin", c.e.srv.URL)
+	resp, err := c.http.Do(req)
+	if err != nil {
+		c.e.t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
+	var generic map[string]any
+	_ = json.Unmarshal(raw, &generic)
+	if out != nil {
+		if err := json.Unmarshal(raw, out); err != nil {
+			c.e.t.Fatalf("%s %s: decode %v: %s", method, path, err, raw)
+		}
+	}
+	return resp.StatusCode, generic
+}
+
+func (c *client) must(method, path string, body any, out any) {
+	c.e.t.Helper()
+	st, g := c.do(method, path, body, out)
+	if st >= 300 {
+		c.e.t.Fatalf("%s %s: %d %v", method, path, st, g)
+	}
+}
+
+func apiCall(t *testing.T, base, key, method, path string, body any, headers map[string]string) (int, map[string]any) {
+	t.Helper()
+	var rd io.Reader
+	if body != nil {
+		b, _ := json.Marshal(body)
+		rd = bytes.NewReader(b)
+	}
+	req, _ := http.NewRequest(method, base+path, rd)
+	req.Header.Set("Authorization", "Bearer "+key)
+	req.Header.Set("Content-Type", "application/json")
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var out map[string]any
+	_ = json.NewDecoder(resp.Body).Decode(&out)
+	return resp.StatusCode, out
+}
+
+func TestEndToEnd(t *testing.T) {
+	e := newEnv(t)
+	e.user("root@example.com", "correct horse battery", true)
+	admin := e.login("root@example.com", "correct horse battery")
+
+	// CSRF and auth guards.
+	noCSRF := *admin
+	noCSRF.csrf = ""
+	if st, _ := noCSRF.do("POST", "/api/admin/workspaces", map[string]any{"slug": "x", "name": "x"}, nil); st != 403 {
+		t.Fatalf("missing CSRF must be rejected, got %d", st)
+	}
+	anon := &client{e: e, http: &http.Client{}}
+	if st, _ := anon.do("GET", "/api/me", nil, nil); st != 401 {
+		t.Fatalf("anonymous /api/me: %d", st)
+	}
+
+	var ws store.Workspace
+	admin.must("POST", "/api/admin/workspaces", map[string]any{"slug": "shop", "name": "Shop", "default_language": "tr",
+		"languages": []string{"en"}, "allowed_origins": []string{"https://shop.example.com"}}, &ws)
+
+	var doc store.Document
+	admin.must("POST", "/api/w/shop/documents", map[string]any{"key": "terms", "name": "Kullanım Koşulları", "kind": "terms"}, &doc)
+	var draft store.Version
+	admin.must("POST", "/api/w/shop/documents/"+doc.ID.String()+"/draft", nil, &draft)
+	var saved struct {
+		Version store.Version `json:"version"`
+	}
+	admin.must("PUT", "/api/w/shop/documents/"+doc.ID.String()+"/draft", map[string]any{
+		"revision": draft.Revision, "change_summary": "ilk sürüm",
+		"contents": []map[string]any{{"language": "tr", "title": "Kullanım Koşulları", "body_html": `<p>Metin <script>alert(1)</script><b>kalın</b></p>`}},
+	}, &saved)
+	// A stale revision is rejected.
+	if st, _ := admin.do("PUT", "/api/w/shop/documents/"+doc.ID.String()+"/draft", map[string]any{
+		"revision": draft.Revision, "contents": []map[string]any{{"language": "tr", "title": "x", "body_html": "<p>x</p>"}}}, nil); st != 409 {
+		t.Fatalf("stale revision: %d", st)
+	}
+	var ver struct {
+		Contents []store.Content `json:"contents"`
+	}
+	admin.must("GET", "/api/w/shop/documents/"+doc.ID.String()+"/versions/1", nil, &ver)
+	if strings.Contains(ver.Contents[0].BodyHTML, "script") || !strings.Contains(ver.Contents[0].BodyHTML, "<b>kalın</b>") {
+		t.Fatalf("not sanitized: %s", ver.Contents[0].BodyHTML)
+	}
+	admin.must("POST", "/api/w/shop/documents/"+doc.ID.String()+"/draft/publish", map[string]any{"revision": saved.Version.Revision}, nil)
+
+	var gate store.Gate
+	admin.must("POST", "/api/w/shop/gates", map[string]any{"key": "signup", "name": "Kayıt",
+		"documents": []map[string]any{{"document_id": doc.ID, "required": true}}}, &gate)
+
+	var key struct {
+		Secret string `json:"secret"`
+	}
+	admin.must("POST", "/api/w/shop/keys", map[string]any{"name": "backend", "mode": "live"}, &key)
+	if !strings.HasPrefix(key.Secret, "oc_live_") {
+		t.Fatalf("secret: %q", key.Secret)
+	}
+
+	base := e.srv.URL
+	if st, _ := apiCall(t, base, "oc_live_wrong", "GET", "/v1/documents", nil, nil); st != 401 {
+		t.Fatalf("bad key: %d", st)
+	}
+	st, res := apiCall(t, base, key.Secret, "POST", "/v1/gates/signup/check", map[string]any{"customer": "user-42", "language": "tr-TR"}, nil)
+	if st != 200 || res["decision"] != "consent_required" {
+		t.Fatalf("check: %d %v", st, res)
+	}
+	pending := res["pending"].([]any)[0].(map[string]any)
+
+	// Browser flow with a client token.
+	st, tok := apiCall(t, base, key.Secret, "POST", "/v1/client-tokens", map[string]any{"customer": "user-42"}, nil)
+	if st != 201 {
+		t.Fatalf("client token: %d %v", st, tok)
+	}
+	ct := tok["token"].(string)
+	if st, _ := apiCall(t, base, ct, "POST", "/v1/client/gates/signup/check", map[string]any{}, map[string]string{"Origin": "https://evil.example"}); st != 403 {
+		t.Fatalf("foreign origin must be rejected: %d", st)
+	}
+	if st, _ := apiCall(t, base, ct, "POST", "/v1/gates/signup/check", map[string]any{"customer": "x"}, nil); st != 401 {
+		t.Fatalf("client token must not open server API: %d", st)
+	}
+	origin := map[string]string{"Origin": "https://shop.example.com", "User-Agent": "Mozilla/5.0 test"}
+	st, rec := apiCall(t, base, ct, "POST", "/v1/client/consents", map[string]any{
+		"gate": "signup", "language": "tr", "idempotency_key": "click-1",
+		"decisions": []map[string]any{{"document": "terms", "version_id": pending["version_id"], "sha256": pending["sha256"], "action": "accept"}},
+	}, origin)
+	if st != 201 {
+		t.Fatalf("client record: %d %v", st, rec)
+	}
+	ev := rec["events"].([]any)[0].(map[string]any)
+	if ev["ip"] != "127.0.0.1" || ev["user_agent"] != "Mozilla/5.0 test" || ev["source"] != "client" {
+		t.Fatalf("network evidence: %v", ev)
+	}
+	if rec["gate"].(map[string]any)["decision"] != "allow" {
+		t.Fatalf("gate after record: %v", rec["gate"])
+	}
+	st, status := apiCall(t, base, key.Secret, "GET", "/v1/customers/user-42", nil, nil)
+	if st != 200 || status["documents"].([]any)[0].(map[string]any)["is_current"] != true {
+		t.Fatalf("status: %d %v", st, status)
+	}
+	if st, exp := apiCall(t, base, key.Secret, "GET", "/v1/customers/user-42/export", nil, nil); st != 200 || exp["chain"].(map[string]any)["ok"] != true {
+		t.Fatalf("export: %d %v", st, exp)
+	}
+
+	// Panel views of the evidence.
+	var custs struct {
+		Customers []store.CustomerRow `json:"customers"`
+	}
+	admin.must("GET", "/api/w/shop/customers?q=user-4", nil, &custs)
+	if len(custs.Customers) != 1 || custs.Customers[0].Accepted != 1 {
+		t.Fatalf("customers: %+v", custs.Customers)
+	}
+	var rep store.ChainReport
+	admin.must("POST", "/api/w/shop/verify?mode=live", nil, &rep)
+	if !rep.OK || rep.Events != 1 {
+		t.Fatalf("verify: %+v", rep)
+	}
+
+	// Roles: a viewer can read but not publish; outsiders do not see the workspace.
+	var added struct {
+		PasswordLink string `json:"password_link"`
+	}
+	admin.must("POST", "/api/w/shop/members", map[string]any{"email": "viewer@example.com", "role": "viewer"}, &added)
+	if !strings.Contains(added.PasswordLink, "/setup/") {
+		t.Fatalf("setup link: %q", added.PasswordLink)
+	}
+	tokn := added.PasswordLink[strings.LastIndex(added.PasswordLink, "/")+1:]
+	if st, _ := anon.do("POST", "/api/auth/setup", map[string]any{"token": tokn, "password": "short"}, nil); st != 400 {
+		t.Fatalf("weak password accepted: %d", st)
+	}
+	anon.do("POST", "/api/auth/setup", map[string]any{"token": tokn, "password": "viewer password 1"}, nil)
+	if st, _ := anon.do("POST", "/api/auth/setup", map[string]any{"token": tokn, "password": "viewer password 2"}, nil); st != 400 {
+		t.Fatalf("setup link must be single use: %d", st)
+	}
+	viewer := e.login("viewer@example.com", "viewer password 1")
+	viewer.must("GET", "/api/w/shop/documents", nil, nil)
+	if st, _ := viewer.do("POST", "/api/w/shop/documents/"+doc.ID.String()+"/draft", nil, nil); st != 403 {
+		t.Fatalf("viewer must not edit: %d", st)
+	}
+}
+
+func TestRoles(t *testing.T) {
+	e := newEnv(t)
+	e.user("root@example.com", "correct horse battery", true)
+	e.user("ed@example.com", "editor password 1", false)
+	e.user("out@example.com", "outsider password", false)
+	admin := e.login("root@example.com", "correct horse battery")
+	var ws store.Workspace
+	admin.must("POST", "/api/admin/workspaces", map[string]any{"slug": "shop", "name": "Shop"}, &ws)
+	admin.must("POST", "/api/w/shop/members", map[string]any{"email": "ed@example.com", "role": "editor"}, nil)
+	var doc store.Document
+	admin.must("POST", "/api/w/shop/documents", map[string]any{"key": "terms", "name": "Terms"}, &doc)
+
+	ed := e.login("ed@example.com", "editor password 1")
+	var draft store.Version
+	ed.must("POST", "/api/w/shop/documents/"+doc.ID.String()+"/draft", nil, &draft)
+	if st, _ := ed.do("POST", "/api/w/shop/documents/"+doc.ID.String()+"/draft/publish", map[string]any{"revision": draft.Revision}, nil); st != 403 {
+		t.Fatalf("editor must not publish: %d", st)
+	}
+	if st, _ := ed.do("POST", "/api/w/shop/keys", map[string]any{"name": "k", "mode": "live"}, nil); st != 403 {
+		t.Fatalf("editor must not create keys: %d", st)
+	}
+	if st, _ := ed.do("GET", "/api/admin/users", nil, nil); st != 403 {
+		t.Fatalf("editor must not see instance admin: %d", st)
+	}
+	out := e.login("out@example.com", "outsider password")
+	if st, _ := out.do("GET", "/api/w/shop/documents", nil, nil); st != 404 {
+		t.Fatalf("outsider must get 404: %d", st)
+	}
+	var me struct {
+		Workspaces []any `json:"workspaces"`
+	}
+	out.must("GET", "/api/me", nil, &me)
+	if len(me.Workspaces) != 0 {
+		t.Fatal("outsider sees workspaces")
+	}
+	// Last admin protection.
+	var members struct {
+		Members []store.Member `json:"members"`
+	}
+	admin.must("GET", "/api/w/shop/members", nil, &members)
+	for _, m := range members.Members {
+		if m.Role == "admin" {
+			if st, _ := admin.do("PATCH", "/api/w/shop/members/"+m.User.ID.String(), map[string]any{"role": "viewer"}, nil); st != 409 {
+				t.Fatalf("last admin demotion: %d", st)
+			}
+		}
+	}
+	// Wrong password and rate limit.
+	jar, _ := cookiejar.New(nil)
+	c := &client{e: e, http: &http.Client{Jar: jar}}
+	codes := map[int]int{}
+	for i := 0; i < 12; i++ {
+		st, _ := c.do("POST", "/api/auth/login", map[string]any{"email": "ed@example.com", "password": "nope nope nope"}, nil)
+		codes[st]++
+	}
+	if codes[401] != 10 || codes[429] != 2 {
+		t.Fatalf("rate limit: %v", codes)
+	}
+}

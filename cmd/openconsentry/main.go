@@ -1,0 +1,340 @@
+// Command openconsentry runs the OpenConsentry server and its maintenance commands.
+package main
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"golang.org/x/term"
+
+	"github.com/kodbrew/openconsentry/internal/auth"
+	"github.com/kodbrew/openconsentry/internal/config"
+	"github.com/kodbrew/openconsentry/internal/db"
+	"github.com/kodbrew/openconsentry/internal/obs"
+	"github.com/kodbrew/openconsentry/internal/server"
+	"github.com/kodbrew/openconsentry/internal/store"
+)
+
+// version is set at build time with -ldflags "-X main.version=…".
+var version = "dev"
+
+const usage = `OpenConsentry — consent and legal document service
+
+Usage:
+  openconsentry serve                     run the HTTP server
+  openconsentry migrate                   apply database migrations
+  openconsentry user create --email E [--name N] [--superadmin] [--password-link]
+  openconsentry user password-link --email E
+  openconsentry verify --workspace SLUG [--mode live|test]
+  openconsentry healthcheck [--url http://127.0.0.1:8080/healthz]
+  openconsentry version
+
+Configuration is read from environment variables (see docs/configuration.md).
+`
+
+func main() {
+	if len(os.Args) < 2 {
+		fmt.Fprint(os.Stderr, usage)
+		os.Exit(2)
+	}
+	var err error
+	switch os.Args[1] {
+	case "serve":
+		err = serve()
+	case "migrate":
+		err = migrate()
+	case "user":
+		err = userCmd(os.Args[2:])
+	case "verify":
+		err = verifyCmd(os.Args[2:])
+	case "healthcheck":
+		err = healthcheck(os.Args[2:])
+	case "version":
+		fmt.Println(version)
+	case "help", "-h", "--help":
+		fmt.Print(usage)
+	default:
+		fmt.Fprint(os.Stderr, usage)
+		os.Exit(2)
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "error:", err)
+		os.Exit(1)
+	}
+}
+
+func loadConfig() (config.Config, error) {
+	cfg, err := config.Load()
+	cfg.Version = version
+	return cfg, err
+}
+
+func openDB(ctx context.Context, cfg config.Config) (*pgxpool.Pool, error) {
+	return db.Open(ctx, cfg.DatabaseURL, "openconsentry")
+}
+
+func migrate() error {
+	cfg, err := loadConfig()
+	if err != nil {
+		return err
+	}
+	ctx := context.Background()
+	pool, err := openDB(ctx, cfg)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+	applied, err := db.Migrate(ctx, pool)
+	if err != nil {
+		return err
+	}
+	if len(applied) == 0 {
+		fmt.Println("database is up to date")
+	}
+	for _, v := range applied {
+		fmt.Println("applied", v)
+	}
+	return nil
+}
+
+func serve() error {
+	cfg, err := loadConfig()
+	if err != nil {
+		return err
+	}
+	log := obs.NewLogger(os.Stdout, cfg.LogLevel)
+	slog.SetDefault(log)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	shutdownTracing, err := obs.SetupTracing(ctx, "openconsentry", version)
+	if err != nil {
+		return fmt.Errorf("tracing: %w", err)
+	}
+	defer func() { _ = shutdownTracing(context.WithoutCancel(ctx)) }()
+
+	pool, err := openDB(ctx, cfg)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+	if cfg.AutoMigrate {
+		if applied, err := db.Migrate(ctx, pool); err != nil {
+			return err
+		} else if len(applied) > 0 {
+			log.Info("migrations applied", "event", "db.migrated", "count", len(applied))
+		}
+	}
+	if pending, err := db.Pending(ctx, pool); err != nil {
+		return err
+	} else if len(pending) > 0 {
+		return fmt.Errorf("database has %d pending migrations; run `openconsentry migrate`", len(pending))
+	}
+
+	st := store.New(pool)
+	handler := server.New(cfg, pool, log, st)
+	srv := &http.Server{
+		Addr: cfg.ListenAddr, Handler: handler,
+		ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 60 * time.Second, IdleTimeout: 120 * time.Second,
+	}
+
+	go func() {
+		t := time.NewTicker(time.Hour)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				if err := st.PurgeExpired(ctx, pool); err != nil && ctx.Err() == nil {
+					log.Warn("purge of expired sessions failed", "event", "job.purge_failed", obs.Err(err))
+				}
+			}
+		}
+	}()
+
+	errc := make(chan error, 1)
+	go func() { errc <- srv.ListenAndServe() }()
+	log.Info("server started", "event", "server.started", "version", version, "addr", cfg.ListenAddr,
+		"public_url", cfg.PublicURL, "local_auth", cfg.LocalAuth, "oidc", cfg.OIDCEnabled())
+	select {
+	case err := <-errc:
+		if !errors.Is(err, http.ErrServerClosed) {
+			return err
+		}
+	case <-ctx.Done():
+	}
+	log.Info("server stopping", "event", "server.stopping")
+	sctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	return srv.Shutdown(sctx)
+}
+
+func userCmd(args []string) error {
+	if len(args) == 0 {
+		return errors.New("usage: openconsentry user create|password-link …")
+	}
+	fs := flag.NewFlagSet("user", flag.ContinueOnError)
+	email := fs.String("email", "", "email address")
+	name := fs.String("name", "", "display name")
+	super := fs.Bool("superadmin", false, "grant instance administrator rights")
+	link := fs.Bool("password-link", false, "print a one-time link instead of prompting for a password")
+	if err := fs.Parse(args[1:]); err != nil {
+		return err
+	}
+	if *email == "" {
+		return errors.New("--email is required")
+	}
+	cfg, err := loadConfig()
+	if err != nil {
+		return err
+	}
+	ctx := context.Background()
+	pool, err := openDB(ctx, cfg)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+	st := store.New(pool)
+	makeLink := func(tx pgx.Tx, u store.User, purpose string) error {
+		tok := auth.RandomToken(32)
+		if err := st.CreateUserToken(ctx, tx, auth.HashToken(tok), u.ID, purpose, 7*24*time.Hour); err != nil {
+			return err
+		}
+		fmt.Printf("One-time link (valid 7 days): %s/setup/%s\n", cfg.PublicURL, tok)
+		return nil
+	}
+	switch args[0] {
+	case "create":
+		var pw string
+		if !*link {
+			if pw, err = readPassword(); err != nil {
+				return err
+			}
+		}
+		return st.Tx(ctx, func(tx pgx.Tx) error {
+			hash := ""
+			if pw != "" {
+				hash = auth.HashPassword(pw)
+			}
+			u, err := st.CreateUser(ctx, tx, *email, *name, hash, *super)
+			if err != nil {
+				return err
+			}
+			if err := st.Audit(ctx, tx, nil, nil, "user.created", u.Email, map[string]any{"superadmin": *super, "via": "cli"}); err != nil {
+				return err
+			}
+			fmt.Printf("created user %s (superadmin=%v)\n", u.Email, u.IsSuperadmin)
+			if *link {
+				return makeLink(tx, u, "setup")
+			}
+			return nil
+		})
+	case "password-link":
+		return st.Tx(ctx, func(tx pgx.Tx) error {
+			u, err := st.UserByEmail(ctx, tx, *email)
+			if err != nil {
+				return err
+			}
+			return makeLink(tx, u, "reset")
+		})
+	default:
+		return fmt.Errorf("unknown user command %q", args[0])
+	}
+}
+
+func readPassword() (string, error) {
+	read := func(prompt string) (string, error) {
+		fmt.Fprint(os.Stderr, prompt)
+		if term.IsTerminal(int(os.Stdin.Fd())) {
+			b, err := term.ReadPassword(int(os.Stdin.Fd()))
+			fmt.Fprintln(os.Stderr)
+			return string(b), err
+		}
+		line, err := bufio.NewReader(os.Stdin).ReadString('\n')
+		return strings.TrimRight(line, "\r\n"), err
+	}
+	pw, err := read("Password: ")
+	if err != nil {
+		return "", err
+	}
+	if err := auth.CheckPasswordPolicy(pw); err != nil {
+		return "", err
+	}
+	if term.IsTerminal(int(os.Stdin.Fd())) {
+		again, err := read("Repeat password: ")
+		if err != nil {
+			return "", err
+		}
+		if again != pw {
+			return "", errors.New("passwords do not match")
+		}
+	}
+	return pw, nil
+}
+
+func verifyCmd(args []string) error {
+	fs := flag.NewFlagSet("verify", flag.ContinueOnError)
+	slug := fs.String("workspace", "", "workspace slug")
+	mode := fs.String("mode", "live", "live or test")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	cfg, err := loadConfig()
+	if err != nil {
+		return err
+	}
+	ctx := context.Background()
+	pool, err := openDB(ctx, cfg)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+	st := store.New(pool)
+	ws, err := st.WorkspaceBySlug(ctx, pool, *slug)
+	if err != nil {
+		return err
+	}
+	rep, err := st.VerifyChain(ctx, ws.ID, store.Mode(*mode))
+	if err != nil {
+		return err
+	}
+	enc := json.NewEncoder(os.Stdout)
+	enc.SetIndent("", "  ")
+	_ = enc.Encode(rep)
+	if !rep.OK {
+		return errors.New("evidence chain verification failed")
+	}
+	return nil
+}
+
+func healthcheck(args []string) error {
+	fs := flag.NewFlagSet("healthcheck", flag.ContinueOnError)
+	url := fs.String("url", "http://127.0.0.1:8080/readyz", "URL to probe")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	c := http.Client{Timeout: 3 * time.Second}
+	resp, err := c.Get(*url)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("status %d", resp.StatusCode)
+	}
+	return nil
+}

@@ -1,0 +1,12 @@
+/bin/
+node_modules/
+/internal/panel/ui/dist/
+/web/dist/
+*.log
+.env
+.env.*
+!.env.example
+.DS_Store
+coverage/
+test-results/
+playwright-report/

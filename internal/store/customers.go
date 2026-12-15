@@ -1,0 +1,268 @@
+package store
+
+import (
+	"context"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/kodbrew/openconsentry/internal/apperr"
+)
+
+// Customer is an end user of a workspace's application.
+type Customer struct {
+	ID          uuid.UUID `json:"id"`
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	Mode        Mode      `json:"mode"`
+	ExternalID  string    `json:"external_id"`
+	DisplayName string    `json:"display_name"`
+	Email       string    `json:"email"`
+	CreatedAt   time.Time `json:"created_at"`
+	LastSeenAt  time.Time `json:"last_seen_at"`
+}
+
+const custCols = `id, workspace_id, mode, external_id, display_name, email, created_at, last_seen_at`
+
+func scanCustomer(r pgx.Row) (Customer, error) {
+	var c Customer
+	err := r.Scan(&c.ID, &c.WorkspaceID, &c.Mode, &c.ExternalID, &c.DisplayName, &c.Email, &c.CreatedAt, &c.LastSeenAt)
+	return c, err
+}
+
+// ValidExternalID checks a customer id supplied by an application.
+func ValidExternalID(id string) error {
+	if id == "" || len(id) > 200 || strings.TrimSpace(id) != id {
+		return apperr.Invalid("customer must be 1-200 characters without surrounding spaces")
+	}
+	for _, r := range id {
+		if r < 0x20 || r == 0x7f {
+			return apperr.Invalid("customer contains control characters")
+		}
+	}
+	return nil
+}
+
+// EnsureCustomer returns the customer, creating it on first sight and refreshing last_seen_at.
+func (s *Store) EnsureCustomer(ctx context.Context, q Q, workspaceID uuid.UUID, mode Mode, externalID string) (Customer, error) {
+	if err := ValidExternalID(externalID); err != nil {
+		return Customer{}, err
+	}
+	c, err := scanCustomer(q.QueryRow(ctx, `INSERT INTO customers (workspace_id, mode, external_id) VALUES ($1, $2, $3)
+		ON CONFLICT (workspace_id, mode, external_id) DO UPDATE SET last_seen_at = now()
+		RETURNING `+custCols, workspaceID, mode, externalID))
+	return c, err
+}
+
+// CustomerByExternalID loads a customer.
+func (s *Store) CustomerByExternalID(ctx context.Context, q Q, workspaceID uuid.UUID, mode Mode, externalID string) (Customer, error) {
+	c, err := scanCustomer(q.QueryRow(ctx, `SELECT `+custCols+` FROM customers WHERE workspace_id = $1 AND mode = $2 AND external_id = $3`,
+		workspaceID, mode, externalID))
+	return c, notFound(err, "customer")
+}
+
+// CustomerByID loads a customer.
+func (s *Store) CustomerByID(ctx context.Context, q Q, workspaceID uuid.UUID, id uuid.UUID) (Customer, error) {
+	c, err := scanCustomer(q.QueryRow(ctx, `SELECT `+custCols+` FROM customers WHERE workspace_id = $1 AND id = $2`, workspaceID, id))
+	return c, notFound(err, "customer")
+}
+
+// CustomerProfile holds optional display fields.
+type CustomerProfile struct {
+	DisplayName *string `json:"display_name"`
+	Email       *string `json:"email"`
+}
+
+// UpdateCustomerProfile sets display fields, creating the customer if needed.
+func (s *Store) UpdateCustomerProfile(ctx context.Context, q Q, workspaceID uuid.UUID, mode Mode, externalID string, p CustomerProfile) (Customer, error) {
+	c, err := s.EnsureCustomer(ctx, q, workspaceID, mode, externalID)
+	if err != nil {
+		return c, err
+	}
+	name, email := c.DisplayName, c.Email
+	if p.DisplayName != nil {
+		name = strings.TrimSpace(*p.DisplayName)
+	}
+	if p.Email != nil {
+		email = NormalizeEmail(*p.Email)
+	}
+	c, err = scanCustomer(q.QueryRow(ctx, `UPDATE customers SET display_name = $2, email = $3 WHERE id = $1 RETURNING `+custCols, c.ID, name, email))
+	if isCheck(err) {
+		return c, apperr.Invalid("display name or email is too long")
+	}
+	return c, err
+}
+
+// CustomerFilter narrows a customer list.
+type CustomerFilter struct {
+	Mode       Mode
+	Search     string
+	Status     string // "", "outdated", "current"
+	DocumentID *uuid.UUID
+	DocStatus  string // with DocumentID: "accepted", "outdated", "declined", "withdrawn", "none"
+	Before     *time.Time
+	Limit      int
+}
+
+// CustomerRow is a list row.
+type CustomerRow struct {
+	Customer
+	Accepted int `json:"accepted"`
+	Outdated int `json:"outdated"`
+	Declined int `json:"declined"`
+}
+
+// current_versions yields the current version id per document of a workspace.
+const currentVersionsCTE = `cur AS (
+	SELECT DISTINCT ON (v.document_id) v.document_id, v.id AS version_id, v.number
+	FROM document_versions v
+	WHERE v.workspace_id = $1 AND v.status = 'published' AND v.effective_at <= now()
+	ORDER BY v.document_id, v.number DESC)`
+
+// ListCustomers lists customers with a status summary, newest activity first.
+func (s *Store) ListCustomers(ctx context.Context, q Q, workspaceID uuid.UUID, f CustomerFilter) ([]CustomerRow, error) {
+	if f.Limit <= 0 || f.Limit > 200 {
+		f.Limit = 50
+	}
+	args := []any{workspaceID, f.Mode, f.Limit}
+	where := []string{"c.workspace_id = $1", "c.mode = $2"}
+	if s := strings.TrimSpace(f.Search); s != "" {
+		args = append(args, "%"+escapeLike(strings.ToLower(s))+"%")
+		n := len(args)
+		where = append(where, "(lower(c.external_id) LIKE $"+itoa(n)+" OR lower(c.email) LIKE $"+itoa(n)+" OR lower(c.display_name) LIKE $"+itoa(n)+")")
+	}
+	if f.Before != nil {
+		args = append(args, *f.Before)
+		where = append(where, "c.last_seen_at < $"+itoa(len(args)))
+	}
+	switch f.Status {
+	case "outdated":
+		where = append(where, "st.outdated > 0")
+	case "current":
+		where = append(where, "st.outdated = 0")
+	}
+	if f.DocumentID != nil {
+		args = append(args, *f.DocumentID)
+		n := itoa(len(args))
+		switch f.DocStatus {
+		case "accepted":
+			where = append(where, "EXISTS (SELECT 1 FROM customer_documents cd JOIN cur ON cur.document_id = cd.document_id AND cur.version_id = cd.version_id WHERE cd.customer_id = c.id AND cd.document_id = $"+n+" AND cd.action = 'accepted')")
+		case "outdated":
+			where = append(where, "EXISTS (SELECT 1 FROM customer_documents cd JOIN cur ON cur.document_id = cd.document_id AND cur.version_id <> cd.version_id WHERE cd.customer_id = c.id AND cd.document_id = $"+n+" AND cd.action = 'accepted')")
+		case "declined", "withdrawn":
+			where = append(where, "EXISTS (SELECT 1 FROM customer_documents cd WHERE cd.customer_id = c.id AND cd.document_id = $"+n+" AND cd.action = '"+f.DocStatus+"')")
+		case "none":
+			where = append(where, "NOT EXISTS (SELECT 1 FROM customer_documents cd WHERE cd.customer_id = c.id AND cd.document_id = $"+n+")")
+		default:
+			where = append(where, "EXISTS (SELECT 1 FROM customer_documents cd WHERE cd.customer_id = c.id AND cd.document_id = $"+n+")")
+		}
+	}
+	sql := `WITH ` + currentVersionsCTE + `
+	SELECT c.id, c.workspace_id, c.mode, c.external_id, c.display_name, c.email, c.created_at, c.last_seen_at,
+		st.accepted, st.outdated, st.declined
+	FROM customers c
+	CROSS JOIN LATERAL (
+		SELECT
+			count(*) FILTER (WHERE cd.action = 'accepted' AND cur.version_id = cd.version_id) AS accepted,
+			count(*) FILTER (WHERE cd.action = 'accepted' AND cur.version_id IS DISTINCT FROM cd.version_id) AS outdated,
+			count(*) FILTER (WHERE cd.action IN ('declined', 'withdrawn')) AS declined
+		FROM customer_documents cd LEFT JOIN cur ON cur.document_id = cd.document_id
+		WHERE cd.customer_id = c.id) st
+	WHERE ` + strings.Join(where, " AND ") + `
+	ORDER BY c.last_seen_at DESC, c.id LIMIT $3`
+	rows, err := q.Query(ctx, sql, args...)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (CustomerRow, error) {
+		var c CustomerRow
+		err := r.Scan(&c.ID, &c.WorkspaceID, &c.Mode, &c.ExternalID, &c.DisplayName, &c.Email, &c.CreatedAt, &c.LastSeenAt,
+			&c.Accepted, &c.Outdated, &c.Declined)
+		return c, err
+	})
+}
+
+// DocumentState is a customer's latest decision on a document.
+type DocumentState struct {
+	DocumentID     uuid.UUID  `json:"document_id"`
+	DocumentKey    string     `json:"document_key"`
+	DocumentName   string     `json:"document_name"`
+	Action         string     `json:"action"` // accepted, declined, withdrawn, "" (never decided)
+	VersionID      *uuid.UUID `json:"version_id"`
+	VersionNumber  *int       `json:"version_number"`
+	CurrentVersion *int       `json:"current_version"`
+	IsCurrent      bool       `json:"is_current"`
+	EventID        *uuid.UUID `json:"event_id"`
+	DecidedAt      *time.Time `json:"decided_at"`
+}
+
+// CustomerDocuments returns the customer's state for every non-archived document plus archived ones they decided on.
+func (s *Store) CustomerDocuments(ctx context.Context, q Q, workspaceID, customerID uuid.UUID) ([]DocumentState, error) {
+	rows, err := q.Query(ctx, `WITH `+currentVersionsCTE+`
+	SELECT d.id, d.key, d.name, coalesce(cd.action, ''), cd.version_id, cd.version_number, cur.number,
+		cd.event_id, cd.updated_at
+	FROM documents d
+	LEFT JOIN customer_documents cd ON cd.document_id = d.id AND cd.customer_id = $2
+	LEFT JOIN cur ON cur.document_id = d.id
+	WHERE d.workspace_id = $1 AND (d.archived_at IS NULL OR cd.customer_id IS NOT NULL)
+	ORDER BY d.name`, workspaceID, customerID)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (DocumentState, error) {
+		var d DocumentState
+		err := r.Scan(&d.DocumentID, &d.DocumentKey, &d.DocumentName, &d.Action, &d.VersionID, &d.VersionNumber,
+			&d.CurrentVersion, &d.EventID, &d.DecidedAt)
+		d.IsCurrent = d.VersionNumber != nil && d.CurrentVersion != nil && *d.VersionNumber == *d.CurrentVersion
+		return d, err
+	})
+}
+
+// LatestDecision returns a customer's latest decision on one document (zero value if none).
+func (s *Store) LatestDecision(ctx context.Context, q Q, customerID, documentID uuid.UUID) (action string, versionID uuid.UUID, eventID uuid.UUID, err error) {
+	err = q.QueryRow(ctx, `SELECT action, version_id, event_id FROM customer_documents WHERE customer_id = $1 AND document_id = $2`,
+		customerID, documentID).Scan(&action, &versionID, &eventID)
+	if err == pgx.ErrNoRows {
+		return "", uuid.Nil, uuid.Nil, nil
+	}
+	return
+}
+
+func escapeLike(s string) string {
+	r := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+	return r.Replace(s)
+}
+
+func itoa(n int) string {
+	if n < 10 {
+		return string(rune('0' + n))
+	}
+	return itoa(n/10) + string(rune('0'+n%10))
+}
+
+// ClientToken is a short-lived browser token bound to one customer.
+type ClientToken struct {
+	WorkspaceID uuid.UUID
+	Mode        Mode
+	CustomerID  uuid.UUID
+	ExpiresAt   time.Time
+}
+
+// CreateClientToken stores a hashed client token.
+func (s *Store) CreateClientToken(ctx context.Context, q Q, hash []byte, c Customer, ttl time.Duration) (time.Time, error) {
+	exp := s.Now().Add(ttl)
+	_, err := q.Exec(ctx, `INSERT INTO client_tokens (token_hash, workspace_id, mode, customer_id, expires_at) VALUES ($1, $2, $3, $4, $5)`,
+		hash, c.WorkspaceID, c.Mode, c.ID, exp)
+	return exp, err
+}
+
+// ClientTokenByHash resolves a live token of a non-archived workspace.
+func (s *Store) ClientTokenByHash(ctx context.Context, q Q, hash []byte) (ClientToken, error) {
+	var t ClientToken
+	err := q.QueryRow(ctx, `SELECT t.workspace_id, t.mode, t.customer_id, t.expires_at
+		FROM client_tokens t JOIN workspaces w ON w.id = t.workspace_id
+		WHERE t.token_hash = $1 AND t.expires_at > now() AND w.archived_at IS NULL`, hash).
+		Scan(&t.WorkspaceID, &t.Mode, &t.CustomerID, &t.ExpiresAt)
+	return t, notFound(err, "client token")
+}

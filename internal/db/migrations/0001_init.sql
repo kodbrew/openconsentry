@@ -1,0 +1,313 @@
+-- OpenConsentry initial schema.
+
+CREATE TABLE users (
+    id             uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    email          text NOT NULL CHECK (email = lower(email) AND length(email) BETWEEN 3 AND 254),
+    name           text NOT NULL DEFAULT '' CHECK (length(name) <= 200),
+    password_hash  text,
+    is_superadmin  boolean NOT NULL DEFAULT false,
+    oidc_issuer    text,
+    oidc_subject   text,
+    disabled_at    timestamptz,
+    last_login_at  timestamptz,
+    created_at     timestamptz NOT NULL DEFAULT now(),
+    UNIQUE (email),
+    UNIQUE (oidc_issuer, oidc_subject)
+);
+
+-- One-time links for setting a password (new member or reset).
+CREATE TABLE user_tokens (
+    token_hash  bytea PRIMARY KEY,
+    user_id     uuid NOT NULL REFERENCES users ON DELETE CASCADE,
+    purpose     text NOT NULL CHECK (purpose IN ('setup', 'reset')),
+    expires_at  timestamptz NOT NULL,
+    used_at     timestamptz,
+    created_at  timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE sessions (
+    id_hash      bytea PRIMARY KEY,
+    user_id      uuid NOT NULL REFERENCES users ON DELETE CASCADE,
+    csrf_token   text NOT NULL,
+    created_at   timestamptz NOT NULL DEFAULT now(),
+    expires_at   timestamptz NOT NULL,
+    last_seen_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX sessions_user_idx ON sessions (user_id);
+
+CREATE TABLE workspaces (
+    id               uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    slug             text NOT NULL UNIQUE CHECK (slug ~ '^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$'),
+    name             text NOT NULL CHECK (length(name) BETWEEN 1 AND 120),
+    default_language text NOT NULL DEFAULT 'en' CHECK (default_language ~ '^[a-z]{2}$'),
+    languages        text[] NOT NULL DEFAULT '{en}',
+    allowed_origins  text[] NOT NULL DEFAULT '{}',
+    created_at       timestamptz NOT NULL DEFAULT now(),
+    archived_at      timestamptz,
+    CHECK (default_language = ANY (languages))
+);
+
+CREATE TABLE workspace_members (
+    workspace_id uuid NOT NULL REFERENCES workspaces ON DELETE CASCADE,
+    user_id      uuid NOT NULL REFERENCES users ON DELETE CASCADE,
+    role         text NOT NULL CHECK (role IN ('viewer', 'editor', 'publisher', 'admin')),
+    created_at   timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (workspace_id, user_id)
+);
+CREATE INDEX workspace_members_user_idx ON workspace_members (user_id);
+
+CREATE TABLE api_keys (
+    id           uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    workspace_id uuid NOT NULL REFERENCES workspaces ON DELETE CASCADE,
+    mode         text NOT NULL CHECK (mode IN ('live', 'test')),
+    name         text NOT NULL CHECK (length(name) BETWEEN 1 AND 80),
+    prefix       text NOT NULL,
+    secret_hash  bytea NOT NULL UNIQUE,
+    created_by   uuid REFERENCES users ON DELETE SET NULL,
+    created_at   timestamptz NOT NULL DEFAULT now(),
+    last_used_at timestamptz,
+    revoked_at   timestamptz
+);
+CREATE INDEX api_keys_workspace_idx ON api_keys (workspace_id);
+
+CREATE TABLE documents (
+    id           uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    workspace_id uuid NOT NULL REFERENCES workspaces ON DELETE CASCADE,
+    key          text NOT NULL CHECK (key ~ '^[a-z0-9]([a-z0-9_-]{0,62}[a-z0-9])?$'),
+    name         text NOT NULL CHECK (length(name) BETWEEN 1 AND 160),
+    kind         text NOT NULL DEFAULT '' CHECK (length(kind) <= 60),
+    description  text NOT NULL DEFAULT '' CHECK (length(description) <= 1000),
+    created_at   timestamptz NOT NULL DEFAULT now(),
+    archived_at  timestamptz,
+    UNIQUE (workspace_id, key),
+    UNIQUE (workspace_id, id)
+);
+
+CREATE TABLE document_versions (
+    id             uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    workspace_id   uuid NOT NULL,
+    document_id    uuid NOT NULL,
+    number         integer NOT NULL CHECK (number > 0),
+    status         text NOT NULL CHECK (status IN ('draft', 'published')),
+    change_summary text NOT NULL DEFAULT '' CHECK (length(change_summary) <= 1000),
+    revision       integer NOT NULL DEFAULT 1,
+    effective_at   timestamptz,
+    published_at   timestamptz,
+    published_by   uuid REFERENCES users ON DELETE SET NULL,
+    created_by     uuid REFERENCES users ON DELETE SET NULL,
+    updated_by     uuid REFERENCES users ON DELETE SET NULL,
+    created_at     timestamptz NOT NULL DEFAULT now(),
+    updated_at     timestamptz NOT NULL DEFAULT now(),
+    FOREIGN KEY (workspace_id, document_id) REFERENCES documents (workspace_id, id) ON DELETE CASCADE,
+    UNIQUE (document_id, number),
+    UNIQUE (document_id, id),
+    CHECK ((status = 'published') = (effective_at IS NOT NULL AND published_at IS NOT NULL))
+);
+CREATE UNIQUE INDEX document_versions_one_draft ON document_versions (document_id) WHERE status = 'draft';
+CREATE INDEX document_versions_effective_idx ON document_versions (document_id, effective_at DESC) WHERE status = 'published';
+
+CREATE TABLE version_contents (
+    version_id uuid NOT NULL REFERENCES document_versions ON DELETE CASCADE,
+    language   text NOT NULL CHECK (language ~ '^[a-z]{2}$'),
+    title      text NOT NULL CHECK (length(title) BETWEEN 1 AND 300),
+    body_html  text NOT NULL CHECK (length(body_html) <= 2000000),
+    sha256     bytea CHECK (sha256 IS NULL OR length(sha256) = 32),
+    PRIMARY KEY (version_id, language)
+);
+
+CREATE TABLE gates (
+    id           uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    workspace_id uuid NOT NULL REFERENCES workspaces ON DELETE CASCADE,
+    key          text NOT NULL CHECK (key ~ '^[a-z0-9]([a-z0-9_-]{0,62}[a-z0-9])?$'),
+    name         text NOT NULL CHECK (length(name) BETWEEN 1 AND 160),
+    description  text NOT NULL DEFAULT '' CHECK (length(description) <= 1000),
+    created_at   timestamptz NOT NULL DEFAULT now(),
+    updated_at   timestamptz NOT NULL DEFAULT now(),
+    UNIQUE (workspace_id, key),
+    UNIQUE (workspace_id, id)
+);
+
+CREATE TABLE gate_documents (
+    workspace_id uuid NOT NULL,
+    gate_id      uuid NOT NULL,
+    document_id  uuid NOT NULL,
+    required     boolean NOT NULL,
+    position     integer NOT NULL DEFAULT 0,
+    PRIMARY KEY (gate_id, document_id),
+    FOREIGN KEY (workspace_id, gate_id) REFERENCES gates (workspace_id, id) ON DELETE CASCADE,
+    FOREIGN KEY (workspace_id, document_id) REFERENCES documents (workspace_id, id) ON DELETE RESTRICT
+);
+
+CREATE TABLE customers (
+    id           uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    workspace_id uuid NOT NULL REFERENCES workspaces ON DELETE CASCADE,
+    mode         text NOT NULL CHECK (mode IN ('live', 'test')),
+    external_id  text NOT NULL CHECK (length(external_id) BETWEEN 1 AND 200),
+    display_name text NOT NULL DEFAULT '' CHECK (length(display_name) <= 200),
+    email        text NOT NULL DEFAULT '' CHECK (length(email) <= 254),
+    created_at   timestamptz NOT NULL DEFAULT now(),
+    last_seen_at timestamptz NOT NULL DEFAULT now(),
+    UNIQUE (workspace_id, mode, external_id),
+    UNIQUE (workspace_id, mode, id)
+);
+CREATE INDEX customers_search_idx ON customers (workspace_id, mode, last_seen_at DESC);
+
+CREATE TABLE client_tokens (
+    token_hash   bytea PRIMARY KEY,
+    workspace_id uuid NOT NULL REFERENCES workspaces ON DELETE CASCADE,
+    mode         text NOT NULL,
+    customer_id  uuid NOT NULL REFERENCES customers ON DELETE CASCADE,
+    expires_at   timestamptz NOT NULL,
+    created_at   timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX client_tokens_expiry_idx ON client_tokens (expires_at);
+
+-- Evidence. Rows are never updated or deleted.
+CREATE TABLE consent_events (
+    id              uuid PRIMARY KEY,
+    workspace_id    uuid NOT NULL REFERENCES workspaces ON DELETE RESTRICT,
+    mode            text NOT NULL CHECK (mode IN ('live', 'test')),
+    seq             bigint NOT NULL CHECK (seq > 0),
+    customer_id     uuid NOT NULL,
+    external_id     text NOT NULL,
+    document_id     uuid NOT NULL,
+    document_key    text NOT NULL,
+    version_id      uuid NOT NULL,
+    version_number  integer NOT NULL,
+    language        text NOT NULL,
+    sha256          bytea NOT NULL CHECK (length(sha256) = 32),
+    action          text NOT NULL CHECK (action IN ('accepted', 'declined', 'withdrawn')),
+    gate_key        text NOT NULL DEFAULT '',
+    source          text NOT NULL CHECK (source IN ('api', 'client', 'import')),
+    ip              text NOT NULL DEFAULT '',
+    user_agent      text NOT NULL DEFAULT '',
+    metadata        text NOT NULL DEFAULT '{}',
+    idempotency_key text NOT NULL DEFAULT '',
+    occurred_at     timestamptz NOT NULL,
+    recorded_at     timestamptz NOT NULL,
+    prev_hash       bytea NOT NULL CHECK (length(prev_hash) = 32),
+    hash            bytea NOT NULL CHECK (length(hash) = 32),
+    canonical       text NOT NULL,
+    UNIQUE (workspace_id, mode, seq),
+    FOREIGN KEY (workspace_id, mode, customer_id) REFERENCES customers (workspace_id, mode, id) ON DELETE RESTRICT,
+    FOREIGN KEY (document_id, version_id) REFERENCES document_versions (document_id, id) ON DELETE RESTRICT
+);
+CREATE INDEX consent_events_customer_idx ON consent_events (customer_id, seq);
+CREATE INDEX consent_events_recent_idx ON consent_events (workspace_id, mode, recorded_at DESC);
+CREATE INDEX consent_events_version_idx ON consent_events (version_id);
+
+CREATE TABLE chain_heads (
+    workspace_id uuid NOT NULL REFERENCES workspaces ON DELETE RESTRICT,
+    mode         text NOT NULL CHECK (mode IN ('live', 'test')),
+    seq          bigint NOT NULL,
+    hash         bytea NOT NULL,
+    PRIMARY KEY (workspace_id, mode)
+);
+
+-- Results of idempotent consent requests.
+CREATE TABLE consent_requests (
+    workspace_id    uuid NOT NULL REFERENCES workspaces ON DELETE RESTRICT,
+    mode            text NOT NULL,
+    idempotency_key text NOT NULL CHECK (length(idempotency_key) BETWEEN 1 AND 200),
+    request_hash    bytea NOT NULL,
+    event_ids       uuid[] NOT NULL,
+    created_at      timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (workspace_id, mode, idempotency_key)
+);
+
+-- Latest decision per customer and document (derived, rebuilt from events if needed).
+CREATE TABLE customer_documents (
+    customer_id    uuid NOT NULL REFERENCES customers ON DELETE RESTRICT,
+    document_id    uuid NOT NULL REFERENCES documents ON DELETE RESTRICT,
+    event_id       uuid NOT NULL REFERENCES consent_events,
+    action         text NOT NULL,
+    version_id     uuid NOT NULL,
+    version_number integer NOT NULL,
+    updated_at     timestamptz NOT NULL,
+    PRIMARY KEY (customer_id, document_id)
+);
+CREATE INDEX customer_documents_document_idx ON customer_documents (document_id, version_id);
+
+CREATE TABLE audit_log (
+    id           bigserial PRIMARY KEY,
+    workspace_id uuid REFERENCES workspaces ON DELETE SET NULL,
+    user_id      uuid REFERENCES users ON DELETE SET NULL,
+    action       text NOT NULL,
+    target       text NOT NULL DEFAULT '',
+    details      jsonb NOT NULL DEFAULT '{}',
+    created_at   timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX audit_log_workspace_idx ON audit_log (workspace_id, id DESC);
+
+-- Integrity guards ---------------------------------------------------------
+
+CREATE FUNCTION oc_reject_change() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    RAISE EXCEPTION 'openconsentry: % on % is not allowed', TG_OP, TG_TABLE_NAME
+        USING ERRCODE = 'insufficient_privilege';
+END $$;
+
+CREATE TRIGGER consent_events_append_only
+    BEFORE UPDATE OR DELETE ON consent_events
+    FOR EACH ROW EXECUTE FUNCTION oc_reject_change();
+CREATE TRIGGER consent_events_no_truncate
+    BEFORE TRUNCATE ON consent_events
+    FOR EACH STATEMENT EXECUTE FUNCTION oc_reject_change();
+CREATE TRIGGER audit_log_append_only
+    BEFORE UPDATE OR DELETE ON audit_log
+    FOR EACH ROW EXECUTE FUNCTION oc_reject_change();
+CREATE TRIGGER consent_requests_append_only
+    BEFORE UPDATE OR DELETE ON consent_requests
+    FOR EACH ROW EXECUTE FUNCTION oc_reject_change();
+
+-- A published version is frozen. A draft may be updated or published once.
+CREATE FUNCTION oc_guard_version() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF OLD.status = 'published' THEN
+        RAISE EXCEPTION 'openconsentry: published version % is immutable', OLD.id
+            USING ERRCODE = 'insufficient_privilege';
+    END IF;
+    IF TG_OP = 'UPDATE' THEN
+        IF NEW.id <> OLD.id OR NEW.document_id <> OLD.document_id
+           OR NEW.workspace_id <> OLD.workspace_id OR NEW.number <> OLD.number THEN
+            RAISE EXCEPTION 'openconsentry: version identity is immutable'
+                USING ERRCODE = 'insufficient_privilege';
+        END IF;
+        IF NEW.status = 'published' AND EXISTS (
+            SELECT 1 FROM version_contents WHERE version_id = NEW.id AND sha256 IS NULL) THEN
+            RAISE EXCEPTION 'openconsentry: version % has unhashed content', NEW.id
+                USING ERRCODE = 'check_violation';
+        END IF;
+        IF NEW.status = 'published' AND NOT EXISTS (
+            SELECT 1 FROM version_contents WHERE version_id = NEW.id) THEN
+            RAISE EXCEPTION 'openconsentry: version % has no content', NEW.id
+                USING ERRCODE = 'check_violation';
+        END IF;
+        RETURN NEW;
+    END IF;
+    RETURN OLD;
+END $$;
+
+CREATE TRIGGER document_versions_guard
+    BEFORE UPDATE OR DELETE ON document_versions
+    FOR EACH ROW EXECUTE FUNCTION oc_guard_version();
+
+CREATE FUNCTION oc_guard_content() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+    st text;
+BEGIN
+    SELECT status INTO st FROM document_versions
+     WHERE id = CASE WHEN TG_OP = 'INSERT' THEN NEW.version_id ELSE OLD.version_id END;
+    IF st = 'published' THEN
+        RAISE EXCEPTION 'openconsentry: content of a published version is immutable'
+            USING ERRCODE = 'insufficient_privilege';
+    END IF;
+    IF TG_OP = 'DELETE' THEN
+        RETURN OLD;
+    END IF;
+    RETURN NEW;
+END $$;
+
+CREATE TRIGGER version_contents_guard
+    BEFORE INSERT OR UPDATE OR DELETE ON version_contents
+    FOR EACH ROW EXECUTE FUNCTION oc_guard_content();

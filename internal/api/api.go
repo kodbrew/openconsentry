@@ -1,0 +1,506 @@
+// Package api serves the public REST API (/v1) used by application backends
+// (secret API keys) and browsers (short-lived client tokens).
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"log/slog"
+	"net/http"
+	"net/netip"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/kodbrew/openconsentry/internal/apperr"
+	"github.com/kodbrew/openconsentry/internal/auth"
+	"github.com/kodbrew/openconsentry/internal/consent"
+	"github.com/kodbrew/openconsentry/internal/httpx"
+	"github.com/kodbrew/openconsentry/internal/store"
+)
+
+// Server is the public API.
+type Server struct {
+	Store          *store.Store
+	Consent        *consent.Service
+	Log            *slog.Logger
+	TrustedProxies []netip.Prefix
+	ClientTokenTTL time.Duration
+}
+
+type ctxKey int
+
+const (
+	scopeKey ctxKey = iota
+	customerKey
+)
+
+func scopeFrom(ctx context.Context) consent.Scope { return ctx.Value(scopeKey).(consent.Scope) }
+
+// Routes registers the API on mux.
+func (s *Server) Routes(mux *http.ServeMux) {
+	key := s.withKey
+	mux.Handle("GET /v1/documents", key(s.listDocuments))
+	mux.Handle("GET /v1/documents/{key}", key(s.getDocument))
+	mux.Handle("GET /v1/documents/{key}/versions/{n}", key(s.getDocumentVersion))
+	mux.Handle("GET /v1/gates", key(s.listGates))
+	mux.Handle("POST /v1/gates/{key}/check", key(s.checkGate))
+	mux.Handle("POST /v1/consents", key(s.record))
+	mux.Handle("POST /v1/consents/withdraw", key(s.withdraw))
+	mux.Handle("GET /v1/customers/{id}", key(s.customerStatus))
+	mux.Handle("PUT /v1/customers/{id}", key(s.updateCustomer))
+	mux.Handle("GET /v1/customers/{id}/events", key(s.customerEvents))
+	mux.Handle("GET /v1/customers/{id}/export", key(s.customerExport))
+	mux.Handle("POST /v1/client-tokens", key(s.createClientToken))
+
+	cl := s.withClientToken
+	mux.Handle("OPTIONS /v1/client/", http.HandlerFunc(s.preflight))
+	mux.Handle("POST /v1/client/gates/{key}/check", cl(s.clientCheck))
+	mux.Handle("POST /v1/client/consents", cl(s.clientRecord))
+	mux.Handle("POST /v1/client/consents/withdraw", cl(s.clientWithdraw))
+	mux.Handle("GET /v1/client/status", cl(s.clientStatus))
+
+	mux.Handle("/v1/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		httpx.Error(w, r, s.Log, apperr.NotFound("route"))
+	}))
+}
+
+type handler func(w http.ResponseWriter, r *http.Request) error
+
+func bearer(r *http.Request) string {
+	h := r.Header.Get("Authorization")
+	if len(h) > 7 && strings.EqualFold(h[:7], "bearer ") {
+		return strings.TrimSpace(h[7:])
+	}
+	return ""
+}
+
+func (s *Server) serve(w http.ResponseWriter, r *http.Request, h handler) {
+	if err := h(w, r); err != nil {
+		httpx.Error(w, r, s.Log, err)
+	}
+}
+
+func (s *Server) withKey(h handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tok := bearer(r)
+		if !strings.HasPrefix(tok, "oc_live_") && !strings.HasPrefix(tok, "oc_test_") {
+			httpx.Error(w, r, s.Log, apperr.Unauthorized("a secret API key is required (Authorization: Bearer oc_live_…)"))
+			return
+		}
+		k, err := s.Store.APIKeyByHash(r.Context(), s.Store.Pool, auth.HashToken(tok))
+		if err != nil {
+			httpx.Error(w, r, s.Log, apperr.Unauthorized("invalid API key"))
+			return
+		}
+		ws, err := s.Store.WorkspaceByID(r.Context(), s.Store.Pool, k.WorkspaceID)
+		if err != nil {
+			httpx.Error(w, r, s.Log, err)
+			return
+		}
+		_ = s.Store.TouchAPIKey(r.Context(), s.Store.Pool, k.ID)
+		ctx := context.WithValue(r.Context(), scopeKey, consent.Scope{Workspace: ws, Mode: k.Mode})
+		s.serve(w, r.WithContext(ctx), h)
+	})
+}
+
+func (s *Server) allowOrigin(w http.ResponseWriter, r *http.Request, ws store.Workspace) error {
+	origin := r.Header.Get("Origin")
+	if origin == "" {
+		return nil // not a browser cross-origin request
+	}
+	if !slices.Contains(ws.AllowedOrigins, strings.ToLower(origin)) {
+		return apperr.Forbidden("origin %s is not allowed for this workspace", origin)
+	}
+	w.Header().Set("Access-Control-Allow-Origin", origin)
+	w.Header().Add("Vary", "Origin")
+	return nil
+}
+
+// preflight answers CORS preflight for client endpoints. The actual request
+// is checked against the workspace's allowed origins.
+func (s *Server) preflight(w http.ResponseWriter, r *http.Request) {
+	if o := r.Header.Get("Origin"); o != "" {
+		w.Header().Set("Access-Control-Allow-Origin", o)
+		w.Header().Set("Access-Control-Allow-Methods", "GET, POST")
+		w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
+		w.Header().Set("Access-Control-Max-Age", "600")
+		w.Header().Add("Vary", "Origin")
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) withClientToken(h handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tok := bearer(r)
+		if !strings.HasPrefix(tok, "oc_ct_") {
+			httpx.Error(w, r, s.Log, apperr.Unauthorized("a client token is required"))
+			return
+		}
+		ct, err := s.Store.ClientTokenByHash(r.Context(), s.Store.Pool, auth.HashToken(tok))
+		if err != nil {
+			httpx.Error(w, r, s.Log, apperr.Unauthorized("client token is invalid or expired"))
+			return
+		}
+		ws, err := s.Store.WorkspaceByID(r.Context(), s.Store.Pool, ct.WorkspaceID)
+		if err != nil {
+			httpx.Error(w, r, s.Log, err)
+			return
+		}
+		if err := s.allowOrigin(w, r, ws); err != nil {
+			httpx.Error(w, r, s.Log, err)
+			return
+		}
+		cust, err := s.Store.CustomerByID(r.Context(), s.Store.Pool, ws.ID, ct.CustomerID)
+		if err != nil {
+			httpx.Error(w, r, s.Log, err)
+			return
+		}
+		ctx := context.WithValue(r.Context(), scopeKey, consent.Scope{Workspace: ws, Mode: ct.Mode})
+		ctx = context.WithValue(ctx, customerKey, cust)
+		s.serve(w, r.WithContext(ctx), h)
+	})
+}
+
+// ---- documents ----
+
+type publicDocument struct {
+	Document    string     `json:"document"`
+	DocumentID  uuid.UUID  `json:"document_id"`
+	Name        string     `json:"name"`
+	Kind        string     `json:"kind"`
+	VersionID   uuid.UUID  `json:"version_id"`
+	Version     int        `json:"version"`
+	EffectiveAt *time.Time `json:"effective_at"`
+	Language    string     `json:"language"`
+	Languages   []string   `json:"languages"`
+	Title       string     `json:"title"`
+	BodyHTML    string     `json:"body_html,omitempty"`
+	SHA256      string     `json:"sha256"`
+}
+
+func (s *Server) publicDoc(ctx context.Context, sc consent.Scope, d store.Document, v store.Version, lang string, body bool) (publicDocument, error) {
+	cs, err := s.Store.Contents(ctx, s.Store.Pool, v.ID)
+	if err != nil {
+		return publicDocument{}, err
+	}
+	c, _ := store.PickContent(cs, consent.NormalizeLanguage(sc.Workspace, lang), sc.Workspace.DefaultLanguage)
+	p := publicDocument{Document: d.Key, DocumentID: d.ID, Name: d.Name, Kind: d.Kind, VersionID: v.ID, Version: v.Number,
+		EffectiveAt: v.EffectiveAt, Language: c.Language, Languages: v.Languages, Title: c.Title, SHA256: c.SHA256}
+	if body {
+		p.BodyHTML = c.BodyHTML
+	}
+	return p, nil
+}
+
+func (s *Server) listDocuments(w http.ResponseWriter, r *http.Request) error {
+	sc := scopeFrom(r.Context())
+	docs, err := s.Store.ListDocuments(r.Context(), s.Store.Pool, sc.Workspace.ID, false)
+	if err != nil {
+		return err
+	}
+	out := []publicDocument{}
+	for _, d := range docs {
+		if d.Current == nil {
+			continue
+		}
+		p, err := s.publicDoc(r.Context(), sc, d.Document, *d.Current, r.URL.Query().Get("language"), false)
+		if err != nil {
+			return err
+		}
+		out = append(out, p)
+	}
+	httpx.JSON(w, 200, map[string]any{"documents": out})
+	return nil
+}
+
+func (s *Server) getDocument(w http.ResponseWriter, r *http.Request) error {
+	sc := scopeFrom(r.Context())
+	d, err := s.Store.DocumentByKey(r.Context(), s.Store.Pool, sc.Workspace.ID, r.PathValue("key"))
+	if err != nil {
+		return err
+	}
+	v, err := s.Store.CurrentVersion(r.Context(), s.Store.Pool, d.ID)
+	if err != nil {
+		return err
+	}
+	p, err := s.publicDoc(r.Context(), sc, d, v, r.URL.Query().Get("language"), true)
+	if err != nil {
+		return err
+	}
+	httpx.JSON(w, 200, p)
+	return nil
+}
+
+func (s *Server) getDocumentVersion(w http.ResponseWriter, r *http.Request) error {
+	sc := scopeFrom(r.Context())
+	n, err := strconv.Atoi(r.PathValue("n"))
+	if err != nil {
+		return apperr.NotFound("version")
+	}
+	d, err := s.Store.DocumentByKey(r.Context(), s.Store.Pool, sc.Workspace.ID, r.PathValue("key"))
+	if err != nil {
+		return err
+	}
+	v, err := s.Store.VersionByNumber(r.Context(), s.Store.Pool, d.ID, n)
+	if err != nil {
+		return err
+	}
+	if v.Status != "published" {
+		return apperr.NotFound("version")
+	}
+	p, err := s.publicDoc(r.Context(), sc, d, v, r.URL.Query().Get("language"), true)
+	if err != nil {
+		return err
+	}
+	httpx.JSON(w, 200, p)
+	return nil
+}
+
+func (s *Server) listGates(w http.ResponseWriter, r *http.Request) error {
+	sc := scopeFrom(r.Context())
+	gs, err := s.Store.ListGates(r.Context(), s.Store.Pool, sc.Workspace.ID)
+	if err != nil {
+		return err
+	}
+	type gd struct {
+		Document string `json:"document"`
+		Required bool   `json:"required"`
+	}
+	type g struct {
+		Gate      string `json:"gate"`
+		Name      string `json:"name"`
+		Documents []gd   `json:"documents"`
+	}
+	out := []g{}
+	for _, x := range gs {
+		item := g{Gate: x.Key, Name: x.Name, Documents: []gd{}}
+		for _, d := range x.Documents {
+			item.Documents = append(item.Documents, gd{d.DocumentKey, d.Required})
+		}
+		out = append(out, item)
+	}
+	httpx.JSON(w, 200, map[string]any{"gates": out})
+	return nil
+}
+
+// ---- gates and consents (server) ----
+
+type checkBody struct {
+	Customer string `json:"customer"`
+	Language string `json:"language"`
+}
+
+func (s *Server) checkGate(w http.ResponseWriter, r *http.Request) error {
+	var b checkBody
+	if err := httpx.Decode(r, &b); err != nil {
+		return err
+	}
+	res, err := s.Consent.CheckGate(r.Context(), scopeFrom(r.Context()), r.PathValue("key"), b.Customer, b.Language)
+	if err != nil {
+		return err
+	}
+	httpx.JSON(w, 200, res)
+	return nil
+}
+
+func (s *Server) record(w http.ResponseWriter, r *http.Request) error {
+	var in consent.RecordInput
+	if err := httpx.Decode(r, &in); err != nil {
+		return err
+	}
+	rec, err := s.Consent.Record(r.Context(), scopeFrom(r.Context()), in, "api")
+	if err != nil {
+		return err
+	}
+	s.logRecorded(r, rec)
+	httpx.JSON(w, statusFor(rec), rec)
+	return nil
+}
+
+func (s *Server) withdraw(w http.ResponseWriter, r *http.Request) error {
+	var in consent.WithdrawInput
+	if err := httpx.Decode(r, &in); err != nil {
+		return err
+	}
+	rec, err := s.Consent.Withdraw(r.Context(), scopeFrom(r.Context()), in, "api")
+	if err != nil {
+		return err
+	}
+	s.logRecorded(r, rec)
+	httpx.JSON(w, statusFor(rec), rec)
+	return nil
+}
+
+func statusFor(rec consent.Receipt) int {
+	if rec.Replayed {
+		return http.StatusOK
+	}
+	return http.StatusCreated
+}
+
+func (s *Server) logRecorded(r *http.Request, rec consent.Receipt) {
+	if rec.Replayed {
+		return
+	}
+	for _, e := range rec.Events {
+		s.Log.InfoContext(r.Context(), "consent recorded", "event", "consent."+e.Action, "workspace", scopeFrom(r.Context()).Workspace.Slug,
+			"mode", string(e.Mode), "document", e.DocumentKey, "version", e.VersionNumber, "source", e.Source)
+	}
+}
+
+func (s *Server) customerStatus(w http.ResponseWriter, r *http.Request) error {
+	st, err := s.Consent.Status(r.Context(), scopeFrom(r.Context()), r.PathValue("id"))
+	if err != nil {
+		return err
+	}
+	httpx.JSON(w, 200, st)
+	return nil
+}
+
+func (s *Server) updateCustomer(w http.ResponseWriter, r *http.Request) error {
+	var p store.CustomerProfile
+	if err := httpx.Decode(r, &p); err != nil {
+		return err
+	}
+	sc := scopeFrom(r.Context())
+	c, err := s.Store.UpdateCustomerProfile(r.Context(), s.Store.Pool, sc.Workspace.ID, sc.Mode, r.PathValue("id"), p)
+	if err != nil {
+		return err
+	}
+	httpx.JSON(w, 200, c)
+	return nil
+}
+
+func (s *Server) customerEvents(w http.ResponseWriter, r *http.Request) error {
+	sc := scopeFrom(r.Context())
+	c, err := s.Store.CustomerByExternalID(r.Context(), s.Store.Pool, sc.Workspace.ID, sc.Mode, r.PathValue("id"))
+	if err != nil {
+		return err
+	}
+	evs, err := s.Store.CustomerEvents(r.Context(), s.Store.Pool, sc.Workspace.ID, c.ID)
+	if err != nil {
+		return err
+	}
+	if evs == nil {
+		evs = []store.Event{}
+	}
+	httpx.JSON(w, 200, map[string]any{"customer": c, "events": evs})
+	return nil
+}
+
+func (s *Server) customerExport(w http.ResponseWriter, r *http.Request) error {
+	sc := scopeFrom(r.Context())
+	c, err := s.Store.CustomerByExternalID(r.Context(), s.Store.Pool, sc.Workspace.ID, sc.Mode, r.PathValue("id"))
+	if err != nil {
+		return err
+	}
+	exp, err := s.Consent.ExportCustomer(r.Context(), sc, c.ID)
+	if err != nil {
+		return err
+	}
+	httpx.JSON(w, 200, exp)
+	return nil
+}
+
+func (s *Server) createClientToken(w http.ResponseWriter, r *http.Request) error {
+	var b struct {
+		Customer string `json:"customer"`
+	}
+	if err := httpx.Decode(r, &b); err != nil {
+		return err
+	}
+	sc := scopeFrom(r.Context())
+	c, err := s.Store.EnsureCustomer(r.Context(), s.Store.Pool, sc.Workspace.ID, sc.Mode, b.Customer)
+	if err != nil {
+		return err
+	}
+	tok := auth.NewClientToken()
+	exp, err := s.Store.CreateClientToken(r.Context(), s.Store.Pool, auth.HashToken(tok), c, s.ClientTokenTTL)
+	if err != nil {
+		return err
+	}
+	httpx.JSON(w, http.StatusCreated, map[string]any{"token": tok, "expires_at": exp, "customer": c.ExternalID, "mode": sc.Mode})
+	return nil
+}
+
+// ---- client (browser) ----
+
+func customerFrom(ctx context.Context) store.Customer { return ctx.Value(customerKey).(store.Customer) }
+
+func (s *Server) network(r *http.Request) (string, string) {
+	return httpx.ClientIP(r, s.TrustedProxies), r.UserAgent()
+}
+
+func (s *Server) clientCheck(w http.ResponseWriter, r *http.Request) error {
+	var b struct {
+		Language string `json:"language"`
+	}
+	if err := httpx.Decode(r, &b); err != nil {
+		return err
+	}
+	res, err := s.Consent.CheckGate(r.Context(), scopeFrom(r.Context()), r.PathValue("key"), customerFrom(r.Context()).ExternalID, b.Language)
+	if err != nil {
+		return err
+	}
+	httpx.JSON(w, 200, res)
+	return nil
+}
+
+func (s *Server) clientRecord(w http.ResponseWriter, r *http.Request) error {
+	var b struct {
+		Gate           string                  `json:"gate"`
+		Language       string                  `json:"language"`
+		Decisions      []consent.DecisionInput `json:"decisions"`
+		IdempotencyKey string                  `json:"idempotency_key"`
+		Metadata       json.RawMessage         `json:"metadata"`
+	}
+	if err := httpx.Decode(r, &b); err != nil {
+		return err
+	}
+	ip, ua := s.network(r)
+	rec, err := s.Consent.Record(r.Context(), scopeFrom(r.Context()), consent.RecordInput{
+		Customer: customerFrom(r.Context()).ExternalID, Gate: b.Gate, Language: b.Language, Decisions: b.Decisions,
+		IdempotencyKey: b.IdempotencyKey, IP: ip, UserAgent: ua, Metadata: b.Metadata,
+	}, "client")
+	if err != nil {
+		return err
+	}
+	s.logRecorded(r, rec)
+	httpx.JSON(w, statusFor(rec), rec)
+	return nil
+}
+
+func (s *Server) clientWithdraw(w http.ResponseWriter, r *http.Request) error {
+	var b struct {
+		Document       string          `json:"document"`
+		IdempotencyKey string          `json:"idempotency_key"`
+		Metadata       json.RawMessage `json:"metadata"`
+	}
+	if err := httpx.Decode(r, &b); err != nil {
+		return err
+	}
+	ip, ua := s.network(r)
+	rec, err := s.Consent.Withdraw(r.Context(), scopeFrom(r.Context()), consent.WithdrawInput{
+		Customer: customerFrom(r.Context()).ExternalID, Document: b.Document, IdempotencyKey: b.IdempotencyKey,
+		IP: ip, UserAgent: ua, Metadata: b.Metadata,
+	}, "client")
+	if err != nil {
+		return err
+	}
+	s.logRecorded(r, rec)
+	httpx.JSON(w, statusFor(rec), rec)
+	return nil
+}
+
+func (s *Server) clientStatus(w http.ResponseWriter, r *http.Request) error {
+	st, err := s.Consent.Status(r.Context(), scopeFrom(r.Context()), customerFrom(r.Context()).ExternalID)
+	if err != nil {
+		return err
+	}
+	httpx.JSON(w, 200, st)
+	return nil
+}
