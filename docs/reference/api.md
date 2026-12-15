@@ -26,7 +26,7 @@ Live and test data are fully separate: customers, decisions and the evidence cha
 | 401 | `unauthorized` |
 | 403 | `forbidden` (origin not allowed, wrong token type) |
 | 404 | `not_found` |
-| 409 | `version_mismatch` (the shown version is no longer in effect), `idempotency_mismatch`, `gate_misconfigured`, `document_unpublished`, `document_archived`, `nothing_to_withdraw`, `import_conflict`, `import_in_progress` |
+| 409 | `version_mismatch` (the shown version is no longer in effect), `idempotency_mismatch`, `gate_misconfigured`, `document_unpublished`, `document_archived`, `nothing_to_withdraw`, `import_conflict`, `import_in_progress`, `import_erased` |
 | 5xx | server error |
 
 **Fail closed.** Treat any error, timeout or answer other than `allow` as "not allowed". The SDKs provide `isAllowed(res)` / `res.Allowed(err)` for this.
@@ -54,7 +54,8 @@ The response:
   "language": "tr",
   "pending": [ { "document": "terms", "document_id": "…", "name": "Kullanım Koşulları", "kind": "terms", "required": true,
                  "status": "outdated", "version_id": "…", "version": 2, "accepted_version": 1,
-                 "effective_at": "…", "language": "tr", "title": "…", "body_html": "<p>…</p>", "sha256": "…" } ],
+                 "effective_at": "…", "published_at": "…", "backdated": false,
+                 "language": "tr", "title": "…", "body_html": "<p>…</p>", "sha256": "…" } ],
   "optional_pending": [],
   "documents": [ … every document of the gate with its status, without body_html … ],
   "checked_at": "…"
@@ -63,6 +64,7 @@ The response:
 
 - `decision` is `allow` only when every required document's version in effect is accepted.
 - `status` is one of `missing`, `outdated`, `accepted`, `declined` or `withdrawn`.
+- `effective_at` is when the version took effect, as its publisher stated it; `published_at` is when it was published, by the server clock, which nobody can set. `backdated` is `true` when `effective_at` is more than a minute before `published_at`: the text of an earlier system, published so that [imported decisions](#importing-past-decisions) point at the text in force when they were made. Every response that describes a version (documents, gate checks, exports) carries all three.
 - `optional_pending` lists optional documents the customer has not answered for this version. They never block.
 - A gate with no documents, or whose required document has no version in effect, returns 409 `gate_misconfigured`. It never returns allow.
 - `body_html` is sanitized when it is saved.
@@ -168,19 +170,20 @@ The text comes in the requested language when the version has it, otherwise in t
 }
 ```
 
-Before importing, publish the texts the old system showed as versions of each document, each with the date from which the old system showed it as its effective date (a past effective date is allowed until the first decision about the document is recorded in OpenConsentry). An event names the version whose text the customer saw. Each field:
+Before importing, publish the texts the old system showed as versions of each document, each with the date from which the old system showed it as its effective date (see [when a past date is allowed](../guide/import#past-effective-dates)). An event names the version whose text the customer saw. Each field:
 - **`system`**: a key such as `legacy-crm`. With each event's `id` it identifies a decision.
 - **`id`**: the decision's id in that system: 1 to 200 printable characters, no spaces. Prefer an opaque id such as a row number. It is kept outside the evidence chain, which holds only an HMAC of it, and it is deleted when the customer is erased.
 - **`version`**: the version number, which must be published.
 - **`action`**: `accepted`, `declined` or `withdrawn`.
-- **`occurred_at`**: when it happened. It may not be in the future, and not before the named version took effect.
+- **`occurred_at`**: when it happened. It may not be in the future, not before the named version took effect, and not at or after the next version of the document took effect (then the customer saw that version): 400 with the event's `index`.
 - **`language`**, **`gate`**, **`ip`**, **`user_agent`** and **`metadata`** are optional. Text must be valid UTF-8 without NUL characters. `user_agent` is kept to 512 characters and `ip` to 64.
 
 How imports behave:
 - **Kept as imported.** Each event is stored with `source: "import"`, `import_system` and `import_ref`, keeps `occurred_at`, and gets `recorded_at` = now. Export and the panel show it as imported from that system. The caller cannot choose the source, and the native endpoints cannot set past times.
 - **Chain order.** Events enter the evidence chain at import time, in request order, and are hashed like any other event, including the import fields.
 - **Never overrides decisions made here.** An imported decision becomes a customer's current state only when no decision about that document was recorded in OpenConsentry. Among imported decisions, the newest in time wins. Once the customer decides in OpenConsentry, that decision stands, so an import key can never re-open a gate the customer closed. Imported events are still kept as evidence.
-- **Idempotent.** Re-sending an event with the same `system` and `id` returns it as `existing` and stores nothing. The same id with different content is refused with 409 `import_conflict`. Once the customer is erased their source ids are gone, so re-sending one imports it again, as a decision of a new customer.
+- **Idempotent.** Re-sending an event with the same `system` and `id` returns it as `existing` and stores nothing. The same id with different content is refused with 409 `import_conflict`.
+- **Erased stays erased.** When a customer is erased, the source ids of their imported decisions are deleted and each leaves a tombstone (a keyed fingerprint that contains nothing about the customer; see [configuration](configuration#erasure-and-import)). Re-sending such a decision is refused with 409 `import_erased` and the event's `index`, so a re-run import can't bring an erased person back.
 - **All or nothing.** A request carries up to 1000 events and at most 4 MB. If any event is invalid, nothing from it is stored, and the error's `details.index` names the bad event.
 
 The response is 201 when something was imported and 200 when everything already existed:

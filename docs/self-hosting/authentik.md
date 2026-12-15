@@ -78,7 +78,7 @@ All of them are described in [Configuration](../reference/configuration#oidc-aut
       OC_OIDC_CLIENT_SECRET_FILE: /run/secrets/oc_oidc_secret
       OC_OIDC_ADMIN_GROUP: openconsentry-admins
       OC_OIDC_BUTTON_LABEL: Sign in with Authentik
-    secrets: [oc_database_url, oc_oidc_secret]
+    secrets: [oc_database_url, oc_tombstone_key, oc_oidc_secret]
 ```
 
 Restart the server. The login page now shows the SSO button.

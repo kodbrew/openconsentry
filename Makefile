@@ -26,7 +26,7 @@ build: web
 	CGO_ENABLED=0 go build -trimpath -tags ui -ldflags "-s -w -X main.version=$(VERSION)" -o bin/openconsentry ./cmd/openconsentry
 
 run: build
-	OC_DATABASE_URL='$(TEST_DB)' OC_AUTO_MIGRATE=true OC_SHUTDOWN_DELAY=0s ./bin/openconsentry serve
+	OC_DATABASE_URL='$(TEST_DB)' OC_AUTO_MIGRATE=true OC_SHUTDOWN_DELAY=0s OC_TOMBSTONE_KEY=local-development-tombstone-key-not-secret ./bin/openconsentry serve
 
 test: test-go test-js
 

@@ -15,6 +15,18 @@ The server refuses to start when a value is invalid and lists every problem in o
 | `OC_AUTO_MIGRATE` | `false` | Apply migrations at startup. Without it, `serve` refuses to start while migrations are pending; run `openconsentry migrate` (with the owner role) first. |
 | `OC_SHUTDOWN_DELAY` | `5s` | On SIGTERM, `/readyz` answers 503 for this long before the listener closes, so the proxy stops sending new requests. In-flight requests then get up to 20 s to finish. Ctrl-C skips the delay. |
 
+## Erasure and import
+
+| Variable | Default | |
+|---|---|---|
+| `OC_TOMBSTONE_KEY` | required by `serve` | At least 32 characters of random data, for example from `openssl rand -hex 32`. Prefer `OC_TOMBSTONE_KEY_FILE`. |
+
+When a customer is erased, each source id of their [imported decisions](../guide/import) leaves a tombstone: an HMAC-SHA256 of the system name and the id, keyed with a per-workspace key derived from `OC_TOMBSTONE_KEY`. Importing the same decision again is then refused with `import_erased`, so an erased person can't come back through a re-run import. A tombstone contains nothing about the customer.
+
+- **Keep the key out of the database.** It is read only from the environment or a file and is never written to the database, so a database dump alone can't be used to guess ids against the tombstones. Store it with your other secrets, not in the database's backups.
+- **Never change it.** Rotating the key makes every existing tombstone unrecognizable: ids of customers erased before the change could then be imported again. If you must rotate it, check your import files against the erasure requests you have answered before importing again.
+- **Without it the server does not start.** `serve` refuses to start when the key is missing or shorter than 32 characters. Erasure and import never run without tombstones. (`migrate`, `user` and `verify` don't need it.)
+
 ## Panel sign-in
 
 | Variable | Default | |

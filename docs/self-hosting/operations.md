@@ -27,6 +27,7 @@ A backup holds personal data as it was when it was taken. **If you restore one, 
 
 So:
 - Keep backups no longer than your erasure promise to users allows.
+- Keep the tombstone key (`OC_TOMBSTONE_KEY`) with your secrets, not in the database backup; a restored database needs the same key.
 - After a restore, re-apply the erasures. The audit log lists them as `customer.erased`, and the customer ids that were erased after the backup are in your own deletion records. Call `DELETE /v1/customers/{id}` ([API](../reference/api#customers)) again for each.
 - Network retention (raw IP and user agent deleted after N days) is re-applied by the hourly job after a restore, as long as the setting is still in the workspace.
 
@@ -110,5 +111,6 @@ Verification proves the chain is internally consistent. To detect a chain **rewr
 | **Database passwords** | `ALTER ROLE oc_app PASSWORD '…'`, update the file behind `OC_DATABASE_URL_FILE`, and restart. Rotate the owner password separately; the server does not use it. |
 | **Panel sessions** | Changing a password, disabling an account or removing a member ends that account's sessions at once. |
 | **Client tokens** | They expire on their own (15 minutes by default, `OC_CLIENT_TOKEN_TTL`). |
+| **Tombstone key** (`OC_TOMBSTONE_KEY`) | Don't rotate it. Tombstones made with the old key are no longer recognized, so source ids of customers erased before the change could be imported again. Back it up with your other secrets, separately from the database. See [configuration](../reference/configuration#erasure-and-import). |
 
-The server has no master encryption key to rotate. The keys that protect personal fingerprints in the evidence are random values per customer and per event, stored in the database, and are deleted when a customer is erased or network retention applies. They are part of the data you back up.
+The server has no master encryption key to rotate. The tombstone key above is not one: it only lets the server recognize the source ids of erased customers' imported decisions. The keys that protect personal fingerprints in the evidence are random values per customer and per event, stored in the database, and are deleted when a customer is erased or network retention applies. They are part of the data you back up.

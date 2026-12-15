@@ -46,6 +46,7 @@ This installs the JavaScript dependencies (`npm ci`), builds the panel, builds t
 OC_DATABASE_URL=postgres://openconsentry:openconsentry@127.0.0.1:5453/openconsentry?sslmode=disable
 OC_AUTO_MIGRATE=true
 OC_SHUTDOWN_DELAY=0s
+OC_TOMBSTONE_KEY=local-development-tombstone-key-not-secret
 ```
 
 Everything else is the default: it listens on `:8080` and `OC_PUBLIC_URL` is `http://localhost:8080`. Open http://localhost:8080.
@@ -93,7 +94,7 @@ By default it proxies to `http://127.0.0.1:8080`; set `OC_DEV_BACKEND` to change
 The server rejects changes whose `Origin` header is not exactly `OC_PUBLIC_URL`, so when you use the dev server at `http://localhost:5173`, start the Go server with a matching public URL:
 
 ```sh
-OC_PUBLIC_URL=http://localhost:5173 OC_DATABASE_URL=… OC_AUTO_MIGRATE=true ./bin/openconsentry serve
+OC_PUBLIC_URL=http://localhost:5173 OC_DATABASE_URL=… OC_TOMBSTONE_KEY=local-development-tombstone-key-not-secret OC_AUTO_MIGRATE=true ./bin/openconsentry serve
 ```
 
 Without the embedded panel build (`-tags ui`) the server has only a fallback page, which is fine when you use Vite.

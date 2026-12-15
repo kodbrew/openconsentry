@@ -89,13 +89,14 @@ services:
     environment:
       OC_PUBLIC_URL: https://consent.example.com
       OC_DATABASE_URL_FILE: /run/secrets/oc_database_url
+      OC_TOMBSTONE_KEY_FILE: /run/secrets/oc_tombstone_key
       OC_TRUSTED_PROXIES: 10.0.0.0/8
       OC_OIDC_ISSUER: https://auth.example.com/application/o/openconsentry/
       OC_OIDC_CLIENT_ID: openconsentry
       OC_OIDC_CLIENT_SECRET_FILE: /run/secrets/oc_oidc_secret
       OC_OIDC_ADMIN_GROUP: openconsentry-admins
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
-    secrets: [oc_database_url, oc_oidc_secret]
+    secrets: [oc_database_url, oc_tombstone_key, oc_oidc_secret]
     stop_grace_period: 30s
     deploy:
       replicas: 2
@@ -114,6 +115,7 @@ services:
         traefik.http.services.openconsentry.loadbalancer.healthcheck.interval: 5s
 secrets:
   oc_database_url: { external: true }
+  oc_tombstone_key: { external: true }
   oc_oidc_secret: { external: true }
 ```
 

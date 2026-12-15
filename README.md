@@ -57,6 +57,7 @@ docker compose up -d --wait            # PostgreSQL for local use
 docker build -t openconsentry .
 docker run -d -p 8080:8080 \
   -e OC_DATABASE_URL='postgres://openconsentry:openconsentry@host.docker.internal:5453/openconsentry?sslmode=disable' \
+  -e OC_TOMBSTONE_KEY="$(openssl rand -hex 32)" \
   -e OC_AUTO_MIGRATE=true --name openconsentry openconsentry
 docker exec openconsentry /openconsentry user create --email you@example.com --superadmin --password-link
 ```

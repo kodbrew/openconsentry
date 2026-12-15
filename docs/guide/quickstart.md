@@ -11,9 +11,12 @@ docker compose up -d --wait        # PostgreSQL on 127.0.0.1:5453
 docker build -t openconsentry .
 docker run -d --name openconsentry -p 8080:8080 \
   -e OC_DATABASE_URL='postgres://openconsentry:openconsentry@host.docker.internal:5453/openconsentry?sslmode=disable' \
+  -e OC_TOMBSTONE_KEY="$(openssl rand -hex 32)" \
   -e OC_AUTO_MIGRATE=true \
   openconsentry
 ```
+
+`OC_TOMBSTONE_KEY` is a server secret used when customers are erased; a random one is fine for a trial. For a real installation, generate it once and keep it, see [configuration](../reference/configuration#erasure-and-import).
 
 On Linux, add `--add-host=host.docker.internal:host-gateway` to `docker run`.
 

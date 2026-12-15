@@ -47,6 +47,7 @@ Because each event includes the previous hash, changing or deleting any event br
 - every `prev_hash` is the previous event's `hash`;
 - the chain ends at the recorded head;
 - where raw personal values still exist, their fingerprints match (including an imported event's source id against its `import_ref`);
+- every decision recorded here (not imported) names the version that was in effect at its `recorded_at`: the highest-numbered published version of the document whose `effective_at` is at or before it, allowing one minute for clocks that differ. A withdrawal names the version that was accepted, which only has to have taken effect;
 - each customer's current state per document is what the events give. The check replays the events with the same rules recording uses: a decision made here replaces the state when it is later in the chain, and an imported one replaces only an imported state, and only when it happened later. The result must equal the stored current state, row for row. A difference names the customer and the document (`state_customer_id`, `state_document`).
 
 The result reports the number of events, the head, and the first broken `seq` with what is wrong.
@@ -72,7 +73,9 @@ Someone with full database access could rewrite history and recompute every hash
 - all their events, with `canonical` and hashes;
 - the exact text of every version they decided on, in each language, with its fingerprint;
 - the customer's key (`customer_salt`), so their personal fingerprints can be checked;
-- the check of this customer's events: each one's `hash` and `canonical`, its link to the event before it in the chain, its personal fingerprints, and that the chain head is the stored hash of the event at its position (`chain.scope` is `customer`). An export does not verify the whole chain; that is **Verify evidence**, above;
+- for every version: `effective_at` (from when the text applied, as its publisher stated), `published_at` (when it was published, by the server clock) and `backdated` (`effective_at` more than a minute before `published_at`, the text of an earlier system; see [past effective dates](../guide/import#past-effective-dates));
+- the check of this customer's events: each one's `hash` and `canonical`, its links to the events before and after it in the chain, its personal fingerprints, and that the chain head is the stored hash of the event at its position (`chain.scope` is `customer`). An export does not verify the whole chain; that is **Verify evidence**, above;
+- `chain.links`, one entry per event with its neighbours: `prev_event_hash` is the stored hash of the event at `seq - 1` and must equal the event's `prev_hash`; `next_prev_hash` is the stored `prev_hash` of the event at `seq + 1` and must equal the event's `hash` (absent only when the event is the chain head). So the customer's place in the chain can be checked in both directions from the export alone;
 - written verification steps, so a third party can re-check everything with standard tools: SHA-256 and HMAC-SHA256.
 
 Give it to the person for a data request, or to whoever needs proof in a dispute.

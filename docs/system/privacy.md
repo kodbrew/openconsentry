@@ -20,12 +20,15 @@ A keyed fingerprint can't be reversed or matched against guesses without its key
 Admins can erase a customer in the panel; your server can call `DELETE /v1/customers/{id}`. In one transaction:
 - the customer's salt, display name and email are deleted, and their id is replaced with `erased:<random>`;
 - every raw personal value of their events is deleted: customer id, IP, user agent, metadata, the per-event keys, and the source ids of their imported decisions;
+- each of those source ids leaves a tombstone (see below);
 - their client tokens are revoked;
 - the erasure is written to the audit log.
 
 What stays: the decisions themselves (which document, which version, accepted or declined, when) and the chain. The chain still verifies end to end, but nothing in it can be linked back to the person any more.
 
 If the same person signs up again with the same user id, they are a new customer and are asked to accept again.
+
+**Imports can't bring them back.** A tombstone is an HMAC-SHA256 of the import's system name and the decision's source id, keyed with a per-workspace key derived from the server's `OC_TOMBSTONE_KEY`. It holds no customer id and no customer key, so it links to nobody. An import that sends one of those source ids again is refused with 409 `import_erased`. The key is read from the environment or a file and is never stored in the database, so someone with only a database dump can't test guessed ids or emails against the tombstones. Don't change the key: tombstones made with an old key are no longer recognized. The server does not start without it. See [configuration](../reference/configuration#erasure-and-import) and [importing](../guide/import).
 
 Typical use: call erase when a user deletes their account, or when you answer a deletion request.
 

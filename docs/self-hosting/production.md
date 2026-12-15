@@ -31,6 +31,7 @@ openconsentry/
     oc_app_password
     oc_database_url          # runtime role URL
     oc_owner_database_url    # owner role URL, used only to migrate (never mounted in a service)
+    oc_tombstone_key         # server secret for erasure tombstones; generate once, never change
 ```
 
 Create the secret files with strong random values and `chmod 600` them. Keep them out of git. Every OpenConsentry variable `X` can be read from a file with `X_FILE`, so secrets never appear in the environment or in `docker inspect`.
@@ -38,6 +39,7 @@ Create the secret files with strong random values and `chmod 600` them. Keep the
 ```sh
 mkdir -p secrets && cd secrets
 for n in pg_superuser_password oc_owner_password oc_app_password; do openssl rand -hex 24 > $n; done
+openssl rand -hex 32 > oc_tombstone_key
 printf 'postgres://oc_app:%s@postgres:5432/openconsentry?sslmode=disable' "$(cat oc_app_password)" > oc_database_url
 printf 'postgres://oc_owner:%s@postgres:5432/openconsentry?sslmode=disable' "$(cat oc_owner_password)" > oc_owner_database_url
 chmod 600 *
@@ -96,9 +98,10 @@ services:
     environment:
       OC_PUBLIC_URL: https://consent.example.com
       OC_DATABASE_URL_FILE: /run/secrets/oc_database_url
+      OC_TOMBSTONE_KEY_FILE: /run/secrets/oc_tombstone_key
       OC_TRUSTED_PROXIES: 172.28.0.0/24
       # OC_AUTO_MIGRATE stays off: migrations run with the owner role, below.
-    secrets: [oc_database_url]
+    secrets: [oc_database_url, oc_tombstone_key]
     stop_grace_period: 30s
     networks: [internal]
 
@@ -129,6 +132,7 @@ secrets:
   oc_owner_password: { file: ./secrets/oc_owner_password }
   oc_app_password: { file: ./secrets/oc_app_password }
   oc_database_url: { file: ./secrets/oc_database_url }
+  oc_tombstone_key: { file: ./secrets/oc_tombstone_key }
 ```
 
 The `internal` network has a fixed subnet so that `OC_TRUSTED_PROXIES` can name it. The PostgreSQL port is not published.
