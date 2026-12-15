@@ -4,17 +4,7 @@ OpenConsentry is a single Go binary with the panel built in, plus a PostgreSQL d
 
 ## Who talks to it
 
-```
-                 ┌──────────────────────────────────────────────┐
- Your backend ──▶│ /v1/…          public API (secret keys)      │
- Browser / app ─▶│ /v1/client/…   client API (client tokens)    │──▶ PostgreSQL
- Panel users ───▶│ /api/…  /      panel API + panel (sessions)  │
-                 │ /healthz /readyz /v1/health                  │
-                 └──────────────────────────────────────────────┘
-                     │ OIDC sign-in            │ traces (optional)
-                     ▼                         ▼
-                 Authentik / Keycloak …    OpenTelemetry collector
-```
+<SystemContext />
 
 - **Public API.** Your backend uses it with an application key: check gates, record decisions, read customers, issue client tokens. A separate import key can only import past decisions.
 - **Client API.** Browsers and mobile apps use it with a short-lived client token that acts for exactly one customer.
@@ -42,16 +32,7 @@ The rules live in one place: `internal/consent`. Both APIs and the panel call it
 
 ## Data at a glance
 
-```
-workspace ─┬─ documents ── versions ── contents (one per language, frozen when published)
-           ├─ gates ── gate_documents (required / optional)
-           ├─ api_keys (app | import)
-           ├─ members ── users
-           └─ per mode (live | test):
-                customers ── customer_documents   (current state, derived)
-                consent_events  ── event_personal (erasable raw values)
-                chain_heads     (head of the evidence chain)
-```
+<DataModel />
 
 - **Documents and gates** belong to the workspace and are shared by both modes.
 - **Customers and evidence** are kept per mode, so test data never mixes with live.

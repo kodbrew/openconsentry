@@ -2,10 +2,14 @@ import DefaultTheme from 'vitepress/theme'
 import type { Theme } from 'vitepress'
 import './diagrams/diagrams.css'
 import GateSequence from './diagrams/GateSequence.vue'
+import SystemContext from './diagrams/SystemContext.vue'
+import DataModel from './diagrams/DataModel.vue'
 
 export default {
   extends: DefaultTheme,
   enhanceApp({ app }) {
     app.component('GateSequence', GateSequence)
+    app.component('SystemContext', SystemContext)
+    app.component('DataModel', DataModel)
   },
 } satisfies Theme
