@@ -168,7 +168,10 @@ export interface ConsentEvent {
   source: 'api' | 'client' | 'import'
   /** Imported events only: the source system and the decision's id there. */
   import_system?: string
+  /** The id in the source system; erased with the customer. */
   import_id?: string
+  /** HMAC of the source system and id, keyed with the customer's salt: what the chain holds. */
+  import_ref?: string
   ip: string
   user_agent: string
   metadata: Record<string, unknown> | null
@@ -186,6 +189,8 @@ export interface ConsentEvent {
 }
 
 export interface ChainReport {
+  /** "chain" for a full verification, "customer" for an export's check of one customer's events. */
+  scope: 'chain' | 'customer'
   mode: Mode
   events: number
   head_seq: number
@@ -193,6 +198,9 @@ export interface ChainReport {
   ok: boolean
   first_bad_seq?: number
   problem?: string
+  /** The first customer and document whose stored current state differs from the events. */
+  state_customer_id?: string
+  state_document?: string
   personal_checked: number
   checked_at: string
 }

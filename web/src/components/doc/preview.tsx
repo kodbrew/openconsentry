@@ -60,17 +60,29 @@ export function CustomerPreview({
   const api = useWsApi()
   const [frame, setFrame] = useState<Frame>('gate')
   const [clean, setClean] = useState<string | null>(sanitize ? null : html)
+  const [failed, setFailed] = useState(false)
 
   useEffect(() => {
     if (!sanitize) {
       setClean(html)
+      setFailed(false)
       return
     }
     let live = true
     const h = setTimeout(() => {
+      // Only the server's cleaned HTML is ever rendered: if cleaning fails,
+      // the preview says so instead of showing the raw draft.
       post<{ body_html: string }>(api.path('/preview'), { body_html: html })
-        .then((r) => live && setClean(r.body_html))
-        .catch(() => live && setClean(html))
+        .then((r) => {
+          if (!live) return
+          setClean(r.body_html)
+          setFailed(false)
+        })
+        .catch(() => {
+          if (!live) return
+          setClean(null)
+          setFailed(true)
+        })
     }, clean === null ? 0 : 250)
     return () => {
       live = false
@@ -80,7 +92,8 @@ export function CustomerPreview({
 
   const L = gateLabels[language === 'tr' ? 'tr' : 'en']
   const body = clean ?? ''
-  const waiting = clean === null
+  const waiting = clean === null && !failed
+  const failure = <p className="text-[14px] text-rose">{t('doc.previewFailed')}</p>
 
   return (
     <div className="space-y-4">
@@ -108,7 +121,9 @@ export function CustomerPreview({
               </h3>
               {previous !== null && previous !== version && <p className="mt-0.5 text-[13px] text-amber">{L.updated(previous, version)}</p>}
               <div className="mt-2 max-h-[280px] overflow-y-auto rounded-md border border-rule px-3 py-2">
-                {waiting ? (
+                {failed ? (
+                  failure
+                ) : waiting ? (
                   <Skeleton className="my-1 h-40" />
                 ) : body ? (
                   <div className="legal" style={{ fontSize: 14 }} dangerouslySetInnerHTML={{ __html: body }} />
@@ -129,7 +144,9 @@ export function CustomerPreview({
         ) : (
           <article lang={language} className="mx-auto max-w-[46rem] rounded-lg border border-rule bg-sheet px-6 py-8 sm:px-12 sm:py-12">
             <h1 className="mb-6 font-serif text-[28px] leading-tight font-semibold">{title || t('doc.untitled')}</h1>
-            {waiting ? (
+            {failed ? (
+              failure
+            ) : waiting ? (
               <Skeleton className="h-64" />
             ) : body ? (
               <div className="legal" dangerouslySetInnerHTML={{ __html: body }} />

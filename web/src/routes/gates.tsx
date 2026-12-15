@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { Link, useNavigate, useParams } from '@tanstack/react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
-import { ArrowDown, ArrowLeft, ArrowUp, Plus, ShieldCheck, Trash2, X } from 'lucide-react'
+import { AlertTriangle, ArrowDown, ArrowLeft, ArrowUp, Plus, ShieldCheck, Trash2, X } from 'lucide-react'
 import { del, get, post, put } from '@/lib/api'
 import { useWsApi } from '@/lib/ws'
 import { can, useWorkspace } from '@/lib/session'
@@ -91,7 +91,8 @@ export function GatesPage() {
             </thead>
             <tbody>
               {q.data.gates.map((g) => {
-                const broken = g.documents.some((d) => d.required && unpublished.has(d.document_id))
+                // The server refuses to check a gate with no documents, so it stops everyone too.
+                const broken = g.documents.length === 0 || g.documents.some((d) => d.required && unpublished.has(d.document_id))
                 return (
                   <Tr key={g.id} onClick={() => navigate({ to: `${base}/gates/${g.id}` })}>
                     <Td>
@@ -271,7 +272,10 @@ export function GatePage() {
           <Panel>
             <PanelHeader title={t('gates.documents')} description={t('gates.documentsHint')} />
             {rows.length === 0 ? (
-              <p className="px-4 py-6 text-center text-[13px] text-muted">{t('gates.noDocuments')}</p>
+              <p className="flex items-start justify-center gap-2 px-4 py-6 text-center text-[13px] text-rose">
+                <AlertTriangle className="mt-0.5 size-4 shrink-0" />
+                {t('gates.noDocuments')}
+              </p>
             ) : (
               <ol className="divide-y divide-rule">
                 {rows.map((r, i) => {

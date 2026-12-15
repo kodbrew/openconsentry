@@ -82,7 +82,10 @@ export function PublishDialog({
   }, [open])
 
   const at = when === 'later' && day && time ? new Date(`${day}T${time}`) : null
-  const tooEarly = at ? at.getTime() < Date.now() || (earliest !== null && at < earliest) : false
+  const tooEarly = at !== null && earliest !== null && at < earliest
+  // A past date is for a text an earlier system showed since then; the server
+  // allows it only while no decision about the document was recorded here.
+  const backdated = at !== null && !tooEarly && at.getTime() < Date.now()
 
   // What is ready and what blocks publishing.
   const rows = langs.map((l) => {
@@ -117,12 +120,15 @@ export function PublishDialog({
       })
       await qc.invalidateQueries({ queryKey: ['document', api.slug, detail.document.id] })
       await qc.invalidateQueries({ queryKey: ['documents', api.slug] })
-      toast.success(at ? t('doc.pubScheduledToast', { v: draft.number, when: dateTime(at.toISOString()) }) : t('doc.published', { v: draft.number }))
+      toast.success(
+        at && !backdated ? t('doc.pubScheduledToast', { v: draft.number, when: dateTime(at.toISOString()) }) : t('doc.published', { v: draft.number }),
+      )
       onOpenChange(false)
       onPublished(draft.number)
     } catch (e) {
       if (e instanceof ApiError && e.code === 'effective_order' && typeof e.details?.earliest === 'string')
         setErr(new Error(t('doc.pubTooEarly', { when: dateTime(e.details.earliest) })))
+      else if (e instanceof ApiError && e.code === 'backdate_not_allowed') setErr(new Error(t('doc.pubBackdateRefused')))
       else setErr(e)
     } finally {
       setBusy(false)
@@ -213,7 +219,7 @@ export function PublishDialog({
               <div className="flex flex-wrap items-end gap-2">
                 <label className="space-y-1">
                   <span className="block text-[12.5px] font-medium">{t('doc.pubDate')}</span>
-                  <Input type="date" value={day} min={dateValue(earliest && earliest > new Date() ? earliest : new Date())} onChange={(e) => setDay(e.target.value)} className="w-40" />
+                  <Input type="date" value={day} min={earliest ? dateValue(earliest) : undefined} onChange={(e) => setDay(e.target.value)} className="w-40" />
                 </label>
                 <label className="space-y-1">
                   <span className="block text-[12.5px] font-medium">{t('doc.pubTime')}</span>
@@ -243,8 +249,11 @@ export function PublishDialog({
               <p className="text-[12.5px] text-muted">{t('doc.pubTimezone', { tz: Intl.DateTimeFormat().resolvedOptions().timeZone })}</p>
               {at &&
                 (tooEarly ? (
-                  <p className="text-rose">
-                    {earliest && at >= new Date() ? t('doc.pubTooEarly', { when: dateTime(earliest.toISOString()) }) : t('doc.pubInPast')}
+                  <p className="text-rose">{t('doc.pubTooEarly', { when: dateTime(earliest!.toISOString()) })}</p>
+                ) : backdated ? (
+                  <p className="flex gap-2 text-amber">
+                    <AlertTriangle className="mt-0.5 size-4 shrink-0" />
+                    <span>{t('doc.pubBackdated', { v: draft.number, when: dateTime(at.toISOString()) })}</span>
                   </p>
                 ) : (
                   <p className="text-ink-2">
@@ -287,7 +296,9 @@ export function PublishDialog({
                     {t('doc.pubOptional', { gates: g(optional), v: draft.number })}
                   </Rule>
                 )}
-                <p className="text-[12.5px] text-muted">{at ? t('doc.pubTimingLater', { when: dateTime(at.toISOString()) }) : t('doc.pubTimingNow')}</p>
+                <p className="text-[12.5px] text-muted">
+                  {at && !backdated ? t('doc.pubTimingLater', { when: dateTime(at.toISOString()) }) : t('doc.pubTimingNow')}
+                </p>
               </>
             )}
           </div>
