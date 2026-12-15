@@ -74,4 +74,4 @@ Please report privately if you find anything that could:
 
 ## Conduct
 
-Be respectful and assume good intent. Keep discussion about the work.
+Be respectful and assume good intent. Keep discussion about the work. Everyone taking part follows the [Code of Conduct](https://github.com/kodbrew/openconsentry/blob/master/CODE_OF_CONDUCT.md); report problems to opensource@kodbrew.com.
