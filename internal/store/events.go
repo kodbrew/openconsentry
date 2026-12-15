@@ -3,6 +3,7 @@ package store
 import (
 	"bytes"
 	"context"
+	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -13,40 +14,48 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// Event is one stored consent decision.
+// Event is one stored consent decision. Personal fields (ExternalID, IP,
+// UserAgent, Metadata) come from the erasable event_personal table; the chain
+// only covers their HMACs.
 type Event struct {
-	ID             uuid.UUID `json:"id"`
-	WorkspaceID    uuid.UUID `json:"workspace_id"`
-	Mode           Mode      `json:"mode"`
-	Seq            int64     `json:"seq"`
-	CustomerID     uuid.UUID `json:"customer_id"`
-	ExternalID     string    `json:"customer"`
-	DocumentID     uuid.UUID `json:"document_id"`
-	DocumentKey    string    `json:"document"`
-	VersionID      uuid.UUID `json:"version_id"`
-	VersionNumber  int       `json:"version"`
-	Language       string    `json:"language"`
-	SHA256         string    `json:"sha256"`
-	Action         string    `json:"action"`
-	GateKey        string    `json:"gate"`
-	Source         string    `json:"source"`
-	IP             string    `json:"ip"`
-	UserAgent      string    `json:"user_agent"`
-	Metadata       string    `json:"-"`
-	IdempotencyKey string    `json:"-"`
-	OccurredAt     time.Time `json:"occurred_at"`
-	RecordedAt     time.Time `json:"recorded_at"`
-	PrevHash       string    `json:"prev_hash"`
-	Hash           string    `json:"hash"`
-	Canonical      string    `json:"canonical"`
+	ID             uuid.UUID  `json:"id"`
+	WorkspaceID    uuid.UUID  `json:"workspace_id"`
+	Mode           Mode       `json:"mode"`
+	Seq            int64      `json:"seq"`
+	CustomerID     uuid.UUID  `json:"customer_id"`
+	ExternalID     string     `json:"customer"`
+	DocumentID     uuid.UUID  `json:"document_id"`
+	DocumentKey    string     `json:"document"`
+	VersionID      uuid.UUID  `json:"version_id"`
+	VersionNumber  int        `json:"version"`
+	Language       string     `json:"language"`
+	SHA256         string     `json:"sha256"`
+	Action         string     `json:"action"`
+	GateKey        string     `json:"gate"`
+	Source         string     `json:"source"`
+	IP             string     `json:"ip"`
+	UserAgent      string     `json:"user_agent"`
+	Metadata       string     `json:"-"`
+	SubjectHash    string     `json:"subject_hash"`
+	IPHash         string     `json:"ip_hash"`
+	UAHash         string     `json:"ua_hash"`
+	MetadataHash   string     `json:"metadata_hash"`
+	NetworkErased  *time.Time `json:"network_erased_at"`
+	PersonalErased *time.Time `json:"personal_erased_at"`
+	IdempotencyKey string     `json:"-"`
+	OccurredAt     time.Time  `json:"occurred_at"`
+	RecordedAt     time.Time  `json:"recorded_at"`
+	PrevHash       string     `json:"prev_hash"`
+	Hash           string     `json:"hash"`
+	Canonical      string     `json:"canonical"`
 }
 
-// MetadataJSON exposes metadata as raw JSON.
+// MarshalJSON exposes metadata as raw JSON (null once erased).
 func (e Event) MarshalJSON() ([]byte, error) {
 	type alias Event
 	md := json.RawMessage(e.Metadata)
 	if len(md) == 0 {
-		md = json.RawMessage(`{}`)
+		md = json.RawMessage(`null`)
 	}
 	return json.Marshal(struct {
 		alias
@@ -75,28 +84,28 @@ type NewEvent struct {
 
 // canonicalV1 fixes field order for hashing. Do not reorder.
 type canonicalV1 struct {
-	V          int    `json:"v"`
-	ID         string `json:"id"`
-	Workspace  string `json:"workspace"`
-	Mode       string `json:"mode"`
-	Seq        int64  `json:"seq"`
-	Customer   string `json:"customer"`
-	CustomerID string `json:"customer_id"`
-	Document   string `json:"document"`
-	DocumentID string `json:"document_id"`
-	VersionID  string `json:"version_id"`
-	Version    int    `json:"version"`
-	Language   string `json:"language"`
-	SHA256     string `json:"sha256"`
-	Action     string `json:"action"`
-	Gate       string `json:"gate"`
-	Source     string `json:"source"`
-	IP         string `json:"ip"`
-	UserAgent  string `json:"user_agent"`
-	Metadata   string `json:"metadata"`
-	OccurredAt string `json:"occurred_at"`
-	RecordedAt string `json:"recorded_at"`
-	PrevHash   string `json:"prev_hash"`
+	V            int    `json:"v"`
+	ID           string `json:"id"`
+	Workspace    string `json:"workspace"`
+	Mode         string `json:"mode"`
+	Seq          int64  `json:"seq"`
+	CustomerID   string `json:"customer_id"`
+	SubjectHash  string `json:"subject_hash"`
+	Document     string `json:"document"`
+	DocumentID   string `json:"document_id"`
+	VersionID    string `json:"version_id"`
+	Version      int    `json:"version"`
+	Language     string `json:"language"`
+	SHA256       string `json:"sha256"`
+	Action       string `json:"action"`
+	Gate         string `json:"gate"`
+	Source       string `json:"source"`
+	IPHash       string `json:"ip_hash"`
+	UAHash       string `json:"ua_hash"`
+	MetadataHash string `json:"metadata_hash"`
+	OccurredAt   string `json:"occurred_at"`
+	RecordedAt   string `json:"recorded_at"`
+	PrevHash     string `json:"prev_hash"`
 }
 
 const tsLayout = "2006-01-02T15:04:05.000000Z"
@@ -108,12 +117,19 @@ func Canonical(e Event) []byte {
 	enc.SetEscapeHTML(false)
 	_ = enc.Encode(canonicalV1{
 		V: 1, ID: e.ID.String(), Workspace: e.WorkspaceID.String(), Mode: string(e.Mode), Seq: e.Seq,
-		Customer: e.ExternalID, CustomerID: e.CustomerID.String(), Document: e.DocumentKey, DocumentID: e.DocumentID.String(),
+		CustomerID: e.CustomerID.String(), SubjectHash: e.SubjectHash, Document: e.DocumentKey, DocumentID: e.DocumentID.String(),
 		VersionID: e.VersionID.String(), Version: e.VersionNumber, Language: e.Language, SHA256: e.SHA256,
-		Action: e.Action, Gate: e.GateKey, Source: e.Source, IP: e.IP, UserAgent: e.UserAgent, Metadata: e.Metadata,
+		Action: e.Action, Gate: e.GateKey, Source: e.Source, IPHash: e.IPHash, UAHash: e.UAHash, MetadataHash: e.MetadataHash,
 		OccurredAt: e.OccurredAt.UTC().Format(tsLayout), RecordedAt: e.RecordedAt.UTC().Format(tsLayout), PrevHash: e.PrevHash,
 	})
 	return bytes.TrimRight(buf.Bytes(), "\n")
+}
+
+// PersonalHash is HMAC-SHA256(salt, value) for a personal field.
+func PersonalHash(salt []byte, value string) []byte {
+	m := hmac.New(sha256.New, salt)
+	m.Write([]byte(value))
+	return m.Sum(nil)
 }
 
 var zeroHash = make([]byte, 32)
@@ -133,8 +149,12 @@ func (s *Store) AppendEvents(ctx context.Context, tx pgx.Tx, workspaceID uuid.UU
 	now := s.Now()
 	out := make([]Event, 0, len(in))
 	for _, n := range in {
-		if n.Customer.WorkspaceID != workspaceID || n.Customer.Mode != mode {
+		c := n.Customer
+		if c.WorkspaceID != workspaceID || c.Mode != mode {
 			return nil, fmt.Errorf("customer does not belong to chain")
+		}
+		if len(c.Salt) != 32 || c.ErasedAt != nil {
+			return nil, fmt.Errorf("customer has been erased")
 		}
 		seq++
 		occ := n.OccurredAt
@@ -145,25 +165,34 @@ func (s *Store) AppendEvents(ctx context.Context, tx pgx.Tx, workspaceID uuid.UU
 		if md == "" {
 			md = "{}"
 		}
+		subj := PersonalHash(c.Salt, c.ExternalID)
+		iph := PersonalHash(c.Salt, n.IP)
+		uah := PersonalHash(c.Salt, n.UserAgent)
+		mdh := PersonalHash(c.Salt, md)
 		e := Event{
 			ID: uuid.Must(uuid.NewV7()), WorkspaceID: workspaceID, Mode: mode, Seq: seq,
-			CustomerID: n.Customer.ID, ExternalID: n.Customer.ExternalID, DocumentID: n.DocumentID, DocumentKey: n.DocumentKey,
+			CustomerID: c.ID, ExternalID: c.ExternalID, DocumentID: n.DocumentID, DocumentKey: n.DocumentKey,
 			VersionID: n.VersionID, VersionNumber: n.VersionNumber, Language: n.Language, SHA256: hex.EncodeToString(n.SHA256),
 			Action: n.Action, GateKey: n.GateKey, Source: n.Source, IP: n.IP, UserAgent: n.UserAgent, Metadata: md,
-			IdempotencyKey: n.IdempotencyKey,
+			SubjectHash: hex.EncodeToString(subj), IPHash: hex.EncodeToString(iph), UAHash: hex.EncodeToString(uah),
+			MetadataHash: hex.EncodeToString(mdh), IdempotencyKey: n.IdempotencyKey,
 			OccurredAt: occ.UTC().Truncate(time.Microsecond), RecordedAt: now, PrevHash: hex.EncodeToString(prev),
 		}
 		canon := Canonical(e)
 		h := sha256.Sum256(canon)
 		e.Hash = hex.EncodeToString(h[:])
 		e.Canonical = string(canon)
-		if _, err := tx.Exec(ctx, `INSERT INTO consent_events (id, workspace_id, mode, seq, customer_id, external_id,
-			document_id, document_key, version_id, version_number, language, sha256, action, gate_key, source, ip, user_agent,
-			metadata, idempotency_key, occurred_at, recorded_at, prev_hash, hash, canonical)
+		if _, err := tx.Exec(ctx, `INSERT INTO consent_events (id, workspace_id, mode, seq, customer_id, subject_hash,
+			document_id, document_key, version_id, version_number, language, sha256, action, gate_key, source,
+			ip_hash, ua_hash, metadata_hash, idempotency_key, occurred_at, recorded_at, prev_hash, hash, canonical)
 			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24)`,
-			e.ID, workspaceID, mode, seq, e.CustomerID, e.ExternalID, e.DocumentID, e.DocumentKey, e.VersionID, e.VersionNumber,
-			e.Language, n.SHA256, e.Action, e.GateKey, e.Source, e.IP, e.UserAgent, e.Metadata, e.IdempotencyKey,
+			e.ID, workspaceID, mode, seq, c.ID, subj, e.DocumentID, e.DocumentKey, e.VersionID, e.VersionNumber,
+			e.Language, n.SHA256, e.Action, e.GateKey, e.Source, iph, uah, mdh, e.IdempotencyKey,
 			e.OccurredAt, e.RecordedAt, prev, h[:], e.Canonical); err != nil {
+			return nil, err
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO event_personal (event_id, customer_id, external_id, ip, user_agent, metadata, recorded_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7)`, e.ID, c.ID, c.ExternalID, n.IP, n.UserAgent, md, now); err != nil {
 			return nil, err
 		}
 		// Imported history may be older than what we already know; keep the newest decision.
@@ -172,7 +201,7 @@ func (s *Store) AppendEvents(ctx context.Context, tx pgx.Tx, workspaceID uuid.UU
 			ON CONFLICT (customer_id, document_id) DO UPDATE SET event_id = EXCLUDED.event_id, action = EXCLUDED.action,
 				version_id = EXCLUDED.version_id, version_number = EXCLUDED.version_number, updated_at = EXCLUDED.updated_at
 			WHERE customer_documents.updated_at <= EXCLUDED.updated_at`,
-			e.CustomerID, e.DocumentID, e.ID, e.Action, e.VersionID, e.VersionNumber, e.OccurredAt); err != nil {
+			c.ID, e.DocumentID, e.ID, e.Action, e.VersionID, e.VersionNumber, e.OccurredAt); err != nil {
 			return nil, err
 		}
 		prev = h[:]
@@ -185,21 +214,27 @@ func (s *Store) AppendEvents(ctx context.Context, tx pgx.Tx, workspaceID uuid.UU
 	return out, nil
 }
 
-const eventCols = `id, workspace_id, mode, seq, customer_id, external_id, document_id, document_key, version_id,
-	version_number, language, encode(sha256, 'hex'), action, gate_key, source, ip, user_agent, metadata, idempotency_key,
-	occurred_at, recorded_at, encode(prev_hash, 'hex'), encode(hash, 'hex'), canonical`
+const eventCols = `e.id, e.workspace_id, e.mode, e.seq, e.customer_id, coalesce(p.external_id, ''), e.document_id,
+	e.document_key, e.version_id, e.version_number, e.language, encode(e.sha256, 'hex'), e.action, e.gate_key, e.source,
+	coalesce(p.ip, ''), coalesce(p.user_agent, ''), coalesce(p.metadata, ''),
+	encode(e.subject_hash, 'hex'), encode(e.ip_hash, 'hex'), encode(e.ua_hash, 'hex'), encode(e.metadata_hash, 'hex'),
+	p.network_erased_at, p.erased_at, e.idempotency_key,
+	e.occurred_at, e.recorded_at, encode(e.prev_hash, 'hex'), encode(e.hash, 'hex'), e.canonical`
+
+const eventFrom = ` FROM consent_events e LEFT JOIN event_personal p ON p.event_id = e.id `
 
 func scanEvent(r pgx.Row) (Event, error) {
 	var e Event
 	err := r.Scan(&e.ID, &e.WorkspaceID, &e.Mode, &e.Seq, &e.CustomerID, &e.ExternalID, &e.DocumentID, &e.DocumentKey,
 		&e.VersionID, &e.VersionNumber, &e.Language, &e.SHA256, &e.Action, &e.GateKey, &e.Source, &e.IP, &e.UserAgent,
-		&e.Metadata, &e.IdempotencyKey, &e.OccurredAt, &e.RecordedAt, &e.PrevHash, &e.Hash, &e.Canonical)
+		&e.Metadata, &e.SubjectHash, &e.IPHash, &e.UAHash, &e.MetadataHash, &e.NetworkErased, &e.PersonalErased,
+		&e.IdempotencyKey, &e.OccurredAt, &e.RecordedAt, &e.PrevHash, &e.Hash, &e.Canonical)
 	return e, err
 }
 
 // EventsByIDs loads events in the given order.
 func (s *Store) EventsByIDs(ctx context.Context, q Q, workspaceID uuid.UUID, ids []uuid.UUID) ([]Event, error) {
-	rows, err := q.Query(ctx, `SELECT `+eventCols+` FROM consent_events WHERE workspace_id = $1 AND id = ANY($2) ORDER BY seq`, workspaceID, ids)
+	rows, err := q.Query(ctx, `SELECT `+eventCols+eventFrom+` WHERE e.workspace_id = $1 AND e.id = ANY($2) ORDER BY e.seq`, workspaceID, ids)
 	if err != nil {
 		return nil, err
 	}
@@ -208,7 +243,7 @@ func (s *Store) EventsByIDs(ctx context.Context, q Q, workspaceID uuid.UUID, ids
 
 // EventByID loads one event of a workspace.
 func (s *Store) EventByID(ctx context.Context, q Q, workspaceID, id uuid.UUID) (Event, error) {
-	e, err := scanEvent(q.QueryRow(ctx, `SELECT `+eventCols+` FROM consent_events WHERE workspace_id = $1 AND id = $2`, workspaceID, id))
+	e, err := scanEvent(q.QueryRow(ctx, `SELECT `+eventCols+eventFrom+` WHERE e.workspace_id = $1 AND e.id = $2`, workspaceID, id))
 	return e, notFound(err, "event")
 }
 
@@ -230,11 +265,11 @@ func (s *Store) ListEvents(ctx context.Context, q Q, workspaceID uuid.UUID, f Ev
 	if f.BeforeSeq <= 0 {
 		f.BeforeSeq = 1 << 62
 	}
-	rows, err := q.Query(ctx, `SELECT `+eventCols+` FROM consent_events
-		WHERE workspace_id = $1 AND mode = $2 AND seq < $3
-		  AND ($4::uuid IS NULL OR customer_id = $4) AND ($5::uuid IS NULL OR document_id = $5)
-		  AND ($6 = '' OR action = $6)
-		ORDER BY seq DESC LIMIT $7`, workspaceID, f.Mode, f.BeforeSeq, f.CustomerID, f.DocumentID, f.Action, f.Limit)
+	rows, err := q.Query(ctx, `SELECT `+eventCols+eventFrom+`
+		WHERE e.workspace_id = $1 AND e.mode = $2 AND e.seq < $3
+		  AND ($4::uuid IS NULL OR e.customer_id = $4) AND ($5::uuid IS NULL OR e.document_id = $5)
+		  AND ($6 = '' OR e.action = $6)
+		ORDER BY e.seq DESC LIMIT $7`, workspaceID, f.Mode, f.BeforeSeq, f.CustomerID, f.DocumentID, f.Action, f.Limit)
 	if err != nil {
 		return nil, err
 	}
@@ -243,7 +278,7 @@ func (s *Store) ListEvents(ctx context.Context, q Q, workspaceID uuid.UUID, f Ev
 
 // CustomerEvents returns all events of a customer in chain order.
 func (s *Store) CustomerEvents(ctx context.Context, q Q, workspaceID, customerID uuid.UUID) ([]Event, error) {
-	rows, err := q.Query(ctx, `SELECT `+eventCols+` FROM consent_events WHERE workspace_id = $1 AND customer_id = $2 ORDER BY seq`,
+	rows, err := q.Query(ctx, `SELECT `+eventCols+eventFrom+` WHERE e.workspace_id = $1 AND e.customer_id = $2 ORDER BY e.seq`,
 		workspaceID, customerID)
 	if err != nil {
 		return nil, err
@@ -289,6 +324,8 @@ type ChainReport struct {
 	HeadHash  string `json:"head_hash"`
 	OK        bool   `json:"ok"`
 	FirstBad  int64  `json:"first_bad_seq,omitempty"`
+	// PersonalChecked counts events whose raw personal values were checked against their HMACs.
+	PersonalChecked int64 `json:"personal_checked"`
 	Problem   string `json:"problem,omitempty"`
 	CheckedAt string `json:"checked_at"`
 }
@@ -307,7 +344,25 @@ func (s *Store) VerifyChain(ctx context.Context, workspaceID uuid.UUID, mode Mod
 		}
 		rep.HeadSeq = headSeq
 		rep.HeadHash = hex.EncodeToString(headHash)
-		rows, err := tx.Query(ctx, `SELECT `+eventCols+` FROM consent_events WHERE workspace_id = $1 AND mode = $2 ORDER BY seq`, workspaceID, mode)
+		salts := map[uuid.UUID][]byte{}
+		srows, err := tx.Query(ctx, `SELECT id, salt FROM customers WHERE workspace_id = $1 AND mode = $2 AND salt IS NOT NULL`, workspaceID, mode)
+		if err != nil {
+			return err
+		}
+		for srows.Next() {
+			var id uuid.UUID
+			var salt []byte
+			if err := srows.Scan(&id, &salt); err != nil {
+				srows.Close()
+				return err
+			}
+			salts[id] = salt
+		}
+		srows.Close()
+		if err := srows.Err(); err != nil {
+			return err
+		}
+		rows, err := tx.Query(ctx, `SELECT `+eventCols+eventFrom+` WHERE e.workspace_id = $1 AND e.mode = $2 ORDER BY e.seq`, workspaceID, mode)
 		if err != nil {
 			return err
 		}
@@ -338,6 +393,14 @@ func (s *Store) VerifyChain(ctx context.Context, workspaceID uuid.UUID, mode Mod
 			h := sha256.Sum256([]byte(e.Canonical))
 			if hex.EncodeToString(h[:]) != e.Hash {
 				fail(e.Seq, "hash does not match")
+			}
+			if salt, ok := salts[e.CustomerID]; ok && e.PersonalErased == nil {
+				ph := func(v string) string { return hex.EncodeToString(PersonalHash(salt, v)) }
+				if ph(e.ExternalID) != e.SubjectHash || ph(e.Metadata) != e.MetadataHash ||
+					(e.NetworkErased == nil && (ph(e.IP) != e.IPHash || ph(e.UserAgent) != e.UAHash)) {
+					fail(e.Seq, "personal data does not match its hash")
+				}
+				rep.PersonalChecked++
 			}
 			prev = e.Hash
 		}

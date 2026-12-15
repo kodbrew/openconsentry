@@ -83,9 +83,18 @@ func QueryInt(r *http.Request, name string, def int) int {
 	return n
 }
 
-// ClientIP returns the client address. X-Forwarded-For is honoured only when
-// the direct peer is a trusted proxy; the right-most untrusted hop wins.
-func ClientIP(r *http.Request, trusted []netip.Prefix) string {
+// ClientIPConfig says which proxies to trust and which header they set.
+type ClientIPConfig struct {
+	Trusted []netip.Prefix
+	// Header is "x-forwarded-for" (right-most untrusted hop), or a single-value
+	// header such as "cf-connecting-ip" or "x-real-ip".
+	Header string
+}
+
+// ClientIP returns the client address. Proxy headers are honoured only when
+// the direct peer is a trusted proxy; otherwise the socket peer is used.
+func ClientIP(r *http.Request, cfg ClientIPConfig) string {
+	trusted := cfg.Trusted
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		host = r.RemoteAddr
@@ -105,17 +114,25 @@ func ClientIP(r *http.Request, trusted []netip.Prefix) string {
 	if !isTrusted(peer) {
 		return peer.Unmap().String()
 	}
+	if h := strings.ToLower(cfg.Header); h != "" && h != "x-forwarded-for" {
+		if a, err := netip.ParseAddr(strings.TrimSpace(r.Header.Get(h))); err == nil {
+			return a.Unmap().String()
+		}
+		return peer.Unmap().String()
+	}
 	hops := strings.Split(r.Header.Get("X-Forwarded-For"), ",")
+	client := peer
 	for i := len(hops) - 1; i >= 0; i-- {
 		a, err := netip.ParseAddr(strings.TrimSpace(hops[i]))
 		if err != nil {
+			break // a malformed hop: stop at the last address we could trust
+		}
+		client = a
+		if !isTrusted(a) {
 			break
 		}
-		if !isTrusted(a) {
-			return a.Unmap().String()
-		}
 	}
-	return peer.Unmap().String()
+	return client.Unmap().String()
 }
 
 // SecurityHeaders sets common response headers.

@@ -354,7 +354,7 @@ func TestChainDetectsTampering(t *testing.T) {
 	if _, err := f.st.Pool.Exec(f.ctx, `ALTER TABLE consent_events DISABLE TRIGGER consent_events_append_only`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.st.Pool.Exec(f.ctx, `UPDATE consent_events SET ip = '198.51.100.1' WHERE seq = 2`); err != nil {
+	if _, err := f.st.Pool.Exec(f.ctx, `UPDATE consent_events SET action = 'declined' WHERE seq = 2`); err != nil {
 		t.Fatal(err)
 	}
 	rep, err := f.st.VerifyChain(f.ctx, f.ws.ID, store.Live)
@@ -363,6 +363,121 @@ func TestChainDetectsTampering(t *testing.T) {
 	}
 	if rep.OK || rep.FirstBad != 2 {
 		t.Fatalf("tampering not detected: %+v", rep)
+	}
+}
+
+func TestPersonalDataTamperingIsDetected(t *testing.T) {
+	f := setup(t)
+	terms := f.doc("terms", "<p>v1</p>")
+	f.gate("signup", store.GateDocumentSpec{DocumentID: terms.ID, Required: true})
+	f.accept("signup", "a", f.check("signup", "a").Pending...)
+	rep, _ := f.st.VerifyChain(f.ctx, f.ws.ID, store.Live)
+	if !rep.OK || rep.PersonalChecked != 1 {
+		t.Fatalf("baseline: %+v", rep)
+	}
+	if _, err := f.st.Pool.Exec(f.ctx, `UPDATE event_personal SET ip = '198.51.100.1'`); err != nil {
+		t.Fatal(err)
+	}
+	rep, _ = f.st.VerifyChain(f.ctx, f.ws.ID, store.Live)
+	if rep.OK || rep.Problem != "personal data does not match its hash" {
+		t.Fatalf("personal tampering not detected: %+v", rep)
+	}
+}
+
+func TestErasure(t *testing.T) {
+	f := setup(t)
+	terms := f.doc("terms", "<p>v1</p>")
+	f.gate("signup", store.GateDocumentSpec{DocumentID: terms.ID, Required: true})
+	f.accept("signup", "alice@example.com", f.check("signup", "alice@example.com").Pending...)
+	st, err := f.svc.Status(f.ctx, f.sc, "alice@example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.svc.Erase(f.ctx, f.sc, st.Customer.ID, nil, "test"); err != nil {
+		t.Fatal(err)
+	}
+	// The chain still verifies; no personal value remains anywhere.
+	rep, err := f.st.VerifyChain(f.ctx, f.ws.ID, store.Live)
+	if err != nil || !rep.OK || rep.Events != 1 || rep.PersonalChecked != 0 {
+		t.Fatalf("chain after erasure: %+v %v", rep, err)
+	}
+	var leftovers int
+	_ = f.st.Pool.QueryRow(f.ctx, `SELECT
+		(SELECT count(*) FROM customers WHERE external_id LIKE '%alice%' OR salt IS NOT NULL) +
+		(SELECT count(*) FROM event_personal WHERE external_id IS NOT NULL OR ip IS NOT NULL OR user_agent IS NOT NULL OR metadata IS NOT NULL) +
+		(SELECT count(*) FROM consent_events WHERE canonical LIKE '%alice%' OR canonical LIKE '%203.0.113.7%')`).Scan(&leftovers)
+	if leftovers != 0 {
+		t.Fatalf("personal data left: %d", leftovers)
+	}
+	if _, err := f.svc.Status(f.ctx, f.sc, "alice@example.com"); !apperr.Is(err, "not_found") {
+		t.Fatalf("erased customer must not be found by old id: %v", err)
+	}
+	// The same person returning starts fresh.
+	if f.check("signup", "alice@example.com").Decision != consent.ConsentRequired {
+		t.Fatal("returning customer must consent again")
+	}
+	if err := f.svc.Erase(f.ctx, f.sc, st.Customer.ID, nil, "test"); !apperr.Is(err, "not_found") {
+		t.Fatalf("double erasure: %v", err)
+	}
+}
+
+func TestNetworkRetention(t *testing.T) {
+	f := setup(t)
+	terms := f.doc("terms", "<p>v1</p>")
+	f.gate("signup", store.GateDocumentSpec{DocumentID: terms.ID, Required: true})
+	f.accept("signup", "a", f.check("signup", "a").Pending...)
+	days := 30
+	if _, err := f.st.UpdateWorkspace(f.ctx, f.st.Pool, f.ws.ID, store.WorkspaceInput{Name: f.ws.Name, DefaultLanguage: "tr",
+		Languages: f.ws.Languages, RetentionDays: &days}); err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := f.st.ApplyNetworkRetention(f.ctx, f.st.Pool); n != 0 {
+		t.Fatal("fresh data must be kept")
+	}
+	if _, err := f.st.Pool.Exec(f.ctx, `UPDATE event_personal SET recorded_at = now() - interval '31 days'`); err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := f.st.ApplyNetworkRetention(f.ctx, f.st.Pool); n != 1 {
+		t.Fatal("old network data must be erased")
+	}
+	rep, _ := f.st.VerifyChain(f.ctx, f.ws.ID, store.Live)
+	if !rep.OK || rep.PersonalChecked != 1 {
+		t.Fatalf("chain after retention: %+v", rep)
+	}
+	st, _ := f.svc.Status(f.ctx, f.sc, "a")
+	evs, _ := f.st.CustomerEvents(f.ctx, f.st.Pool, f.ws.ID, st.Customer.ID)
+	if evs[0].IP != "" || evs[0].ExternalID != "a" || evs[0].NetworkErased == nil {
+		t.Fatalf("retention result: %+v", evs[0])
+	}
+}
+
+func TestConcurrentAppendsKeepChainLinear(t *testing.T) {
+	f := setup(t)
+	terms := f.doc("terms", "<p>v1</p>")
+	f.gate("signup", store.GateDocumentSpec{DocumentID: terms.ID, Required: true})
+	p := f.check("signup", "seed").Pending[0]
+	var wg sync.WaitGroup
+	errs := make(chan error, 20)
+	for i := 0; i < 20; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			_, err := f.svc.Record(f.ctx, f.sc, consent.RecordInput{Customer: "c" + uuid.NewString()[:8], Language: "tr",
+				IdempotencyKey: uuid.NewString(),
+				Decisions:      []consent.DecisionInput{{Document: "terms", VersionID: p.VersionID, SHA256: p.SHA256, Action: "accept"}}}, "api")
+			errs <- err
+		}(i)
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	rep, err := f.st.VerifyChain(f.ctx, f.ws.ID, store.Live)
+	if err != nil || !rep.OK || rep.Events != 20 || rep.HeadSeq != 20 {
+		t.Fatalf("chain: %+v %v", rep, err)
 	}
 }
 

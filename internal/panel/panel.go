@@ -8,7 +8,6 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"net/netip"
 	"net/url"
 	"strings"
 	"sync"
@@ -122,6 +121,7 @@ func (s *Server) Routes(mux *http.ServeMux) {
 	mux.Handle("GET /api/w/{ws}/customers", w("viewer", s.listCustomers))
 	mux.Handle("GET /api/w/{ws}/customers/{id}", w("viewer", s.getCustomer))
 	mux.Handle("GET /api/w/{ws}/customers/{id}/export", w("viewer", s.exportCustomer))
+	mux.Handle("POST /api/w/{ws}/customers/{id}/erase", w("admin", s.eraseCustomer))
 	mux.Handle("GET /api/w/{ws}/events", w("viewer", s.listEvents))
 	mux.Handle("GET /api/w/{ws}/events/{id}", w("viewer", s.getEvent))
 	mux.Handle("POST /api/w/{ws}/verify", w("viewer", s.verifyChain))
@@ -281,22 +281,25 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) error {
 	if err := httpx.Decode(r, &b); err != nil {
 		return err
 	}
-	ip := httpx.ClientIP(r, s.Cfg.TrustedProxies)
+	ip := httpx.ClientIP(r, s.Cfg.ClientIP())
 	email := store.NormalizeEmail(b.Email)
-	if s.limiter.blocked("ip:"+ip, 30) || s.limiter.blocked("email:"+email, 10) {
+	ipKey, emailKey := "ip:"+ip, "email:"+email
+	// Count the attempt before checking the password so parallel guesses cannot exceed the limit.
+	if !s.limiter.take(map[string]int{ipKey: 30, emailKey: 10}) {
 		return apperr.New(http.StatusTooManyRequests, "rate_limited", "too many attempts; try again in a few minutes")
 	}
 	u, err := s.Store.UserByEmail(r.Context(), s.Store.Pool, email)
 	if err != nil && !apperr.Is(err, "not_found") {
 		return err
 	}
-	if !auth.VerifyPassword(u.PasswordHash, b.Password) || u.DisabledAt != nil {
-		s.limiter.fail("ip:" + ip)
-		s.limiter.fail("email:" + email)
+	// Accounts linked to single sign-on belong to the identity provider: no password sign-in.
+	ok := auth.VerifyPassword(u.PasswordHash, b.Password)
+	if !ok || u.DisabledAt != nil || (u.SSO && s.OIDC != nil) {
 		s.Log.WarnContext(r.Context(), "sign-in failed", "event", "auth.login_failed")
 		return apperr.Unauthorized("email or password is incorrect")
 	}
-	s.limiter.reset("email:" + email)
+	s.limiter.forget(emailKey)
+	s.limiter.release(ipKey)
 	if err := s.startSession(w, r, u); err != nil {
 		return err
 	}
@@ -347,6 +350,11 @@ func (s *Server) completeSetup(w http.ResponseWriter, r *http.Request) error {
 		t, err := s.Store.ConsumeUserToken(r.Context(), tx, auth.HashToken(b.Token))
 		if err != nil {
 			return err
+		}
+		if cur, err := s.Store.UserByID(r.Context(), tx, t.UserID); err != nil {
+			return err
+		} else if cur.SSO {
+			return apperr.Forbidden("this account signs in with single sign-on")
 		}
 		if err := s.Store.SetPassword(r.Context(), tx, t.UserID, auth.HashPassword(b.Password)); err != nil {
 			return err
@@ -467,6 +475,14 @@ func (s *Server) resolveOIDCUser(r *http.Request, id auth.Identity) (store.User,
 			if err := s.Store.LinkOIDC(ctx, tx, u.ID, id.Issuer, id.Subject, id.Name); err != nil {
 				return err
 			}
+			// From now on the identity provider owns the account: drop any password
+			// (it may have been set by whoever held a setup link) and existing sessions.
+			if err := s.Store.ClearPassword(ctx, tx, u.ID); err != nil {
+				return err
+			}
+			if err := s.Store.DeleteUserSessions(ctx, tx, u.ID); err != nil {
+				return err
+			}
 		} else if err != nil {
 			return err
 		}
@@ -536,7 +552,10 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	u := currentUser(r)
-	if u.HasPassword && !auth.VerifyPassword(u.PasswordHash, b.Current) {
+	if u.SSO {
+		return apperr.Forbidden("this account signs in with single sign-on; change the password at your identity provider")
+	}
+	if !u.HasPassword || !auth.VerifyPassword(u.PasswordHash, b.Current) {
 		return apperr.New(400, "wrong_password", "current password is incorrect")
 	}
 	if err := auth.CheckPasswordPolicy(b.New); err != nil {
@@ -560,49 +579,74 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) error {
 
 // ---- rate limiting ----
 
-// limiter counts failed sign-ins per key in a sliding window.
+// limiter counts sign-in attempts per key in a sliding window.
 type limiter struct {
 	mu     sync.Mutex
 	window time.Duration
 	hits   map[string][]time.Time
 }
 
+const limiterMaxKeys = 100000
+
 func newLimiter(window time.Duration) *limiter {
 	return &limiter{window: window, hits: map[string][]time.Time{}}
 }
 
-func (l *limiter) recent(key string) []time.Time {
-	cut := time.Now().Add(-l.window)
+func (l *limiter) recent(key string, now time.Time) []time.Time {
+	cut := now.Add(-l.window)
 	hs := l.hits[key][:0]
 	for _, t := range l.hits[key] {
 		if t.After(cut) {
 			hs = append(hs, t)
 		}
 	}
-	l.hits[key] = hs
+	if len(hs) == 0 {
+		delete(l.hits, key)
+	} else {
+		l.hits[key] = hs
+	}
 	return hs
 }
 
-func (l *limiter) blocked(key string, max int) bool {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return len(l.recent(key)) >= max
-}
-
-func (l *limiter) fail(key string) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if len(l.hits) > 100000 {
-		l.hits = map[string][]time.Time{} // bound memory under abuse
+func (l *limiter) sweep(now time.Time) {
+	for k := range l.hits {
+		l.recent(k, now)
 	}
-	l.hits[key] = append(l.recent(key), time.Now())
 }
 
-func (l *limiter) reset(key string) {
+// take atomically records one attempt for every key if all are below their limits.
+func (l *limiter) take(limits map[string]int) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := time.Now()
+	if len(l.hits) > limiterMaxKeys {
+		l.sweep(now)
+		if len(l.hits) > limiterMaxKeys {
+			return false // fail closed under a flood of distinct keys
+		}
+	}
+	for k, max := range limits {
+		if len(l.recent(k, now)) >= max {
+			return false
+		}
+	}
+	for k := range limits {
+		l.hits[k] = append(l.hits[k], now)
+	}
+	return true
+}
+
+// release removes the most recent attempt of key (a successful sign-in).
+func (l *limiter) release(key string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if hs := l.hits[key]; len(hs) > 0 {
+		l.hits[key] = hs[:len(hs)-1]
+	}
+}
+
+func (l *limiter) forget(key string) {
 	l.mu.Lock()
 	delete(l.hits, key)
 	l.mu.Unlock()
 }
-
-// TrustedProxies is exposed for tests.
-func (s *Server) TrustedProxies() []netip.Prefix { return s.Cfg.TrustedProxies }

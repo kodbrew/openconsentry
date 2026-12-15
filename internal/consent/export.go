@@ -2,6 +2,7 @@ package consent
 
 import (
 	"context"
+	"encoding/hex"
 	"time"
 
 	"github.com/google/uuid"
@@ -28,6 +29,7 @@ type Export struct {
 	Workspace    ExportWorkspace       `json:"workspace"`
 	Mode         store.Mode            `json:"mode"`
 	Customer     store.Customer        `json:"customer"`
+	CustomerSalt string                `json:"customer_salt"`
 	Current      []store.DocumentState `json:"current_state"`
 	Events       []store.Event         `json:"events"`
 	Versions     []ExportVersion       `json:"versions"`
@@ -46,7 +48,8 @@ var verificationSteps = []string{
 	"For each version content, SHA-256 of the UTF-8 bytes of body_html equals its sha256.",
 	"For each event, sha256 equals the sha256 of the referenced version content in the event language.",
 	"For each event, SHA-256 of the UTF-8 bytes of canonical equals hash, and canonical contains prev_hash.",
-	"The canonical JSON fields equal the event fields (id, seq, customer, document, version_id, action, timestamps, ip, user_agent).",
+	"The canonical JSON fields equal the event fields (id, seq, customer_id, document, version_id, action, timestamps and the *_hash fields).",
+	"Personal values are not in the chain. HMAC-SHA256 with key customer_salt (hex-decoded) over the UTF-8 bytes of customer, ip, user_agent and metadata equals subject_hash, ip_hash, ua_hash and metadata_hash. Erased values cannot be checked.",
 	"Events of this customer are a subset of the workspace chain; chain.head_hash is the hash of the latest event of the whole chain at generation time.",
 }
 
@@ -105,7 +108,7 @@ func (s *Service) ExportCustomer(ctx context.Context, sc Scope, customerID uuid.
 	return Export{
 		Format: "openconsentry.export.v1", GeneratedAt: s.Store.Now(),
 		Workspace: ExportWorkspace{ID: sc.Workspace.ID, Slug: sc.Workspace.Slug, Name: sc.Workspace.Name},
-		Mode:      c.Mode, Customer: c, Current: cur, Events: evs, Versions: versions, Chain: chain,
+		Mode:      c.Mode, Customer: c, CustomerSalt: hex.EncodeToString(c.Salt), Current: cur, Events: evs, Versions: versions, Chain: chain,
 		Verification: verificationSteps,
 	}, nil
 }

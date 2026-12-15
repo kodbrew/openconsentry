@@ -100,6 +100,19 @@ func (s *Store) SetPassword(ctx context.Context, q Q, id uuid.UUID, hash string)
 	return err
 }
 
+// ClearPassword removes a user's password.
+func (s *Store) ClearPassword(ctx context.Context, q Q, id uuid.UUID) error {
+	_, err := q.Exec(ctx, `UPDATE users SET password_hash = NULL WHERE id = $1`, id)
+	return err
+}
+
+// MembershipCount returns how many workspaces a user belongs to.
+func (s *Store) MembershipCount(ctx context.Context, q Q, id uuid.UUID) (int, error) {
+	var n int
+	err := q.QueryRow(ctx, `SELECT count(*) FROM workspace_members WHERE user_id = $1`, id).Scan(&n)
+	return n, err
+}
+
 // SetUserDisabled enables or disables a user and drops their sessions.
 func (s *Store) SetUserDisabled(ctx context.Context, q Q, id uuid.UUID, disabled bool) error {
 	if _, err := q.Exec(ctx, `UPDATE users SET disabled_at = CASE WHEN $2 THEN now() ELSE NULL END WHERE id = $1`, id, disabled); err != nil {

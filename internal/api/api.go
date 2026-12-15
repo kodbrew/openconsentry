@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
-	"net/netip"
 	"slices"
 	"strconv"
 	"strings"
@@ -27,7 +26,7 @@ type Server struct {
 	Store          *store.Store
 	Consent        *consent.Service
 	Log            *slog.Logger
-	TrustedProxies []netip.Prefix
+	ClientIP       httpx.ClientIPConfig
 	ClientTokenTTL time.Duration
 }
 
@@ -52,6 +51,7 @@ func (s *Server) Routes(mux *http.ServeMux) {
 	mux.Handle("POST /v1/consents/withdraw", key(s.withdraw))
 	mux.Handle("GET /v1/customers/{id}", key(s.customerStatus))
 	mux.Handle("PUT /v1/customers/{id}", key(s.updateCustomer))
+	mux.Handle("DELETE /v1/customers/{id}", key(s.eraseCustomer))
 	mux.Handle("GET /v1/customers/{id}/events", key(s.customerEvents))
 	mux.Handle("GET /v1/customers/{id}/export", key(s.customerExport))
 	mux.Handle("POST /v1/client-tokens", key(s.createClientToken))
@@ -375,6 +375,21 @@ func (s *Server) updateCustomer(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
+// eraseCustomer removes the customer's personal data (KVKK/GDPR erasure).
+func (s *Server) eraseCustomer(w http.ResponseWriter, r *http.Request) error {
+	sc := scopeFrom(r.Context())
+	c, err := s.Store.CustomerByExternalID(r.Context(), s.Store.Pool, sc.Workspace.ID, sc.Mode, r.PathValue("id"))
+	if err != nil {
+		return err
+	}
+	if err := s.Consent.Erase(r.Context(), sc, c.ID, nil, "api"); err != nil {
+		return err
+	}
+	s.Log.InfoContext(r.Context(), "customer erased", "event", "customer.erased", "workspace", sc.Workspace.Slug, "mode", string(sc.Mode))
+	httpx.JSON(w, 200, map[string]any{"erased": true, "customer_id": c.ID})
+	return nil
+}
+
 func (s *Server) customerEvents(w http.ResponseWriter, r *http.Request) error {
 	sc := scopeFrom(r.Context())
 	c, err := s.Store.CustomerByExternalID(r.Context(), s.Store.Pool, sc.Workspace.ID, sc.Mode, r.PathValue("id"))
@@ -432,7 +447,7 @@ func (s *Server) createClientToken(w http.ResponseWriter, r *http.Request) error
 func customerFrom(ctx context.Context) store.Customer { return ctx.Value(customerKey).(store.Customer) }
 
 func (s *Server) network(r *http.Request) (string, string) {
-	return httpx.ClientIP(r, s.TrustedProxies), r.UserAgent()
+	return httpx.ClientIP(r, s.ClientIP), r.UserAgent()
 }
 
 func (s *Server) clientCheck(w http.ResponseWriter, r *http.Request) error {

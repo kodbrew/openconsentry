@@ -42,6 +42,8 @@ CREATE TABLE workspaces (
     default_language text NOT NULL DEFAULT 'en' CHECK (default_language ~ '^[a-z]{2}$'),
     languages        text[] NOT NULL DEFAULT '{en}',
     allowed_origins  text[] NOT NULL DEFAULT '{}',
+    -- Days after which raw IP and User-Agent values are erased (NULL keeps them).
+    network_retention_days integer CHECK (network_retention_days IS NULL OR network_retention_days BETWEEN 1 AND 36500),
     created_at       timestamptz NOT NULL DEFAULT now(),
     archived_at      timestamptz,
     CHECK (default_language = ANY (languages))
@@ -145,8 +147,12 @@ CREATE TABLE customers (
     external_id  text NOT NULL CHECK (length(external_id) BETWEEN 1 AND 200),
     display_name text NOT NULL DEFAULT '' CHECK (length(display_name) <= 200),
     email        text NOT NULL DEFAULT '' CHECK (length(email) <= 254),
+    -- Key for the HMACs of personal fields in the evidence chain. Deleted on erasure.
+    salt         bytea CHECK (salt IS NULL OR length(salt) = 32),
+    erased_at    timestamptz,
     created_at   timestamptz NOT NULL DEFAULT now(),
     last_seen_at timestamptz NOT NULL DEFAULT now(),
+    CHECK ((erased_at IS NULL) = (salt IS NOT NULL)),
     UNIQUE (workspace_id, mode, external_id),
     UNIQUE (workspace_id, mode, id)
 );
@@ -162,14 +168,15 @@ CREATE TABLE client_tokens (
 );
 CREATE INDEX client_tokens_expiry_idx ON client_tokens (expires_at);
 
--- Evidence. Rows are never updated or deleted.
+-- Evidence. Rows are never updated or deleted. Personal data is not stored
+-- here: only HMACs keyed with the customer's salt (see event_personal).
 CREATE TABLE consent_events (
     id              uuid PRIMARY KEY,
     workspace_id    uuid NOT NULL REFERENCES workspaces ON DELETE RESTRICT,
     mode            text NOT NULL CHECK (mode IN ('live', 'test')),
     seq             bigint NOT NULL CHECK (seq > 0),
     customer_id     uuid NOT NULL,
-    external_id     text NOT NULL,
+    subject_hash    bytea NOT NULL CHECK (length(subject_hash) = 32),
     document_id     uuid NOT NULL,
     document_key    text NOT NULL,
     version_id      uuid NOT NULL,
@@ -179,9 +186,9 @@ CREATE TABLE consent_events (
     action          text NOT NULL CHECK (action IN ('accepted', 'declined', 'withdrawn')),
     gate_key        text NOT NULL DEFAULT '',
     source          text NOT NULL CHECK (source IN ('api', 'client', 'import')),
-    ip              text NOT NULL DEFAULT '',
-    user_agent      text NOT NULL DEFAULT '',
-    metadata        text NOT NULL DEFAULT '{}',
+    ip_hash         bytea NOT NULL CHECK (length(ip_hash) = 32),
+    ua_hash         bytea NOT NULL CHECK (length(ua_hash) = 32),
+    metadata_hash   bytea NOT NULL CHECK (length(metadata_hash) = 32),
     idempotency_key text NOT NULL DEFAULT '',
     occurred_at     timestamptz NOT NULL,
     recorded_at     timestamptz NOT NULL,
@@ -195,6 +202,22 @@ CREATE TABLE consent_events (
 CREATE INDEX consent_events_customer_idx ON consent_events (customer_id, seq);
 CREATE INDEX consent_events_recent_idx ON consent_events (workspace_id, mode, recorded_at DESC);
 CREATE INDEX consent_events_version_idx ON consent_events (version_id);
+
+-- Raw personal values of an event. Erasable: retention clears ip/user_agent,
+-- customer erasure clears everything. The chain keeps verifying either way.
+CREATE TABLE event_personal (
+    event_id          uuid PRIMARY KEY REFERENCES consent_events ON DELETE RESTRICT,
+    customer_id       uuid NOT NULL REFERENCES customers ON DELETE RESTRICT,
+    external_id       text,
+    ip                text,
+    user_agent        text,
+    metadata          text,
+    recorded_at       timestamptz NOT NULL,
+    network_erased_at timestamptz,
+    erased_at         timestamptz
+);
+CREATE INDEX event_personal_customer_idx ON event_personal (customer_id);
+CREATE INDEX event_personal_retention_idx ON event_personal (recorded_at) WHERE network_erased_at IS NULL;
 
 CREATE TABLE chain_heads (
     workspace_id uuid NOT NULL REFERENCES workspaces ON DELETE RESTRICT,

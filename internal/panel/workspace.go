@@ -621,6 +621,27 @@ func (s *Server) exportCustomer(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
+func (s *Server) eraseCustomer(w http.ResponseWriter, r *http.Request) error {
+	id, err := pathUUID(r, "id", "customer")
+	if err != nil {
+		return err
+	}
+	var b struct {
+		Confirm string `json:"confirm"`
+	}
+	if err := httpx.Decode(r, &b); err != nil {
+		return err
+	}
+	if b.Confirm != "erase" {
+		return apperr.Invalid(`send {"confirm":"erase"} to erase this customer's personal data`)
+	}
+	if err := s.Consent.Erase(r.Context(), consent.Scope{Workspace: currentWS(r)}, id, userID(r), "panel"); err != nil {
+		return err
+	}
+	httpx.JSON(w, 200, map[string]any{"erased": true})
+	return nil
+}
+
 func (s *Server) listEvents(w http.ResponseWriter, r *http.Request) error {
 	mode, err := modeParam(r)
 	if err != nil {
@@ -919,9 +940,15 @@ func (s *Server) memberPasswordLink(w http.ResponseWriter, r *http.Request) erro
 		if err != nil {
 			return err
 		}
-		// Only for members who have not set a password; resetting existing accounts is an instance-admin action.
-		if u.HasPassword || u.LastLoginAt != nil {
-			return apperr.Forbidden("ask an instance administrator to reset this account")
+		// Only for pending accounts that exist solely for this workspace. Anything else
+		// (other memberships, instance administrators, SSO, any past sign-in) is an
+		// instance-admin action, so a workspace admin cannot take over a wider account.
+		n, err := s.Store.MembershipCount(r.Context(), tx, u.ID)
+		if err != nil {
+			return err
+		}
+		if u.HasPassword || u.LastLoginAt != nil || u.SSO || u.IsSuperadmin || n != 1 {
+			return apperr.Forbidden("ask an instance administrator to send this person a sign-in link")
 		}
 		if link, err = s.passwordLink(r, tx, u, "setup"); err != nil {
 			return err

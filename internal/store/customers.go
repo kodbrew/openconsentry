@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"crypto/rand"
 	"strings"
 	"time"
 
@@ -18,21 +19,34 @@ type Customer struct {
 	Mode        Mode      `json:"mode"`
 	ExternalID  string    `json:"external_id"`
 	DisplayName string    `json:"display_name"`
-	Email       string    `json:"email"`
-	CreatedAt   time.Time `json:"created_at"`
-	LastSeenAt  time.Time `json:"last_seen_at"`
+	Email       string     `json:"email"`
+	Salt        []byte     `json:"-"`
+	ErasedAt    *time.Time `json:"erased_at"`
+	CreatedAt   time.Time  `json:"created_at"`
+	LastSeenAt  time.Time  `json:"last_seen_at"`
 }
 
-const custCols = `id, workspace_id, mode, external_id, display_name, email, created_at, last_seen_at`
+const custCols = `id, workspace_id, mode, external_id, display_name, email, salt, erased_at, created_at, last_seen_at`
 
 func scanCustomer(r pgx.Row) (Customer, error) {
 	var c Customer
-	err := r.Scan(&c.ID, &c.WorkspaceID, &c.Mode, &c.ExternalID, &c.DisplayName, &c.Email, &c.CreatedAt, &c.LastSeenAt)
+	err := r.Scan(&c.ID, &c.WorkspaceID, &c.Mode, &c.ExternalID, &c.DisplayName, &c.Email, &c.Salt, &c.ErasedAt, &c.CreatedAt, &c.LastSeenAt)
 	return c, err
+}
+
+func newSalt() []byte {
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		panic(err)
+	}
+	return b
 }
 
 // ValidExternalID checks a customer id supplied by an application.
 func ValidExternalID(id string) error {
+	if strings.HasPrefix(id, "erased:") {
+		return apperr.Invalid("customer ids starting with \"erased:\" are reserved")
+	}
 	if id == "" || len(id) > 200 || strings.TrimSpace(id) != id {
 		return apperr.Invalid("customer must be 1-200 characters without surrounding spaces")
 	}
@@ -49,9 +63,9 @@ func (s *Store) EnsureCustomer(ctx context.Context, q Q, workspaceID uuid.UUID, 
 	if err := ValidExternalID(externalID); err != nil {
 		return Customer{}, err
 	}
-	c, err := scanCustomer(q.QueryRow(ctx, `INSERT INTO customers (workspace_id, mode, external_id) VALUES ($1, $2, $3)
+	c, err := scanCustomer(q.QueryRow(ctx, `INSERT INTO customers (workspace_id, mode, external_id, salt) VALUES ($1, $2, $3, $4)
 		ON CONFLICT (workspace_id, mode, external_id) DO UPDATE SET last_seen_at = now()
-		RETURNING `+custCols, workspaceID, mode, externalID))
+		RETURNING `+custCols, workspaceID, mode, externalID, newSalt()))
 	return c, err
 }
 
@@ -87,7 +101,7 @@ func (s *Store) UpdateCustomerProfile(ctx context.Context, q Q, workspaceID uuid
 	if p.Email != nil {
 		email = NormalizeEmail(*p.Email)
 	}
-	c, err = scanCustomer(q.QueryRow(ctx, `UPDATE customers SET display_name = $2, email = $3 WHERE id = $1 RETURNING `+custCols, c.ID, name, email))
+	c, err = scanCustomer(q.QueryRow(ctx, `UPDATE customers SET display_name = $2, email = $3 WHERE id = $1 AND erased_at IS NULL RETURNING `+custCols, c.ID, name, email))
 	if isCheck(err) {
 		return c, apperr.Invalid("display name or email is too long")
 	}
@@ -159,7 +173,7 @@ func (s *Store) ListCustomers(ctx context.Context, q Q, workspaceID uuid.UUID, f
 		}
 	}
 	sql := `WITH ` + currentVersionsCTE + `
-	SELECT c.id, c.workspace_id, c.mode, c.external_id, c.display_name, c.email, c.created_at, c.last_seen_at,
+	SELECT c.id, c.workspace_id, c.mode, c.external_id, c.display_name, c.email, c.erased_at, c.created_at, c.last_seen_at,
 		st.accepted, st.outdated, st.declined
 	FROM customers c
 	CROSS JOIN LATERAL (
@@ -177,7 +191,7 @@ func (s *Store) ListCustomers(ctx context.Context, q Q, workspaceID uuid.UUID, f
 	}
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (CustomerRow, error) {
 		var c CustomerRow
-		err := r.Scan(&c.ID, &c.WorkspaceID, &c.Mode, &c.ExternalID, &c.DisplayName, &c.Email, &c.CreatedAt, &c.LastSeenAt,
+		err := r.Scan(&c.ID, &c.WorkspaceID, &c.Mode, &c.ExternalID, &c.DisplayName, &c.Email, &c.ErasedAt, &c.CreatedAt, &c.LastSeenAt,
 			&c.Accepted, &c.Outdated, &c.Declined)
 		return c, err
 	})
@@ -265,4 +279,36 @@ func (s *Store) ClientTokenByHash(ctx context.Context, q Q, hash []byte) (Client
 		WHERE t.token_hash = $1 AND t.expires_at > now() AND w.archived_at IS NULL`, hash).
 		Scan(&t.WorkspaceID, &t.Mode, &t.CustomerID, &t.ExpiresAt)
 	return t, notFound(err, "client token")
+}
+
+// EraseCustomer removes a customer's personal data: their id, profile, salt and
+// the raw values of their events. Decisions and the chain remain, unlinkable.
+func (s *Store) EraseCustomer(ctx context.Context, q Q, workspaceID, customerID uuid.UUID) error {
+	tag, err := q.Exec(ctx, `UPDATE customers SET external_id = 'erased:' || id::text, display_name = '', email = '',
+		salt = NULL, erased_at = now() WHERE workspace_id = $1 AND id = $2 AND erased_at IS NULL`, workspaceID, customerID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return apperr.NotFound("customer")
+	}
+	if _, err := q.Exec(ctx, `UPDATE event_personal SET external_id = NULL, ip = NULL, user_agent = NULL, metadata = NULL,
+		erased_at = now(), network_erased_at = coalesce(network_erased_at, now()) WHERE customer_id = $1`, customerID); err != nil {
+		return err
+	}
+	_, err = q.Exec(ctx, `DELETE FROM client_tokens WHERE customer_id = $1`, customerID)
+	return err
+}
+
+// ApplyNetworkRetention clears raw IP and User-Agent values older than each
+// workspace's network_retention_days. It returns the number of events changed.
+func (s *Store) ApplyNetworkRetention(ctx context.Context, q Q) (int64, error) {
+	tag, err := q.Exec(ctx, `UPDATE event_personal p SET ip = NULL, user_agent = NULL, network_erased_at = now()
+		FROM consent_events e JOIN workspaces w ON w.id = e.workspace_id
+		WHERE p.event_id = e.id AND p.network_erased_at IS NULL AND w.network_retention_days IS NOT NULL
+		  AND p.recorded_at < now() - make_interval(days => w.network_retention_days)`)
+	if err != nil {
+		return 0, err
+	}
+	return tag.RowsAffected(), nil
 }

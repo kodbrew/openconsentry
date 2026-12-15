@@ -162,6 +162,13 @@ func serve() error {
 				if err := st.PurgeExpired(ctx, pool); err != nil && ctx.Err() == nil {
 					log.Warn("purge of expired sessions failed", "event", "job.purge_failed", obs.Err(err))
 				}
+				start := time.Now()
+				if n, err := st.ApplyNetworkRetention(ctx, pool); err != nil && ctx.Err() == nil {
+					log.Warn("network data retention failed", "event", "job.retention_failed", "job", "retention", obs.Err(err))
+				} else if n > 0 {
+					log.Info("network data erased by retention", "event", "job.finished", "job", "retention",
+						"count", n, "duration_ms", time.Since(start).Milliseconds())
+				}
 			}
 		}
 	}()

@@ -4,6 +4,7 @@
 package config
 
 import (
+	"github.com/kodbrew/openconsentry/internal/httpx"
 	"fmt"
 	"net/netip"
 	"net/url"
@@ -21,6 +22,7 @@ type Config struct {
 	LogLevel       string
 	SecureCookies  bool
 	TrustedProxies []netip.Prefix
+	ClientIPHeader string
 	SessionTTL     time.Duration
 
 	LocalAuth bool
@@ -41,6 +43,11 @@ type Config struct {
 
 // OIDCEnabled reports whether OIDC login is configured.
 func (c Config) OIDCEnabled() bool { return c.OIDCIssuer != "" }
+
+// ClientIP returns the client address configuration.
+func (c Config) ClientIP() httpx.ClientIPConfig {
+	return httpx.ClientIPConfig{Trusted: c.TrustedProxies, Header: c.ClientIPHeader}
+}
 
 func get(name string) (string, error) {
 	if f := os.Getenv(name + "_FILE"); f != "" {
@@ -104,6 +111,7 @@ func Load() (Config, error) {
 		OIDCAutoCreate:   boolean("OC_OIDC_AUTO_CREATE", false),
 		OIDCButtonLabel:  str("OC_OIDC_BUTTON_LABEL", "Single sign-on"),
 		ClientTokenTTL:   dur("OC_CLIENT_TOKEN_TTL", 15*time.Minute),
+		ClientIPHeader:   strings.ToLower(str("OC_CLIENT_IP_HEADER", "x-forwarded-for")),
 		AutoMigrate:      boolean("OC_AUTO_MIGRATE", false),
 	}
 	if c.DatabaseURL == "" {
@@ -126,6 +134,11 @@ func Load() (Config, error) {
 			pfx = netip.PrefixFrom(addr, addr.BitLen())
 		}
 		c.TrustedProxies = append(c.TrustedProxies, pfx)
+	}
+	switch c.ClientIPHeader {
+	case "x-forwarded-for", "cf-connecting-ip", "x-real-ip", "true-client-ip":
+	default:
+		errs = append(errs, "OC_CLIENT_IP_HEADER must be x-forwarded-for, cf-connecting-ip, x-real-ip or true-client-ip")
 	}
 	switch c.LogLevel {
 	case "debug", "info", "warn", "error":

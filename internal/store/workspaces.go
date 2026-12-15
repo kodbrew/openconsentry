@@ -20,15 +20,16 @@ type Workspace struct {
 	DefaultLanguage string     `json:"default_language"`
 	Languages       []string   `json:"languages"`
 	AllowedOrigins  []string   `json:"allowed_origins"`
+	RetentionDays   *int       `json:"network_retention_days"`
 	CreatedAt       time.Time  `json:"created_at"`
 	ArchivedAt      *time.Time `json:"archived_at"`
 }
 
-const wsCols = `id, slug, name, default_language, languages, allowed_origins, created_at, archived_at`
+const wsCols = `id, slug, name, default_language, languages, allowed_origins, network_retention_days, created_at, archived_at`
 
 func scanWS(r pgx.Row) (Workspace, error) {
 	var w Workspace
-	err := r.Scan(&w.ID, &w.Slug, &w.Name, &w.DefaultLanguage, &w.Languages, &w.AllowedOrigins, &w.CreatedAt, &w.ArchivedAt)
+	err := r.Scan(&w.ID, &w.Slug, &w.Name, &w.DefaultLanguage, &w.Languages, &w.AllowedOrigins, &w.RetentionDays, &w.CreatedAt, &w.ArchivedAt)
 	return w, err
 }
 
@@ -45,6 +46,7 @@ type WorkspaceInput struct {
 	DefaultLanguage string   `json:"default_language"`
 	Languages       []string `json:"languages"`
 	AllowedOrigins  []string `json:"allowed_origins"`
+	RetentionDays   *int     `json:"network_retention_days"`
 }
 
 func (in *WorkspaceInput) normalize() error {
@@ -85,6 +87,9 @@ func (in *WorkspaceInput) normalize() error {
 		origins = append(origins, o)
 	}
 	in.AllowedOrigins = origins
+	if in.RetentionDays != nil && (*in.RetentionDays < 1 || *in.RetentionDays > 36500) {
+		return apperr.Invalid("network retention must be between 1 and 36500 days")
+	}
 	return nil
 }
 
@@ -93,8 +98,8 @@ func (s *Store) CreateWorkspace(ctx context.Context, q Q, in WorkspaceInput) (Wo
 	if err := in.normalize(); err != nil {
 		return Workspace{}, err
 	}
-	w, err := scanWS(q.QueryRow(ctx, `INSERT INTO workspaces (slug, name, default_language, languages, allowed_origins)
-		VALUES ($1, $2, $3, $4, $5) RETURNING `+wsCols, in.Slug, in.Name, in.DefaultLanguage, in.Languages, in.AllowedOrigins))
+	w, err := scanWS(q.QueryRow(ctx, `INSERT INTO workspaces (slug, name, default_language, languages, allowed_origins, network_retention_days)
+		VALUES ($1, $2, $3, $4, $5, $6) RETURNING `+wsCols, in.Slug, in.Name, in.DefaultLanguage, in.Languages, in.AllowedOrigins, in.RetentionDays))
 	if isUnique(err) {
 		return w, apperr.Conflict("slug_taken", "a workspace with this slug already exists")
 	}
@@ -111,8 +116,8 @@ func (s *Store) UpdateWorkspace(ctx context.Context, q Q, id uuid.UUID, in Works
 	if err := in.normalize(); err != nil {
 		return Workspace{}, err
 	}
-	w, err := scanWS(q.QueryRow(ctx, `UPDATE workspaces SET name = $2, default_language = $3, languages = $4, allowed_origins = $5
-		WHERE id = $1 RETURNING `+wsCols, id, in.Name, in.DefaultLanguage, in.Languages, in.AllowedOrigins))
+	w, err := scanWS(q.QueryRow(ctx, `UPDATE workspaces SET name = $2, default_language = $3, languages = $4, allowed_origins = $5,
+		network_retention_days = $6 WHERE id = $1 RETURNING `+wsCols, id, in.Name, in.DefaultLanguage, in.Languages, in.AllowedOrigins, in.RetentionDays))
 	return w, notFound(err, "workspace")
 }
 
@@ -152,7 +157,7 @@ func (s *Store) ListWorkspaces(ctx context.Context, q Q) ([]WorkspaceWithRole, e
 // ListUserWorkspaces returns the workspaces a user belongs to.
 func (s *Store) ListUserWorkspaces(ctx context.Context, q Q, userID uuid.UUID) ([]WorkspaceWithRole, error) {
 	rows, err := q.Query(ctx, `SELECT w.id, w.slug, w.name, w.default_language, w.languages, w.allowed_origins,
-		w.created_at, w.archived_at, m.role
+		w.network_retention_days, w.created_at, w.archived_at, m.role
 		FROM workspaces w JOIN workspace_members m ON m.workspace_id = w.id
 		WHERE m.user_id = $1 ORDER BY w.name`, userID)
 	if err != nil {
@@ -164,7 +169,7 @@ func (s *Store) ListUserWorkspaces(ctx context.Context, q Q, userID uuid.UUID) (
 func collectWSRole(rows pgx.Rows) ([]WorkspaceWithRole, error) {
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (WorkspaceWithRole, error) {
 		var w WorkspaceWithRole
-		err := r.Scan(&w.ID, &w.Slug, &w.Name, &w.DefaultLanguage, &w.Languages, &w.AllowedOrigins, &w.CreatedAt, &w.ArchivedAt, &w.Role)
+		err := r.Scan(&w.ID, &w.Slug, &w.Name, &w.DefaultLanguage, &w.Languages, &w.AllowedOrigins, &w.RetentionDays, &w.CreatedAt, &w.ArchivedAt, &w.Role)
 		return w, err
 	})
 }

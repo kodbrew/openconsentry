@@ -2,6 +2,8 @@ module github.com/kodbrew/openconsentry
 
 go 1.26.2
 
+toolchain go1.26.12
+
 require (
 	github.com/coreos/go-oidc/v3 v3.22.0
 	github.com/exaring/otelpgx v0.14.0

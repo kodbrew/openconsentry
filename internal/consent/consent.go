@@ -488,3 +488,17 @@ func (s *Service) Status(ctx context.Context, sc Scope, externalID string) (Cust
 	docs, err := s.Store.CustomerDocuments(ctx, s.Store.Pool, sc.Workspace.ID, c.ID)
 	return CustomerStatus{Customer: c, Documents: docs}, err
 }
+
+// Erase removes a customer's personal data. Evidence of decisions remains but can no longer be linked to them.
+func (s *Service) Erase(ctx context.Context, sc Scope, customerID uuid.UUID, actor *uuid.UUID, via string) error {
+	return s.Store.Tx(ctx, func(tx pgx.Tx) error {
+		c, err := s.Store.CustomerByID(ctx, tx, sc.Workspace.ID, customerID)
+		if err != nil {
+			return err
+		}
+		if err := s.Store.EraseCustomer(ctx, tx, sc.Workspace.ID, c.ID); err != nil {
+			return err
+		}
+		return s.Store.Audit(ctx, tx, &sc.Workspace.ID, actor, "customer.erased", c.ID.String(), map[string]any{"mode": c.Mode, "via": via})
+	})
+}
