@@ -42,6 +42,7 @@ import { LanguageTabs } from '@/components/doc/language-tabs'
 import { PublishDialog } from '@/components/doc/publish-dialog'
 import { CustomerPreview } from '@/components/doc/preview'
 import { Compare } from '@/components/doc/compare'
+import { MachineNotice, TranslateMenu, TranslateOptions, TranslateProgress, useMachineTranslation, useTranslateFlow } from '@/components/doc/translate'
 
 type UrlTab = 'edit' | 'read' | 'preview' | 'compare'
 type Tab = 'text' | 'preview' | 'compare'
@@ -430,11 +431,16 @@ function DraftView({
   const { t, locale, number } = useI18n()
   const [words, setWords] = useState(0)
   const prev = useVersion(docId, previous ?? undefined)
+  const def = langs[0]
+  const mt = useMachineTranslation()
+  const flow = useTranslateFlow({ docId, def, model })
   if (model.error) return <ErrorNote error={model.error} />
   if (!model.ready) return <Skeleton className="h-[32rem]" />
   const c = model.contents[lang]
-  const def = langs[0]
   const name = (l: string) => languageName(l, locale)
+  // Machine translation starts from the default language's text, as it is now.
+  const canTranslate = mt.enabled && !readOnly && lang !== def && hasContent(model.contents[def])
+  const translating = flow.running?.lang === lang ? flow.running : null
 
   return (
     <div className="space-y-3">
@@ -453,7 +459,11 @@ function DraftView({
 
       {c && lang !== def && <p className="-mt-1 text-[12.5px] text-muted">{t('doc.otherLangNote', { lang: name(lang), def: name(def) })}</p>}
 
-      {!c ? (
+      {c && !translating && flow.machine[lang] && <MachineNotice onDismiss={() => flow.dismiss(lang)} />}
+
+      {translating ? (
+        <TranslateProgress provider={translating.provider} def={def} />
+      ) : !c ? (
         <EmptyLanguage
           lang={lang}
           def={def}
@@ -463,6 +473,7 @@ function DraftView({
           onPrevious={(from) => model.startLanguage(lang, from)}
           onCopy={() => model.startLanguage(lang, model.contents[def])}
           onBlank={() => model.startLanguage(lang, { language: lang, title: lang === def ? docName : '', body_html: '' })}
+          translate={canTranslate ? <TranslateOptions providers={mt.providers} def={def} lang={lang} flow={flow} /> : undefined}
         />
       ) : (
         <div className="rounded-lg border border-rule bg-sheet shadow-[0_1px_2px_rgb(14_18_34/0.04)] transition-colors focus-within:border-rule-strong">
@@ -475,6 +486,7 @@ function DraftView({
             placeholder={t('doc.bodyPlaceholder')}
             stickyClassName="top-14 lg:top-[108px] rounded-t-lg"
             bodyClassName="px-5 pb-16 sm:px-12"
+            toolbarEnd={canTranslate ? <TranslateMenu providers={mt.providers} def={def} lang={lang} flow={flow} /> : undefined}
             header={
               <div className="mx-auto max-w-[68ch] px-5 pt-8 pb-4 sm:box-content sm:px-12 sm:pt-10">
                 <input
@@ -493,6 +505,7 @@ function DraftView({
           />
         </div>
       )}
+      {flow.dialog}
     </div>
   )
 }
@@ -506,6 +519,7 @@ function EmptyLanguage({
   onPrevious,
   onCopy,
   onBlank,
+  translate,
 }: {
   lang: string
   def: string
@@ -515,6 +529,8 @@ function EmptyLanguage({
   onPrevious: (from: Content) => void
   onCopy: () => void
   onBlank: () => void
+  /** Machine translation buttons, when this person may use them. */
+  translate?: ReactNode
 }) {
   const { t, locale } = useI18n()
   const name = (l: string) => languageName(l, locale)
@@ -538,6 +554,7 @@ function EmptyLanguage({
               {t('doc.copyFrom', { lang: name(def) })}
             </Button>
           )}
+          {translate}
           <Button onClick={onBlank}>
             <FilePen />
             {t('doc.startBlank')}
@@ -596,7 +613,11 @@ function ReadView({
           </div>
           {c.sha256 && (
             <footer className="flex flex-wrap items-center gap-2 border-t border-rule px-5 py-3 text-[12px] text-muted sm:px-12">
-              <span>{t('doc.fingerprint')}</span>
+              <Tip content={t('doc.fingerprintHint')}>
+                <span tabIndex={0} className="cursor-help underline decoration-dotted underline-offset-2">
+                  {t('doc.fingerprint')}
+                </span>
+              </Tip>
               <Mono className="min-w-0 truncate text-[11.5px] text-muted">{c.sha256}</Mono>
               <CopyButton value={c.sha256} />
             </footer>

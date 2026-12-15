@@ -64,7 +64,7 @@ You can also export a customer's evidence as one bundle, for a data request or a
 
 ## Why the chain
 
-Each evidence record includes a fingerprint (SHA-256) of itself and of the record before it. Change or delete any past record and every fingerprint after it stops matching. **Verify** in the panel recomputes the whole chain and names the first record that doesn't match. Use it:
+Each evidence record includes a fingerprint (SHA-256) of itself and of the record before it. Change or delete any past record and every fingerprint after it stops matching. **Verify evidence** on the panel's Evidence page recomputes the whole chain and names the first record that doesn't match. Use it:
 - before handing evidence to an auditor or a court;
 - after restoring a backup;
 - as a routine check.

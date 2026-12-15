@@ -4,7 +4,7 @@ import { toast } from 'sonner'
 import { Plus, X } from 'lucide-react'
 import { patch } from '@/lib/api'
 import { useWsApi } from '@/lib/ws'
-import { can, useWorkspace } from '@/lib/session'
+import { can, useMe, useWorkspace } from '@/lib/session'
 import type { Workspace } from '@/lib/types'
 import { useI18n } from '@/i18n'
 import { PageHeader } from '@/components/shell'
@@ -19,6 +19,7 @@ import { Badge, ErrorNote, Mono, Panel, PanelHeader } from '@/components/ui/misc
 export function SettingsPage() {
   const { t, locale } = useI18n()
   const { ws, role } = useWorkspace()
+  const providers = useMe().data?.translation_providers ?? []
   const api = useWsApi()
   const qc = useQueryClient()
   const editable = can(role, 'admin')
@@ -166,6 +167,17 @@ export function SettingsPage() {
             {t('settings.days')}
           </label>
           <p className="text-[12.5px] text-muted">{t('settings.retentionNote')}</p>
+        </div>
+      </Panel>
+
+      <Panel>
+        <PanelHeader title={t('translate.settingsTitle')} description={t('translate.settingsHint')} />
+        <div className="space-y-2 p-4 text-[13.5px]">
+          <p className="flex items-center gap-2">
+            {ws.ai_translation ? <Badge tone="seal">{t('translate.settingsOn')}</Badge> : <Badge>{t('translate.settingsOff')}</Badge>}
+            {ws.ai_translation && providers.length === 0 && <span className="text-[12.5px] text-amber">{t('translate.settingsNoProvider')}</span>}
+          </p>
+          <p className="text-[12.5px] text-muted">{t('translate.settingsWho')}</p>
         </div>
       </Panel>
     </form>

@@ -41,7 +41,7 @@ Because each event includes the previous hash, changing or deleting any event br
 
 ## Verifying
 
-**Verify** in the panel (publishers and admins), or `openconsentry verify --workspace SLUG [--mode live|test]`, reads the whole chain in one consistent snapshot and checks:
+**Verify evidence** on the panel's Evidence page (publishers and admins), or `openconsentry verify --workspace SLUG [--mode live|test]`, reads the whole chain in one consistent snapshot and checks:
 - every `hash` is the SHA-256 of its `canonical`;
 - every `canonical` matches the stored fields;
 - every `prev_hash` is the previous event's `hash`;

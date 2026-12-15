@@ -222,9 +222,18 @@ function ChainCheck() {
           <p className="text-[14px] font-medium">
             {!rep ? t('evidence.chainTitle') : rep.ok ? t('evidence.chainOk', { n: number(rep.events) }) : t('evidence.chainBroken', { seq: rep.first_bad_seq ?? '?' })}
           </p>
-          <p className="mt-0.5 text-[12.5px] text-muted">
-            {!rep ? t('evidence.chainHint') : rep.ok ? t('evidence.chainOkHint', { n: number(rep.personal_checked), when: dateTime(rep.checked_at) }) : rep.problem}
-          </p>
+          {!rep ? (
+            <>
+              <p className="mt-0.5 text-[12.5px] text-muted">{t('evidence.chainHint')}</p>
+              <p className="mt-1 text-[12.5px] text-muted">{t('evidence.chainWhen')}</p>
+            </>
+          ) : rep.ok ? (
+            <p className="mt-0.5 text-[12.5px] text-muted">{t('evidence.chainOkHint', { n: number(rep.personal_checked), when: dateTime(rep.checked_at) })}</p>
+          ) : (
+            <p className="mt-0.5 text-[12.5px] text-muted">
+              {t('evidence.chainBrokenHint')} <span className="font-mono text-[12px] text-ink-2">{rep.problem}</span>
+            </p>
+          )}
           {rep && (
             <p className="mt-1 flex items-center gap-1 text-[12px] text-muted">
               {t('evidence.head')} <Mono className="truncate text-[11.5px] text-muted">{rep.head_hash.slice(0, 24)}…</Mono>
@@ -244,10 +253,13 @@ function ChainCheck() {
 /** Everything recorded for one decision, including what makes it verifiable. */
 export function EventDetail({ event: e }: { event: ConsentEvent }) {
   const { t, dateTime, locale } = useI18n()
-  const row = (label: string, value: React.ReactNode) => (
-    <div className="grid grid-cols-[9rem_minmax(0,1fr)] gap-3 border-b border-rule py-2 last:border-b-0">
+  const row = (label: string, value: React.ReactNode, hint?: string) => (
+    <div className="grid grid-cols-[10rem_minmax(0,1fr)] gap-3 border-b border-rule py-2 last:border-b-0">
       <dt className="text-[13px] text-muted">{label}</dt>
-      <dd className="min-w-0 text-[13.5px] break-words">{value}</dd>
+      <dd className="min-w-0 text-[13.5px] break-words">
+        {value}
+        {hint && <span className="mt-1 block text-[12px] leading-snug text-muted">{hint}</span>}
+      </dd>
     </div>
   )
   const hash = (h: string) => (
@@ -267,7 +279,7 @@ export function EventDetail({ event: e }: { event: ConsentEvent }) {
             {e.document_name || e.document} v{e.version} · {languageName(e.language, locale)} <Mono className="text-muted">{e.document}</Mono>
           </span>,
         )}
-        {row(t('evidence.textHash'), hash(e.sha256))}
+        {row(t('evidence.textHash'), hash(e.sha256), t('evidence.textHashHint'))}
         {e.gate &&
           row(
             t('evidence.gate'),
@@ -307,6 +319,7 @@ export function EventDetail({ event: e }: { event: ConsentEvent }) {
           <Link2 className="size-4 text-muted" />
           {t('evidence.chainPosition', { seq: e.seq })}
         </p>
+        <p className="mt-1 text-[12px] leading-snug text-muted">{t('evidence.chainPositionHint')}</p>
         <dl className="mt-2">
           {row(t('evidence.prevHash'), hash(e.prev_hash))}
           {row(t('evidence.hash'), hash(e.hash))}
@@ -315,6 +328,7 @@ export function EventDetail({ event: e }: { event: ConsentEvent }) {
       </div>
       <details>
         <summary className="cursor-pointer text-[13px] text-muted">{t('evidence.canonical')}</summary>
+        <p className="mt-2 text-[12px] leading-snug text-muted">{t('evidence.canonicalHint')}</p>
         <pre className="mt-2 overflow-x-auto rounded bg-wash p-3 font-mono text-[11.5px] leading-relaxed">{e.canonical}</pre>
       </details>
       <Badge tone="neutral">{e.mode === 'test' ? t('mode.test') : t('mode.live')}</Badge>

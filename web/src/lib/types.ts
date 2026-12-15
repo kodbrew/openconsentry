@@ -21,6 +21,8 @@ export interface Workspace {
   languages: string[]
   allowed_origins: string[]
   network_retention_days: number | null
+  /** Editors may send document text to a machine translation provider. Set by an instance admin. */
+  ai_translation: boolean
   created_at: string
   archived_at: string | null
   role?: Role
@@ -31,7 +33,11 @@ export interface Me {
   workspaces: Workspace[]
   csrf_token: string
   local_auth: boolean
+  /** Machine translation providers configured on this server, by name only. */
+  translation_providers?: TranslationProvider[]
 }
+
+export type TranslationProvider = 'deepl' | 'openai'
 
 export interface Version {
   id: string

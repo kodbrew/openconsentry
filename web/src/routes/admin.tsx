@@ -17,6 +17,7 @@ import { LanguagePicker } from '@/components/ui/language-picker'
 import { languageName } from '@/lib/languages'
 import { Menu, MenuContent, MenuItem, MenuTrigger } from '@/components/ui/menu'
 import { Badge, ErrorNote, Mono, Panel, PanelHeader } from '@/components/ui/misc'
+import { Switch } from '@/components/ui/switch'
 
 export function AdminPage() {
   const { t } = useI18n()
@@ -47,8 +48,24 @@ export function AdminPage() {
 function Workspaces() {
   const { t, date, locale } = useI18n()
   const qc = useQueryClient()
+  const me = useMe().data!
+  const providers = me.translation_providers ?? []
   const [creating, setCreating] = useState(false)
+  const [toggling, setToggling] = useState<string | null>(null)
   const q = useQuery({ queryKey: ['admin-workspaces'], queryFn: () => get<{ workspaces: Workspace[] }>('/api/admin/workspaces') })
+  const setTranslation = async (w: Workspace, on: boolean) => {
+    setToggling(w.id)
+    try {
+      await patch(`/api/admin/workspaces/${w.slug}`, { ai_translation: on })
+      await qc.invalidateQueries({ queryKey: ['admin-workspaces'] })
+      qc.invalidateQueries({ queryKey: ['me'] })
+      toast.success(t(on ? 'admin.aiTranslationTurnedOn' : 'admin.aiTranslationTurnedOff', { name: w.name }))
+    } catch (e) {
+      toast.error((e as Error).message)
+    } finally {
+      setToggling(null)
+    }
+  }
   const archive = async (w: Workspace, archived: boolean) => {
     try {
       await post(`/api/admin/workspaces/${w.slug}/archive`, { archived })
@@ -76,6 +93,7 @@ function Workspaces() {
           columns={[
             { label: t('settings.name'), bar: 'w-32', sub: 'w-20' },
             { label: t('settings.languages'), bar: 'w-28' },
+            { label: t('admin.aiTranslation'), bar: 'w-10' },
             { label: t('admin.created'), bar: 'w-20' },
             { className: 'text-right', shape: 'control', bar: 'w-24' },
           ]}
@@ -86,6 +104,7 @@ function Workspaces() {
             <tr>
               <Th>{t('settings.name')}</Th>
               <Th>{t('settings.languages')}</Th>
+              <Th>{t('admin.aiTranslation')}</Th>
               <Th>{t('admin.created')}</Th>
               <Th />
             </tr>
@@ -106,6 +125,15 @@ function Workspaces() {
                   </div>
                 </Td>
                 <Td>{[w.default_language, ...w.languages.filter((l) => l !== w.default_language)].map((l) => languageName(l, locale)).join(', ')}</Td>
+                <Td>
+                  <Switch
+                    checked={w.ai_translation}
+                    disabled={toggling === w.id || !!w.archived_at}
+                    onCheckedChange={(on) => void setTranslation(w, on)}
+                    aria-label={t('admin.aiTranslationFor', { name: w.name })}
+                    aria-describedby="ai-translation-hint"
+                  />
+                </Td>
                 <Td className="text-muted">{date(w.created_at)}</Td>
                 <Td className="text-right">
                   {w.archived_at ? (
@@ -125,6 +153,14 @@ function Workspaces() {
           </tbody>
         </Table>
       )}
+      <div id="ai-translation-hint" className="space-y-1 border-t border-rule px-4 py-3 text-[12.5px] text-muted">
+        <p>{t('admin.aiTranslationHint')}</p>
+        {providers.length === 0 ? (
+          <p className="text-amber">{t('admin.aiTranslationNoProvider')}</p>
+        ) : (
+          <p>{t('admin.aiTranslationProviders', { providers: providers.map((p) => (p === 'deepl' ? 'DeepL' : 'ChatGPT (OpenAI)')).join(', ') })}</p>
+        )}
+      </div>
       <CreateWorkspace open={creating} onOpenChange={setCreating} />
     </Panel>
   )
@@ -167,7 +203,7 @@ function CreateWorkspace({ open, onOpenChange }: { open: boolean; onOpenChange: 
     >
       <form id="new-ws" onSubmit={submit} className="space-y-4">
         <ErrorNote error={err} />
-        <Field label={t('settings.name')}>{(id) => <Input id={id} required autoFocus value={name} placeholder="KolayTakvim" onChange={(e) => setName(e.target.value)} />}</Field>
+        <Field label={t('settings.name')}>{(id) => <Input id={id} required autoFocus value={name} placeholder={t('admin.workspaceNamePlaceholder')} onChange={(e) => setName(e.target.value)} />}</Field>
         <Field label={t('admin.slug')} hint={t('admin.slugHint')}>
           {(id) => <Input id={id} required className="font-mono" pattern="[a-z0-9]([a-z0-9\-]{0,38}[a-z0-9])?" value={slug} onChange={(e) => setSlug(e.target.value)} />}
         </Field>
