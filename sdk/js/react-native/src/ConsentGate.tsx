@@ -286,14 +286,12 @@ function Reader({
                 onEnd(doc)
               }
             }}
-            onShouldStartLoadWithRequest={(req) => {
-              // Links in the text open in the system browser, never inside the reader.
-              if (/^(https?|mailto|tel):/i.test(req.url)) {
-                void Linking.openURL(req.url)
-                return false
-              }
-              return true
+            onShouldStartLoadWithRequest={(req) => readerNavigation(req.url)}
+            onOpenWindow={(e) => {
+              readerNavigation(e.nativeEvent.targetUrl)
             }}
+            javaScriptCanOpenWindowsAutomatically={false}
+            allowFileAccess={false}
           />
           <View style={s.readerFoot}>
             <Button label={atEnd ? labels.acceptAndClose : labels.scrollToEnd} color={color} disabled={!atEnd} onPress={() => onAccept(doc)} />
@@ -316,6 +314,19 @@ function Button({ label, color, disabled, onPress }: { label: string; color: str
       <Text style={s.buttonText}>{label}</Text>
     </Pressable>
   )
+}
+
+/**
+ * The reader shows one generated page and never navigates. It allows only that
+ * page's own load (about:blank, plus in-page anchors on iOS; Android does not
+ * ask for the first load). Web, mail and phone links open outside the app;
+ * every other scheme (javascript:, data:, file:, intent:, app links) is
+ * blocked. Returns whether the WebView may load the URL.
+ */
+function readerNavigation(url: string): boolean {
+  if (url === 'about:blank' || url.startsWith('about:blank#')) return true
+  if (/^(https?|mailto|tel):/i.test(url)) void Linking.openURL(url)
+  return false
 }
 
 const esc = (t: string) => t.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!)
