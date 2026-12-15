@@ -289,7 +289,7 @@ export const tr: Record<MessageKey, string> = {
   'doc.pubTimezone': 'Saatler sizin saat diliminize göre ({tz}).',
   'doc.pubBackdated': 'Bu tarih geçmişte: v{v}, {when} tarihinden beri yürürlükte sayılır. Bunu yalnızca önceki sisteminizin o tarihten beri gösterdiği bir metin için kullanın; böylece aktarılan kararlar kendi tarihlerini korur. Bu belge için OpenConsentry’de karar kaydedildikten sonra geçmiş tarih kabul edilmez. Sürüm geçmiş tarihli olarak işaretlenir; bugünkü yayımlanma tarihi de saklanır ve yanında gösterilir.',
   'doc.pubBeforeImports': 'Önceki sürümler için aktarılan kararlar {when} tarihine kadar uzanıyor, bu yüzden yeni sürüm bundan sonra yürürlüğe girmeli.',
-  'doc.pubYearOutOfRange': 'Bu tarih 2000’den önce. Yılı kontrol edin.',
+  'doc.pubYearOutOfRange': 'Bu tarih 2000’den önce ya da 10 yıldan daha ileride. Yılı kontrol edin.',
   'doc.pubBackdateRefused': 'Bu belge için burada zaten karar kaydedildi, bu yüzden yeni sürüm geçmiş bir tarihte yürürlüğe giremez. Hemen ya da ileri bir tarih seçin.',
   'doc.pubTooEarly': 'Yeni sürüm, bir öncekinin yürürlüğe gireceği {when} tarihinden önce yürürlüğe giremez.',
   'doc.pubLaterResult': 'v{v}, {when} tarihinde ({rel}) yürürlüğe girer. O zamana kadar müşteriler v{cur} sürümünü görmeye devam eder.',

@@ -292,7 +292,7 @@ export const en = {
   'doc.pubTimezone': 'Times are in your time zone ({tz}).',
   'doc.pubBackdated': 'This date is in the past: v{v} will count as in effect since {when}. Use this only for a text your previous system showed since then, so that imported decisions keep their dates. It is refused once decisions about this document have been recorded in OpenConsentry. The version is marked backdated, and today’s publication date is kept and shown next to it.',
   'doc.pubBeforeImports': 'Decisions imported for earlier versions go up to {when}, so the new version has to take effect after that.',
-  'doc.pubYearOutOfRange': 'That date is before 2000. Check the year.',
+  'doc.pubYearOutOfRange': 'That date is before 2000 or more than 10 years ahead. Check the year.',
   'doc.pubBackdateRefused': 'Decisions about this document have already been recorded here, so a new version can’t take effect in the past. Choose now or a later date.',
   'doc.pubTooEarly': 'The new version can’t take effect before {when}, when the previous one does.',
   'doc.pubLaterResult': 'v{v} takes effect on {when} ({rel}). Until then customers keep seeing v{cur}.',
