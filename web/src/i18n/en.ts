@@ -394,6 +394,7 @@ export const en = {
   'team.removeTitle': 'Remove {email}?',
   'team.removeHint': 'They lose access to this workspace. Their account stays.',
   'team.createdReview': 'This person created {n} account(s) that are still members here. Check that they are still needed:',
+  'team.keysReview': 'This person created {n} API key(s) that still work. Secrets are shown only to whoever creates them, so revoke and replace any they may have kept:',
   'team.createdOn': 'created {when}',
   'team.lastSignInAgo': 'signed in {when}',
   'team.neverSignedIn': 'never signed in',

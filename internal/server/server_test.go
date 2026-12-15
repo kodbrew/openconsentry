@@ -645,3 +645,58 @@ func TestStalledRequestDoesNotOutliveRemoval(t *testing.T) {
 		t.Fatal("puppet account was created")
 	}
 }
+
+// A removal cannot slip in between an admin's erase passing the rights check and
+// the erase committing: the erase holds a share lock on the admin's membership.
+func TestRemovalWaitsForInFlightErase(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	e.user("root@example.com", "correct horse battery", true)
+	e.user("a@example.com", "admin a password", false)
+	root := e.login("root@example.com", "correct horse battery")
+	root.must("POST", "/api/admin/workspaces", map[string]any{"slug": "w1", "name": "W1"}, nil)
+	root.must("POST", "/api/w/w1/members", map[string]any{"email": "a@example.com", "role": "admin"}, nil)
+	a := e.login("a@example.com", "admin a password")
+	au, _ := e.st.UserByEmail(ctx, e.st.Pool, "a@example.com")
+	ws, err := e.st.WorkspaceBySlug(ctx, e.st.Pool, "w1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := e.st.EnsureCustomer(ctx, e.st.Pool, ws.ID, store.Live, "cust-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hold, err := e.st.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.st.LockCustomerByExternalID(ctx, hold, ws.ID, store.Live, "cust-1"); err != nil {
+		t.Fatal(err)
+	}
+	erased := make(chan int, 1)
+	go func() {
+		st, _ := a.do("POST", "/api/w/w1/customers/"+c.ID.String()+"/erase", map[string]any{"confirm": "erase"}, nil)
+		erased <- st
+	}()
+	waitLockWaiters(t, e, 1)
+	removed := make(chan int, 1)
+	go func() {
+		st, _ := root.do("DELETE", "/api/w/w1/members/"+au.ID.String(), nil, nil)
+		removed <- st
+	}()
+	waitLockWaiters(t, e, 2) // the removal waits for the erase
+	select {
+	case st := <-removed:
+		t.Fatalf("removal finished while the erase was in flight: %d", st)
+	default:
+	}
+	if err := hold.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if st := <-erased; st != 200 {
+		t.Fatalf("erase: %d", st)
+	}
+	if st := <-removed; st != 200 {
+		t.Fatalf("removal: %d", st)
+	}
+}

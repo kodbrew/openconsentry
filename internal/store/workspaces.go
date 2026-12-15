@@ -324,6 +324,15 @@ func (s *Store) ListAPIKeys(ctx context.Context, q Q, workspaceID uuid.UUID) ([]
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (APIKey, error) { return scanKey(r) })
 }
 
+// ActiveAPIKeysCreatedBy lists unrevoked keys a user created in a workspace.
+func (s *Store) ActiveAPIKeysCreatedBy(ctx context.Context, q Q, workspaceID, userID uuid.UUID) ([]APIKey, error) {
+	rows, err := q.Query(ctx, `SELECT `+keyCols+` FROM api_keys WHERE workspace_id = $1 AND created_by = $2 AND revoked_at IS NULL ORDER BY created_at`, workspaceID, userID)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (APIKey, error) { return scanKey(r) })
+}
+
 // RevokeAPIKey revokes a key.
 func (s *Store) RevokeAPIKey(ctx context.Context, q Q, workspaceID, id uuid.UUID) error {
 	tag, err := q.Exec(ctx, `UPDATE api_keys SET revoked_at = now() WHERE workspace_id = $1 AND id = $2 AND revoked_at IS NULL`, workspaceID, id)
@@ -388,8 +397,10 @@ func (s *Store) ListAudit(ctx context.Context, q Q, workspaceID uuid.UUID, befor
 
 // LockWorkspace row-locks a workspace until the transaction ends, serialising
 // membership changes that must keep at least one admin.
+// NO KEY UPDATE serializes membership changes without blocking the foreign-key
+// checks other writes in the workspace make (they take KEY SHARE).
 func (s *Store) LockWorkspace(ctx context.Context, tx pgx.Tx, id uuid.UUID) error {
-	_, err := tx.Exec(ctx, `SELECT 1 FROM workspaces WHERE id = $1 FOR UPDATE`, id)
+	_, err := tx.Exec(ctx, `SELECT 1 FROM workspaces WHERE id = $1 FOR NO KEY UPDATE`, id)
 	return err
 }
 

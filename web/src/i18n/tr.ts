@@ -386,6 +386,7 @@ export const tr: Record<MessageKey, string> = {
   'team.removeTitle': '{email} çıkarılsın mı?',
   'team.removeHint': 'Bu çalışma alanına erişimi kalkar. Hesabı silinmez.',
   'team.createdReview': 'Bu kişi burada hâlâ üye olan {n} hesap oluşturdu. Hâlâ gerekli olup olmadıklarına bakın:',
+  'team.keysReview': 'Bu kişi hâlâ çalışan {n} API anahtarı oluşturdu. Gizli anahtar yalnızca oluşturana gösterilir; elinde kalmış olabilecekleri iptal edip yenileyin:',
   'team.createdOn': '{when} oluşturuldu',
   'team.lastSignInAgo': '{when} giriş yaptı',
   'team.neverSignedIn': 'hiç giriş yapmadı',

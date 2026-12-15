@@ -517,7 +517,7 @@ func (s *Server) previewGate(w http.ResponseWriter, r *http.Request) error {
 	}
 	var res consent.GateResult
 	// Run in a transaction that is always rolled back so preview has no side effects.
-	err = s.Store.Tx(r.Context(), func(tx pgx.Tx) error {
+	err = s.tx(r, func(tx pgx.Tx) error {
 		var err error
 		res, err = s.Consent.CheckGateTx(r.Context(), tx, consent.Scope{Workspace: currentWS(r), Mode: b.Mode}, g.Key, b.Customer, b.Language)
 		if err != nil {
@@ -637,7 +637,9 @@ func (s *Server) eraseCustomer(w http.ResponseWriter, r *http.Request) error {
 	if b.Confirm != "erase" {
 		return apperr.Invalid(`send {"confirm":"erase"} to erase this customer's personal data`)
 	}
-	if err := s.Consent.Erase(r.Context(), consent.Scope{Workspace: currentWS(r)}, id, userID(r), "panel"); err != nil {
+	if err := s.tx(r, func(tx pgx.Tx) error {
+		return s.Consent.EraseTx(r.Context(), tx, consent.Scope{Workspace: currentWS(r)}, id, userID(r), "panel")
+	}); err != nil {
 		return err
 	}
 	httpx.JSON(w, 200, map[string]any{"erased": true})
@@ -1028,6 +1030,15 @@ func (s *Server) membersCreatedBy(w http.ResponseWriter, r *http.Request) error 
 	if us == nil {
 		us = []store.CreatedAccount{}
 	}
-	httpx.JSON(w, 200, map[string]any{"accounts": us})
+	// Secret keys are shown once, to whoever created them; a departing admin
+	// may still hold them. Remaining admins decide whether to rotate.
+	keys, err := s.Store.ActiveAPIKeysCreatedBy(r.Context(), s.Store.Pool, currentWS(r).ID, uid)
+	if err != nil {
+		return err
+	}
+	if keys == nil {
+		keys = []store.APIKey{}
+	}
+	httpx.JSON(w, 200, map[string]any{"accounts": us, "keys": keys})
 	return nil
 }

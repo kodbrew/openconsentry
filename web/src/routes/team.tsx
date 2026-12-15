@@ -5,7 +5,7 @@ import { Link2, MoreHorizontal, Plus, UserMinus } from 'lucide-react'
 import { del, get, patch, post } from '@/lib/api'
 import { useWsApi } from '@/lib/ws'
 import { can, useMe, useWorkspace } from '@/lib/session'
-import type { AuditEntry, Member, Role } from '@/lib/types'
+import type { ApiKey, AuditEntry, Member, Role } from '@/lib/types'
 import { useI18n } from '@/i18n'
 import { en, type MessageKey } from '@/i18n/en'
 import { PageHeader } from '@/components/shell'
@@ -182,10 +182,11 @@ function RemoveMember({ member, onClose, onRemoved }: { member: Member; onClose:
   const api = useWsApi()
   const created = useQuery({
     queryKey: ['created-by', api.slug, member.user.id],
-    queryFn: () => get<{ accounts: CreatedAccount[] }>(api.path(`/members/${member.user.id}/created`)),
+    queryFn: () => get<{ accounts: CreatedAccount[]; keys: ApiKey[] }>(api.path(`/members/${member.user.id}/created`)),
     enabled: member.role === 'admin',
   })
   const accounts = created.data?.accounts.filter((a) => a.still_member) ?? []
+  const keys = created.data?.keys ?? []
   return (
     <Dialog
       open
@@ -212,6 +213,35 @@ function RemoveMember({ member, onClose, onRemoved }: { member: Member; onClose:
         </>
       }
     >
+      {keys.length > 0 && (
+        <div className="mb-4 space-y-2 text-[13.5px]">
+          <p className="text-amber">{t('team.keysReview', { n: keys.length })}</p>
+          <ul className="divide-y divide-rule rounded-md border border-rule">
+            {keys.map((k) => (
+              <li key={k.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+                <span>
+                  {k.name} <Mono className="text-muted">{k.prefix}…</Mono> <span className="text-[12.5px] text-muted">{t(`mode.${k.mode}` as MessageKey)}</span>
+                </span>
+                <Button
+                  size="sm"
+                  variant="dangerOutline"
+                  onClick={async () => {
+                    try {
+                      await del(api.path(`/keys/${k.id}`))
+                      toast.success(t('dev.revoked'))
+                      created.refetch()
+                    } catch (e) {
+                      toast.error((e as Error).message)
+                    }
+                  }}
+                >
+                  {t('dev.revoke')}
+                </Button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       {accounts.length > 0 && (
         <div className="space-y-2 text-[13.5px]">
           <p className="text-amber">{t('team.createdReview', { n: accounts.length })}</p>

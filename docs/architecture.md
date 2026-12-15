@@ -186,6 +186,9 @@ Known limits, accepted:
 
 - A workspace admin can create member accounts. Removing that admin does not
   remove or reset those accounts; review the member list when an admin leaves.
+- API secret keys are shown once, to the admin who creates them, and keep
+  working after that admin leaves. The remove-member dialog lists the keys the
+  person created, with a revoke button, so the remaining admins can rotate them.
 - The per-account sign-in limit (10 per 10 minutes) also blocks the right
   password, so anyone who knows an email can keep that account's password
   sign-in blocked. Single sign-on is unaffected. Pushing more than 100,000

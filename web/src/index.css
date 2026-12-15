@@ -189,6 +189,10 @@
   text-decoration: none;
   box-shadow: inset 0 -2px 0 color-mix(in srgb, var(--seal) 45%, transparent);
 }
+.legal del + ins,
+.legal ins + del {
+  margin-left: 0.3em;
+}
 .legal del {
   background: var(--rose-wash);
   color: var(--rose);
