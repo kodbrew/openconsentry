@@ -175,13 +175,13 @@ func (s *Store) CountUsers(ctx context.Context, q Q) (int, error) {
 
 // UserToken is a one-time password link.
 type UserToken struct {
-	UserID    uuid.UUID
-	Purpose   string
-	Scope     string
+	UserID  uuid.UUID
+	Purpose string
+	Scope   string
 	// WorkspaceID is the issuing workspace of a 'workspace' link.
 	WorkspaceID *uuid.UUID
-	ExpiresAt time.Time
-	UsedAt    *time.Time
+	ExpiresAt   time.Time
+	UsedAt      *time.Time
 }
 
 // CreateUserToken stores a hashed one-time token.
