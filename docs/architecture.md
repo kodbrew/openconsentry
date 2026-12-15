@@ -161,7 +161,12 @@ Password links are one-time, valid for 7 days, and carry the token in the URL
 fragment so it never reaches access logs or traces. Setting or clearing a
 password, linking SSO, disabling the account or granting superadmin revokes all
 of its outstanding links (a promoted pending account gets a fresh one); a new
-workspace membership revokes the links workspace admins issued. Links that
+workspace membership revokes the links workspace admins issued. Every
+such change also bumps the account's auth epoch; a session is valid only for
+the epoch it was created in, and a sign-in whose credentials were checked
+before a change gets no session. Decisions about an account's sign-in or rights
+are taken under a row lock on the account. A workspace admin can issue links
+only for pending accounts that their workspace invited. Links that
 a workspace admin hands out work only while the account is still pending and
 confined to that workspace; an account whose password came from such a link
 gets a fresh link from an instance admin before it becomes superadmin or joins

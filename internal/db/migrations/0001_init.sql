@@ -14,6 +14,12 @@ CREATE TABLE users (
     -- that admin may know it. Such accounts get a fresh instance-issued link before
     -- they can gain wider rights (superadmin, a second workspace).
     password_via_workspace boolean NOT NULL DEFAULT false,
+    -- The workspace whose admin created this account as an invite (NULL when an
+    -- instance admin or the CLI created it). Only that workspace may issue links.
+    invited_by_workspace uuid, -- foreign key added after workspaces
+    -- Bumped by every change to how the account signs in or what it may do.
+    -- A session is valid only for the epoch it was created in.
+    auth_epoch     bigint NOT NULL DEFAULT 0,
     created_at     timestamptz NOT NULL DEFAULT now(),
     UNIQUE (email),
     UNIQUE (oidc_issuer, oidc_subject)
@@ -38,6 +44,7 @@ CREATE TABLE sessions (
     id_hash      bytea PRIMARY KEY,
     user_id      uuid NOT NULL REFERENCES users ON DELETE CASCADE,
     csrf_token   text NOT NULL,
+    auth_epoch   bigint NOT NULL,
     created_at   timestamptz NOT NULL DEFAULT now(),
     expires_at   timestamptz NOT NULL,
     last_seen_at timestamptz NOT NULL DEFAULT now()
@@ -58,6 +65,7 @@ CREATE TABLE workspaces (
     CHECK (default_language = ANY (languages))
 );
 ALTER TABLE user_tokens ADD FOREIGN KEY (workspace_id) REFERENCES workspaces ON DELETE CASCADE;
+ALTER TABLE users ADD FOREIGN KEY (invited_by_workspace) REFERENCES workspaces ON DELETE SET NULL;
 
 
 CREATE TABLE workspace_members (

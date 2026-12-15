@@ -808,6 +808,12 @@ func (s *Server) addMember(w http.ResponseWriter, r *http.Request) error {
 		if apperr.Is(err, "not_found") {
 			u, err = s.Store.CreateUser(r.Context(), tx, b.Email, b.Name, "", false)
 			created = true
+			if err == nil && !currentUser(r).IsSuperadmin {
+				err = s.Store.SetInvitedBy(r.Context(), tx, u.ID, ws.ID)
+			}
+		} else if err == nil {
+			// Decide on the locked, current state of an existing account.
+			u, err = s.Store.LockUser(r.Context(), tx, u.ID)
 		}
 		if err != nil {
 			return err
@@ -959,18 +965,20 @@ func (s *Server) memberPasswordLink(w http.ResponseWriter, r *http.Request) erro
 		if role == "" {
 			return apperr.NotFound("member")
 		}
-		u, err := s.Store.UserByID(r.Context(), tx, uid)
+		u, err := s.Store.LockUser(r.Context(), tx, uid)
 		if err != nil {
 			return err
 		}
-		// Only for pending accounts that exist solely for this workspace. Anything else
-		// (other memberships, instance administrators, SSO, any past sign-in) is an
-		// instance-admin action, so a workspace admin cannot take over a wider account.
+		// Only for pending accounts this workspace invited and that exist solely for
+		// it. Anything else (accounts an instance admin created, other memberships,
+		// instance administrators, SSO, any past sign-in) is an instance-admin action,
+		// so a workspace admin cannot take over an account that is not theirs.
 		n, err := s.Store.MembershipCount(r.Context(), tx, u.ID)
 		if err != nil {
 			return err
 		}
-		if u.HasPassword || u.LastLoginAt != nil || u.SSO || u.IsSuperadmin || n != 1 {
+		invitedHere := u.InvitedByWorkspace != nil && *u.InvitedByWorkspace == ws.ID
+		if !invitedHere || u.HasPassword || u.LastLoginAt != nil || u.SSO || u.IsSuperadmin || u.DisabledAt != nil || n != 1 {
 			return apperr.Forbidden("ask an instance administrator to send this person a sign-in link")
 		}
 		if link, err = s.passwordLink(r, tx, u, "setup", "workspace"); err != nil {

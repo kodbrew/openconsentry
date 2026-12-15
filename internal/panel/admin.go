@@ -35,6 +35,7 @@ func (s *Server) passwordLink(r *http.Request, q store.Q, u store.User, purpose,
 
 // resetWorkspacePassword voids a password that a workspace admin may know before the
 // account gains wider rights, and returns a fresh instance link for the real owner.
+// u must have been read under LockUser in the same transaction.
 func (s *Server) resetWorkspacePassword(r *http.Request, tx pgx.Tx, u store.User) (string, error) {
 	if !u.PasswordViaWorkspace {
 		return "", nil
@@ -168,31 +169,42 @@ func (s *Server) adminUpdateUser(w http.ResponseWriter, r *http.Request) error {
 	}
 	var link string
 	err = s.tx(r, func(tx pgx.Tx) error {
-		u, err := s.Store.UserByID(r.Context(), tx, id)
+		u, err := s.Store.LockUser(r.Context(), tx, id)
 		if err != nil {
 			return err
 		}
-		if b.Superadmin != nil {
+		// Disabling first: it revokes links, and a disabled account gets none.
+		if b.Disabled != nil && *b.Disabled != (u.DisabledAt != nil) {
+			if err := s.Store.SetUserDisabled(r.Context(), tx, id, *b.Disabled); err != nil {
+				return err
+			}
+		}
+		disabled := u.DisabledAt != nil
+		if b.Disabled != nil {
+			disabled = *b.Disabled
+		}
+		if b.Superadmin != nil && *b.Superadmin != u.IsSuperadmin {
 			// SetSuperadmin revokes outstanding links, so issue the fresh one afterwards.
 			if err := s.Store.SetSuperadmin(r.Context(), tx, id, *b.Superadmin); err != nil {
 				return err
 			}
-			if *b.Superadmin && !u.IsSuperadmin {
+			if *b.Superadmin {
 				if link, err = s.resetWorkspacePassword(r, tx, u); err != nil {
 					return err
 				}
 				// A pending account's invite was revoked: hand out a fresh one.
-				if link == "" && !u.HasPassword && !u.SSO {
+				if link == "" && !u.HasPassword && !u.SSO && !disabled {
 					if link, err = s.passwordLink(r, tx, u, "setup", "instance"); err != nil {
 						return err
 					}
 				}
 			}
 		}
-		if b.Disabled != nil {
-			if err := s.Store.SetUserDisabled(r.Context(), tx, id, *b.Disabled); err != nil {
+		if disabled && link != "" {
+			if err := s.Store.SetUserDisabled(r.Context(), tx, id, true); err != nil { // revokes the link again
 				return err
 			}
+			link = ""
 		}
 		return s.Store.Audit(r.Context(), tx, nil, userID(r), "user.updated", u.Email,
 			map[string]any{"superadmin": b.Superadmin, "disabled": b.Disabled})

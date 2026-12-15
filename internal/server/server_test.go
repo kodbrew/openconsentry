@@ -480,3 +480,58 @@ func TestAccountsCreatedByAdmin(t *testing.T) {
 		t.Fatalf("created accounts: %+v", out.Accounts)
 	}
 }
+
+// Sessions are bound to the account's auth epoch: a sign-in racing a rights or
+// password change gets no session, and promotion ends existing sessions.
+func TestSessionsFollowAuthEpoch(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	e.user("root@example.com", "correct horse battery", true)
+	e.user("x@example.com", "x password 1111", false)
+	root := e.login("root@example.com", "correct horse battery")
+	x := e.login("x@example.com", "x password 1111")
+	xu, err := e.st.UserByEmail(ctx, e.st.Pool, "x@example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A credential check done before the change cannot mint a session after it.
+	stale := xu
+	root.must("PATCH", "/api/admin/users/"+xu.ID.String(), map[string]any{"is_superadmin": true}, nil)
+	if err := e.st.CreateSession(ctx, e.st.Pool, []byte("racing-session-hash-000000000000"), stale, "csrf", time.Hour); err == nil {
+		t.Fatal("stale sign-in got a session")
+	}
+	if st, _ := x.do("GET", "/api/me", nil, nil); st != 401 {
+		t.Fatalf("session survived promotion: %d", st)
+	}
+	// Changing your own password keeps this browser signed in, ends the others.
+	a := e.login("x@example.com", "x password 1111")
+	b := e.login("x@example.com", "x password 1111")
+	a.must("POST", "/api/me/password", map[string]any{"current": "x password 1111", "new": "x password 2222"}, nil)
+	if st, _ := a.do("GET", "/api/me", nil, nil); st != 200 {
+		t.Fatalf("own session lost after password change: %d", st)
+	}
+	if st, _ := b.do("GET", "/api/me", nil, nil); st != 401 {
+		t.Fatalf("other session survived password change: %d", st)
+	}
+}
+
+// A workspace admin cannot take over a pending account an instance admin created.
+func TestWorkspaceAdminCannotClaimInstanceInvite(t *testing.T) {
+	e := newEnv(t)
+	e.user("root@example.com", "correct horse battery", true)
+	e.user("wsadmin@example.com", "workspace admin pw", false)
+	root := e.login("root@example.com", "correct horse battery")
+	root.must("POST", "/api/admin/workspaces", map[string]any{"slug": "w1", "name": "W1"}, nil)
+	root.must("POST", "/api/w/w1/members", map[string]any{"email": "wsadmin@example.com", "role": "admin"}, nil)
+	var owner struct {
+		User         store.User `json:"user"`
+		PasswordLink string     `json:"password_link"`
+	}
+	root.must("POST", "/api/admin/users", map[string]any{"email": "owner@example.com"}, &owner)
+	root.must("POST", "/api/w/w1/members", map[string]any{"email": "owner@example.com", "role": "viewer"}, nil)
+	wa := e.login("wsadmin@example.com", "workspace admin pw")
+	if st, _ := wa.do("POST", "/api/w/w1/members/"+owner.User.ID.String()+"/password-link", nil, nil); st != 403 {
+		t.Fatalf("workspace admin got a link for an instance invite: %d", st)
+	}
+	e.anon().must("POST", "/api/auth/setup", map[string]any{"token": linkToken(owner.PasswordLink), "password": "owner password 1"}, nil)
+}

@@ -256,12 +256,14 @@ func (s *Server) authConfig(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-func (s *Server) startSession(w http.ResponseWriter, r *http.Request, u store.User) error {
+// startSession signs u in. u must be the state the credentials were checked
+// against: the session is refused if the account changed since.
+func (s *Server) startSession(w http.ResponseWriter, r *http.Request, q store.Q, u store.User) error {
 	tok := auth.RandomToken(32)
-	if err := s.Store.CreateSession(r.Context(), s.Store.Pool, auth.HashToken(tok), u.ID, auth.RandomToken(24), s.Cfg.SessionTTL); err != nil {
+	if err := s.Store.CreateSession(r.Context(), q, auth.HashToken(tok), u, auth.RandomToken(24), s.Cfg.SessionTTL); err != nil {
 		return err
 	}
-	_ = s.Store.TouchLogin(r.Context(), s.Store.Pool, u.ID)
+	_ = s.Store.TouchLogin(r.Context(), q, u.ID)
 	http.SetCookie(w, &http.Cookie{
 		Name: s.cookieName(), Value: tok, Path: "/", HttpOnly: true, Secure: s.Cfg.SecureCookies,
 		SameSite: http.SameSiteLaxMode, MaxAge: int((30 * 24 * time.Hour).Seconds()),
@@ -307,7 +309,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) error {
 		return apperr.Unauthorized("email or password is incorrect")
 	}
 	s.limiter.succeeded(ipKey, acctKey, true)
-	if err := s.startSession(w, r, u); err != nil {
+	if err := s.startSession(w, r, s.Store.Pool, u); err != nil {
 		return err
 	}
 	httpx.JSON(w, 200, map[string]any{"ok": true})
@@ -361,15 +363,22 @@ func (s *Server) completeSetup(w http.ResponseWriter, r *http.Request) error {
 		return apperr.Invalid("%s", err.Error())
 	}
 	hash := auth.HashPassword(b.Password) // outside the transaction: hashing may queue
-	var u store.User
-	err := s.Store.Tx(r.Context(), func(tx pgx.Tx) error {
+	peek, err := s.Store.PeekUserToken(r.Context(), s.Store.Pool, auth.HashToken(b.Token))
+	if err != nil {
+		return err
+	}
+	// Lock order everywhere: user row first, then its tokens.
+	err = s.Store.Tx(r.Context(), func(tx pgx.Tx) error {
+		cur, err := s.Store.LockUser(r.Context(), tx, peek.UserID)
+		if err != nil {
+			return err
+		}
 		t, err := s.Store.ConsumeUserToken(r.Context(), tx, auth.HashToken(b.Token))
 		if err != nil {
 			return err
 		}
-		cur, err := s.Store.UserByID(r.Context(), tx, t.UserID)
-		if err != nil {
-			return err
+		if t.UserID != cur.ID {
+			return apperr.New(400, "invalid_token", "this link is invalid or has expired")
 		}
 		if cur.SSO {
 			return apperr.Forbidden("this account signs in with single sign-on")
@@ -395,27 +404,24 @@ func (s *Server) completeSetup(w http.ResponseWriter, r *http.Request) error {
 				return apperr.New(400, "invalid_token", "this link is invalid or has expired")
 			}
 		}
-		if err := s.Store.SetPasswordFromLink(r.Context(), tx, t.UserID, hash, t.Scope == "workspace"); err != nil {
+		if err := s.Store.SetPasswordFromLink(r.Context(), tx, cur.ID, hash, t.Scope == "workspace"); err != nil {
 			return err
 		}
 		if strings.TrimSpace(b.Name) != "" {
-			if err := s.Store.UpdateUserName(r.Context(), tx, t.UserID, b.Name); err != nil {
+			if err := s.Store.UpdateUserName(r.Context(), tx, cur.ID, b.Name); err != nil {
 				return err
 			}
 		}
-		if err := s.Store.DeleteUserSessions(r.Context(), tx, t.UserID); err != nil {
+		if err := s.Store.DeleteUserSessions(r.Context(), tx, cur.ID); err != nil {
 			return err
 		}
-		u, err = s.Store.UserByID(r.Context(), tx, t.UserID)
-		return err
+		u, err := s.Store.UserByID(r.Context(), tx, cur.ID)
+		if err != nil {
+			return err
+		}
+		return s.startSession(w, r, tx, u)
 	})
 	if err != nil {
-		return err
-	}
-	if u.DisabledAt != nil {
-		return apperr.Forbidden("this account is disabled")
-	}
-	if err := s.startSession(w, r, u); err != nil {
 		return err
 	}
 	httpx.JSON(w, 200, map[string]any{"ok": true})
@@ -472,7 +478,7 @@ func (s *Server) oidcCallback(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	if err := s.startSession(w, r, u); err != nil {
+	if err := s.startSession(w, r, s.Store.Pool, u); err != nil {
 		fail("sso_failed", err)
 		return
 	}
@@ -604,15 +610,23 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) error {
 	if err := auth.CheckPasswordPolicy(b.New); err != nil {
 		return apperr.Invalid("%s", err.Error())
 	}
-	si := r.Context().Value(sessionKey).(sessionInfo)
 	hash := auth.HashPassword(b.New) // outside the transaction: hashing may queue
 	err := s.Store.Tx(r.Context(), func(tx pgx.Tx) error {
+		if _, err := s.Store.LockUser(r.Context(), tx, u.ID); err != nil {
+			return err
+		}
 		if err := s.Store.SetPassword(r.Context(), tx, u.ID, hash); err != nil {
 			return err
 		}
-		// Sign out other sessions.
-		_, err := tx.Exec(r.Context(), `DELETE FROM sessions WHERE user_id = $1 AND id_hash <> $2`, u.ID, si.hash)
-		return err
+		// The new epoch ends every session; sign this browser in again.
+		if err := s.Store.DeleteUserSessions(r.Context(), tx, u.ID); err != nil {
+			return err
+		}
+		fresh, err := s.Store.UserByID(r.Context(), tx, u.ID)
+		if err != nil {
+			return err
+		}
+		return s.startSession(w, r, tx, fresh)
 	})
 	if err != nil {
 		return err

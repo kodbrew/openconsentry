@@ -27,15 +27,19 @@ type User struct {
 	CreatedAt    time.Time  `json:"created_at"`
 	// PasswordViaWorkspace: the password was set through a workspace-issued link.
 	PasswordViaWorkspace bool `json:"-"`
+	// InvitedByWorkspace is the workspace whose admin created the account.
+	InvitedByWorkspace *uuid.UUID `json:"-"`
+	// AuthEpoch changes with every sign-in or rights change; sessions carry it.
+	AuthEpoch int64 `json:"-"`
 }
 
 const userCols = `id, email, name, coalesce(password_hash, ''), is_superadmin,
-	coalesce(oidc_issuer, ''), coalesce(oidc_subject, ''), disabled_at, last_login_at, created_at, password_via_workspace`
+	coalesce(oidc_issuer, ''), coalesce(oidc_subject, ''), disabled_at, last_login_at, created_at, password_via_workspace, invited_by_workspace, auth_epoch`
 
 func scanUser(r pgx.Row) (User, error) {
 	var u User
 	err := r.Scan(&u.ID, &u.Email, &u.Name, &u.PasswordHash, &u.IsSuperadmin,
-		&u.OIDCIssuer, &u.OIDCSubject, &u.DisabledAt, &u.LastLoginAt, &u.CreatedAt, &u.PasswordViaWorkspace)
+		&u.OIDCIssuer, &u.OIDCSubject, &u.DisabledAt, &u.LastLoginAt, &u.CreatedAt, &u.PasswordViaWorkspace, &u.InvitedByWorkspace, &u.AuthEpoch)
 	u.HasPassword = u.PasswordHash != ""
 	u.SSO = u.OIDCSubject != ""
 	return u, err
@@ -96,7 +100,7 @@ const revokeTokens = `, _revoke AS (DELETE FROM user_tokens WHERE user_id = $1)`
 // LinkOIDC binds an OIDC identity to a user, refreshes its name and drops any password.
 func (s *Store) LinkOIDC(ctx context.Context, q Q, id uuid.UUID, issuer, subject, name string) error {
 	_, err := q.Exec(ctx, `WITH _u AS (UPDATE users SET oidc_issuer = $2, oidc_subject = $3, password_hash = NULL,
-		password_via_workspace = false, name = CASE WHEN $4 = '' THEN name ELSE $4 END WHERE id = $1 RETURNING 1)`+revokeTokens+`
+		password_via_workspace = false, auth_epoch = auth_epoch + 1, name = CASE WHEN $4 = '' THEN name ELSE $4 END WHERE id = $1 RETURNING 1)`+revokeTokens+`
 		SELECT 1`, id, issuer, subject, strings.TrimSpace(name))
 	return err
 }
@@ -107,29 +111,29 @@ func (s *Store) SetSuperadmin(ctx context.Context, q Q, id uuid.UUID, v bool) er
 	if v {
 		revoke = revokeTokens
 	}
-	_, err := q.Exec(ctx, `WITH _u AS (UPDATE users SET is_superadmin = $2 WHERE id = $1 RETURNING 1)`+revoke+`
+	_, err := q.Exec(ctx, `WITH _u AS (UPDATE users SET is_superadmin = $2, auth_epoch = auth_epoch + 1 WHERE id = $1 RETURNING 1)`+revoke+`
 		SELECT 1`, id, v)
 	return err
 }
 
 // SetPassword replaces a password hash chosen by the signed-in user.
 func (s *Store) SetPassword(ctx context.Context, q Q, id uuid.UUID, hash string) error {
-	_, err := q.Exec(ctx, `WITH _u AS (UPDATE users SET password_hash = $2 WHERE id = $1 RETURNING 1)`+revokeTokens+`
+	_, err := q.Exec(ctx, `WITH _u AS (UPDATE users SET password_hash = $2, auth_epoch = auth_epoch + 1 WHERE id = $1 RETURNING 1)`+revokeTokens+`
 		SELECT 1`, id, hash)
 	return err
 }
 
 // SetPasswordFromLink sets a password through a one-time link and records who issued it.
 func (s *Store) SetPasswordFromLink(ctx context.Context, q Q, id uuid.UUID, hash string, viaWorkspace bool) error {
-	_, err := q.Exec(ctx, `WITH _u AS (UPDATE users SET password_hash = $2, password_via_workspace = $3
-		WHERE id = $1 RETURNING 1)`+revokeTokens+` SELECT 1`, id, hash, viaWorkspace)
+	_, err := q.Exec(ctx, `WITH _u AS (UPDATE users SET password_hash = $2, password_via_workspace = $3,
+		auth_epoch = auth_epoch + 1 WHERE id = $1 RETURNING 1)`+revokeTokens+` SELECT 1`, id, hash, viaWorkspace)
 	return err
 }
 
 // ClearPassword removes a user's password and outstanding links.
 func (s *Store) ClearPassword(ctx context.Context, q Q, id uuid.UUID) error {
-	_, err := q.Exec(ctx, `WITH _u AS (UPDATE users SET password_hash = NULL, password_via_workspace = false
-		WHERE id = $1 RETURNING 1)`+revokeTokens+` SELECT 1`, id)
+	_, err := q.Exec(ctx, `WITH _u AS (UPDATE users SET password_hash = NULL, password_via_workspace = false,
+		auth_epoch = auth_epoch + 1 WHERE id = $1 RETURNING 1)`+revokeTokens+` SELECT 1`, id)
 	return err
 }
 
@@ -142,7 +146,8 @@ func (s *Store) MembershipCount(ctx context.Context, q Q, id uuid.UUID) (int, er
 
 // SetUserDisabled enables or disables a user and drops their sessions.
 func (s *Store) SetUserDisabled(ctx context.Context, q Q, id uuid.UUID, disabled bool) error {
-	if _, err := q.Exec(ctx, `UPDATE users SET disabled_at = CASE WHEN $2 THEN now() ELSE NULL END WHERE id = $1`, id, disabled); err != nil {
+	if _, err := q.Exec(ctx, `UPDATE users SET disabled_at = CASE WHEN $2 THEN now() ELSE NULL END,
+		auth_epoch = auth_epoch + 1 WHERE id = $1`, id, disabled); err != nil {
 		return err
 	}
 	if disabled {
@@ -239,10 +244,32 @@ type Session struct {
 	ExpiresAt time.Time
 }
 
-// CreateSession stores a hashed session id.
-func (s *Store) CreateSession(ctx context.Context, q Q, idHash []byte, userID uuid.UUID, csrf string, ttl time.Duration) error {
-	_, err := q.Exec(ctx, `INSERT INTO sessions (id_hash, user_id, csrf_token, expires_at) VALUES ($1, $2, $3, $4)`,
-		idHash, userID, csrf, s.Now().Add(ttl))
+// CreateSession stores a hashed session id, but only if the account is enabled and
+// still in the auth epoch the caller verified the credentials against. A sign-in
+// racing a password reset or a rights change therefore gets no session.
+func (s *Store) CreateSession(ctx context.Context, q Q, idHash []byte, u User, csrf string, ttl time.Duration) error {
+	tag, err := q.Exec(ctx, `INSERT INTO sessions (id_hash, user_id, csrf_token, auth_epoch, expires_at)
+		SELECT $1, id, $3, auth_epoch, $5 FROM users WHERE id = $2 AND auth_epoch = $4 AND disabled_at IS NULL`,
+		idHash, u.ID, csrf, u.AuthEpoch, s.Now().Add(ttl))
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return apperr.New(409, "account_changed", "the account changed while signing in; sign in again")
+	}
+	return nil
+}
+
+// LockUser loads a user and row-locks it until the transaction ends. Every
+// decision about a user's sign-in or rights is taken under this lock.
+func (s *Store) LockUser(ctx context.Context, q Q, id uuid.UUID) (User, error) {
+	u, err := scanUser(q.QueryRow(ctx, `SELECT `+userCols+` FROM users WHERE id = $1 FOR UPDATE`, id))
+	return u, notFound(err, "user")
+}
+
+// SetInvitedBy records the workspace whose admin created the account.
+func (s *Store) SetInvitedBy(ctx context.Context, q Q, id, workspaceID uuid.UUID) error {
+	_, err := q.Exec(ctx, `UPDATE users SET invited_by_workspace = $2 WHERE id = $1`, id, workspaceID)
 	return err
 }
 
@@ -252,6 +279,7 @@ func (s *Store) SessionByHash(ctx context.Context, q Q, idHash []byte, idle time
 	err := q.QueryRow(ctx, `UPDATE sessions SET last_seen_at = now(),
 			expires_at = LEAST(created_at + interval '30 days', now() + make_interval(secs => $2))
 		WHERE id_hash = $1 AND expires_at > now()
+			AND auth_epoch = (SELECT u.auth_epoch FROM users u WHERE u.id = sessions.user_id)
 		RETURNING user_id, csrf_token, expires_at`, idHash, idle.Seconds()).Scan(&ss.UserID, &ss.CSRFToken, &ss.ExpiresAt)
 	return ss, notFound(err, "session")
 }
