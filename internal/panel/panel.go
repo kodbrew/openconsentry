@@ -621,12 +621,21 @@ func (l *limiter) take(limits map[string]int) bool {
 	now := time.Now()
 	if len(l.hits) > limiterMaxKeys {
 		l.sweep(now)
-		// Still full: evict arbitrary keys rather than locking everyone out.
-		for k := range l.hits {
+		// Still full: drop only keys with a single attempt; keys near their limit are kept.
+		for k, hs := range l.hits {
 			if len(l.hits) <= limiterMaxKeys*9/10 {
 				break
 			}
-			delete(l.hits, k)
+			if len(hs) <= 1 {
+				delete(l.hits, k)
+			}
+		}
+		if len(l.hits) > limiterMaxKeys {
+			for k := range limits {
+				if _, known := l.hits[k]; !known {
+					return false // refuse new keys only; known keys keep being counted
+				}
+			}
 		}
 	}
 	for k, max := range limits {
