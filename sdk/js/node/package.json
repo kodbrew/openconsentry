@@ -3,6 +3,23 @@
   "version": "0.1.0",
   "description": "Server-side client for OpenConsentry: check consent gates and record evidence.",
   "license": "Apache-2.0",
+  "keywords": [
+    "consent",
+    "kvkk",
+    "gdpr",
+    "legal",
+    "evidence",
+    "openconsentry"
+  ],
+  "homepage": "https://kodbrew.github.io/openconsentry/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kodbrew/openconsentry.git",
+    "directory": "sdk/js/node"
+  },
+  "bugs": {
+    "url": "https://github.com/kodbrew/openconsentry/issues"
+  },
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -12,13 +29,22 @@
       "default": "./dist/index.js"
     }
   },
-  "files": ["dist"],
-  "engines": { "node": ">=20" },
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "test": "npm run build && node --test test/*.test.js"
+    "test": "npm run build && node --test test/*.test.js",
+    "prepublishOnly": "npm run build"
   },
   "devDependencies": {
     "typescript": "5.9.3"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
   }
 }

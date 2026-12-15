@@ -1,6 +1,6 @@
 # @openconsentry/react
 
-A browser client and a `<ConsentGate>` component for [OpenConsentry](../../../README.md). The gate shows the documents a customer still has to accept, and renders its children only after the server answers `allow`.
+A browser client and a `<ConsentGate>` component for [OpenConsentry](https://github.com/kodbrew/openconsentry#readme). The gate shows the documents a customer still has to accept, and renders its children only after the server answers `allow`.
 
 ```sh
 npm install @openconsentry/react

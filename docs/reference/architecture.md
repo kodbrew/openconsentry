@@ -202,7 +202,7 @@ Known limits, accepted:
   Triggers stop the application, not a database owner: production deployments
   run migrations with an owner role and the service with a separate role that
   has UPDATE, DELETE and TRUNCATE on evidence tables revoked (see
-  `docs/deployment.md`).
+  `docs/reference/deployment.md`).
 - Each event has `seq` and `hash = SHA-256(prev_hash || canonical(event))` per
   workspace and mode. `chain_heads` is locked during the insert so the chain is
   linear.

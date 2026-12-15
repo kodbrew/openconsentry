@@ -1,6 +1,6 @@
 # @openconsentry/node
 
-Server-side client for [OpenConsentry](../../../README.md). Use it to:
+Server-side client for [OpenConsentry](https://github.com/kodbrew/openconsentry#readme). Use it to:
 - check consent gates;
 - record what a customer accepted, as evidence;
 - read a customer's state;
@@ -45,7 +45,7 @@ await oc.record({ customer: user.id, gate: 'checkout', decisions: res.pending.ma
 | `documents(lang?)` / `document(key, lang?)` / `documentVersion(key, n, lang?)` | Published texts |
 | `importEvents({ system, events })` | Bring in decisions from a previous system (needs an import key) |
 
-Failures throw `OpenConsentryError`, with `status`, `code` and `message`; `code` matches the [API error codes](../../../docs/api.md#errors).
+Failures throw `OpenConsentryError`, with `status`, `code` and `message`; `code` matches the [API error codes](https://kodbrew.github.io/openconsentry/api#errors).
 
 ## Timeouts
 

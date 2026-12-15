@@ -8,6 +8,7 @@ COPY web/package.json web/
 COPY sdk/js/node/package.json sdk/js/node/
 COPY sdk/js/react/package.json sdk/js/react/
 COPY examples/signup/package.json examples/signup/
+COPY docs/package.json docs/
 RUN npm ci --workspace web --include-workspace-root=false --no-audit --no-fund
 COPY web/ web/
 RUN mkdir -p internal/panel/ui && npm run build --workspace web

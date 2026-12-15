@@ -1,0 +1,97 @@
+<p align="center">
+  <img src="brand/logo.svg" alt="OpenConsentry" height="56">
+</p>
+
+<p align="center">
+  <b>Legal documents your apps can enforce, and proof they were accepted.</b><br>
+  Self-hosted. Open source. One binary and PostgreSQL.
+</p>
+
+<p align="center">
+  <a href="https://kodbrew.github.io/openconsentry/">Documentation</a> ·
+  <a href="https://kodbrew.github.io/openconsentry/guide/quickstart">Quick start</a> ·
+  <a href="https://kodbrew.github.io/openconsentry/reference/api">API</a>
+</p>
+
+---
+
+Every app has terms of use, a privacy notice, maybe a KVKK or GDPR notice and a marketing permission. Every app needs to show the current version at the right moment, stop the user until they accept it, and later prove who accepted which text and when. OpenConsentry does that once, for all your apps:
+
+- **Write and version legal texts** in a panel, in several languages. Published versions never change, and a new version takes effect on the date you choose.
+- **Gate any step.** Ask at sign-up or checkout: *may this person continue?* The server answers `allow`, or lists the documents to show. When you publish a new version, everyone is asked again at their next gate, with no code change in your app.
+- **Keep evidence that holds up.** Each decision stores the exact version, a fingerprint of the exact text shown, time, IP and user agent, linked in a tamper-evident chain. Export one person's proof as a single file.
+- **See where everyone stands.** For any customer: which version of each document they accepted, declined or withdrew, and whether it's the current one.
+- **Respect privacy.** Erase a person, or drop raw IP addresses after N days, and the evidence still verifies.
+- **Use your own sign-in.** Built-in accounts with per-workspace roles, single sign-on with Authentik, Keycloak or any OIDC provider, or both.
+
+## How a gate works
+
+```
+your app ── checkGate('signup', user-42) ──▶ OpenConsentry
+         ◀── consent_required: [Terms v2 (title, text, fingerprint)]
+  shows Terms v2, user accepts
+         ── record(accept Terms v2) ──────▶ stores evidence
+         ◀── allow
+  continues
+```
+
+Errors and timeouts count as "not allowed": a consent check that silently passes proves nothing. The [guide](https://kodbrew.github.io/openconsentry/guide/how-it-works) explains the whole flow.
+
+With React, it is one component:
+
+```tsx
+<ConsentGate client={client} gate="signup">
+  <SignupForm />
+</ConsentGate>
+```
+
+It shows each pending document. A box unlocks after the text has been scrolled to the end, optional documents never block, and the children render only after the server says `allow`.
+
+## Quick start
+
+```sh
+docker compose up -d --wait            # PostgreSQL for local use
+docker build -t openconsentry .
+docker run -d -p 8080:8080 \
+  -e OC_DATABASE_URL='postgres://openconsentry:openconsentry@host.docker.internal:5453/openconsentry?sslmode=disable' \
+  -e OC_AUTO_MIGRATE=true --name openconsentry openconsentry
+docker exec openconsentry /openconsentry user create --email you@example.com --superadmin --password-link
+```
+
+Open the printed link, then create a workspace, a document, a gate and a key. The [quick start](https://kodbrew.github.io/openconsentry/guide/quickstart) walks through it.
+
+## SDKs
+
+| | Package | |
+|---|---|---|
+| Node.js | [`@openconsentry/node`](sdk/js/node) | Check gates, record decisions, read customers, issue browser tokens |
+| React | [`@openconsentry/react`](sdk/js/react) | `<ConsentGate>` and a browser client |
+| Go | [`github.com/kodbrew/openconsentry/sdk/go`](sdk/go) | The same, for Go services |
+
+Any other language can use the [HTTP API](docs/reference/api.md) directly.
+
+## Running it for real
+
+OpenConsentry sits in front of sign-ups and payments, so run it like a payment dependency:
+- at least two replicas;
+- PostgreSQL with failover and backups;
+- a runtime database role that can only append evidence.
+
+[Deployment](docs/reference/deployment.md) has a Docker Swarm/Traefik example, Kubernetes notes and the database role setup; [configuration](docs/reference/configuration.md) lists every setting.
+
+## Repository
+
+| Path | |
+|---|---|
+| `cmd/openconsentry` | The server and its maintenance commands |
+| `internal/` | API, panel back end, consent logic, storage |
+| `web/` | The panel (React), embedded into the binary at build time |
+| `sdk/` | Client libraries |
+| `examples/signup` | A small app using `<ConsentGate>`, with a Playwright test |
+| `docs/` | The documentation site |
+
+Development: `make db` starts PostgreSQL, `make run` builds and runs everything, and `make test` runs the Go and JS tests. You need Go 1.26 and Node 20+.
+
+## License
+
+The server and panel are licensed under [AGPL-3.0](LICENSE). The SDKs in `sdk/` are licensed under [Apache-2.0](sdk/js/node/LICENSE), so you can use them in closed-source apps.

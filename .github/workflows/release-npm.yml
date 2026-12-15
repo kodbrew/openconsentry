@@ -1,0 +1,38 @@
+# Publishes the JavaScript SDKs to npm when a tag like sdk-js-v0.2.0 is pushed.
+# Uses npm trusted publishing (OIDC): no npm token is stored anywhere, and
+# provenance is attached automatically. Each package must list this repository
+# and this workflow file (release-npm.yml) as its trusted publisher on npmjs.com.
+#
+# Switched off until the repository variable NPM_PUBLISH_ENABLED is "true".
+name: Release npm packages
+
+on:
+  push:
+    tags: ['sdk-js-v*']
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  publish:
+    if: vars.NPM_PUBLISH_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          registry-url: 'https://registry.npmjs.org'
+          package-manager-cache: false
+      - name: Check the tag matches the package versions
+        run: |
+          want="${GITHUB_REF_NAME#sdk-js-v}"
+          for p in sdk/js/node sdk/js/react; do
+            have=$(node -p "require('./$p/package.json').version")
+            [ "$have" = "$want" ] || { echo "$p is $have, tag says $want"; exit 1; }
+          done
+      - run: npm ci
+      - run: npm test --workspace @openconsentry/node
+      - run: npm publish --workspace @openconsentry/node
+      - run: npm publish --workspace @openconsentry/react

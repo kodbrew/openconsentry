@@ -42,7 +42,7 @@ Usage:
   openconsentry healthcheck [--url http://127.0.0.1:8080/readyz]
   openconsentry version
 
-Configuration is read from environment variables (see docs/configuration.md).
+Configuration is read from environment variables (see docs/reference/configuration.md).
 `
 
 func main() {

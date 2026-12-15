@@ -3,6 +3,23 @@
   "version": "0.1.0",
   "description": "React consent gate for OpenConsentry: shows required documents and blocks until they are accepted.",
   "license": "Apache-2.0",
+  "keywords": [
+    "consent",
+    "kvkk",
+    "gdpr",
+    "react",
+    "consent-banner",
+    "openconsentry"
+  ],
+  "homepage": "https://kodbrew.github.io/openconsentry/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kodbrew/openconsentry.git",
+    "directory": "sdk/js/react"
+  },
+  "bugs": {
+    "url": "https://github.com/kodbrew/openconsentry/issues"
+  },
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -12,10 +29,13 @@
       "default": "./dist/index.js"
     }
   },
-  "files": ["dist"],
+  "files": [
+    "dist"
+  ],
   "sideEffects": false,
   "scripts": {
-    "build": "tsc -p tsconfig.json"
+    "build": "tsc -p tsconfig.json",
+    "prepublishOnly": "npm run build"
   },
   "peerDependencies": {
     "react": ">=18"
@@ -24,5 +44,9 @@
     "@types/react": "19.3.4",
     "react": "19.3.1",
     "typescript": "5.9.3"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
   }
 }

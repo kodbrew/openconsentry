@@ -1,0 +1,54 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  go:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: openconsentry
+          POSTGRES_PASSWORD: openconsentry
+          POSTGRES_DB: openconsentry
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U openconsentry" --health-interval 2s --health-timeout 3s --health-retries 30
+    env:
+      OC_TEST_DATABASE_URL: postgres://openconsentry:openconsentry@localhost:5432/openconsentry?sslmode=disable
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - run: go vet ./...
+      - run: test -z "$(gofmt -l cmd internal sdk/go)"
+      - run: go test -race -count=1 ./...
+      - run: cd sdk/go && go vet ./... && go test -race -count=1 ./...
+
+  js:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npx tsc -b web
+      - run: npm run build --workspace web
+      - run: npm test --workspace @openconsentry/node
+      - run: npm run build --workspace @openconsentry/react
+
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - run: docker build -t openconsentry:ci .
