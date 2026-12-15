@@ -4,7 +4,7 @@ How OpenConsentry's pieces are released: the Docker image, the Go SDK, the npm p
 
 | Piece | How it is released |
 |---|---|
-| Server (Docker image) | Built by hand with `make image` or `docker build`; no workflow publishes it |
+| Server (Docker image) | A git tag `vX.Y.Z`, handled by the `Release image` workflow |
 | Go SDK | A git tag `sdk/go/vX.Y.Z` |
 | JavaScript SDKs | A git tag `sdk-js-vX.Y.Z`, handled by the `Release npm packages` workflow |
 | Documentation | The `Docs` workflow on pushes to `master` |
@@ -13,20 +13,32 @@ Before any release run `make check` and `make test`, and make sure CI is green o
 
 ## Docker image
 
-The `Dockerfile` has three stages: it builds the panel with Node, builds the Go binary with the panel embedded, and copies the binary onto `gcr.io/distroless/static-debian12:nonroot`. The version string comes from the `VERSION` build argument.
+The `Dockerfile` has three stages: it builds the panel with Node, builds the Go binary with the panel embedded, and copies the binary onto `gcr.io/distroless/static-debian12:nonroot`. The build stages run on the build machine's platform and cross-compile Go, so multi-platform builds need no emulation. The version string comes from the `VERSION` build argument.
+
+To release, tag the commit and push the tag:
 
 ```sh
-make image                         # openconsentry:$(git describe --tags --always --dirty)
-# or
-docker build --build-arg VERSION=0.1.0 -t openconsentry:0.1.0 .
+git tag v0.2.0
+git push origin v0.2.0
 ```
 
-`openconsentry version` prints the version. CI builds the image on every push and pull request (`image` job) but does not push it anywhere. To publish, tag the image for your registry and push it yourself:
+`.github/workflows/release-image.yml` then:
+
+1. builds `linux/amd64` and `linux/arm64` images and pushes them to `ghcr.io/kodbrew/openconsentry` as `0.2.0` and `0.2`, using the workflow's `GITHUB_TOKEN`;
+2. attaches an SBOM and a provenance attestation (`mode=max`);
+3. signs the image digest with cosign, keyless, using the workflow's GitHub OIDC identity, and verifies the signature.
+
+There is no `latest` tag: deployments pin a version. Like the npm workflow it is switched off until the repository variable `IMAGE_PUBLISH_ENABLED` is `true`.
+
+Anyone can check that an image was built by this repository's workflow:
 
 ```sh
-docker tag openconsentry:0.1.0 registry.example.com/openconsentry:0.1.0
-docker push registry.example.com/openconsentry:0.1.0
+cosign verify ghcr.io/kodbrew/openconsentry:0.2.0 \
+  --certificate-identity-regexp '^https://github.com/kodbrew/openconsentry/.github/workflows/release-image.yml@refs/tags/v' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
+
+For a local image, `make image` (or `docker build --build-arg VERSION=0.1.0 -t openconsentry:0.1.0 .`) builds one for your machine. CI builds the image on every push and pull request but does not push it.
 
 ## Go SDK
 
