@@ -3,9 +3,11 @@
 package panel
 
 import (
+	"bytes"
 	"context"
 	"crypto/subtle"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/netip"
@@ -15,6 +17,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/kodbrew/openconsentry/internal/apperr"
 	"github.com/kodbrew/openconsentry/internal/auth"
@@ -43,6 +46,7 @@ const (
 	sessionKey
 	wsKey
 	roleKey
+	needKey
 )
 
 type sessionInfo struct {
@@ -174,6 +178,15 @@ func (s *Server) checkCSRF(r *http.Request, si sessionInfo) error {
 
 func (s *Server) user(h handler) http.Handler {
 	return s.serve(func(w http.ResponseWriter, r *http.Request) error {
+		// Read the whole body before checking rights, so a client cannot pass
+		// the check and then hold the request open while its rights change.
+		if r.Body != nil && r.Method != http.MethodGet && r.Method != http.MethodHead {
+			body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, httpx.MaxBody))
+			if err != nil {
+				return apperr.New(http.StatusRequestEntityTooLarge, "body_too_large", "request body is too large or incomplete")
+			}
+			r.Body = io.NopCloser(bytes.NewReader(body))
+		}
 		u, si, err := s.loadSession(r)
 		if err != nil {
 			return err
@@ -192,7 +205,7 @@ func (s *Server) superadmin(h handler) http.Handler {
 		if !currentUser(r).IsSuperadmin {
 			return apperr.Forbidden("instance administrators only")
 		}
-		return h(w, r)
+		return h(w, r.WithContext(context.WithValue(r.Context(), needKey, need{superadmin: true})))
 	})
 }
 
@@ -226,6 +239,7 @@ func (s *Server) workspace(minRole string, h handler) http.Handler {
 		}
 		ctx := context.WithValue(r.Context(), wsKey, ws)
 		ctx = context.WithValue(ctx, roleKey, role)
+		ctx = context.WithValue(ctx, needKey, need{minRole: minRole})
 		return h(w, r.WithContext(ctx))
 	})
 }
@@ -244,8 +258,61 @@ func (s *Server) audit(r *http.Request, q store.Q, action, target string, detail
 	return s.Store.Audit(r.Context(), q, ws, userID(r), action, target, details)
 }
 
+// need is what the route required of the caller, checked again inside each
+// write transaction.
+type need struct {
+	superadmin bool
+	minRole    string
+}
+
+// tx runs fn in a transaction that first re-checks the caller's rights under
+// share locks. The middleware checked them when the request arrived; a
+// removal, demotion or account change committed since then must not let this
+// request through.
 func (s *Server) tx(r *http.Request, fn func(tx pgx.Tx) error) error {
-	return s.Store.Tx(r.Context(), fn)
+	err := s.Store.Tx(r.Context(), func(tx pgx.Tx) error {
+		if err := s.recheckActor(r, tx); err != nil {
+			return err
+		}
+		return fn(tx)
+	})
+	var pe *pgconn.PgError
+	if errors.As(err, &pe) && pe.Code == "40P01" {
+		return apperr.Conflict("concurrent_change", "another change ran at the same time; try again")
+	}
+	return err
+}
+
+func (s *Server) recheckActor(r *http.Request, tx pgx.Tx) error {
+	u, ok := r.Context().Value(userKey).(store.User)
+	if !ok {
+		return nil
+	}
+	super, ok, err := s.Store.LockActor(r.Context(), tx, u.ID, u.AuthEpoch)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return apperr.Unauthorized("sign in required")
+	}
+	n, _ := r.Context().Value(needKey).(need)
+	if n.superadmin && !super {
+		return apperr.Forbidden("instance administrators only")
+	}
+	if n.minRole == "" || super {
+		return nil
+	}
+	role, err := s.Store.LockMemberRole(r.Context(), tx, currentWS(r).ID, u.ID)
+	if err != nil {
+		return err
+	}
+	if role == "" {
+		return apperr.NotFound("workspace")
+	}
+	if !store.RoleAtLeast(role, n.minRole) {
+		return apperr.Forbidden("this action needs the %s role", n.minRole)
+	}
+	return nil
 }
 
 // ---- auth ----
@@ -515,6 +582,9 @@ func (s *Server) resolveOIDCUser(r *http.Request, id auth.Identity) (store.User,
 			if err != nil {
 				return err
 			}
+			if u, err = s.Store.LockUser(ctx, tx, u.ID); err != nil {
+				return err
+			}
 			if u.OIDCSubject != "" {
 				return apperr.New(403, "sso_conflict", "this email is linked to another sign-in")
 			}
@@ -534,6 +604,10 @@ func (s *Server) resolveOIDCUser(r *http.Request, id auth.Identity) (store.User,
 				return err
 			}
 		} else if err != nil {
+			return err
+		}
+		// Decide on the locked, current row like every other rights change.
+		if u, err = s.Store.LockUser(ctx, tx, u.ID); err != nil {
 			return err
 		}
 		// The admin group is authoritative for superadmin when configured.

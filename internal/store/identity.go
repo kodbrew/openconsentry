@@ -271,6 +271,19 @@ func (s *Store) LockUser(ctx context.Context, q Q, id uuid.UUID) (User, error) {
 	return u, notFound(err, "user")
 }
 
+// LockActor share-locks the acting user's row and reports whether they are a
+// superadmin. ok is false when the account changed since the session was read
+// (epoch moved) or was disabled. Rights changes lock the row for update, so
+// they wait for the caller's transaction or are seen by it.
+func (s *Store) LockActor(ctx context.Context, q Q, id uuid.UUID, epoch int64) (superadmin, ok bool, err error) {
+	err = q.QueryRow(ctx, `SELECT is_superadmin FROM users
+		WHERE id = $1 AND auth_epoch = $2 AND disabled_at IS NULL FOR SHARE`, id, epoch).Scan(&superadmin)
+	if err == pgx.ErrNoRows {
+		return false, false, nil
+	}
+	return superadmin, err == nil, err
+}
+
 // SetInvitedBy records the workspace whose admin created the account.
 func (s *Store) SetInvitedBy(ctx context.Context, q Q, id, workspaceID uuid.UUID) error {
 	_, err := q.Exec(ctx, `UPDATE users SET invited_by_workspace = $2 WHERE id = $1`, id, workspaceID)

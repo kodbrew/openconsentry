@@ -195,6 +195,17 @@ func (s *Store) MemberRole(ctx context.Context, q Q, workspaceID, userID uuid.UU
 	return role, err
 }
 
+// LockMemberRole share-locks a membership row and returns its role ("" when
+// absent). Removing or changing the membership waits for the caller.
+func (s *Store) LockMemberRole(ctx context.Context, q Q, workspaceID, userID uuid.UUID) (string, error) {
+	var role string
+	err := q.QueryRow(ctx, `SELECT role FROM workspace_members WHERE workspace_id = $1 AND user_id = $2 FOR SHARE`, workspaceID, userID).Scan(&role)
+	if err == pgx.ErrNoRows {
+		return "", nil
+	}
+	return role, err
+}
+
 // SessionRole reads a user's role in a workspace and whether they are a
 // superadmin, in one statement that also requires the user's epoch to still be
 // epoch. ok is false when the account changed since the session was loaded.

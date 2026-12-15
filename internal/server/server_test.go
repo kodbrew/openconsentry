@@ -598,3 +598,50 @@ func TestPasswordChangeLosesRaceWithPromotion(t *testing.T) {
 		t.Fatal("stale password change set a password")
 	}
 }
+
+// A request that passed the rights check and then stalls its body must not act
+// with rights the caller lost meanwhile.
+func TestStalledRequestDoesNotOutliveRemoval(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	e.user("root@example.com", "correct horse battery", true)
+	e.user("a@example.com", "admin a password", false)
+	root := e.login("root@example.com", "correct horse battery")
+	root.must("POST", "/api/admin/workspaces", map[string]any{"slug": "w1", "name": "W1"}, nil)
+	root.must("POST", "/api/w/w1/members", map[string]any{"email": "a@example.com", "role": "admin"}, nil)
+	a := e.login("a@example.com", "admin a password")
+	au, err := e.st.UserByEmail(ctx, e.st.Pool, "a@example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pr, pw := io.Pipe()
+	req, _ := http.NewRequest("POST", e.srv.URL+"/api/w/w1/members", pr)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-CSRF-Token", a.csrf)
+	req.Header.Set("Origin", e.srv.URL)
+	done := make(chan int, 1)
+	go func() {
+		resp, err := a.http.Do(req)
+		if err != nil {
+			done <- -1
+			return
+		}
+		resp.Body.Close()
+		done <- resp.StatusCode
+	}()
+	if _, err := pw.Write([]byte(`{"email":"puppet@example.com",`)); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(200 * time.Millisecond) // the server is now waiting for the rest
+	root.must("DELETE", "/api/w/w1/members/"+au.ID.String(), nil, nil)
+	if _, err := pw.Write([]byte(`"role":"admin"}`)); err != nil {
+		t.Fatal(err)
+	}
+	pw.Close()
+	if st := <-done; st == 201 {
+		t.Fatal("removed admin added a member through a stalled request")
+	}
+	if _, err := e.st.UserByEmail(ctx, e.st.Pool, "puppet@example.com"); err == nil {
+		t.Fatal("puppet account was created")
+	}
+}

@@ -172,6 +172,16 @@ confined to that workspace; an account whose password came from such a link
 gets a fresh link from an instance admin before it becomes superadmin or joins
 another workspace.
 
+Rights are checked twice. The middleware reads the session, the user and the
+workspace role in epoch-consistent statements, after the whole request body has
+arrived, so a client cannot pass the check and then hold the request open.
+Every write transaction then share-locks the caller's user row (same epoch, not
+disabled) and membership row and checks the route's required role again; a
+removal, demotion or account change either waits for that transaction or is
+seen by it. Two such changes that lock each other's rows in opposite order
+make PostgreSQL abort one of them, which the panel reports as 409
+`concurrent_change`.
+
 Known limits, accepted:
 
 - A workspace admin can create member accounts. Removing that admin does not

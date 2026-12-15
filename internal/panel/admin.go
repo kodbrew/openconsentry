@@ -226,9 +226,12 @@ func (s *Server) adminPasswordLink(w http.ResponseWriter, r *http.Request) error
 	}
 	var link string
 	err = s.tx(r, func(tx pgx.Tx) error {
-		u, err := s.Store.UserByID(r.Context(), tx, id)
+		u, err := s.Store.LockUser(r.Context(), tx, id)
 		if err != nil {
 			return err
+		}
+		if u.DisabledAt != nil {
+			return apperr.Conflict("user_disabled", "enable the account before issuing a link")
 		}
 		if link, err = s.passwordLink(r, tx, u, "reset", "instance"); err != nil {
 			return err
