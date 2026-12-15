@@ -373,6 +373,11 @@ function AuditLog() {
                 <span className="text-ink-2">{a.user_email || t('team.system')}</span>
                 {`audit.${a.action}` in en ? <span>{t(`audit.${a.action}` as MessageKey)}</span> : <Mono>{a.action}</Mono>}
                 {a.target && <span className="min-w-0 truncate text-muted">{a.target}</span>}
+                {a.action === 'version.published' && a.details.backdated === true && typeof a.details.effective_at === 'string' && (
+                  <Badge tone="amber">
+                    {t('doc.backdated')} · {t('audit.backdated', { when: dateTime(a.details.effective_at) })}
+                  </Badge>
+                )}
               </li>
             ))}
           </ol>

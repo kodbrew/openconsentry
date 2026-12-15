@@ -782,6 +782,13 @@ function VersionCard({ version, state, detail }: { version: Version; state: VSta
       <PanelHeader title={t('doc.versionN', { v: version.number })} actions={<VersionBadge state={state} />} />
       <dl className="space-y-2.5 px-4 py-3 text-[13px]">
         <Row label={state === 'scheduled' ? t('doc.takesEffectLabel') : t('doc.effectiveLabel')}>{dateTime(version.effective_at)}</Row>
+        {version.published_at && <Row label={t('doc.publishedAtLabel')}>{dateTime(version.published_at)}</Row>}
+        {version.backdated && (
+          <Row label={t('doc.backdatedLabel')}>
+            <Badge tone="amber">{t('doc.backdated')}</Badge>
+            <p className="mt-1 text-[12.5px] text-muted">{t('doc.backdatedHint')}</p>
+          </Row>
+        )}
         {version.published_by && <Row label={t('doc.publishedByLabel')}>{version.published_by}</Row>}
         <Row label={t('doc.changeSummary')}>{version.change_summary || <span className="text-muted">{t('doc.noSummary')}</span>}</Row>
         {st && state !== 'scheduled' && <Row label={t('doc.acceptances')}>{t('doc.acceptedStanding', { n: number(st.accepted), s: number(st.standing) })}</Row>}
@@ -824,6 +831,13 @@ function VersionList({ detail: d, selected, onSelect }: { detail: DocumentDetail
                   <span className="flex flex-wrap items-center gap-1.5">
                     <VersionBadge state={state} />
                     {v.effective_at && <span className="text-[12px] text-muted">{date(v.effective_at)}</span>}
+                    {v.backdated && (
+                      <Tip content={t('doc.backdatedTip', { when: date(v.published_at!) })}>
+                        <span>
+                          <Badge tone="amber">{t('doc.backdated')}</Badge>
+                        </span>
+                      </Tip>
+                    )}
                   </span>
                   <span className="mt-1 block truncate text-[12.5px] text-muted">
                     {v.change_summary || (v.status === 'draft' ? t('doc.untitledDraft') : t('doc.noSummary'))}

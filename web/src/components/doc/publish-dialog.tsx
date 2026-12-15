@@ -82,7 +82,7 @@ export function PublishDialog({
   }, [open])
 
   const at = when === 'later' && day && time ? new Date(`${day}T${time}`) : null
-  const tooEarly = at !== null && earliest !== null && at < earliest
+  const tooEarly = at !== null && earliest !== null && at <= earliest
   // A past date is for a text an earlier system showed since then; the server
   // allows it only while no decision about the document was recorded here.
   const backdated = at !== null && !tooEarly && at.getTime() < Date.now()
@@ -129,6 +129,9 @@ export function PublishDialog({
       if (e instanceof ApiError && e.code === 'effective_order' && typeof e.details?.earliest === 'string')
         setErr(new Error(t('doc.pubTooEarly', { when: dateTime(e.details.earliest) })))
       else if (e instanceof ApiError && e.code === 'backdate_not_allowed') setErr(new Error(t('doc.pubBackdateRefused')))
+      else if (e instanceof ApiError && e.code === 'backdate_before_imports' && typeof e.details?.earliest === 'string')
+        setErr(new Error(t('doc.pubBeforeImports', { when: dateTime(e.details.earliest) })))
+      else if (e instanceof ApiError && e.code === 'effective_at_out_of_range') setErr(new Error(t('doc.pubYearOutOfRange')))
       else setErr(e)
     } finally {
       setBusy(false)

@@ -48,6 +48,8 @@ export interface Version {
   revision: number
   effective_at: string | null
   published_at: string | null
+  /** True when the version took effect more than a minute before it was published. */
+  backdated: boolean
   published_by: string
   updated_by: string
   created_at: string
@@ -257,6 +259,8 @@ export interface DocumentView {
   version_id: string
   version: number
   effective_at: string
+  published_at: string
+  backdated: boolean
   language: string
   title: string
   body_html?: string
