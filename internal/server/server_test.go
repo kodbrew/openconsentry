@@ -384,3 +384,25 @@ func TestWorkspaceLinksCannotOutliveAccountChanges(t *testing.T) {
 	anon.must("POST", "/api/auth/setup", map[string]any{"token": linkToken(upd.PasswordLink), "password": "victim password 2"}, nil)
 	e.login("victim@example.com", "victim password 2").must("GET", "/api/admin/users", nil, nil)
 }
+
+// A workspace link dies when the pending account moves to another workspace.
+func TestWorkspaceLinkDiesWhenAccountMoves(t *testing.T) {
+	e := newEnv(t)
+	e.user("root@example.com", "correct horse battery", true)
+	e.user("wsadmin@example.com", "workspace admin pw", false)
+	root := e.login("root@example.com", "correct horse battery")
+	root.must("POST", "/api/admin/workspaces", map[string]any{"slug": "w1", "name": "W1"}, nil)
+	root.must("POST", "/api/admin/workspaces", map[string]any{"slug": "w2", "name": "W2"}, nil)
+	root.must("POST", "/api/w/w1/members", map[string]any{"email": "wsadmin@example.com", "role": "admin"}, nil)
+	wa := e.login("wsadmin@example.com", "workspace admin pw")
+	var added struct {
+		User         store.User `json:"user"`
+		PasswordLink string     `json:"password_link"`
+	}
+	wa.must("POST", "/api/w/w1/members", map[string]any{"email": "pending@example.com", "role": "viewer"}, &added)
+	root.must("POST", "/api/w/w2/members", map[string]any{"email": "pending@example.com", "role": "admin"}, nil)
+	root.must("DELETE", "/api/w/w1/members/"+added.User.ID.String(), nil, nil)
+	if st, _ := e.anon().do("POST", "/api/auth/setup", map[string]any{"token": linkToken(added.PasswordLink), "password": "attacker password"}, nil); st != 400 {
+		t.Fatalf("link survived the move to another workspace: %d", st)
+	}
+}

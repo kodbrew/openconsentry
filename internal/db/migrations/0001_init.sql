@@ -26,6 +26,9 @@ CREATE TABLE user_tokens (
     purpose     text NOT NULL CHECK (purpose IN ('setup', 'reset')),
     -- 'workspace' links were issued by a workspace admin and are re-checked on use.
     scope       text NOT NULL DEFAULT 'instance' CHECK (scope IN ('instance', 'workspace')),
+    -- The workspace whose admin issued a 'workspace' link.
+    workspace_id uuid, -- foreign key added after workspaces
+    CHECK ((scope = 'workspace') = (workspace_id IS NOT NULL)),
     expires_at  timestamptz NOT NULL,
     used_at     timestamptz,
     created_at  timestamptz NOT NULL DEFAULT now()
@@ -54,6 +57,8 @@ CREATE TABLE workspaces (
     archived_at      timestamptz,
     CHECK (default_language = ANY (languages))
 );
+ALTER TABLE user_tokens ADD FOREIGN KEY (workspace_id) REFERENCES workspaces ON DELETE CASCADE;
+
 
 CREATE TABLE workspace_members (
     workspace_id uuid NOT NULL REFERENCES workspaces ON DELETE CASCADE,

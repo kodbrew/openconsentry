@@ -228,15 +228,28 @@ func (s *Store) SetMember(ctx context.Context, q Q, workspaceID, userID uuid.UUI
 	if !ValidRole(role) {
 		return apperr.Invalid("role must be viewer, editor, publisher or admin")
 	}
-	_, err := q.Exec(ctx, `INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, $3)
-		ON CONFLICT (workspace_id, user_id) DO UPDATE SET role = EXCLUDED.role`, workspaceID, userID, role)
+	var inserted bool
+	err := q.QueryRow(ctx, `INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, $3)
+		ON CONFLICT (workspace_id, user_id) DO UPDATE SET role = EXCLUDED.role RETURNING (xmax = 0)`,
+		workspaceID, userID, role).Scan(&inserted)
+	if err != nil || !inserted {
+		return err
+	}
+	// A new membership widens the account: outstanding password links are void.
+	return s.revokeUserTokens(ctx, q, userID)
+}
+
+func (s *Store) revokeUserTokens(ctx context.Context, q Q, userID uuid.UUID) error {
+	_, err := q.Exec(ctx, `DELETE FROM user_tokens WHERE user_id = $1`, userID)
 	return err
 }
 
 // RemoveMember removes a membership.
 func (s *Store) RemoveMember(ctx context.Context, q Q, workspaceID, userID uuid.UUID) error {
-	_, err := q.Exec(ctx, `DELETE FROM workspace_members WHERE workspace_id = $1 AND user_id = $2`, workspaceID, userID)
-	return err
+	if _, err := q.Exec(ctx, `DELETE FROM workspace_members WHERE workspace_id = $1 AND user_id = $2`, workspaceID, userID); err != nil {
+		return err
+	}
+	return s.revokeUserTokens(ctx, q, userID)
 }
 
 // CountAdmins counts admin members of a workspace.

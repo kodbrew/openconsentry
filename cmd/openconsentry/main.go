@@ -228,7 +228,7 @@ func userCmd(args []string) error {
 	st := store.New(pool)
 	makeLink := func(tx pgx.Tx, u store.User, purpose string) error {
 		tok := auth.RandomToken(32)
-		if err := st.CreateUserToken(ctx, tx, auth.HashToken(tok), u.ID, purpose, "instance", 7*24*time.Hour); err != nil {
+		if err := st.CreateUserToken(ctx, tx, auth.HashToken(tok), u.ID, purpose, nil, 7*24*time.Hour); err != nil {
 			return err
 		}
 		fmt.Printf("One-time link (valid 7 days): %s/setup#%s\n", cfg.PublicURL, tok)

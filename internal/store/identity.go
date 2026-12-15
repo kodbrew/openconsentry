@@ -178,14 +178,21 @@ type UserToken struct {
 	UserID    uuid.UUID
 	Purpose   string
 	Scope     string
+	// WorkspaceID is the issuing workspace of a 'workspace' link.
+	WorkspaceID *uuid.UUID
 	ExpiresAt time.Time
 	UsedAt    *time.Time
 }
 
 // CreateUserToken stores a hashed one-time token.
-func (s *Store) CreateUserToken(ctx context.Context, q Q, hash []byte, userID uuid.UUID, purpose, scope string, ttl time.Duration) error {
-	_, err := q.Exec(ctx, `INSERT INTO user_tokens (token_hash, user_id, purpose, scope, expires_at) VALUES ($1, $2, $3, $4, $5)`,
-		hash, userID, purpose, scope, s.Now().Add(ttl))
+// workspaceID is set for links issued by a workspace admin and nil for instance links.
+func (s *Store) CreateUserToken(ctx context.Context, q Q, hash []byte, userID uuid.UUID, purpose string, workspaceID *uuid.UUID, ttl time.Duration) error {
+	scope := "instance"
+	if workspaceID != nil {
+		scope = "workspace"
+	}
+	_, err := q.Exec(ctx, `INSERT INTO user_tokens (token_hash, user_id, purpose, scope, workspace_id, expires_at) VALUES ($1, $2, $3, $4, $5, $6)`,
+		hash, userID, purpose, scope, workspaceID, s.Now().Add(ttl))
 	return err
 }
 
@@ -194,7 +201,7 @@ func (s *Store) ConsumeUserToken(ctx context.Context, q Q, hash []byte) (UserTok
 	var t UserToken
 	err := q.QueryRow(ctx, `UPDATE user_tokens SET used_at = now()
 		WHERE token_hash = $1 AND used_at IS NULL AND expires_at > now()
-		RETURNING user_id, purpose, scope, expires_at, used_at`, hash).Scan(&t.UserID, &t.Purpose, &t.Scope, &t.ExpiresAt, &t.UsedAt)
+		RETURNING user_id, purpose, scope, workspace_id, expires_at, used_at`, hash).Scan(&t.UserID, &t.Purpose, &t.Scope, &t.WorkspaceID, &t.ExpiresAt, &t.UsedAt)
 	if err == pgx.ErrNoRows {
 		return t, apperr.New(400, "invalid_token", "this link is invalid or has expired")
 	}
@@ -204,8 +211,8 @@ func (s *Store) ConsumeUserToken(ctx context.Context, q Q, hash []byte) (UserTok
 // PeekUserToken returns a valid token without consuming it.
 func (s *Store) PeekUserToken(ctx context.Context, q Q, hash []byte) (UserToken, error) {
 	var t UserToken
-	err := q.QueryRow(ctx, `SELECT user_id, purpose, scope, expires_at, used_at FROM user_tokens
-		WHERE token_hash = $1 AND used_at IS NULL AND expires_at > now()`, hash).Scan(&t.UserID, &t.Purpose, &t.Scope, &t.ExpiresAt, &t.UsedAt)
+	err := q.QueryRow(ctx, `SELECT user_id, purpose, scope, workspace_id, expires_at, used_at FROM user_tokens
+		WHERE token_hash = $1 AND used_at IS NULL AND expires_at > now()`, hash).Scan(&t.UserID, &t.Purpose, &t.Scope, &t.WorkspaceID, &t.ExpiresAt, &t.UsedAt)
 	if err == pgx.ErrNoRows {
 		return t, apperr.New(400, "invalid_token", "this link is invalid or has expired")
 	}

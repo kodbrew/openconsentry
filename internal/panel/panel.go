@@ -380,7 +380,13 @@ func (s *Server) completeSetup(w http.ResponseWriter, r *http.Request) error {
 			if err != nil {
 				return err
 			}
-			if cur.HasPassword || cur.LastLoginAt != nil || cur.IsSuperadmin || n > 1 {
+			role := ""
+			if t.WorkspaceID != nil {
+				if role, err = s.Store.MemberRole(r.Context(), tx, *t.WorkspaceID, cur.ID); err != nil {
+					return err
+				}
+			}
+			if cur.HasPassword || cur.LastLoginAt != nil || cur.IsSuperadmin || n != 1 || role == "" {
 				return apperr.New(400, "invalid_token", "this link is invalid or has expired")
 			}
 		}
