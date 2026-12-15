@@ -1,0 +1,31 @@
+# End-to-end check of the consent gate in Expo Go on an iOS simulator.
+# Needs the OpenConsentry server, examples/signup/server.mjs and `npm start`
+# running; see README.md. Run: maestro test -e RUN=$(date +%s) e2e/signup.yaml
+appId: host.exp.Exponent
+---
+- stopApp
+- openLink: exp://127.0.0.1:8082
+- extendedWaitUntil:
+    visible: "Create your account"
+    timeout: 120000
+- tapOn:
+    id: "user"
+- inputText: "rn-user-${RUN}"
+- tapOn: "Create your account"
+- tapOn: "Next"
+- extendedWaitUntil:
+    visible: "Before you continue"
+    timeout: 20000
+# Continue stays disabled until both required documents are read and accepted.
+- tapOn: "Continue"
+- assertNotVisible:
+    id: "welcome"
+- runFlow:
+    file: read-first-unread.yaml
+- runFlow:
+    file: read-first-unread.yaml
+- tapOn: "Continue"
+- extendedWaitUntil:
+    visible:
+      id: "welcome"
+    timeout: 20000

@@ -1,0 +1,15 @@
+appId: host.exp.Exponent
+---
+- tapOn:
+    text: "Read"
+    index: 0
+- extendedWaitUntil:
+    visible: "Scroll to the end to accept"
+    timeout: 10000
+- repeat:
+    times: 8
+    commands:
+      - swipe:
+          direction: UP
+          duration: 300
+- tapOn: "Accept"
