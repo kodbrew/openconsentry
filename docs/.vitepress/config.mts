@@ -6,6 +6,8 @@ export default defineConfig({
   base: '/openconsentry/',
   cleanUrls: true,
   ignoreDeadLinks: [/^https?:\/\/localhost/],
+  // Maintainer notes, not part of the site.
+  srcExclude: ['BACKLOG.md'],
   lastUpdated: false,
   head: [
     ['link', { rel: 'icon', href: '/openconsentry/favicon.ico', sizes: '32x32' }],

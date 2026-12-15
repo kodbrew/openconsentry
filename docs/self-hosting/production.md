@@ -176,7 +176,7 @@ GRANT USAGE ON SCHEMA public TO oc_app;
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO oc_app;
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO oc_app;
 REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON schema_migrations FROM oc_app;
-REVOKE UPDATE, DELETE, TRUNCATE ON consent_events, audit_log, consent_requests FROM oc_app;
+REVOKE UPDATE, DELETE, TRUNCATE ON consent_events, audit_log, consent_requests, import_tombstones FROM oc_app;
 SQL
 ```
 

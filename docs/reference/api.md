@@ -64,7 +64,7 @@ The response:
 
 - `decision` is `allow` only when every required document's version in effect is accepted.
 - `status` is one of `missing`, `outdated`, `accepted`, `declined` or `withdrawn`.
-- `effective_at` is when the version took effect, as its publisher stated it; `published_at` is when it was published, by the server clock, which nobody can set. `backdated` is `true` when `effective_at` is more than a minute before `published_at`: the text of an earlier system, published so that [imported decisions](#importing-past-decisions) point at the text in force when they were made. Every response that describes a version (documents, gate checks, exports) carries all three.
+- `effective_at` is when the version took effect, as its publisher stated it; `published_at` is when it was published, by the server clock, which nobody can set. `backdated` is `true` when `effective_at` is more than a minute before `published_at`: the text of an earlier system, published so that [imported decisions](#importing-past-decisions) point at the text in force when they were made. Every response that describes a version (documents, gate checks, exports) carries all three. All times in responses are RFC 3339 in UTC (`Z`), whatever the server's time zone.
 - `optional_pending` lists optional documents the customer has not answered for this version. They never block.
 - A gate with no documents, or whose required document has no version in effect, returns 409 `gate_misconfigured`. It never returns allow.
 - `body_html` is sanitized when it is saved.

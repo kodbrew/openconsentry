@@ -28,7 +28,11 @@ What stays: the decisions themselves (which document, which version, accepted or
 
 If the same person signs up again with the same user id, they are a new customer and are asked to accept again.
 
-**Imports can't bring them back.** A tombstone is an HMAC-SHA256 of the import's system name and the decision's source id, keyed with a per-workspace key derived from the server's `OC_TOMBSTONE_KEY`. It holds no customer id and no customer key, so it links to nobody. An import that sends one of those source ids again is refused with 409 `import_erased`. The key is read from the environment or a file and is never stored in the database, so someone with only a database dump can't test guessed ids or emails against the tombstones. Don't change the key: tombstones made with an old key are no longer recognized. The server does not start without it. See [configuration](../reference/configuration#erasure-and-import) and [importing](../guide/import).
+**Imports can't bring them back.** A tombstone is an HMAC-SHA256 of the import's system name and the decision's source id, keyed with a per-workspace key derived from the server's `OC_TOMBSTONE_KEY`. It holds no customer id and no customer key. An import that sends one of those source ids again is refused with 409 `import_erased`. The key is read from the environment or a file and is never stored in the database, so someone with only a database dump can't test guessed ids or emails against the tombstones. Tombstones can't be changed or deleted, except together with their workspace.
+
+Two limits remain. Tombstones are written in the same transaction as the erasure, so someone who could watch the database's writes at that moment could tell which tombstones belong to the erased person. And someone holding both the key and the database can test guesses: a short or predictable source id (a sequence number, an email) can be confirmed as erased that way. Keep the key apart from the database and its backups.
+
+Don't change the key: tombstones made with an old key are no longer recognized, and the server refuses to start with a different key until you replace it on purpose. The server does not start without it. See [configuration](../reference/configuration#erasure-and-import) and [importing](../guide/import).
 
 Typical use: call erase when a user deletes their account, or when you answer a deletion request.
 

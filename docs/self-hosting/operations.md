@@ -68,11 +68,11 @@ Migrations are forward-only. There is no down migration, so take a backup before
    GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO oc_app;
    GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO oc_app;
    REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON schema_migrations FROM oc_app;
-   REVOKE UPDATE, DELETE, TRUNCATE ON consent_events, audit_log, consent_requests FROM oc_app;
+   REVOKE UPDATE, DELETE, TRUNCATE ON consent_events, audit_log, consent_requests, import_tombstones FROM oc_app;
    ```
 5. **Roll the servers** one at a time with start-first ordering, so a new instance is ready before an old one stops ([Deployment](../reference/deployment#it-sits-in-the-critical-path)).
 
-The server runs as the runtime role with `OC_AUTO_MIGRATE` off. At startup it checks that no migration is pending and refuses to start otherwise. That means a new image started before step 3 fails to start, and the old instances keep serving.
+The server runs as the runtime role with `OC_AUTO_MIGRATE` off. At startup it checks that no migration is pending and refuses to start otherwise. Each applied migration is recorded with the SHA-256 of its file; if a migration the database already has differs from the one in the image, both `migrate` and `serve` refuse with an error naming it, because the schema would not be what the code expects. That means a new image started before step 3 fails to start, and the old instances keep serving.
 
 Rolling back the **code** is only safe while the old code works with the migrated schema. After a release that changed the schema, roll back by restoring the backup, which also undoes erasures made since: see above.
 
@@ -111,6 +111,6 @@ Verification proves the chain is internally consistent. To detect a chain **rewr
 | **Database passwords** | `ALTER ROLE oc_app PASSWORD '…'`, update the file behind `OC_DATABASE_URL_FILE`, and restart. Rotate the owner password separately; the server does not use it. |
 | **Panel sessions** | Changing a password, disabling an account or removing a member ends that account's sessions at once. |
 | **Client tokens** | They expire on their own (15 minutes by default, `OC_CLIENT_TOKEN_TTL`). |
-| **Tombstone key** (`OC_TOMBSTONE_KEY`) | Don't rotate it. Tombstones made with the old key are no longer recognized, so source ids of customers erased before the change could be imported again. Back it up with your other secrets, separately from the database. See [configuration](../reference/configuration#erasure-and-import). |
+| **Tombstone key** (`OC_TOMBSTONE_KEY`) | Don't rotate it. Tombstones made with the old key are no longer recognized, so source ids of customers erased before the change could be imported again; the server refuses to start with a different key. If you must, stop the servers, set the new key and run `openconsentry tombstone-key replace --confirm`. Back it up with your other secrets, separately from the database. See [configuration](../reference/configuration#erasure-and-import). |
 
 The server has no master encryption key to rotate. The tombstone key above is not one: it only lets the server recognize the source ids of erased customers' imported decisions. The keys that protect personal fingerprints in the evidence are random values per customer and per event, stored in the database, and are deleted when a customer is erased or network retention applies. They are part of the data you back up.
