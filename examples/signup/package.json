@@ -9,8 +9,8 @@
     "e2e": "playwright test"
   },
   "dependencies": {
-    "@kodbrew/openconsentry-node": "*",
-    "@kodbrew/openconsentry-react": "*",
+    "@openconsentry/node": "*",
+    "@openconsentry/react": "*",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },

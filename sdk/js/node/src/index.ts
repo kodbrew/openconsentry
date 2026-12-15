@@ -9,7 +9,7 @@
  *   if (!isAllowed(res)) { ...show res.pending, then oc.record(...) }
  *
  * Keep the secret key on your server. For browsers, issue a short-lived token
- * with createClientToken and use @kodbrew/openconsentry-react.
+ * with createClientToken and use @openconsentry/react.
  */
 
 export type Decision = 'allow' | 'consent_required'

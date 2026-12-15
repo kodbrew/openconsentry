@@ -63,7 +63,7 @@ Still:
 For every document you showed, send its `version_id` and `sha256` back, with `accept` or `decline`:
 
 ```tsx
-import { createBrowserClient, isAllowed, type ConsentDocument, type GateResult } from '@kodbrew/openconsentry-react'
+import { createBrowserClient, isAllowed, type ConsentDocument, type GateResult } from '@openconsentry/react'
 
 const client = createBrowserClient({ baseUrl, token: fetchTokenFromMyBackend })
 
@@ -81,7 +81,7 @@ async function submit(res: GateResult, accepted: Record<string, boolean>) {
 }
 ```
 
-On a server, use `accepting(d)` and `declining(d)` from `@kodbrew/openconsentry-node`, or `openconsentry.Accepting` and `Declining` in Go.
+On a server, use `accepting(d)` and `declining(d)` from `@openconsentry/node`, or `openconsentry.Accepting` and `Declining` in Go.
 
 Rules:
 

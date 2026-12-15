@@ -11,10 +11,10 @@ The flow has three parts:
 ## Install
 
 ```sh
-npm install @kodbrew/openconsentry-react
+npm install @openconsentry/react
 ```
 
-React 18 or newer. On your backend, install [`@kodbrew/openconsentry-node`](../sdk/node).
+React 18 or newer. On your backend, install [`@openconsentry/node`](../sdk/node).
 
 ## 1. Allow your origin
 
@@ -27,7 +27,7 @@ The secret key stays on the server. The token names one customer (your user id),
 In Next.js, a route handler at `app/api/consent-token/route.ts`:
 
 ```ts
-import { OpenConsentry } from '@kodbrew/openconsentry-node'
+import { OpenConsentry } from '@openconsentry/node'
 import { getSessionUser } from '@/lib/auth' // your own session helper
 
 const oc = new OpenConsentry({
@@ -51,13 +51,13 @@ Use your own user id as the customer, and the same id on the server side later. 
 
 ## 3. Wrap the step in the browser
 
-`@kodbrew/openconsentry-react` has no `'use client'` directive, so in the App Router put the gate in your own client component:
+`@openconsentry/react` has no `'use client'` directive, so in the App Router put the gate in your own client component:
 
 ```tsx
 // components/consent.tsx
 'use client'
 
-import { ConsentGate, createBrowserClient, labelsEn } from '@kodbrew/openconsentry-react'
+import { ConsentGate, createBrowserClient, labelsEn } from '@openconsentry/react'
 import type { ReactNode } from 'react'
 
 const client = createBrowserClient({
@@ -135,7 +135,7 @@ The browser can be tampered with. Before the protected action, for example befor
 
 ```ts
 // app/api/checkout/route.ts
-import { OpenConsentry, isAllowed } from '@kodbrew/openconsentry-node'
+import { OpenConsentry, isAllowed } from '@openconsentry/node'
 
 export async function POST() {
   const user = await getSessionUser()

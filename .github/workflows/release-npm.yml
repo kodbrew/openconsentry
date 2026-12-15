@@ -33,7 +33,7 @@ jobs:
             [ "$have" = "$want" ] || { echo "$p is $have, tag says $want"; exit 1; }
           done
       - run: npm ci
-      - run: npm test --workspace @kodbrew/openconsentry-node
-      - run: npm publish --workspace @kodbrew/openconsentry-node
-      - run: npm publish --workspace @kodbrew/openconsentry-react
-      - run: npm publish --workspace @kodbrew/openconsentry-react-native
+      - run: npm test --workspace @openconsentry/node
+      - run: npm publish --workspace @openconsentry/node
+      - run: npm publish --workspace @openconsentry/react
+      - run: npm publish --workspace @openconsentry/react-native

@@ -2,7 +2,7 @@
 // short-lived client token for the signed-in user. Here the "signed-in user"
 // comes from a header to keep the example small; use your real session.
 import { createServer } from 'node:http'
-import { OpenConsentry } from '@kodbrew/openconsentry-node'
+import { OpenConsentry } from '@openconsentry/node'
 
 const oc = new OpenConsentry({ baseUrl: process.env.OPENCONSENTRY_URL ?? 'http://localhost:8080', apiKey: process.env.OPENCONSENTRY_KEY ?? '' })
 const port = Number(process.env.PORT ?? 5198)

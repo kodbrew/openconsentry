@@ -9,7 +9,7 @@ This suits sign-up forms, checkout pages and settings screens.
 1. **Your backend issues a client token** for the signed-in user. The secret key never leaves the server.
 
    ```ts
-   import { OpenConsentry } from '@kodbrew/openconsentry-node'
+   import { OpenConsentry } from '@openconsentry/node'
    const oc = new OpenConsentry({ baseUrl: process.env.OPENCONSENTRY_URL, apiKey: process.env.OPENCONSENTRY_KEY })
 
    app.post('/api/consent-token', requireLogin, async (req, res) => {
@@ -23,7 +23,7 @@ This suits sign-up forms, checkout pages and settings screens.
 3. **Wrap the step** in the component.
 
    ```tsx
-   import { createBrowserClient, ConsentGate, labelsTr } from '@kodbrew/openconsentry-react'
+   import { createBrowserClient, ConsentGate, labelsTr } from '@openconsentry/react'
 
    const client = createBrowserClient({
      baseUrl: 'https://consent.example.com',

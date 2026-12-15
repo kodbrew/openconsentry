@@ -36,7 +36,7 @@ Gates fail closed, so test the closed cases as carefully as the open one.
 Run OpenConsentry locally (see [Quick start](../guide/quickstart) or [Development setup](../development/setup)), create a workspace with a `signup` gate that has at least one required document, and create a test key. This is what the SDK's own end-to-end test does:
 
 ```ts
-import { OpenConsentry, accepting, isAllowed } from '@kodbrew/openconsentry-node'
+import { OpenConsentry, accepting, isAllowed } from '@openconsentry/node'
 
 const oc = new OpenConsentry({ baseUrl: process.env.OC_E2E_URL!, apiKey: process.env.OC_E2E_KEY! })
 const customer = `ci-${crypto.randomUUID()}`
@@ -77,7 +77,7 @@ Playwright uses the `chrome` channel by default; set `PW_CHANNEL` to use another
 For unit tests of your own routes you do not need a server. Inject a fake `fetch`, which `OpenConsentry` accepts in its options:
 
 ```ts
-import { OpenConsentry } from '@kodbrew/openconsentry-node'
+import { OpenConsentry } from '@openconsentry/node'
 
 function fakeServer(decision: 'allow' | 'consent_required') {
   return new OpenConsentry({

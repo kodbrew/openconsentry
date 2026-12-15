@@ -14,7 +14,7 @@ make test     # Go and JavaScript tests
 |---|---|
 | `make test` | `test-go` and `test-js` |
 | `make test-go` | `go test -race -count=1 ./...` in the repository root with `OC_TEST_DATABASE_URL` set to the local database, then the same in `sdk/go` |
-| `make test-js` | `npm test --workspace @kodbrew/openconsentry-node`, then builds `@kodbrew/openconsentry-react` and `@kodbrew/openconsentry-react-native` (a type check) |
+| `make test-js` | `npm test --workspace @openconsentry/node`, then builds `@openconsentry/react` and `@openconsentry/react-native` (a type check) |
 | `make check` | `go vet` (root and `sdk/go`), `gofmt -l` on `cmd`, `internal` and `sdk/go` (fails if it lists anything), `npx tsc -b web`, and builds of the three SDK packages |
 
 ## Go tests
@@ -50,7 +50,7 @@ They use a fake HTTP server and need no database.
 
 ```sh
 npm ci
-npm test --workspace @kodbrew/openconsentry-node
+npm test --workspace @openconsentry/node
 ```
 
 This builds the Node SDK and runs `node --test test/*.test.js`:

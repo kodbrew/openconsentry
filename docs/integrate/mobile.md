@@ -1,6 +1,6 @@
 # Mobile apps (React Native, Expo)
 
-How to add a consent gate to a React Native or Expo app with `@kodbrew/openconsentry-react-native`. It is for mobile developers who already have a backend that knows who the signed-in user is.
+How to add a consent gate to a React Native or Expo app with `@openconsentry/react-native`. It is for mobile developers who already have a backend that knows who the signed-in user is.
 
 ::: info Example app
 The repository has a working web example (`examples/signup`) but no Expo example app yet. The code below follows the package's README and source.
@@ -12,11 +12,11 @@ Requires React Native 0.74 or newer and `react-native-webview` 13 or newer.
 
 ```sh
 # React Native CLI
-npm install @kodbrew/openconsentry-react-native react-native-webview
+npm install @openconsentry/react-native react-native-webview
 
 # Expo
 npx expo install react-native-webview
-npm install @kodbrew/openconsentry-react-native
+npm install @openconsentry/react-native
 ```
 
 `react-native-webview` shows each document's text in a reader. Expo Go includes it.
@@ -36,7 +36,7 @@ The token names one customer and lasts 15 minutes by default (`OC_CLIENT_TOKEN_T
 ## 2. Wrap the screen
 
 ```tsx
-import { createClient, ConsentGate, labelsEn } from '@kodbrew/openconsentry-react-native'
+import { createClient, ConsentGate, labelsEn } from '@openconsentry/react-native'
 
 const client = createClient({
   baseUrl: 'https://consent.example.com',
@@ -58,7 +58,7 @@ export function SignupScreen() {
 }
 ```
 
-`createClient` is `createBrowserClient` from `@kodbrew/openconsentry-react`, re-exported. When `token` is a function, an expired token is replaced once and the call retried.
+`createClient` is `createBrowserClient` from `@openconsentry/react`, re-exported. When `token` is a function, an expired token is replaced once and the call retried.
 
 ### How it behaves
 

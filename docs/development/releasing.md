@@ -42,9 +42,9 @@ Users then run `go get github.com/kodbrew/openconsentry/sdk/go@v0.1.0`. No workf
 ## npm packages
 
 Three packages share one version number:
-- `@kodbrew/openconsentry-node` (`sdk/js/node`)
-- `@kodbrew/openconsentry-react` (`sdk/js/react`)
-- `@kodbrew/openconsentry-react-native` (`sdk/js/react-native`)
+- `@openconsentry/node` (`sdk/js/node`)
+- `@openconsentry/react` (`sdk/js/react`)
+- `@openconsentry/react-native` (`sdk/js/react-native`)
 
 To release:
 
@@ -60,8 +60,8 @@ The workflow `.github/workflows/release-npm.yml` runs on tags matching `sdk-js-v
 
 1. checks out the tag and sets up Node 24 with the npm registry;
 2. **checks that the tag matches** the version in each of the three `package.json` files, and fails otherwise (`sdk-js-v0.2.0` needs `0.2.0` everywhere);
-3. runs `npm ci` and `npm test --workspace @kodbrew/openconsentry-node`;
-4. publishes `@kodbrew/openconsentry-node`, then `@kodbrew/openconsentry-react`, then `@kodbrew/openconsentry-react-native` with `npm publish --workspace …`. Each package's `prepublishOnly` script builds it first.
+3. runs `npm ci` and `npm test --workspace @openconsentry/node`;
+4. publishes `@openconsentry/node`, then `@openconsentry/react`, then `@openconsentry/react-native` with `npm publish --workspace …`. Each package's `prepublishOnly` script builds it first.
 
 ### Trusted publishing
 
@@ -69,14 +69,14 @@ The workflow uses npm trusted publishing with OIDC (`id-token: write`). No npm t
 
 npm lets you add a trusted publisher only to a package that already exists, so the very first version of each package is published once by hand:
 
-1. Create a short-lived granular access token limited to the `@kodbrew` scope with publish rights.
+1. Create a short-lived granular access token limited to the `@openconsentry` scope with publish rights.
 2. Put the token in a temporary user config (`//registry.npmjs.org/:_authToken=…` in a file you pass with `--userconfig`, never in the repository). From a clean checkout of the release commit, build and publish each package without provenance (provenance needs the OIDC workflow):
 
    ```sh
    npm ci
-   npm test --workspace @kodbrew/openconsentry-node
+   npm test --workspace @openconsentry/node
    for p in node react react-native; do
-     npm publish --userconfig /path/to/temp.npmrc --workspace @kodbrew/openconsentry-$p --provenance=false
+     npm publish --userconfig /path/to/temp.npmrc --workspace @openconsentry/$p --provenance=false
    done
    ```
 3. On each package's settings page on npmjs.com, add the trusted publisher: this repository and `release-npm.yml`.

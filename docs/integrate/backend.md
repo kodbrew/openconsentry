@@ -1,15 +1,15 @@
 # Backends (Express, Next.js, NestJS)
 
-How a Node.js backend uses `@kodbrew/openconsentry-node` to check gates, record decisions and issue client tokens. It is for backend developers; the browser side is in [Web apps](./web).
+How a Node.js backend uses `@openconsentry/node` to check gates, record decisions and issue client tokens. It is for backend developers; the browser side is in [Web apps](./web).
 
 ```sh
-npm install @kodbrew/openconsentry-node
+npm install @openconsentry/node
 ```
 
 Node 20 or newer, no dependencies.
 
 ```ts
-import { OpenConsentry, isAllowed, accepting, declining } from '@kodbrew/openconsentry-node'
+import { OpenConsentry, isAllowed, accepting, declining } from '@openconsentry/node'
 
 export const oc = new OpenConsentry({
   baseUrl: process.env.OPENCONSENTRY_URL!, // https://consent.example.com
@@ -79,7 +79,7 @@ A route handler, as in [Web apps](./web#_2-issue-a-token-for-the-signed-in-user)
 // app/actions.ts
 'use server'
 
-import { isAllowed } from '@kodbrew/openconsentry-node'
+import { isAllowed } from '@openconsentry/node'
 import { oc } from '@/lib/openconsentry'
 import { getSessionUser } from '@/lib/auth'
 
@@ -101,7 +101,7 @@ Keep the SDK in server-only modules. The key must never reach a client component
 ```ts
 import { CanActivate, ExecutionContext, Injectable, SetMetadata, ConflictException } from '@nestjs/common'
 import { Reflector } from '@nestjs/core'
-import { isAllowed } from '@kodbrew/openconsentry-node'
+import { isAllowed } from '@openconsentry/node'
 import { oc } from './openconsentry'
 
 export const RequireConsent = (gate: string) => SetMetadata('consentGate', gate)
@@ -157,7 +157,7 @@ if (isAllowed(receipt.gate)) {
 - If a newer version took effect while the person was reading, `record` fails with `409 version_mismatch` and nothing is written. Fetch the gate again and show the new text.
 
 ```ts
-import { OpenConsentryError } from '@kodbrew/openconsentry-node'
+import { OpenConsentryError } from '@openconsentry/node'
 
 try {
   await oc.record({ /* ... */ })

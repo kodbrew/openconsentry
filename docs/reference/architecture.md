@@ -85,8 +85,8 @@ internal/api             public REST API (/v1), API key + client tokens, CORS
 internal/panel           panel REST API (/api) and embedded SPA
 internal/obs             slog JSON logging, optional OpenTelemetry
 web/                     panel SPA (React, Vite, TanStack Router + Query, Tailwind)
-sdk/js                   @kodbrew/openconsentry-node (server), @kodbrew/openconsentry-react,
-                         @kodbrew/openconsentry-react-native
+sdk/js                   @openconsentry/node (server), @openconsentry/react,
+                         @openconsentry/react-native
 sdk/go                   Go client
 examples/                demo application
 ```

@@ -66,9 +66,13 @@ Per-workspace settings live in the panel, not in the environment: languages, all
 
 | Variable | |
 |---|---|
-| `OTEL_EXPORTER_OTLP_ENDPOINT` or `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | Turns on OTLP/HTTP trace export. Without them, no traces are sent. |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` or `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | Turns on OTLP/HTTP trace export. Without them, no traces are sent (off by default). |
+| `OTEL_EXPORTER_OTLP_HEADERS`, `OTEL_EXPORTER_OTLP_TIMEOUT`, `OTEL_EXPORTER_OTLP_CERTIFICATE`, … | The standard OTLP exporter variables, read by the OpenTelemetry Go SDK. |
 | `OTEL_SERVICE_NAME` | Defaults to `openconsentry`. |
+| `OTEL_RESOURCE_ATTRIBUTES` | Extra resource attributes, for example `deployment.environment=prod`. |
 | `OTEL_TRACES_EXPORTER=none` | Turns tracing off even when an endpoint is set. |
 | `HTTPS_PROXY`, `NO_PROXY` | The only outbound calls are to your OIDC provider (discovery, token, keys) and the trace endpoint. Both honor the standard proxy variables. |
 
 Health and readiness probes are not traced or logged.
+
+Tracing uses the upstream OpenTelemetry Go SDK only, configured entirely through the standard `OTEL_*` variables. Traces are the only signal exported: there are no OTLP metrics or logs, so `OTEL_METRICS_EXPORTER` and `OTEL_LOGS_EXPORTER` have no effect. Logs are JSON lines on stdout (Go `slog`), with `trace_id` and `span_id` when a request is traced; collect them with your log shipper.
