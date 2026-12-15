@@ -206,11 +206,13 @@ func (s *Service) checkGate(ctx context.Context, q store.Q, sc Scope, gateKey, e
 		if status == StatusAccepted {
 			continue
 		}
+		pv := view(r, gd.Required, status, true)
+		pv.AcceptedVersion = dv.AcceptedVersion
 		if gd.Required {
-			res.Pending = append(res.Pending, view(r, true, status, true))
+			res.Pending = append(res.Pending, pv)
 		} else if status == StatusMissing || status == StatusOutdated {
 			// Optional: offer once per version. A decline or withdrawal is respected until a new version.
-			res.OptionalPending = append(res.OptionalPending, view(r, false, status, true))
+			res.OptionalPending = append(res.OptionalPending, pv)
 		}
 	}
 	res.Decision = Allow

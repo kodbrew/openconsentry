@@ -126,8 +126,9 @@ func TestGateRequiresAcceptanceOfCurrentVersion(t *testing.T) {
 	if r.Decision != consent.ConsentRequired || r.Pending[0].Status != consent.StatusOutdated || r.Pending[0].Version != 2 {
 		t.Fatalf("want outdated v2, got %+v", r.Pending)
 	}
-	if r.Pending[0].AcceptedVersion != nil {
-		t.Fatal("pending view should not carry accepted version")
+	// Pending carries the version the customer accepted before, so a UI can say what changed.
+	if r.Pending[0].AcceptedVersion == nil || *r.Pending[0].AcceptedVersion != 1 {
+		t.Fatalf("pending should show accepted version 1: %+v", r.Pending[0])
 	}
 	if r.Documents[0].AcceptedVersion == nil || *r.Documents[0].AcceptedVersion != 1 {
 		t.Fatalf("documents should show accepted version 1: %+v", r.Documents[0])
