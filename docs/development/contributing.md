@@ -64,7 +64,7 @@ Your contribution is licensed under the license of the part you change. The SDKs
 
 ## Reporting a security problem
 
-Do not open a public issue for a vulnerability. Use GitHub's private vulnerability reporting on the repository (the **Security** tab, then **Report a vulnerability**). Include what you found, how to reproduce it and what it affects. There is no `SECURITY.md` yet.
+Do not open a public issue for a vulnerability. Use GitHub's private vulnerability reporting on the repository (the **Security** tab, then **Report a vulnerability**). Include what you found, how to reproduce it and what it affects. See [SECURITY.md](https://github.com/kodbrew/openconsentry/blob/master/SECURITY.md) for what to include and the supported versions.
 
 Please report privately if you find anything that could:
 - let a request pass a gate without consent;

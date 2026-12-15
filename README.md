@@ -97,6 +97,10 @@ OpenConsentry sits in front of sign-ups and payments, so run it like a payment d
 
 Development: `make db` starts PostgreSQL, `make run` builds and runs everything, and `make test` runs the Go and JS tests. You need Go 1.26 and Node 24 (the SDKs run on Node 20+).
 
+## Security
+
+Please report vulnerabilities privately through GitHub's **Report a vulnerability** button on the Security tab, not in a public issue. See [SECURITY.md](SECURITY.md).
+
 ## License
 
 The server and panel are licensed under [AGPL-3.0](LICENSE). The SDKs in `sdk/` are licensed under [Apache-2.0](sdk/js/node/LICENSE), so you can use them in closed-source apps.

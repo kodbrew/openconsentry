@@ -83,10 +83,18 @@ func (c Config) TranslationProviders() []string {
 // verify) do not need it.
 func (c Config) CheckTombstoneKey() error {
 	if len(c.TombstoneKey) < MinTombstoneKeyLength {
-		return fmt.Errorf("configuration: OC_TOMBSTONE_KEY is required: at least %d characters of random data, e.g. from `openssl rand -hex 32` (keep it outside the database and never change it; see the configuration docs)", MinTombstoneKeyLength)
+		return fmt.Errorf("configuration: OC_TOMBSTONE_KEY is missing or shorter than %d characters.\n"+
+			"Generate one once, keep it outside the database and never change it:\n"+
+			"  openssl rand -hex 32 > tombstone.key && chmod 600 tombstone.key\n"+
+			"  export OC_TOMBSTONE_KEY_FILE=\"$PWD/tombstone.key\"\n"+
+			"For a quick trial only: export OC_TOMBSTONE_KEY=\"$(openssl rand -hex 32)\"\n"+
+			"See the configuration docs, section \"Erasure and import\"", MinTombstoneKeyLength)
 	}
 	if weakKey(c.TombstoneKey) {
-		return fmt.Errorf("configuration: OC_TOMBSTONE_KEY looks weak (fewer than %d different characters, or a repeated pattern); use random data, e.g. from `openssl rand -hex 32`", minKeyDistinct)
+		return fmt.Errorf("configuration: OC_TOMBSTONE_KEY looks weak (fewer than %d different characters, or a repeated pattern).\n"+
+			"Use random data, e.g.:\n"+
+			"  openssl rand -hex 32 > tombstone.key && chmod 600 tombstone.key\n"+
+			"  export OC_TOMBSTONE_KEY_FILE=\"$PWD/tombstone.key\"", minKeyDistinct)
 	}
 	return nil
 }
