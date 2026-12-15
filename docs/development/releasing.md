@@ -67,6 +67,21 @@ The workflow `.github/workflows/release-npm.yml` runs on tags matching `sdk-js-v
 
 The workflow uses npm trusted publishing with OIDC (`id-token: write`). No npm token is stored in the repository, and provenance is attached automatically. For this to work, each package on npmjs.com must list this GitHub repository and the workflow file `release-npm.yml` as its trusted publisher. Set that up once per package before the first release.
 
+npm lets you add a trusted publisher only to a package that already exists, so the very first version of each package is published once by hand:
+
+1. Create a short-lived granular access token limited to the `@kodbrew` scope with publish rights.
+2. Put the token in a temporary user config (`//registry.npmjs.org/:_authToken=…` in a file you pass with `--userconfig`, never in the repository). From a clean checkout of the release commit, build and publish each package without provenance (provenance needs the OIDC workflow):
+
+   ```sh
+   npm ci
+   npm test --workspace @kodbrew/openconsentry-node
+   for p in node react react-native; do
+     npm publish --userconfig /path/to/temp.npmrc --workspace @kodbrew/openconsentry-$p --provenance=false
+   done
+   ```
+3. On each package's settings page on npmjs.com, add the trusted publisher: this repository and `release-npm.yml`.
+4. Revoke the token. Every later release goes through the workflow.
+
 ### Switched off by default
 
 The `publish` job has the condition `vars.NPM_PUBLISH_ENABLED == 'true'`. Until the repository variable `NPM_PUBLISH_ENABLED` is set to `true` (Settings, Secrets and variables, Actions, Variables), pushing a tag does nothing. Turn it on only when the packages and their trusted publishers exist.
