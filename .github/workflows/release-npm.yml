@@ -1,7 +1,13 @@
 # Publishes the JavaScript SDKs to npm when a tag like sdk-js-v0.2.0 is pushed.
 # Uses npm trusted publishing (OIDC): no npm token is stored anywhere, and
-# provenance is attached automatically. Each package must list this repository
-# and this workflow file (release-npm.yml) as its trusted publisher on npmjs.com.
+# provenance is attached to every package. Each package must list this
+# repository and this workflow file (release-npm.yml) as its trusted publisher
+# on npmjs.com.
+#
+# Two jobs: "build" installs dependencies, tests, builds and packs the three
+# tarballs with a read-only token. "publish" is the only job with id-token:
+# write; it installs nothing and runs no package scripts, it only publishes
+# the tarballs that "build" produced.
 #
 # Switched off until the repository variable NPM_PUBLISH_ENABLED is "true".
 name: Release npm packages
@@ -10,20 +16,21 @@ on:
   push:
     tags: ['sdk-js-v*']
 
-permissions:
-  contents: read
-  id-token: write
+permissions: {}
 
 jobs:
-  publish:
+  build:
     if: vars.NPM_PUBLISH_ENABLED == 'true'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-node@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: '24'
-          registry-url: 'https://registry.npmjs.org'
           package-manager-cache: false
       - name: Check the tag matches the package versions
         run: |
@@ -34,6 +41,41 @@ jobs:
           done
       - run: npm ci
       - run: npm test --workspace @openconsentry/node
-      - run: npm publish --workspace @openconsentry/node
-      - run: npm publish --workspace @openconsentry/react
-      - run: npm publish --workspace @openconsentry/react-native
+      - run: npm run build --workspace @openconsentry/node
+      - run: npm run build --workspace @openconsentry/react
+      - run: npm run build --workspace @openconsentry/react-native
+      - name: Pack the tarballs
+        run: |
+          mkdir tarballs
+          npm pack --workspace @openconsentry/node --workspace @openconsentry/react --workspace @openconsentry/react-native --pack-destination tarballs
+          ls -l tarballs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: npm-tarballs
+          path: tarballs/*.tgz
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: build
+    if: vars.NPM_PUBLISH_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          registry-url: 'https://registry.npmjs.org'
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: npm-tarballs
+          path: tarballs
+      - name: Publish the tarballs
+        run: |
+          ls -l tarballs
+          for t in tarballs/*.tgz; do
+            npm publish "$t" --provenance --access public --ignore-scripts
+          done

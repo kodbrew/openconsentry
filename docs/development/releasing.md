@@ -68,16 +68,20 @@ To release:
    git push origin sdk-js-v0.2.0
    ```
 
-The workflow `.github/workflows/release-npm.yml` runs on tags matching `sdk-js-v*`. It:
+The workflow `.github/workflows/release-npm.yml` runs on tags matching `sdk-js-v*`. It has two jobs.
 
-1. checks out the tag and sets up Node 24 with the npm registry;
+**`build`** has a read-only token (`contents: read`) and no publishing rights. It:
+
+1. checks out the tag (without keeping the checkout credentials) and sets up Node 24;
 2. **checks that the tag matches** the version in each of the three `package.json` files, and fails otherwise (`sdk-js-v0.2.0` needs `0.2.0` everywhere);
 3. runs `npm ci` and `npm test --workspace @openconsentry/node`;
-4. publishes `@openconsentry/node`, then `@openconsentry/react`, then `@openconsentry/react-native` with `npm publish --workspace …`. Each package's `prepublishOnly` script builds it first.
+4. builds the three packages, runs `npm pack` on each, and uploads the three tarballs as a workflow artifact.
+
+**`publish`** runs after `build`. It is the only job with `id-token: write`. It does not check out the repository and runs no `npm ci` or `npm install`, so no dependency install script ever runs next to the publishing identity. It downloads the tarballs and runs `npm publish <tarball> --provenance --access public --ignore-scripts` for each one. The tarballs are built once, in `build`, and the files that are published are exactly the files that were tested and built there.
 
 ### Trusted publishing
 
-The workflow uses npm trusted publishing with OIDC (`id-token: write`). No npm token is stored in the repository, and provenance is attached automatically. For this to work, each package on npmjs.com must list this GitHub repository and the workflow file `release-npm.yml` as its trusted publisher. Set that up once per package before the first release.
+The `publish` job uses npm trusted publishing with OIDC (`id-token: write`). No npm token is stored in the repository, and `--provenance` attaches a provenance statement to each package. For this to work, each package on npmjs.com must list this GitHub repository and the workflow file `release-npm.yml` as its trusted publisher. Set that up once per package before the first release.
 
 npm lets you add a trusted publisher only to a package that already exists, so the very first version of each package is published once by hand:
 
@@ -96,17 +100,38 @@ npm lets you add a trusted publisher only to a package that already exists, so t
 
 ### Switched off by default
 
-The `publish` job has the condition `vars.NPM_PUBLISH_ENABLED == 'true'`. Until the repository variable `NPM_PUBLISH_ENABLED` is set to `true` (Settings, Secrets and variables, Actions, Variables), pushing a tag does nothing. Turn it on only when the packages and their trusted publishers exist.
+Both jobs have the condition `vars.NPM_PUBLISH_ENABLED == 'true'`. Until the repository variable `NPM_PUBLISH_ENABLED` is set to `true` (Settings, Secrets and variables, Actions, Variables), pushing a tag does nothing. Turn it on only when the packages and their trusted publishers exist.
 
 ## Documentation
 
 `.github/workflows/docs.yml` builds this site and publishes it to GitHub Pages (`https://kodbrew.github.io/openconsentry/`). It runs on pushes to `master` that touch `docs/**`, `sdk/**/README.md` or the workflow itself, and manually (`workflow_dispatch`). It:
 
-1. checks out, sets up Node 24, runs `npm ci`;
+1. in the `build` job, which has only `contents: read`: checks out, sets up Node 24, runs `npm ci`;
 2. runs `npm run build --workspace docs` (VitePress fails on dead internal links);
-3. uploads `docs/.vitepress/dist` and deploys it with `actions/deploy-pages`.
+3. uploads `docs/.vitepress/dist`;
+4. in the `deploy` job, which has only `pages: write` and `id-token: write`: deploys it with `actions/deploy-pages`.
+
+The permissions are set per job, not for the whole workflow, so the job that runs `npm ci` cannot write to Pages or request an OIDC token.
 
 It is switched off until two things are done: the repository variable `PAGES_ENABLED` is `true`, and Settings, Pages, Source is **GitHub Actions**. The site's base path is `/openconsentry/` (set in `docs/.vitepress/config.mts`), which is what GitHub Pages serves for this repository.
+
+## Workflow hardening
+
+All workflows follow the same rules:
+
+- **Actions are pinned by commit SHA.** Every `uses:` line names a full 40-character commit and keeps the version as a comment, for example `actions/checkout@<sha> # v6`. A tag can be moved; a commit cannot.
+- **Checkouts do not keep credentials.** Every `actions/checkout` that does not push has `persist-credentials: false`, so the token is not left in `.git/config` for later steps.
+- **Permissions are set per job** and are the smallest that job needs. The workflow-level default is `contents: read` (or none).
+
+To update a pin, look up the commit behind the new tag and replace both the SHA and the comment:
+
+```sh
+gh api repos/actions/checkout/git/ref/tags/v6 --jq '.object.type + " " + .object.sha'
+# if the type is "tag" (an annotated tag), follow it to the commit:
+gh api repos/actions/checkout/git/tags/<object sha> --jq .object.sha
+```
+
+For an action with a path (`owner/repo/path@v1`), look up `owner/repo`. Check the diff between the old and new release before you update a pin.
 
 ## Checklist
 
