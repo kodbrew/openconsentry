@@ -486,6 +486,11 @@ func (s *Service) Withdraw(ctx context.Context, sc Scope, in WithdrawInput, sour
 		if err != nil {
 			return err
 		}
+		// Lock the document as Record does, so a backdated publication's "nothing recorded here yet" check is ordered
+		// before or after this withdrawal.
+		if _, err := tx.Exec(ctx, `SELECT 1 FROM documents WHERE id = $1 FOR SHARE`, doc.ID); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(ctx, `SELECT 1 FROM customer_documents WHERE customer_id = $1 AND document_id = $2 FOR UPDATE`, cust.ID, doc.ID); err != nil {
 			return err
 		}
