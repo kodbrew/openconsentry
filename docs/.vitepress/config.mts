@@ -9,12 +9,28 @@ export default defineConfig({
   // Maintainer notes, not part of the site.
   srcExclude: ['BACKLOG.md'],
   lastUpdated: false,
+  sitemap: { hostname: 'https://kodbrew.github.io/openconsentry/' },
   head: [
     ['link', { rel: 'icon', href: '/openconsentry/favicon.ico', sizes: '32x32' }],
     ['link', { rel: 'icon', type: 'image/svg+xml', href: '/openconsentry/favicon.svg' }],
     ['link', { rel: 'apple-touch-icon', href: '/openconsentry/apple-touch-icon.png' }],
     ['link', { rel: 'manifest', href: '/openconsentry/site.webmanifest' }],
+    ['meta', { property: 'og:type', content: 'website' }],
+    ['meta', { property: 'og:site_name', content: 'OpenConsentry' }],
+    ['meta', { property: 'og:image', content: 'https://kodbrew.github.io/openconsentry/og.png' }],
+    ['meta', { name: 'twitter:card', content: 'summary_large_image' }],
   ],
+  // Each page names its own address, so search engines index one URL per page.
+  transformPageData(pageData) {
+    const url = `https://kodbrew.github.io/openconsentry/${pageData.relativePath}`.replace(/(^|\/)index\.md$/, '$1').replace(/\.md$/, '')
+    pageData.frontmatter.head ??= []
+    pageData.frontmatter.head.push(
+      ['link', { rel: 'canonical', href: url }],
+      ['meta', { property: 'og:url', content: url }],
+      ['meta', { property: 'og:title', content: pageData.title ? `${pageData.title} | OpenConsentry` : 'OpenConsentry' }],
+      ['meta', { property: 'og:description', content: pageData.description || 'Self-hosted legal documents, consent gates and tamper-evident evidence for your applications.' }],
+    )
+  },
   themeConfig: {
     logo: '/mark.svg',
     nav: [

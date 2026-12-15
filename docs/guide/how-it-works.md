@@ -12,26 +12,7 @@ OpenConsentry answers one question for your application: **may this person conti
 
 ## What happens at a gate
 
-```
-Your app                            OpenConsentry
-────────                            ─────────────
-"user-42 wants to sign up"
-  checkGate('signup', user-42)  ──▶  For each document in the gate:
-                                     which version is in effect now,
-                                     and which did user-42 last accept?
-                               ◀──  allow
-                                     or consent_required + the documents
-                                     to show (title, text, version, fingerprint)
-
-If allow: continue.
-Otherwise: show the documents.
-  user ticks the boxes
-  record(decisions)             ──▶  Checks each decision is for the version
-                                     in effect and the text shown, stores
-                                     the evidence, answers again
-                               ◀──  allow
-Continue.
-```
+<GateSequence />
 
 **Your app never decides what to show.** The answer tells it. When you publish version 2 of your terms, every customer who accepted version 1 gets `consent_required` at their next check, with version 2's text, and continues once they accept it. Your app's code doesn't change.
 

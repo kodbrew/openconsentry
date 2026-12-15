@@ -29,14 +29,10 @@ Every app has terms of use, a privacy notice, maybe a KVKK or GDPR notice and a 
 
 ## How a gate works
 
-```
-your app ── checkGate('signup', user-42) ──▶ OpenConsentry
-         ◀── consent_required: [Terms v2 (title, text, fingerprint)]
-  shows Terms v2, user accepts
-         ── record(accept Terms v2) ──────▶ stores evidence
-         ◀── allow
-  continues
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/public/diagrams/readme-gate-dark.svg">
+  <img src="docs/public/diagrams/readme-gate-light.svg" width="520" alt="Your app calls checkGate('signup', user-42). OpenConsentry answers consent_required with Terms v2 (title, text, fingerprint). Your app shows Terms v2 and the user accepts. Your app calls record(accept Terms v2); OpenConsentry stores evidence and answers allow. Your app continues.">
+</picture>
 
 Errors and timeouts count as "not allowed": a consent check that silently passes proves nothing. The [guide](https://kodbrew.github.io/openconsentry/guide/how-it-works) explains the whole flow.
 
