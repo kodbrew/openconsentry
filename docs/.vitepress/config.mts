@@ -7,7 +7,12 @@ export default defineConfig({
   cleanUrls: true,
   ignoreDeadLinks: [/^https?:\/\/localhost/],
   lastUpdated: false,
-  head: [['link', { rel: 'icon', type: 'image/svg+xml', href: '/openconsentry/mark.svg' }]],
+  head: [
+    ['link', { rel: 'icon', href: '/openconsentry/favicon.ico', sizes: '32x32' }],
+    ['link', { rel: 'icon', type: 'image/svg+xml', href: '/openconsentry/favicon.svg' }],
+    ['link', { rel: 'apple-touch-icon', href: '/openconsentry/apple-touch-icon.png' }],
+    ['link', { rel: 'manifest', href: '/openconsentry/site.webmanifest' }],
+  ],
   themeConfig: {
     logo: '/mark.svg',
     nav: [

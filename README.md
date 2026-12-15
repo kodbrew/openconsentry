@@ -1,5 +1,8 @@
 <p align="center">
-  <img src="brand/logo.svg" alt="OpenConsentry" height="56">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="brand/svg/logo/openconsentry-logo-color-on-dark.svg">
+    <img src="brand/svg/logo/openconsentry-logo-color.svg" alt="OpenConsentry" height="56">
+  </picture>
 </p>
 
 <p align="center">

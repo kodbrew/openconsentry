@@ -51,7 +51,7 @@ export function Mark({ className, small, mono }: { className?: string; small?: b
 export function Logo({ compact }: { compact?: boolean }) {
   return (
     <span className={cn('inline-flex items-center gap-[0.42em] text-ink', compact ? 'text-[13px]' : 'text-[15px]')}>
-      {/* Mark height is 1.5x the wordmark's cap height, as in brand/logo.svg. */}
+      {/* Mark height is 1.5x the wordmark's cap height, as in brand/svg/logo/openconsentry-logo-color.svg. */}
       <Mark small={compact} className="h-[1.08em]" />
       <span className="tracking-[-0.015em] whitespace-nowrap">
         <span className="font-normal">Open</span>
