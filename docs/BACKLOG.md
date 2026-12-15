@@ -26,3 +26,21 @@ Known gaps that were reviewed and left for later. Each entry: what, risk, propos
 - **Why:** owner decision. An export for one person must not reveal other customers' internal ids, documents, actions or times.
 - **Risk:** an independent check of the neighbouring links needs a full-chain verification (`openconsentry verify`) by the operator.
 - **Possible later fix:** signed chain anchors, so an export can prove its events against an anchor without any neighbour's content.
+
+## Leap day and the 10-year limit on effective dates
+
+- **What:** the app computes the limit with Go `AddDate(10, 0, 0)`, the trigger with `+ interval '10 years'`. On 29 February they differ by one day, so a publish in that gap passes the app check and the trigger refuses it with a raw `check_violation` instead of 400 `effective_at_out_of_range`.
+- **Risk:** very low; an unfriendly error once every four years for a date ten years ahead.
+- **Proposed fix:** read the limit from the database (`SELECT clock_timestamp() + interval '10 years'`) in `PublishDraft`.
+
+## Migrations table from an older build
+
+- **What:** if `schema_migrations` exists without the `checksum` column and has no rows (the first migration of an older build failed), `CREATE TABLE IF NOT EXISTS` keeps the old table and the insert fails with "column checksum does not exist".
+- **Risk:** very low; only databases whose very first migration failed under a pre-checksum build.
+- **Proposed fix:** detect the missing column and either add it (no rows to backfill) or refuse with a clear message.
+
+## Replacing the tombstone key while a server runs
+
+- **What:** `openconsentry tombstone-key replace --confirm` updates the stored fingerprint, but a server that is still running keeps the old key in memory and writes tombstones with it until it restarts; those tombstones are not recognised afterwards.
+- **Risk:** low; an operator procedure issue.
+- **Proposed fix:** the command and the docs say to stop every server first, or the server re-checks the fingerprint before writing tombstones.

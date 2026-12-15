@@ -44,9 +44,11 @@ func New(pool *pgxpool.Pool) *Store {
 		PublishLockTimeout: 5 * time.Second}
 }
 
-// Tx runs fn in a transaction.
+// Tx runs fn in a READ COMMITTED transaction. The isolation level is set
+// explicitly: the locking in this package and the publication trigger rely on
+// it, so a database or role default of REPEATABLE READ must not change it.
 func (s *Store) Tx(ctx context.Context, fn func(tx pgx.Tx) error) error {
-	return pgx.BeginFunc(ctx, s.Pool, fn)
+	return pgx.BeginTxFunc(ctx, s.Pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, fn)
 }
 
 // Snapshot runs fn in a read-only transaction that sees one consistent

@@ -1,0 +1,2 @@
+# Migration checksums cover the raw file bytes; keep LF endings on every checkout.
+internal/db/migrations/*.sql text eol=lf
