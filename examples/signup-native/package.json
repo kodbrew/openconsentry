@@ -7,8 +7,8 @@
     "@openconsentry/react-native": "file:./vendor/openconsentry-react-native-0.1.0.tgz",
     "expo": "~58.1.3",
     "expo-status-bar": "~58.0.6",
-    "react": "19.3.0",
-    "react-native": "0.88.2",
+    "react": "19.3.1",
+    "react-native": "0.89.0",
     "react-native-webview": "14.0.1"
   },
   "devDependencies": {
