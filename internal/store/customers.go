@@ -271,10 +271,10 @@ type ClientToken struct {
 }
 
 // CreateClientToken stores a hashed client token.
-func (s *Store) CreateClientToken(ctx context.Context, q Q, hash []byte, c Customer, ttl time.Duration) (time.Time, error) {
+func (s *Store) CreateClientToken(ctx context.Context, q Q, hash []byte, c Customer, apiKeyID uuid.UUID, ttl time.Duration) (time.Time, error) {
 	exp := s.Now().Add(ttl)
-	_, err := q.Exec(ctx, `INSERT INTO client_tokens (token_hash, workspace_id, mode, customer_id, expires_at) VALUES ($1, $2, $3, $4, $5)`,
-		hash, c.WorkspaceID, c.Mode, c.ID, exp)
+	_, err := q.Exec(ctx, `INSERT INTO client_tokens (token_hash, workspace_id, mode, customer_id, api_key_id, expires_at)
+		VALUES ($1, $2, $3, $4, $5, $6)`, hash, c.WorkspaceID, c.Mode, c.ID, apiKeyID, exp)
 	return exp, err
 }
 
@@ -282,8 +282,8 @@ func (s *Store) CreateClientToken(ctx context.Context, q Q, hash []byte, c Custo
 func (s *Store) ClientTokenByHash(ctx context.Context, q Q, hash []byte) (ClientToken, error) {
 	var t ClientToken
 	err := q.QueryRow(ctx, `SELECT t.workspace_id, t.mode, t.customer_id, t.expires_at
-		FROM client_tokens t JOIN workspaces w ON w.id = t.workspace_id
-		WHERE t.token_hash = $1 AND t.expires_at > now() AND w.archived_at IS NULL`, hash).
+		FROM client_tokens t JOIN workspaces w ON w.id = t.workspace_id JOIN api_keys k ON k.id = t.api_key_id
+		WHERE t.token_hash = $1 AND t.expires_at > now() AND w.archived_at IS NULL AND k.revoked_at IS NULL`, hash).
 		Scan(&t.WorkspaceID, &t.Mode, &t.CustomerID, &t.ExpiresAt)
 	return t, notFound(err, "client token")
 }

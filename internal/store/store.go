@@ -4,6 +4,7 @@ package store
 import (
 	"context"
 	"errors"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -25,6 +26,9 @@ type Store struct {
 	Pool *pgxpool.Pool
 	// Now returns the current time; tests may replace it.
 	Now func() time.Time
+	// verifying holds the chains being verified; a full verification is costly,
+	// so concurrent requests for the same chain are refused instead of stacked.
+	verifying sync.Map
 }
 
 // New returns a Store.

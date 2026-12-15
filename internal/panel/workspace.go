@@ -819,11 +819,25 @@ func (s *Server) addMember(w http.ResponseWriter, r *http.Request) error {
 		if existing != "" {
 			return apperr.Conflict("already_member", "%s is already a member", u.Email)
 		}
+		// An account whose password came from another workspace admin's link must be
+		// re-secured before it joins a second workspace.
+		if !created && u.PasswordViaWorkspace {
+			if !currentUser(r).IsSuperadmin {
+				return apperr.Conflict("needs_instance_admin", "ask an instance administrator to add %s", u.Email)
+			}
+			if link, err = s.resetWorkspacePassword(r, tx, u); err != nil {
+				return err
+			}
+		}
 		if err := s.Store.SetMember(r.Context(), tx, ws.ID, u.ID, b.Role); err != nil {
 			return err
 		}
 		if created && !u.HasPassword && !u.SSO {
-			if link, err = s.passwordLink(r, tx, u, "setup"); err != nil {
+			scope := "workspace"
+			if currentUser(r).IsSuperadmin {
+				scope = "instance"
+			}
+			if link, err = s.passwordLink(r, tx, u, "setup", scope); err != nil {
 				return err
 			}
 		}
@@ -852,6 +866,9 @@ func (s *Server) updateMember(w http.ResponseWriter, r *http.Request) error {
 	}
 	ws := currentWS(r)
 	err = s.tx(r, func(tx pgx.Tx) error {
+		if err := s.Store.LockWorkspace(r.Context(), tx, ws.ID); err != nil {
+			return err
+		}
 		cur, err := s.Store.MemberRole(r.Context(), tx, ws.ID, uid)
 		if err != nil {
 			return err
@@ -889,6 +906,9 @@ func (s *Server) removeMember(w http.ResponseWriter, r *http.Request) error {
 	}
 	ws := currentWS(r)
 	err = s.tx(r, func(tx pgx.Tx) error {
+		if err := s.Store.LockWorkspace(r.Context(), tx, ws.ID); err != nil {
+			return err
+		}
 		cur, err := s.Store.MemberRole(r.Context(), tx, ws.ID, uid)
 		if err != nil {
 			return err
@@ -952,7 +972,7 @@ func (s *Server) memberPasswordLink(w http.ResponseWriter, r *http.Request) erro
 		if u.HasPassword || u.LastLoginAt != nil || u.SSO || u.IsSuperadmin || n != 1 {
 			return apperr.Forbidden("ask an instance administrator to send this person a sign-in link")
 		}
-		if link, err = s.passwordLink(r, tx, u, "setup"); err != nil {
+		if link, err = s.passwordLink(r, tx, u, "setup", "workspace"); err != nil {
 			return err
 		}
 		return s.audit(r, tx, "member.password_link", u.Email, nil)

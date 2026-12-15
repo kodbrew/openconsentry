@@ -64,8 +64,13 @@ For a gate, customer and language:
 The client echoes `document`, `version` and `sha256` of what it displayed. The
 server re-checks in the same transaction, after locking the document, that this
 version is still current and the hash matches; otherwise `409
-version_mismatch` and nothing is written. An `idempotency_key` makes retries
-return the original receipt; reusing a key with a different payload is `409`.
+version_mismatch` and nothing is written. An `idempotency_key` (scoped to the
+customer) makes retries return the original receipt, also from another network;
+reusing a key with a different payload is `409`.
+
+The latest decision per customer and document is the latest in chain order
+(`seq`), never the latest wall-clock time, so replicas with skewed clocks cannot
+hide a withdrawal.
 
 ## 3. Components
 
@@ -111,10 +116,14 @@ the application backend.
 ### 4.2 Browser API (`/v1/client`)
 
 The application backend mints a client token (`oc_ct_…`, 15 minutes, bound to
-workspace, mode and customer). The browser SDK uses it for
+workspace, mode, customer and the API key that minted it; revoking the key
+revokes its tokens). The browser SDK uses it for
 `POST /v1/client/gates/{key}/check`, `POST /v1/client/consents` and
 `POST /v1/client/consents/withdraw`. CORS allows only the workspace's configured
-origins. IP and User-Agent come from the request itself (trusted proxy aware).
+origins. IP and User-Agent come from the request itself. Proxy headers are
+honoured only from `OC_TRUSTED_PROXIES`; `OC_CLIENT_IP_HEADER` picks
+`x-forwarded-for` (right-most untrusted hop), `cf-connecting-ip`, `x-real-ip` or
+`true-client-ip`.
 
 ### 4.3 Panel API (`/api`)
 
@@ -125,33 +134,72 @@ Origin check. Roles per workspace:
 | --- | --- |
 | viewer | read documents, gates, customers, evidence |
 | editor | + create documents, edit drafts |
-| publisher | + publish versions, edit gates |
-| admin | + API keys, members, workspace settings |
+| publisher | + publish versions, edit gates, run a full chain verification |
+| admin | + API keys, members, workspace settings, customer erasure |
 
 An instance **superadmin** manages workspaces and users. Every change in the
 panel is written to an audit log.
 
 ### 4.4 Authentication
 
-`OC_AUTH_LOCAL=true` enables email + password (argon2id). OIDC is enabled when
-`OC_OIDC_ISSUER` is set (authorization code + PKCE, state, nonce). OIDC users
-are matched by verified email to invited members or created on first login;
-`OC_OIDC_ADMIN_GROUP` grants superadmin from the groups claim. The first
-superadmin is created with `openconsentry user create --superadmin`.
+`OC_AUTH_LOCAL=true` enables email + password (argon2id, concurrent hashing
+capped). Sign-in attempts are limited per client IP (IPv6 per /64) and per
+account; unknown emails are limited exactly like real ones, so a `429` reveals
+nothing.
+
+OIDC is enabled when `OC_OIDC_ISSUER` is set (authorization code + PKCE, state,
+nonce). A returning identity is matched by issuer and subject. A new identity
+with a verified email claims an existing account only if nobody has used that
+account yet (an invitation, or an account created for single sign-on);
+accounts that already have a password or a sign-in are linked only with
+`OC_OIDC_LINK_EXISTING=true`. Linking removes the password. With
+`OC_OIDC_AUTO_CREATE=true` unknown identities get an account without
+workspaces. `OC_OIDC_ADMIN_GROUP`, when set, is authoritative for superadmin.
+The first superadmin is created with `openconsentry user create --superadmin`.
+
+Password links are one-time, valid for 7 days, and carry the token in the URL
+fragment so it never reaches access logs or traces. Any change to an account's
+password, superadmin flag or SSO link revokes its outstanding links. Links that
+a workspace admin hands out work only while the account is still pending and
+confined to that workspace; an account whose password came from such a link
+gets a fresh link from an instance admin before it becomes superadmin or joins
+another workspace.
 
 ## 5. Evidence integrity
 
-- `consent_events` is insert-only: a trigger rejects UPDATE and DELETE and the
-  runtime role has those privileges revoked. Published versions and their
-  contents are frozen by trigger too.
+- `consent_events` is insert-only: a trigger rejects UPDATE, DELETE and
+  TRUNCATE. Published versions and their contents are frozen by trigger too.
+  Triggers stop the application, not a database owner: production deployments
+  run migrations with an owner role and the service with a separate role that
+  has UPDATE, DELETE and TRUNCATE on evidence tables revoked (see
+  `docs/deployment.md`).
 - Each event has `seq` and `hash = SHA-256(prev_hash || canonical(event))` per
   workspace and mode. `chain_heads` is locked during the insert so the chain is
   linear.
 - `openconsentry verify` and the panel recompute the chain. An export includes
   events, the exact HTML of each referenced version, their hashes and the chain
   positions so a third party can recompute them.
+- Every hour the service logs each chain's head (`event=chain.anchor`). Kept in
+  a separate log store, these anchors expose a chain that someone with database
+  write access rewrote and re-hashed.
 - A hash proves the text matched; it does not by itself prove identity. IP and
   User-Agent are stored as observed and labelled with their source.
+
+### Personal data and erasure
+
+The chain itself holds no personal data. The customer id, IP, User-Agent and
+metadata appear in events only as HMACs: the customer id and metadata keyed with
+a per-customer salt, IP and User-Agent with a random key per event. Raw values
+live in `event_personal`. Idempotency keys and request fingerprints are HMACs
+with the customer salt as well.
+
+- **Erasure** deletes the salt, the customer's raw values and profile, and
+  renames the customer `erased:<uuid>`. The chain still verifies; the remaining
+  decisions can no longer be linked to a person. The same person returning is a
+  new customer.
+- **Network retention** (`network_retention_days` per workspace) deletes raw IP,
+  User-Agent and their per-event keys after the period, so the hashes can no
+  longer be checked or brute-forced.
 
 ## 6. Operations
 
@@ -160,7 +208,9 @@ superadmin is created with `openconsentry user create --superadmin`.
 - Logs: one JSON object per line on stdout (`ts`, `level`, `msg`, `trace_id`,
   `span_id`, `event`, `err`). Never IPs, emails, customer IDs, tokens or bodies.
 - Tracing: OpenTelemetry OTLP when `OTEL_EXPORTER_OTLP_ENDPOINT` is set;
-  `traceparent` is continued.
+  `traceparent` is continued. Server spans carry only method, route pattern and
+  status: no raw path, query, client address or User-Agent. Database spans carry
+  SQL text without parameters.
 - Migrations: embedded, forward-only, run by `openconsentry migrate` under an
   advisory lock.
 - Health: `/healthz` (process) and `/readyz` (database).

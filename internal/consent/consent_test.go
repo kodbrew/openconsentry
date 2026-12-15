@@ -504,3 +504,59 @@ func TestCrossWorkspaceIsolation(t *testing.T) {
 		t.Fatalf("cannot attach foreign document: %v", err)
 	}
 }
+
+// Replicas' clocks can disagree; the latest decision in chain order must win.
+func TestClockSkewDoesNotHideWithdrawal(t *testing.T) {
+	f := setup(t)
+	terms := f.doc("terms", "<p>v1</p>")
+	f.gate("signup", store.GateDocumentSpec{DocumentID: terms.ID, Required: true})
+	f.accept("signup", "u", f.check("signup", "u").Pending...)
+	behind := time.Now().Add(-5 * time.Second)
+	f.st.Now = func() time.Time { return behind }
+	if _, err := f.svc.Withdraw(f.ctx, f.sc, consent.WithdrawInput{Customer: "u", Document: "terms", IdempotencyKey: "w1"}, "api"); err != nil {
+		t.Fatal(err)
+	}
+	f.st.Now = time.Now
+	if r := f.check("signup", "u"); r.Decision != consent.ConsentRequired {
+		t.Fatalf("withdrawal recorded on a slow clock was ignored: %+v", r)
+	}
+}
+
+// Idempotency keys are per customer and leave nothing linkable after erasure.
+func TestIdempotencyIsPerCustomerAndErasable(t *testing.T) {
+	f := setup(t)
+	terms := f.doc("terms", "<p>v1</p>")
+	f.gate("signup", store.GateDocumentSpec{DocumentID: terms.ID, Required: true})
+	p := f.check("signup", "alice").Pending[0]
+	rec := func(cust string) consent.Receipt {
+		r, err := f.svc.Record(f.ctx, f.sc, consent.RecordInput{Customer: cust, Gate: "signup", Language: "tr",
+			Decisions:      []consent.DecisionInput{{Document: p.Document, VersionID: p.VersionID, SHA256: p.SHA256, Action: "accept"}},
+			IdempotencyKey: "signup-shared-key", IP: "203.0.113.7", UserAgent: "ua"}, "api")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	if rec("alice").Replayed || rec("bob").Replayed {
+		t.Fatal("same key for different customers must not collide")
+	}
+	// A retry from another network is still the same request.
+	r, err := f.svc.Record(f.ctx, f.sc, consent.RecordInput{Customer: "alice", Gate: "signup", Language: "tr",
+		Decisions:      []consent.DecisionInput{{Document: p.Document, VersionID: p.VersionID, SHA256: p.SHA256, Action: "accept"}},
+		IdempotencyKey: "signup-shared-key", IP: "198.51.100.1", UserAgent: "other"}, "api")
+	if err != nil || !r.Replayed {
+		t.Fatalf("retry from a new IP must replay: %v %+v", err, r)
+	}
+	st, _ := f.svc.Status(f.ctx, f.sc, "alice")
+	if err := f.svc.Erase(f.ctx, f.sc, st.Customer.ID, nil, "test"); err != nil {
+		t.Fatal(err)
+	}
+	if rec("alice").Replayed {
+		t.Fatal("after erasure the old receipt must not be replayed")
+	}
+	var plain int
+	_ = f.st.Pool.QueryRow(f.ctx, `SELECT count(*) FROM consent_requests WHERE position('signup-shared-key' in encode(key_hash, 'escape')) > 0`).Scan(&plain)
+	if plain != 0 {
+		t.Fatal("idempotency key stored in clear")
+	}
+}

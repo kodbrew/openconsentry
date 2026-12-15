@@ -15,16 +15,33 @@ import (
 
 const passwordLinkTTL = 7 * 24 * time.Hour
 
-// passwordLink creates a one-time link to set a password.
-func (s *Server) passwordLink(r *http.Request, q store.Q, u store.User, purpose string) (string, error) {
+// passwordLink creates a one-time link to set a password. scope is "instance" for
+// links from instance administrators and "workspace" for links a workspace admin sees.
+// The token sits in the URL fragment so it never reaches server logs or traces.
+func (s *Server) passwordLink(r *http.Request, q store.Q, u store.User, purpose, scope string) (string, error) {
 	if !s.Cfg.LocalAuth {
 		return "", nil
 	}
 	tok := auth.RandomToken(32)
-	if err := s.Store.CreateUserToken(r.Context(), q, auth.HashToken(tok), u.ID, purpose, passwordLinkTTL); err != nil {
+	if err := s.Store.CreateUserToken(r.Context(), q, auth.HashToken(tok), u.ID, purpose, scope, passwordLinkTTL); err != nil {
 		return "", err
 	}
-	return s.Cfg.PublicURL + "/setup/" + tok, nil
+	return s.Cfg.PublicURL + "/setup#" + tok, nil
+}
+
+// resetWorkspacePassword voids a password that a workspace admin may know before the
+// account gains wider rights, and returns a fresh instance link for the real owner.
+func (s *Server) resetWorkspacePassword(r *http.Request, tx pgx.Tx, u store.User) (string, error) {
+	if !u.PasswordViaWorkspace {
+		return "", nil
+	}
+	if err := s.Store.ClearPassword(r.Context(), tx, u.ID); err != nil {
+		return "", err
+	}
+	if err := s.Store.DeleteUserSessions(r.Context(), tx, u.ID); err != nil {
+		return "", err
+	}
+	return s.passwordLink(r, tx, u, "reset", "instance")
 }
 
 func (s *Server) adminListWorkspaces(w http.ResponseWriter, r *http.Request) error {
@@ -118,7 +135,7 @@ func (s *Server) adminCreateUser(w http.ResponseWriter, r *http.Request) error {
 		if u, err = s.Store.CreateUser(r.Context(), tx, b.Email, b.Name, "", b.Superadmin); err != nil {
 			return err
 		}
-		if link, err = s.passwordLink(r, tx, u, "setup"); err != nil {
+		if link, err = s.passwordLink(r, tx, u, "setup", "instance"); err != nil {
 			return err
 		}
 		return s.Store.Audit(r.Context(), tx, nil, userID(r), "user.created", u.Email, map[string]any{"superadmin": b.Superadmin})
@@ -145,14 +162,21 @@ func (s *Server) adminUpdateUser(w http.ResponseWriter, r *http.Request) error {
 	if id == currentUser(r).ID && ((b.Superadmin != nil && !*b.Superadmin) || (b.Disabled != nil && *b.Disabled)) {
 		return apperr.Conflict("self_lockout", "you cannot remove your own administrator access")
 	}
+	var link string
 	err = s.tx(r, func(tx pgx.Tx) error {
 		u, err := s.Store.UserByID(r.Context(), tx, id)
 		if err != nil {
 			return err
 		}
 		if b.Superadmin != nil {
+			// SetSuperadmin revokes outstanding links, so issue the fresh one afterwards.
 			if err := s.Store.SetSuperadmin(r.Context(), tx, id, *b.Superadmin); err != nil {
 				return err
+			}
+			if *b.Superadmin && !u.IsSuperadmin {
+				if link, err = s.resetWorkspacePassword(r, tx, u); err != nil {
+					return err
+				}
 			}
 		}
 		if b.Disabled != nil {
@@ -166,7 +190,7 @@ func (s *Server) adminUpdateUser(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	httpx.JSON(w, 200, map[string]any{"ok": true})
+	httpx.JSON(w, 200, map[string]any{"ok": true, "password_link": link})
 	return nil
 }
 
@@ -184,7 +208,7 @@ func (s *Server) adminPasswordLink(w http.ResponseWriter, r *http.Request) error
 		if err != nil {
 			return err
 		}
-		if link, err = s.passwordLink(r, tx, u, "reset"); err != nil {
+		if link, err = s.passwordLink(r, tx, u, "reset", "instance"); err != nil {
 			return err
 		}
 		return s.Store.Audit(r.Context(), tx, nil, userID(r), "user.password_link", u.Email, nil)

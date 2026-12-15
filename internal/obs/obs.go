@@ -10,10 +10,13 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/http"
 	"os"
 	"strings"
+	"time"
 
 	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp"
 	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/sdk/resource"
@@ -92,3 +95,66 @@ func SetupTracing(ctx context.Context, serviceName, version string) (func(contex
 	otel.SetTracerProvider(tp)
 	return tp.Shutdown, nil
 }
+
+// HTTP wraps a handler with a server span and one access log line per request.
+//
+// Only safe fields are recorded: method, route pattern (never the raw path, which
+// may carry customer ids), status and duration. No query string, client address
+// or user agent ever reaches traces or logs. skip lists paths not traced or logged.
+func HTTP(next http.Handler, log *slog.Logger, skip ...string) http.Handler {
+	tr := otel.Tracer("github.com/kodbrew/openconsentry/http")
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		for _, p := range skip {
+			if r.URL.Path == p {
+				next.ServeHTTP(w, r)
+				return
+			}
+		}
+		start := time.Now()
+		ctx := otel.GetTextMapPropagator().Extract(r.Context(), propagation.HeaderCarrier(r.Header))
+		ctx, span := tr.Start(ctx, r.Method, trace.WithSpanKind(trace.SpanKindServer),
+			trace.WithAttributes(semconv.HTTPRequestMethodKey.String(r.Method)))
+		defer span.End()
+		sw := &statusWriter{ResponseWriter: w, code: http.StatusOK}
+		r = r.WithContext(ctx)
+		next.ServeHTTP(sw, r)
+		// ServeMux records the matched pattern on the request it served.
+		route := r.Pattern
+		if route == "" {
+			route = "unmatched"
+		} else if i := strings.IndexByte(route, ' '); i >= 0 {
+			route = route[i+1:]
+		}
+		span.SetName(r.Method + " " + route)
+		span.SetAttributes(semconv.HTTPRoute(route), semconv.HTTPResponseStatusCode(sw.code))
+		if sw.code >= 500 {
+			span.SetStatus(codes.Error, http.StatusText(sw.code))
+		}
+		lv := slog.LevelInfo
+		if sw.code >= 500 {
+			lv = slog.LevelError
+		}
+		log.Log(ctx, lv, "http request", "event", "http.request", "http.method", r.Method, "http.route", route,
+			"http.status", sw.code, "duration_ms", time.Since(start).Milliseconds())
+	})
+}
+
+type statusWriter struct {
+	http.ResponseWriter
+	code  int
+	wrote bool
+}
+
+func (w *statusWriter) WriteHeader(code int) {
+	if !w.wrote {
+		w.code, w.wrote = code, true
+	}
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *statusWriter) Write(b []byte) (int, error) {
+	w.wrote = true
+	return w.ResponseWriter.Write(b)
+}
+
+func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }

@@ -25,15 +25,17 @@ type User struct {
 	DisabledAt   *time.Time `json:"disabled_at"`
 	LastLoginAt  *time.Time `json:"last_login_at"`
 	CreatedAt    time.Time  `json:"created_at"`
+	// PasswordViaWorkspace: the password was set through a workspace-issued link.
+	PasswordViaWorkspace bool `json:"-"`
 }
 
 const userCols = `id, email, name, coalesce(password_hash, ''), is_superadmin,
-	coalesce(oidc_issuer, ''), coalesce(oidc_subject, ''), disabled_at, last_login_at, created_at`
+	coalesce(oidc_issuer, ''), coalesce(oidc_subject, ''), disabled_at, last_login_at, created_at, password_via_workspace`
 
 func scanUser(r pgx.Row) (User, error) {
 	var u User
 	err := r.Scan(&u.ID, &u.Email, &u.Name, &u.PasswordHash, &u.IsSuperadmin,
-		&u.OIDCIssuer, &u.OIDCSubject, &u.DisabledAt, &u.LastLoginAt, &u.CreatedAt)
+		&u.OIDCIssuer, &u.OIDCSubject, &u.DisabledAt, &u.LastLoginAt, &u.CreatedAt, &u.PasswordViaWorkspace)
 	u.HasPassword = u.PasswordHash != ""
 	u.SSO = u.OIDCSubject != ""
 	return u, err
@@ -81,28 +83,43 @@ func (s *Store) UserByOIDC(ctx context.Context, q Q, issuer, subject string) (Us
 	return u, notFound(err, "user")
 }
 
-// LinkOIDC binds an OIDC identity to a user and refreshes its name.
+// Every change to how a user authenticates or what they may do revokes their
+// outstanding password links, so an old link can never act on the new account state.
+const revokeTokens = `, _revoke AS (DELETE FROM user_tokens WHERE user_id = $1)`
+
+// LinkOIDC binds an OIDC identity to a user, refreshes its name and drops any password.
 func (s *Store) LinkOIDC(ctx context.Context, q Q, id uuid.UUID, issuer, subject, name string) error {
-	_, err := q.Exec(ctx, `UPDATE users SET oidc_issuer = $2, oidc_subject = $3,
-		name = CASE WHEN $4 = '' THEN name ELSE $4 END WHERE id = $1`, id, issuer, subject, strings.TrimSpace(name))
+	_, err := q.Exec(ctx, `WITH _u AS (UPDATE users SET oidc_issuer = $2, oidc_subject = $3, password_hash = NULL,
+		password_via_workspace = false, name = CASE WHEN $4 = '' THEN name ELSE $4 END WHERE id = $1 RETURNING 1)`+revokeTokens+`
+		SELECT 1`, id, issuer, subject, strings.TrimSpace(name))
 	return err
 }
 
 // SetSuperadmin sets the superadmin flag.
 func (s *Store) SetSuperadmin(ctx context.Context, q Q, id uuid.UUID, v bool) error {
-	_, err := q.Exec(ctx, `UPDATE users SET is_superadmin = $2 WHERE id = $1`, id, v)
+	_, err := q.Exec(ctx, `WITH _u AS (UPDATE users SET is_superadmin = $2 WHERE id = $1 RETURNING 1)`+revokeTokens+`
+		SELECT 1`, id, v)
 	return err
 }
 
-// SetPassword replaces a password hash.
+// SetPassword replaces a password hash chosen by the signed-in user.
 func (s *Store) SetPassword(ctx context.Context, q Q, id uuid.UUID, hash string) error {
-	_, err := q.Exec(ctx, `UPDATE users SET password_hash = $2 WHERE id = $1`, id, hash)
+	_, err := q.Exec(ctx, `WITH _u AS (UPDATE users SET password_hash = $2 WHERE id = $1 RETURNING 1)`+revokeTokens+`
+		SELECT 1`, id, hash)
 	return err
 }
 
-// ClearPassword removes a user's password.
+// SetPasswordFromLink sets a password through a one-time link and records who issued it.
+func (s *Store) SetPasswordFromLink(ctx context.Context, q Q, id uuid.UUID, hash string, viaWorkspace bool) error {
+	_, err := q.Exec(ctx, `WITH _u AS (UPDATE users SET password_hash = $2, password_via_workspace = $3
+		WHERE id = $1 RETURNING 1)`+revokeTokens+` SELECT 1`, id, hash, viaWorkspace)
+	return err
+}
+
+// ClearPassword removes a user's password and outstanding links.
 func (s *Store) ClearPassword(ctx context.Context, q Q, id uuid.UUID) error {
-	_, err := q.Exec(ctx, `UPDATE users SET password_hash = NULL WHERE id = $1`, id)
+	_, err := q.Exec(ctx, `WITH _u AS (UPDATE users SET password_hash = NULL, password_via_workspace = false
+		WHERE id = $1 RETURNING 1)`+revokeTokens+` SELECT 1`, id)
 	return err
 }
 
@@ -160,14 +177,15 @@ func (s *Store) CountUsers(ctx context.Context, q Q) (int, error) {
 type UserToken struct {
 	UserID    uuid.UUID
 	Purpose   string
+	Scope     string
 	ExpiresAt time.Time
 	UsedAt    *time.Time
 }
 
 // CreateUserToken stores a hashed one-time token.
-func (s *Store) CreateUserToken(ctx context.Context, q Q, hash []byte, userID uuid.UUID, purpose string, ttl time.Duration) error {
-	_, err := q.Exec(ctx, `INSERT INTO user_tokens (token_hash, user_id, purpose, expires_at) VALUES ($1, $2, $3, $4)`,
-		hash, userID, purpose, s.Now().Add(ttl))
+func (s *Store) CreateUserToken(ctx context.Context, q Q, hash []byte, userID uuid.UUID, purpose, scope string, ttl time.Duration) error {
+	_, err := q.Exec(ctx, `INSERT INTO user_tokens (token_hash, user_id, purpose, scope, expires_at) VALUES ($1, $2, $3, $4, $5)`,
+		hash, userID, purpose, scope, s.Now().Add(ttl))
 	return err
 }
 
@@ -176,7 +194,7 @@ func (s *Store) ConsumeUserToken(ctx context.Context, q Q, hash []byte) (UserTok
 	var t UserToken
 	err := q.QueryRow(ctx, `UPDATE user_tokens SET used_at = now()
 		WHERE token_hash = $1 AND used_at IS NULL AND expires_at > now()
-		RETURNING user_id, purpose, expires_at, used_at`, hash).Scan(&t.UserID, &t.Purpose, &t.ExpiresAt, &t.UsedAt)
+		RETURNING user_id, purpose, scope, expires_at, used_at`, hash).Scan(&t.UserID, &t.Purpose, &t.Scope, &t.ExpiresAt, &t.UsedAt)
 	if err == pgx.ErrNoRows {
 		return t, apperr.New(400, "invalid_token", "this link is invalid or has expired")
 	}
@@ -186,8 +204,8 @@ func (s *Store) ConsumeUserToken(ctx context.Context, q Q, hash []byte) (UserTok
 // PeekUserToken returns a valid token without consuming it.
 func (s *Store) PeekUserToken(ctx context.Context, q Q, hash []byte) (UserToken, error) {
 	var t UserToken
-	err := q.QueryRow(ctx, `SELECT user_id, purpose, expires_at, used_at FROM user_tokens
-		WHERE token_hash = $1 AND used_at IS NULL AND expires_at > now()`, hash).Scan(&t.UserID, &t.Purpose, &t.ExpiresAt, &t.UsedAt)
+	err := q.QueryRow(ctx, `SELECT user_id, purpose, scope, expires_at, used_at FROM user_tokens
+		WHERE token_hash = $1 AND used_at IS NULL AND expires_at > now()`, hash).Scan(&t.UserID, &t.Purpose, &t.Scope, &t.ExpiresAt, &t.UsedAt)
 	if err == pgx.ErrNoRows {
 		return t, apperr.New(400, "invalid_token", "this link is invalid or has expired")
 	}

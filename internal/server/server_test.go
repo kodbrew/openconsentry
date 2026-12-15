@@ -68,6 +68,16 @@ func (e *env) login(email, pw string) *client {
 	return c
 }
 
+func (e *env) anon() *client {
+	jar, _ := cookiejar.New(nil)
+	return &client{e: e, http: &http.Client{Jar: jar}}
+}
+
+func (e *env) tryLogin(email, pw string) int {
+	st, _ := e.anon().do("POST", "/api/auth/login", map[string]any{"email": email, "password": pw}, nil)
+	return st
+}
+
 func (c *client) do(method, path string, body any, out any) (int, map[string]any) {
 	c.e.t.Helper()
 	var rd io.Reader
@@ -249,10 +259,10 @@ func TestEndToEnd(t *testing.T) {
 		PasswordLink string `json:"password_link"`
 	}
 	admin.must("POST", "/api/w/shop/members", map[string]any{"email": "viewer@example.com", "role": "viewer"}, &added)
-	if !strings.Contains(added.PasswordLink, "/setup/") {
+	if !strings.Contains(added.PasswordLink, "/setup#") {
 		t.Fatalf("setup link: %q", added.PasswordLink)
 	}
-	tokn := added.PasswordLink[strings.LastIndex(added.PasswordLink, "/")+1:]
+	tokn := linkToken(added.PasswordLink)
 	if st, _ := anon.do("POST", "/api/auth/setup", map[string]any{"token": tokn, "password": "short"}, nil); st != 400 {
 		t.Fatalf("weak password accepted: %d", st)
 	}
@@ -325,4 +335,52 @@ func TestRoles(t *testing.T) {
 	if codes[401] != 10 || codes[429] != 2 {
 		t.Fatalf("rate limit: %v", codes)
 	}
+}
+
+func linkToken(link string) string { return link[strings.LastIndex(link, "#")+1:] }
+
+// A workspace admin's setup links die once the account is set up, and the
+// password they may know is voided before the account gains wider rights.
+func TestWorkspaceLinksCannotOutliveAccountChanges(t *testing.T) {
+	e := newEnv(t)
+	e.user("root@example.com", "correct horse battery", true)
+	e.user("wsadmin@example.com", "workspace admin pw", false)
+	root := e.login("root@example.com", "correct horse battery")
+	root.must("POST", "/api/admin/workspaces", map[string]any{"slug": "w1", "name": "W1"}, nil)
+	root.must("POST", "/api/admin/workspaces", map[string]any{"slug": "w2", "name": "W2"}, nil)
+	root.must("POST", "/api/w/w1/members", map[string]any{"email": "wsadmin@example.com", "role": "admin"}, nil)
+	root.must("POST", "/api/w/w2/members", map[string]any{"email": "wsadmin@example.com", "role": "admin"}, nil)
+	wa := e.login("wsadmin@example.com", "workspace admin pw")
+
+	var added struct {
+		User         store.User `json:"user"`
+		PasswordLink string     `json:"password_link"`
+	}
+	wa.must("POST", "/api/w/w1/members", map[string]any{"email": "victim@example.com", "role": "viewer"}, &added)
+	var again struct {
+		PasswordLink string `json:"password_link"`
+	}
+	wa.must("POST", "/api/w/w1/members/"+added.User.ID.String()+"/password-link", nil, &again)
+	anon := e.anon()
+	anon.must("POST", "/api/auth/setup", map[string]any{"token": linkToken(added.PasswordLink), "password": "victim password 1"}, nil)
+	if st, _ := anon.do("POST", "/api/auth/setup", map[string]any{"token": linkToken(again.PasswordLink), "password": "attacker password"}, nil); st != 400 {
+		t.Fatalf("second link still valid after setup: %d", st)
+	}
+	// Joining a second workspace through a workspace admin is refused.
+	if st, _ := wa.do("POST", "/api/w/w2/members", map[string]any{"email": "victim@example.com", "role": "viewer"}, nil); st != 409 {
+		t.Fatalf("workspace-origin account added elsewhere: %d", st)
+	}
+	// Promotion by an instance admin voids the password and returns a fresh link.
+	var upd struct {
+		PasswordLink string `json:"password_link"`
+	}
+	root.must("PATCH", "/api/admin/users/"+added.User.ID.String(), map[string]any{"is_superadmin": true}, &upd)
+	if upd.PasswordLink == "" {
+		t.Fatal("promotion must return a fresh link")
+	}
+	if st := e.tryLogin("victim@example.com", "victim password 1"); st != 401 {
+		t.Fatalf("old password survived promotion: %d", st)
+	}
+	anon.must("POST", "/api/auth/setup", map[string]any{"token": linkToken(upd.PasswordLink), "password": "victim password 2"}, nil)
+	e.login("victim@example.com", "victim password 2").must("GET", "/api/admin/users", nil, nil)
 }

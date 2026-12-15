@@ -8,13 +8,13 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 
 	"github.com/kodbrew/openconsentry/internal/api"
 	"github.com/kodbrew/openconsentry/internal/auth"
 	"github.com/kodbrew/openconsentry/internal/config"
 	"github.com/kodbrew/openconsentry/internal/consent"
 	"github.com/kodbrew/openconsentry/internal/httpx"
+	"github.com/kodbrew/openconsentry/internal/obs"
 	"github.com/kodbrew/openconsentry/internal/panel"
 	"github.com/kodbrew/openconsentry/internal/panel/ui"
 	"github.com/kodbrew/openconsentry/internal/store"
@@ -46,14 +46,7 @@ func New(cfg config.Config, pool *pgxpool.Pool, log *slog.Logger, st *store.Stor
 	})
 	mux.Handle("/", panelHeaders(ui.Handler()))
 
-	return otelhttp.NewHandler(httpx.SecurityHeaders(mux), "http.server",
-		otelhttp.WithFilter(func(r *http.Request) bool { return r.URL.Path != "/healthz" && r.URL.Path != "/readyz" }),
-		otelhttp.WithSpanNameFormatter(func(_ string, r *http.Request) string {
-			if r.Pattern != "" {
-				return r.Pattern
-			}
-			return r.Method
-		}))
+	return obs.HTTP(httpx.SecurityHeaders(mux), log, "/healthz", "/readyz")
 }
 
 func panelHeaders(next http.Handler) http.Handler {

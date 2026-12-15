@@ -102,7 +102,7 @@ func (s *Server) withKey(h handler) http.Handler {
 			return
 		}
 		_ = s.Store.TouchAPIKey(r.Context(), s.Store.Pool, k.ID)
-		ctx := context.WithValue(r.Context(), scopeKey, consent.Scope{Workspace: ws, Mode: k.Mode})
+		ctx := context.WithValue(r.Context(), scopeKey, consent.Scope{Workspace: ws, Mode: k.Mode, APIKeyID: k.ID})
 		s.serve(w, r.WithContext(ctx), h)
 	})
 }
@@ -434,7 +434,7 @@ func (s *Server) createClientToken(w http.ResponseWriter, r *http.Request) error
 		return err
 	}
 	tok := auth.NewClientToken()
-	exp, err := s.Store.CreateClientToken(r.Context(), s.Store.Pool, auth.HashToken(tok), c, s.ClientTokenTTL)
+	exp, err := s.Store.CreateClientToken(r.Context(), s.Store.Pool, auth.HashToken(tok), c, sc.APIKeyID, s.ClientTokenTTL)
 	if err != nil {
 		return err
 	}

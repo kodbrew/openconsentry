@@ -169,6 +169,16 @@ func serve() error {
 					log.Info("network data erased by retention", "event", "job.finished", "job", "retention",
 						"count", n, "duration_ms", time.Since(start).Milliseconds())
 				}
+				// Anchor: chain heads in the log stream let a later audit detect a
+				// chain rewritten by someone with database write access.
+				if heads, err := st.ChainHeads(ctx, pool); err != nil && ctx.Err() == nil {
+					log.Warn("reading chain heads failed", "event", "job.anchor_failed", obs.Err(err))
+				} else {
+					for _, h := range heads {
+						log.Info("chain head", "event", "chain.anchor", "workspace_id", h.WorkspaceID.String(),
+							"mode", string(h.Mode), "seq", h.Seq, "head_hash", h.Hash)
+					}
+				}
 			}
 		}
 	}()
@@ -218,10 +228,10 @@ func userCmd(args []string) error {
 	st := store.New(pool)
 	makeLink := func(tx pgx.Tx, u store.User, purpose string) error {
 		tok := auth.RandomToken(32)
-		if err := st.CreateUserToken(ctx, tx, auth.HashToken(tok), u.ID, purpose, 7*24*time.Hour); err != nil {
+		if err := st.CreateUserToken(ctx, tx, auth.HashToken(tok), u.ID, purpose, "instance", 7*24*time.Hour); err != nil {
 			return err
 		}
-		fmt.Printf("One-time link (valid 7 days): %s/setup/%s\n", cfg.PublicURL, tok)
+		fmt.Printf("One-time link (valid 7 days): %s/setup#%s\n", cfg.PublicURL, tok)
 		return nil
 	}
 	switch args[0] {

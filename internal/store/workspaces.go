@@ -350,3 +350,10 @@ func (s *Store) ListAudit(ctx context.Context, q Q, workspaceID uuid.UUID, befor
 		return a, err
 	})
 }
+
+// LockWorkspace row-locks a workspace until the transaction ends, serialising
+// membership changes that must keep at least one admin.
+func (s *Store) LockWorkspace(ctx context.Context, tx pgx.Tx, id uuid.UUID) error {
+	_, err := tx.Exec(ctx, `SELECT 1 FROM workspaces WHERE id = $1 FOR UPDATE`, id)
+	return err
+}

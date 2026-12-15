@@ -13,6 +13,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+
+	"github.com/kodbrew/openconsentry/internal/apperr"
 )
 
 // Event is one stored consent decision. Personal fields (ExternalID, IP,
@@ -44,7 +46,6 @@ type Event struct {
 	NetworkKey     string     `json:"network_key,omitempty"`
 	NetworkErased  *time.Time `json:"network_erased_at"`
 	PersonalErased *time.Time `json:"personal_erased_at"`
-	IdempotencyKey string     `json:"-"`
 	OccurredAt     time.Time  `json:"occurred_at"`
 	RecordedAt     time.Time  `json:"recorded_at"`
 	PrevHash       string     `json:"prev_hash"`
@@ -67,21 +68,20 @@ func (e Event) MarshalJSON() ([]byte, error) {
 
 // NewEvent is the input to AppendEvents.
 type NewEvent struct {
-	Customer       Customer
-	DocumentID     uuid.UUID
-	DocumentKey    string
-	VersionID      uuid.UUID
-	VersionNumber  int
-	Language       string
-	SHA256         []byte
-	Action         string
-	GateKey        string
-	Source         string
-	IP             string
-	UserAgent      string
-	Metadata       string
-	IdempotencyKey string
-	OccurredAt     time.Time // zero means now
+	Customer      Customer
+	DocumentID    uuid.UUID
+	DocumentKey   string
+	VersionID     uuid.UUID
+	VersionNumber int
+	Language      string
+	SHA256        []byte
+	Action        string
+	GateKey       string
+	Source        string
+	IP            string
+	UserAgent     string
+	Metadata      string
+	OccurredAt    time.Time // zero means now
 }
 
 // canonicalV1 fixes field order for hashing. Do not reorder.
@@ -181,7 +181,7 @@ func (s *Store) AppendEvents(ctx context.Context, tx pgx.Tx, workspaceID uuid.UU
 			VersionID: n.VersionID, VersionNumber: n.VersionNumber, Language: n.Language, SHA256: hex.EncodeToString(n.SHA256),
 			Action: n.Action, GateKey: n.GateKey, Source: n.Source, IP: n.IP, UserAgent: n.UserAgent, Metadata: md,
 			SubjectHash: hex.EncodeToString(subj), IPHash: hex.EncodeToString(iph), UAHash: hex.EncodeToString(uah),
-			MetadataHash: hex.EncodeToString(mdh), NetworkKey: hex.EncodeToString(netKey), IdempotencyKey: n.IdempotencyKey,
+			MetadataHash: hex.EncodeToString(mdh), NetworkKey: hex.EncodeToString(netKey),
 			OccurredAt: occ.UTC().Truncate(time.Microsecond), RecordedAt: now, PrevHash: hex.EncodeToString(prev),
 		}
 		canon := Canonical(e)
@@ -190,10 +190,10 @@ func (s *Store) AppendEvents(ctx context.Context, tx pgx.Tx, workspaceID uuid.UU
 		e.Canonical = string(canon)
 		if _, err := tx.Exec(ctx, `INSERT INTO consent_events (id, workspace_id, mode, seq, customer_id, subject_hash,
 			document_id, document_key, version_id, version_number, language, sha256, action, gate_key, source,
-			ip_hash, ua_hash, metadata_hash, idempotency_key, occurred_at, recorded_at, prev_hash, hash, canonical)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24)`,
+			ip_hash, ua_hash, metadata_hash, occurred_at, recorded_at, prev_hash, hash, canonical)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23)`,
 			e.ID, workspaceID, mode, seq, c.ID, subj, e.DocumentID, e.DocumentKey, e.VersionID, e.VersionNumber,
-			e.Language, n.SHA256, e.Action, e.GateKey, e.Source, iph, uah, mdh, e.IdempotencyKey,
+			e.Language, n.SHA256, e.Action, e.GateKey, e.Source, iph, uah, mdh,
 			e.OccurredAt, e.RecordedAt, prev, h[:], e.Canonical); err != nil {
 			return nil, err
 		}
@@ -201,13 +201,14 @@ func (s *Store) AppendEvents(ctx context.Context, tx pgx.Tx, workspaceID uuid.UU
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`, e.ID, c.ID, c.ExternalID, n.IP, n.UserAgent, netKey, md, now); err != nil {
 			return nil, err
 		}
-		// Imported history may be older than what we already know; keep the newest decision.
-		if _, err := tx.Exec(ctx, `INSERT INTO customer_documents (customer_id, document_id, event_id, action, version_id, version_number, updated_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7)
+		// The newest decision is the latest in chain order (we hold the chain lock).
+		if _, err := tx.Exec(ctx, `INSERT INTO customer_documents (customer_id, document_id, event_id, action, version_id, version_number, updated_at, seq)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 			ON CONFLICT (customer_id, document_id) DO UPDATE SET event_id = EXCLUDED.event_id, action = EXCLUDED.action,
-				version_id = EXCLUDED.version_id, version_number = EXCLUDED.version_number, updated_at = EXCLUDED.updated_at
-			WHERE customer_documents.updated_at <= EXCLUDED.updated_at`,
-			c.ID, e.DocumentID, e.ID, e.Action, e.VersionID, e.VersionNumber, e.OccurredAt); err != nil {
+				version_id = EXCLUDED.version_id, version_number = EXCLUDED.version_number, updated_at = EXCLUDED.updated_at,
+				seq = EXCLUDED.seq
+			WHERE customer_documents.seq < EXCLUDED.seq`,
+			c.ID, e.DocumentID, e.ID, e.Action, e.VersionID, e.VersionNumber, e.OccurredAt, e.Seq); err != nil {
 			return nil, err
 		}
 		prev = h[:]
@@ -224,7 +225,7 @@ const eventCols = `e.id, e.workspace_id, e.mode, e.seq, e.customer_id, coalesce(
 	e.document_key, e.version_id, e.version_number, e.language, encode(e.sha256, 'hex'), e.action, e.gate_key, e.source,
 	coalesce(p.ip, ''), coalesce(p.user_agent, ''), coalesce(encode(p.network_key, 'hex'), ''), coalesce(p.metadata, ''),
 	encode(e.subject_hash, 'hex'), encode(e.ip_hash, 'hex'), encode(e.ua_hash, 'hex'), encode(e.metadata_hash, 'hex'),
-	p.network_erased_at, p.erased_at, e.idempotency_key,
+	p.network_erased_at, p.erased_at,
 	e.occurred_at, e.recorded_at, encode(e.prev_hash, 'hex'), encode(e.hash, 'hex'), e.canonical`
 
 const eventFrom = ` FROM consent_events e LEFT JOIN event_personal p ON p.event_id = e.id `
@@ -234,7 +235,7 @@ func scanEvent(r pgx.Row) (Event, error) {
 	err := r.Scan(&e.ID, &e.WorkspaceID, &e.Mode, &e.Seq, &e.CustomerID, &e.ExternalID, &e.DocumentID, &e.DocumentKey,
 		&e.VersionID, &e.VersionNumber, &e.Language, &e.SHA256, &e.Action, &e.GateKey, &e.Source, &e.IP, &e.UserAgent,
 		&e.NetworkKey, &e.Metadata, &e.SubjectHash, &e.IPHash, &e.UAHash, &e.MetadataHash, &e.NetworkErased, &e.PersonalErased,
-		&e.IdempotencyKey, &e.OccurredAt, &e.RecordedAt, &e.PrevHash, &e.Hash, &e.Canonical)
+		&e.OccurredAt, &e.RecordedAt, &e.PrevHash, &e.Hash, &e.Canonical)
 	return e, err
 }
 
@@ -298,11 +299,15 @@ type IdempotentResult struct {
 	EventIDs    []uuid.UUID
 }
 
-// LookupRequest returns a previous result for an idempotency key, if any.
-func (s *Store) LookupRequest(ctx context.Context, q Q, workspaceID uuid.UUID, mode Mode, key string) (*IdempotentResult, error) {
+// RequestKey derives the stored form of an idempotency key: scoped to the customer
+// and keyed with its salt, so it is unlinkable once the customer is erased.
+func RequestKey(c Customer, key string) []byte { return PersonalHash(c.Salt, "idempotency|"+key) }
+
+// LookupRequest returns a previous result for a customer's idempotency key, if any.
+func (s *Store) LookupRequest(ctx context.Context, q Q, customerID uuid.UUID, keyHash []byte) (*IdempotentResult, error) {
 	var r IdempotentResult
-	err := q.QueryRow(ctx, `SELECT request_hash, event_ids FROM consent_requests WHERE workspace_id = $1 AND mode = $2 AND idempotency_key = $3`,
-		workspaceID, mode, key).Scan(&r.RequestHash, &r.EventIDs)
+	err := q.QueryRow(ctx, `SELECT request_hash, event_ids FROM consent_requests WHERE customer_id = $1 AND key_hash = $2`,
+		customerID, keyHash).Scan(&r.RequestHash, &r.EventIDs)
 	if err == pgx.ErrNoRows {
 		return nil, nil
 	}
@@ -310,15 +315,15 @@ func (s *Store) LookupRequest(ctx context.Context, q Q, workspaceID uuid.UUID, m
 }
 
 // SaveRequest stores an idempotent request result.
-func (s *Store) SaveRequest(ctx context.Context, q Q, workspaceID uuid.UUID, mode Mode, key string, hash []byte, ids []uuid.UUID) error {
-	_, err := q.Exec(ctx, `INSERT INTO consent_requests (workspace_id, mode, idempotency_key, request_hash, event_ids) VALUES ($1, $2, $3, $4, $5)`,
-		workspaceID, mode, key, hash, ids)
+func (s *Store) SaveRequest(ctx context.Context, q Q, c Customer, keyHash, reqHash []byte, ids []uuid.UUID) error {
+	_, err := q.Exec(ctx, `INSERT INTO consent_requests (workspace_id, mode, customer_id, key_hash, request_hash, event_ids)
+		VALUES ($1, $2, $3, $4, $5, $6)`, c.WorkspaceID, c.Mode, c.ID, keyHash, reqHash, ids)
 	return err
 }
 
-// LockIdempotencyKey serialises requests sharing a key until the transaction ends.
-func (s *Store) LockIdempotencyKey(ctx context.Context, tx pgx.Tx, workspaceID uuid.UUID, mode Mode, key string) error {
-	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, workspaceID.String()+"|"+string(mode)+"|"+key)
+// LockIdempotencyKey serialises requests sharing a customer's key until the transaction ends.
+func (s *Store) LockIdempotencyKey(ctx context.Context, tx pgx.Tx, customerID uuid.UUID, keyHash []byte) error {
+	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, customerID.String()+"|"+hex.EncodeToString(keyHash))
 	return err
 }
 
@@ -339,6 +344,11 @@ type ChainReport struct {
 // VerifyChain recomputes every hash of a workspace/mode chain in one snapshot.
 func (s *Store) VerifyChain(ctx context.Context, workspaceID uuid.UUID, mode Mode) (ChainReport, error) {
 	rep := ChainReport{Mode: mode, CheckedAt: s.Now().Format(time.RFC3339)}
+	slot := workspaceID.String() + "|" + string(mode)
+	if _, busy := s.verifying.LoadOrStore(slot, true); busy {
+		return rep, apperr.New(429, "verification_running", "this chain is being verified; try again shortly")
+	}
+	defer s.verifying.Delete(slot)
 	err := pgx.BeginTxFunc(ctx, s.Pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		var headSeq int64
 		var headHash []byte
@@ -490,4 +500,25 @@ func (s *Store) WorkspaceStats(ctx context.Context, q Q, workspaceID uuid.UUID, 
 		return d, err
 	})
 	return st, err
+}
+
+// ChainHead is the latest position of one chain.
+type ChainHead struct {
+	WorkspaceID uuid.UUID
+	Mode        Mode
+	Seq         int64
+	Hash        string
+}
+
+// ChainHeads lists the head of every chain.
+func (s *Store) ChainHeads(ctx context.Context, q Q) ([]ChainHead, error) {
+	rows, err := q.Query(ctx, `SELECT workspace_id, mode, seq, encode(hash, 'hex') FROM chain_heads ORDER BY workspace_id, mode`)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (ChainHead, error) {
+		var h ChainHead
+		err := r.Scan(&h.WorkspaceID, &h.Mode, &h.Seq, &h.Hash)
+		return h, err
+	})
 }

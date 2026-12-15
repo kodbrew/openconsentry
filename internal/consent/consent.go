@@ -3,7 +3,7 @@ package consent
 
 import (
 	"context"
-	"crypto/sha256"
+	"crypto/hmac"
 	"encoding/hex"
 	"encoding/json"
 	"net/http"
@@ -26,6 +26,8 @@ type Service struct {
 type Scope struct {
 	Workspace store.Workspace
 	Mode      store.Mode
+	// APIKeyID is the server key behind the request (zero for client tokens).
+	APIKeyID uuid.UUID
 }
 
 // Decision values.
@@ -245,13 +247,16 @@ type Receipt struct {
 	Gate     *GateResult   `json:"gate,omitempty"`
 }
 
-func requestHash(sc Scope, in RecordInput, source string) []byte {
+// requestHash fingerprints what a request asks for, so a reused idempotency key with
+// a different request is refused. IP and user agent are context, not content: a retry
+// from another network is still the same request. Keyed with the customer's salt so
+// the stored fingerprint cannot be matched against guessed inputs after erasure.
+func requestHash(c store.Customer, source string, in any) []byte {
 	b, _ := json.Marshal(struct {
 		Source string
-		In     RecordInput
+		In     any
 	}{source, in})
-	h := sha256.Sum256(b)
-	return h[:]
+	return store.PersonalHash(c.Salt, string(b))
 }
 
 func validateMetadata(raw json.RawMessage) (string, error) {
@@ -306,18 +311,25 @@ func (s *Service) Record(ctx context.Context, sc Scope, in RecordInput, source s
 		seenDoc[d.Document] = true
 	}
 	lang := NormalizeLanguage(sc.Workspace, in.Language)
-	rh := requestHash(sc, in, source)
+	fp := in
+	fp.IP, fp.UserAgent = "", ""
 	var rec Receipt
 	err = s.Store.Tx(ctx, func(tx pgx.Tx) error {
-		if err := s.Store.LockIdempotencyKey(ctx, tx, sc.Workspace.ID, sc.Mode, in.IdempotencyKey); err != nil {
+		// The upsert row-locks the customer, ordering this against a concurrent erasure.
+		cust, err := s.Store.EnsureCustomer(ctx, tx, sc.Workspace.ID, sc.Mode, in.Customer)
+		if err != nil {
 			return err
 		}
-		prev, err := s.Store.LookupRequest(ctx, tx, sc.Workspace.ID, sc.Mode, in.IdempotencyKey)
+		kh, rh := store.RequestKey(cust, in.IdempotencyKey), requestHash(cust, source, fp)
+		if err := s.Store.LockIdempotencyKey(ctx, tx, cust.ID, kh); err != nil {
+			return err
+		}
+		prev, err := s.Store.LookupRequest(ctx, tx, cust.ID, kh)
 		if err != nil {
 			return err
 		}
 		if prev != nil {
-			if hex.EncodeToString(prev.RequestHash) != hex.EncodeToString(rh) {
+			if !hmac.Equal(prev.RequestHash, rh) {
 				return apperr.Conflict("idempotency_mismatch", "this idempotency_key was used with a different request")
 			}
 			evs, err := s.Store.EventsByIDs(ctx, tx, sc.Workspace.ID, prev.EventIDs)
@@ -326,10 +338,6 @@ func (s *Service) Record(ctx context.Context, sc Scope, in RecordInput, source s
 			}
 			rec = Receipt{Events: evs, Replayed: true}
 			return nil
-		}
-		cust, err := s.Store.EnsureCustomer(ctx, tx, sc.Workspace.ID, sc.Mode, in.Customer)
-		if err != nil {
-			return err
 		}
 		var news []store.NewEvent
 		for _, d := range in.Decisions {
@@ -361,7 +369,7 @@ func (s *Service) Record(ctx context.Context, sc Scope, in RecordInput, source s
 			news = append(news, store.NewEvent{
 				Customer: cust, DocumentID: doc.ID, DocumentKey: doc.Key, VersionID: r.version.ID, VersionNumber: r.version.Number,
 				Language: r.content.Language, SHA256: sum, Action: action, GateKey: in.Gate, Source: source,
-				IP: clip(in.IP, 64), UserAgent: clip(in.UserAgent, 512), Metadata: md, IdempotencyKey: in.IdempotencyKey,
+				IP: clip(in.IP, 64), UserAgent: clip(in.UserAgent, 512), Metadata: md,
 			})
 		}
 		evs, err := s.Store.AppendEvents(ctx, tx, sc.Workspace.ID, sc.Mode, news)
@@ -372,7 +380,7 @@ func (s *Service) Record(ctx context.Context, sc Scope, in RecordInput, source s
 		for i, e := range evs {
 			ids[i] = e.ID
 		}
-		if err := s.Store.SaveRequest(ctx, tx, sc.Workspace.ID, sc.Mode, in.IdempotencyKey, rh, ids); err != nil {
+		if err := s.Store.SaveRequest(ctx, tx, cust, kh, rh, ids); err != nil {
 			return err
 		}
 		rec = Receipt{Events: evs}
@@ -411,31 +419,29 @@ func (s *Service) Withdraw(ctx context.Context, sc Scope, in WithdrawInput, sour
 	if err != nil {
 		return Receipt{}, err
 	}
-	b, _ := json.Marshal(struct {
-		W  WithdrawInput
-		Sr string
-	}{in, source})
-	rh := sha256.Sum256(b)
+	fp := in
+	fp.IP, fp.UserAgent = "", ""
 	var rec Receipt
 	err = s.Store.Tx(ctx, func(tx pgx.Tx) error {
-		if err := s.Store.LockIdempotencyKey(ctx, tx, sc.Workspace.ID, sc.Mode, in.IdempotencyKey); err != nil {
+		// Row lock: a concurrent erasure either completes first or waits for this append.
+		cust, err := s.Store.LockCustomerByExternalID(ctx, tx, sc.Workspace.ID, sc.Mode, in.Customer)
+		if err != nil {
 			return err
 		}
-		prev, err := s.Store.LookupRequest(ctx, tx, sc.Workspace.ID, sc.Mode, in.IdempotencyKey)
+		kh, rh := store.RequestKey(cust, in.IdempotencyKey), requestHash(cust, source, fp)
+		if err := s.Store.LockIdempotencyKey(ctx, tx, cust.ID, kh); err != nil {
+			return err
+		}
+		prev, err := s.Store.LookupRequest(ctx, tx, cust.ID, kh)
 		if err != nil {
 			return err
 		}
 		if prev != nil {
-			if hex.EncodeToString(prev.RequestHash) != hex.EncodeToString(rh[:]) {
+			if !hmac.Equal(prev.RequestHash, rh) {
 				return apperr.Conflict("idempotency_mismatch", "this idempotency_key was used with a different request")
 			}
 			evs, err := s.Store.EventsByIDs(ctx, tx, sc.Workspace.ID, prev.EventIDs)
 			rec = Receipt{Events: evs, Replayed: true}
-			return err
-		}
-		// Row lock: a concurrent erasure either completes first or waits for this append.
-		cust, err := s.Store.LockCustomerByExternalID(ctx, tx, sc.Workspace.ID, sc.Mode, in.Customer)
-		if err != nil {
 			return err
 		}
 		doc, err := s.Store.DocumentByKey(ctx, tx, sc.Workspace.ID, in.Document)
@@ -460,12 +466,12 @@ func (s *Service) Withdraw(ctx context.Context, sc Scope, in WithdrawInput, sour
 		evs, err := s.Store.AppendEvents(ctx, tx, sc.Workspace.ID, sc.Mode, []store.NewEvent{{
 			Customer: cust, DocumentID: doc.ID, DocumentKey: doc.Key, VersionID: versionID, VersionNumber: accepted.VersionNumber,
 			Language: accepted.Language, SHA256: sum, Action: "withdrawn", Source: source,
-			IP: clip(in.IP, 64), UserAgent: clip(in.UserAgent, 512), Metadata: md, IdempotencyKey: in.IdempotencyKey,
+			IP: clip(in.IP, 64), UserAgent: clip(in.UserAgent, 512), Metadata: md,
 		}})
 		if err != nil {
 			return err
 		}
-		if err := s.Store.SaveRequest(ctx, tx, sc.Workspace.ID, sc.Mode, in.IdempotencyKey, rh[:], []uuid.UUID{evs[0].ID}); err != nil {
+		if err := s.Store.SaveRequest(ctx, tx, cust, kh, rh, []uuid.UUID{evs[0].ID}); err != nil {
 			return err
 		}
 		rec = Receipt{Events: evs}

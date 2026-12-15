@@ -10,9 +10,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
-	"sort"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -76,7 +74,7 @@ func (s *Server) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/auth/config", s.serve(s.authConfig))
 	mux.HandleFunc("POST /api/auth/login", s.serve(s.login))
 	mux.HandleFunc("POST /api/auth/logout", s.serve(s.logout))
-	mux.HandleFunc("GET /api/auth/setup/{token}", s.serve(s.peekSetup))
+	mux.HandleFunc("POST /api/auth/setup/peek", s.serve(s.peekSetup))
 	mux.HandleFunc("POST /api/auth/setup", s.serve(s.completeSetup))
 	mux.HandleFunc("GET /auth/oidc/start", s.oidcStart)
 	mux.HandleFunc("GET /auth/oidc/callback", s.oidcCallback)
@@ -126,7 +124,7 @@ func (s *Server) Routes(mux *http.ServeMux) {
 	mux.Handle("POST /api/w/{ws}/customers/{id}/erase", w("admin", s.eraseCustomer))
 	mux.Handle("GET /api/w/{ws}/events", w("viewer", s.listEvents))
 	mux.Handle("GET /api/w/{ws}/events/{id}", w("viewer", s.getEvent))
-	mux.Handle("POST /api/w/{ws}/verify", w("viewer", s.verifyChain))
+	mux.Handle("POST /api/w/{ws}/verify", w("publisher", s.verifyChain))
 
 	mux.Handle("GET /api/w/{ws}/keys", w("admin", s.listKeys))
 	mux.Handle("POST /api/w/{ws}/keys", w("admin", s.createKey))
@@ -292,13 +290,13 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	// Count the attempt before checking the password so parallel guesses cannot exceed the limit.
-	// Per-account counters exist only for real accounts; unknown emails are covered by the IP counter.
-	ipKey, emailKey := "ip:"+ipBucket(ip), "email:"+email
-	limits := map[string]int{ipKey: 30}
+	// Known and unknown emails get the same per-account limit so a 429 reveals nothing; counters of
+	// real accounts are keyed by user id and never evicted, so floods cannot reset them.
+	ipKey, acctKey := ipBucket(ip), "email:"+email
 	if err == nil {
-		limits[emailKey] = 10
+		acctKey = "user:" + u.ID.String()
 	}
-	if !s.limiter.take(limits) {
+	if !s.limiter.take(ipKey, acctKey, err == nil) {
 		return apperr.New(http.StatusTooManyRequests, "rate_limited", "too many attempts; try again in a few minutes")
 	}
 	// Accounts linked to single sign-on belong to the identity provider: no password sign-in.
@@ -307,8 +305,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) error {
 		s.Log.WarnContext(r.Context(), "sign-in failed", "event", "auth.login_failed")
 		return apperr.Unauthorized("email or password is incorrect")
 	}
-	s.limiter.forget(emailKey)
-	s.limiter.release(ipKey)
+	s.limiter.succeeded(ipKey, acctKey, true)
 	if err := s.startSession(w, r, u); err != nil {
 		return err
 	}
@@ -327,7 +324,15 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (s *Server) peekSetup(w http.ResponseWriter, r *http.Request) error {
-	t, err := s.Store.PeekUserToken(r.Context(), s.Store.Pool, auth.HashToken(r.PathValue("token")))
+	// The token travels in the body (and in the URL fragment on the page), never in a
+	// request path, so it stays out of access logs and traces.
+	var b struct {
+		Token string `json:"token"`
+	}
+	if err := httpx.Decode(r, &b); err != nil {
+		return err
+	}
+	t, err := s.Store.PeekUserToken(r.Context(), s.Store.Pool, auth.HashToken(b.Token))
 	if err != nil {
 		return err
 	}
@@ -360,12 +365,26 @@ func (s *Server) completeSetup(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return err
 		}
-		if cur, err := s.Store.UserByID(r.Context(), tx, t.UserID); err != nil {
+		cur, err := s.Store.UserByID(r.Context(), tx, t.UserID)
+		if err != nil {
 			return err
-		} else if cur.SSO {
+		}
+		if cur.SSO {
 			return apperr.Forbidden("this account signs in with single sign-on")
 		}
-		if err := s.Store.SetPassword(r.Context(), tx, t.UserID, auth.HashPassword(b.Password)); err != nil {
+		// A link from a workspace admin is only good for the pending account it was
+		// issued for; if the account has since gained a password, a sign-in or wider
+		// rights, it is void.
+		if t.Scope == "workspace" {
+			n, err := s.Store.MembershipCount(r.Context(), tx, cur.ID)
+			if err != nil {
+				return err
+			}
+			if cur.HasPassword || cur.LastLoginAt != nil || cur.IsSuperadmin || n > 1 {
+				return apperr.New(400, "invalid_token", "this link is invalid or has expired")
+			}
+		}
+		if err := s.Store.SetPasswordFromLink(r.Context(), tx, t.UserID, auth.HashPassword(b.Password), t.Scope == "workspace"); err != nil {
 			return err
 		}
 		if strings.TrimSpace(b.Name) != "" {
@@ -481,14 +500,18 @@ func (s *Server) resolveOIDCUser(r *http.Request, id auth.Identity) (store.User,
 			if u.OIDCSubject != "" {
 				return apperr.New(403, "sso_conflict", "this email is linked to another sign-in")
 			}
+			// Matching by email is only as strong as the provider's email verification.
+			// By default it claims only accounts nobody has used yet (pending invites, or
+			// accounts created for single sign-on); taking over an account that already
+			// has a password or a sign-in needs OC_OIDC_LINK_EXISTING.
+			if (u.HasPassword || u.LastLoginAt != nil) && !s.Cfg.OIDCLinkExisting {
+				return apperr.New(403, "sso_link_refused", "this account already signs in with a password")
+			}
 			if err := s.Store.LinkOIDC(ctx, tx, u.ID, id.Issuer, id.Subject, id.Name); err != nil {
 				return err
 			}
-			// From now on the identity provider owns the account: drop any password
-			// (it may have been set by whoever held a setup link) and existing sessions.
-			if err := s.Store.ClearPassword(ctx, tx, u.ID); err != nil {
-				return err
-			}
+			// From now on the identity provider owns the account. LinkOIDC drops any
+			// password (it may have been set by whoever held a setup link); drop sessions too.
 			if err := s.Store.DeleteUserSessions(ctx, tx, u.ID); err != nil {
 				return err
 			}
@@ -584,98 +607,6 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) error {
 	}
 	httpx.JSON(w, 200, map[string]any{"ok": true})
 	return nil
-}
-
-// ---- rate limiting ----
-
-// limiter counts sign-in attempts per key in a sliding window. Memory is
-// bounded: expired entries are swept at most once a minute and, if the map is
-// still too large, the least recently used keys are evicted. It never refuses
-// requests just because the map is full.
-type limiter struct {
-	mu        sync.Mutex
-	window    time.Duration
-	hits      map[string][]time.Time
-	lastSweep time.Time
-}
-
-const limiterMaxKeys = 100000
-
-func newLimiter(window time.Duration) *limiter {
-	return &limiter{window: window, hits: map[string][]time.Time{}}
-}
-
-func (l *limiter) recent(key string, now time.Time) []time.Time {
-	cut := now.Add(-l.window)
-	hs := l.hits[key][:0]
-	for _, t := range l.hits[key] {
-		if t.After(cut) {
-			hs = append(hs, t)
-		}
-	}
-	if len(hs) == 0 {
-		delete(l.hits, key)
-	} else {
-		l.hits[key] = hs
-	}
-	return hs
-}
-
-func (l *limiter) compact(now time.Time) {
-	if len(l.hits) <= limiterMaxKeys || now.Sub(l.lastSweep) < time.Minute {
-		return
-	}
-	l.lastSweep = now
-	for k := range l.hits {
-		l.recent(k, now)
-	}
-	if len(l.hits) <= limiterMaxKeys {
-		return
-	}
-	type kv struct {
-		k    string
-		last time.Time
-	}
-	all := make([]kv, 0, len(l.hits))
-	for k, hs := range l.hits {
-		all = append(all, kv{k, hs[len(hs)-1]})
-	}
-	sort.Slice(all, func(i, j int) bool { return all[i].last.Before(all[j].last) })
-	for _, e := range all[:len(all)-limiterMaxKeys*9/10] {
-		delete(l.hits, e.k)
-	}
-}
-
-// take atomically records one attempt for every key if all are below their limits.
-func (l *limiter) take(limits map[string]int) bool {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	now := time.Now()
-	l.compact(now)
-	for k, max := range limits {
-		if len(l.recent(k, now)) >= max {
-			return false
-		}
-	}
-	for k := range limits {
-		l.hits[k] = append(l.hits[k], now)
-	}
-	return true
-}
-
-// release removes the most recent attempt of key (a successful sign-in).
-func (l *limiter) release(key string) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if hs := l.hits[key]; len(hs) > 0 {
-		l.hits[key] = hs[:len(hs)-1]
-	}
-}
-
-func (l *limiter) forget(key string) {
-	l.mu.Lock()
-	delete(l.hits, key)
-	l.mu.Unlock()
 }
 
 // ipBucket groups IPv6 addresses by /64 so one host cannot mint unlimited keys.

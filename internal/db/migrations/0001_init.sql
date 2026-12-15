@@ -10,6 +10,10 @@ CREATE TABLE users (
     oidc_subject   text,
     disabled_at    timestamptz,
     last_login_at  timestamptz,
+    -- The password was first set through a link a workspace admin handed out, so
+    -- that admin may know it. Such accounts get a fresh instance-issued link before
+    -- they can gain wider rights (superadmin, a second workspace).
+    password_via_workspace boolean NOT NULL DEFAULT false,
     created_at     timestamptz NOT NULL DEFAULT now(),
     UNIQUE (email),
     UNIQUE (oidc_issuer, oidc_subject)
@@ -20,6 +24,8 @@ CREATE TABLE user_tokens (
     token_hash  bytea PRIMARY KEY,
     user_id     uuid NOT NULL REFERENCES users ON DELETE CASCADE,
     purpose     text NOT NULL CHECK (purpose IN ('setup', 'reset')),
+    -- 'workspace' links were issued by a workspace admin and are re-checked on use.
+    scope       text NOT NULL DEFAULT 'instance' CHECK (scope IN ('instance', 'workspace')),
     expires_at  timestamptz NOT NULL,
     used_at     timestamptz,
     created_at  timestamptz NOT NULL DEFAULT now()
@@ -163,6 +169,8 @@ CREATE TABLE client_tokens (
     workspace_id uuid NOT NULL REFERENCES workspaces ON DELETE CASCADE,
     mode         text NOT NULL,
     customer_id  uuid NOT NULL REFERENCES customers ON DELETE CASCADE,
+    -- Revoking the key that minted a token revokes the token.
+    api_key_id   uuid NOT NULL REFERENCES api_keys ON DELETE CASCADE,
     expires_at   timestamptz NOT NULL,
     created_at   timestamptz NOT NULL DEFAULT now()
 );
@@ -189,7 +197,6 @@ CREATE TABLE consent_events (
     ip_hash         bytea NOT NULL CHECK (length(ip_hash) = 32),
     ua_hash         bytea NOT NULL CHECK (length(ua_hash) = 32),
     metadata_hash   bytea NOT NULL CHECK (length(metadata_hash) = 32),
-    idempotency_key text NOT NULL DEFAULT '',
     occurred_at     timestamptz NOT NULL,
     recorded_at     timestamptz NOT NULL,
     prev_hash       bytea NOT NULL CHECK (length(prev_hash) = 32),
@@ -231,13 +238,16 @@ CREATE TABLE chain_heads (
 
 -- Results of idempotent consent requests.
 CREATE TABLE consent_requests (
+    -- Idempotency is per customer. key_hash and request_hash are HMACs keyed with the
+    -- customer's salt, so once the customer is erased they link to nobody.
     workspace_id    uuid NOT NULL REFERENCES workspaces ON DELETE RESTRICT,
     mode            text NOT NULL,
-    idempotency_key text NOT NULL CHECK (length(idempotency_key) BETWEEN 1 AND 200),
+    customer_id     uuid NOT NULL REFERENCES customers ON DELETE RESTRICT,
+    key_hash        bytea NOT NULL,
     request_hash    bytea NOT NULL,
     event_ids       uuid[] NOT NULL,
     created_at      timestamptz NOT NULL DEFAULT now(),
-    PRIMARY KEY (workspace_id, mode, idempotency_key)
+    PRIMARY KEY (customer_id, key_hash)
 );
 
 -- Latest decision per customer and document (derived, rebuilt from events if needed).
@@ -249,6 +259,9 @@ CREATE TABLE customer_documents (
     version_id     uuid NOT NULL,
     version_number integer NOT NULL,
     updated_at     timestamptz NOT NULL,
+    -- Chain position of event_id. The newest decision is the one with the highest
+    -- seq, never the latest wall-clock time: replicas' clocks can disagree.
+    seq            bigint NOT NULL,
     PRIMARY KEY (customer_id, document_id)
 );
 CREATE INDEX customer_documents_document_idx ON customer_documents (document_id, version_id);

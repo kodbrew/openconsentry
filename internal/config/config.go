@@ -34,6 +34,7 @@ type Config struct {
 	OIDCGroupsClaim  string
 	OIDCAdminGroup   string
 	OIDCAutoCreate   bool
+	OIDCLinkExisting bool
 	OIDCButtonLabel  string
 
 	ClientTokenTTL time.Duration
@@ -109,6 +110,7 @@ func Load() (Config, error) {
 		OIDCGroupsClaim:  str("OC_OIDC_GROUPS_CLAIM", "groups"),
 		OIDCAdminGroup:   str("OC_OIDC_ADMIN_GROUP", ""),
 		OIDCAutoCreate:   boolean("OC_OIDC_AUTO_CREATE", false),
+		OIDCLinkExisting: boolean("OC_OIDC_LINK_EXISTING", false),
 		OIDCButtonLabel:  str("OC_OIDC_BUTTON_LABEL", "Single sign-on"),
 		ClientTokenTTL:   dur("OC_CLIENT_TOKEN_TTL", 15*time.Minute),
 		ClientIPHeader:   strings.ToLower(str("OC_CLIENT_IP_HEADER", "x-forwarded-for")),
