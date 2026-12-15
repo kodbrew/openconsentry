@@ -18,6 +18,8 @@ Gates fail closed. If OpenConsentry or its database is unreachable, every app th
   - Never restart on readiness failures: a database outage would otherwise restart every instance at once.
 - **Use rolling updates with start-first ordering**, so a new instance is ready before an old one stops.
 - **Drain on shutdown.** On SIGTERM an instance answers 503 on `/readyz` for `OC_SHUTDOWN_DELAY` (default 5 s), then stops accepting connections, then gives in-flight requests up to 20 s. Set your orchestrator's stop grace period to at least 30 s.
+- **Set `OC_TRUSTED_PROXIES`.** Behind a load balancer or reverse proxy, every request otherwise seems to come from the proxy: decisions record the proxy's IP, and the sign-in limit per IP lumps all users together. Name only your proxies' networks, never `0.0.0.0/0`. See [Configuration](./configuration#client-ip-and-proxies).
+- **Limits are per instance.** Instances share no memory, so each one counts on its own: sign-in attempts (30 per IP and 10 per account in 10 minutes), machine translations (30 per workspace in 10 minutes), and one running chain verification per chain. With N replicas a client spread across them gets up to N times these numbers. If that matters, add rate limits at your proxy as well, or route the panel's sign-in to one instance with sticky sessions.
 - **Give applications a health URL.** `GET /v1/health` needs no key. It answers `{"status":"ok"}` (200) when the service can serve checks and `{"status":"unavailable"}` (503) otherwise. It ignores draining, so a rolling update does not look like an outage. Apps can use it in their own readiness checks or dashboards.
 
 ### Guidance for applications

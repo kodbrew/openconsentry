@@ -147,7 +147,7 @@ Caddy gets and renews a certificate for `consent.example.com` by itself once DNS
 
 ## Client IP: `OC_TRUSTED_PROXIES`
 
-The server records each decision's client IP and limits sign-in attempts per IP. Forwarded headers are read **only** from addresses in `OC_TRUSTED_PROXIES`; otherwise the connection's address is used, which behind a proxy is always the proxy. Set it to the network your proxy is on (here `172.28.0.0/24`). Do not put `0.0.0.0/0` there: a client could then fake its IP. If your proxy sets another header (for example `cf-connecting-ip` behind Cloudflare), set `OC_CLIENT_IP_HEADER`. See [Configuration](../reference/configuration#client-ip-and-proxies).
+The server records each decision's client IP and limits sign-in attempts per IP. Forwarded headers are read **only** from addresses in `OC_TRUSTED_PROXIES`; otherwise the connection's address is used, which behind a proxy is always the proxy. Set it to the network your proxy is on (here `172.28.0.0/24`). Do not put `0.0.0.0/0` there: a client could then fake its IP. Without it, every request seems to come from Caddy, so all decisions record Caddy's address and one person's wrong passwords count against everyone. The sign-in and translation limits are kept in memory by each instance; with more than one replica each counts separately ([Deployment](../reference/deployment#it-sits-in-the-critical-path)). If your proxy sets another header (for example `cf-connecting-ip` behind Cloudflare), set `OC_CLIENT_IP_HEADER`. See [Configuration](../reference/configuration#client-ip-and-proxies).
 
 ## First start
 

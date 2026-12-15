@@ -115,12 +115,20 @@ func ClientIP(r *http.Request, cfg ClientIPConfig) string {
 		return peer.Unmap().String()
 	}
 	if h := strings.ToLower(cfg.Header); h != "" && h != "x-forwarded-for" {
-		if a, err := netip.ParseAddr(strings.TrimSpace(r.Header.Get(h))); err == nil {
+		// A single-value header sent more than once is ambiguous: the proxy
+		// may have appended its value to one the client sent.
+		vs := r.Header.Values(h)
+		if len(vs) != 1 {
+			return peer.Unmap().String()
+		}
+		if a, err := netip.ParseAddr(strings.TrimSpace(vs[0])); err == nil {
 			return a.Unmap().String()
 		}
 		return peer.Unmap().String()
 	}
-	hops := strings.Split(r.Header.Get("X-Forwarded-For"), ",")
+	// A proxy may append its hop as a separate header line instead of to the
+	// existing one; all lines together form one list, the last line last.
+	hops := strings.Split(strings.Join(r.Header.Values("X-Forwarded-For"), ","), ",")
 	client := peer
 	for i := len(hops) - 1; i >= 0; i-- {
 		a, err := netip.ParseAddr(strings.TrimSpace(hops[i]))

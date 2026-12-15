@@ -47,12 +47,16 @@ To use OIDC only, set `OC_AUTH_LOCAL=false`. Create the first superadmin with `o
 
 The server records the client's IP with each decision and limits sign-in attempts per IP. Behind a proxy it must know which forwarded header to trust.
 
+::: warning Set this behind every proxy
+Without `OC_TRUSTED_PROXIES`, every request seems to come from the proxy: all decisions record the proxy's address, and the sign-in limit per IP counts everyone together, so a few wrong passwords lock all users out for a while. Never set it to `0.0.0.0/0` or `::/0`: then any client can choose the IP that is recorded.
+:::
+
 | Variable | Default | |
 |---|---|---|
 | `OC_TRUSTED_PROXIES` | none | Comma-separated addresses or CIDRs of your proxies, for example `10.0.0.0/8`. Forwarded headers are read only from these. |
 | `OC_CLIENT_IP_HEADER` | `x-forwarded-for` | `x-forwarded-for`, `cf-connecting-ip`, `x-real-ip` or `true-client-ip`. |
 
-For `x-forwarded-for`, the client is the right-most address that is not a trusted proxy.
+For `x-forwarded-for`, the client is the right-most address that is not a trusted proxy. All `X-Forwarded-For` header lines are read together, in order, as one list. A single-value header (`cf-connecting-ip` and the others) that arrives more than once is ignored, and the connection's address is used.
 
 ## API
 
