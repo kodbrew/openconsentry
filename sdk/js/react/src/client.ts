@@ -125,8 +125,8 @@ export function createBrowserClient(opts: BrowserClientOptions): BrowserClient {
 
   return {
     checkGate: (gate, o = {}) => request('POST', `/v1/client/gates/${encodeURIComponent(gate)}/check`, { language: o.language ?? '' }),
-    record: (input) => request('POST', '/v1/client/consents', { ...input, idempotency_key: input.idempotency_key ?? crypto.randomUUID() }),
-    withdraw: (input) => request('POST', '/v1/client/consents/withdraw', { ...input, idempotency_key: input.idempotency_key ?? crypto.randomUUID() }),
+    record: (input) => request('POST', '/v1/client/consents', { ...input, idempotency_key: input.idempotency_key ?? newKey() }),
+    withdraw: (input) => request('POST', '/v1/client/consents/withdraw', { ...input, idempotency_key: input.idempotency_key ?? newKey() }),
     status: () => request('GET', '/v1/client/status'),
   }
 }
@@ -148,4 +148,14 @@ function parse(text: string): any {
 function retryable(e: unknown): boolean {
   if (e instanceof ConsentError) return e.status === 502 || e.status === 503 || e.status === 504
   return true // network error or timeout
+}
+
+/** A random idempotency key. Uses crypto.randomUUID where it exists (browsers);
+ * React Native has no Web Crypto by default, and an idempotency key only needs
+ * to be unique, not secret. */
+function newKey(): string {
+  const c = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto
+  if (c?.randomUUID) return c.randomUUID()
+  const hex = (n: number) => Array.from({ length: n }, () => Math.floor(Math.random() * 16).toString(16)).join('')
+  return `${hex(8)}-${hex(4)}-4${hex(3)}-${'89ab'[Math.floor(Math.random() * 4)]}${hex(3)}-${hex(12)}`
 }

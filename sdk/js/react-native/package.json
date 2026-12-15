@@ -1,0 +1,48 @@
+{
+  "name": "@openconsentry/react-native",
+  "version": "0.1.0",
+  "description": "React Native consent gate for OpenConsentry: shows required documents and blocks until they are accepted.",
+  "license": "Apache-2.0",
+  "keywords": ["consent", "kvkk", "gdpr", "react-native", "expo", "openconsentry"],
+  "homepage": "https://kodbrew.github.io/openconsentry/sdk/react-native",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kodbrew/openconsentry.git",
+    "directory": "sdk/js/react-native"
+  },
+  "bugs": { "url": "https://github.com/kodbrew/openconsentry/issues" },
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": ["dist"],
+  "sideEffects": false,
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "prepublishOnly": "npm run build"
+  },
+  "dependencies": {
+    "@openconsentry/react": "0.1.0"
+  },
+  "peerDependencies": {
+    "react": ">=18",
+    "react-native": ">=0.74",
+    "react-native-webview": ">=13"
+  },
+  "devDependencies": {
+    "@types/react": "19.3.4",
+    "react": "19.3.1",
+    "react-native": "0.89.1",
+    "react-native-webview": "14.0.1",
+    "typescript": "5.9.3"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  }
+}

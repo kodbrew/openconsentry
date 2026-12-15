@@ -7,6 +7,7 @@ COPY package.json package-lock.json ./
 COPY web/package.json web/
 COPY sdk/js/node/package.json sdk/js/node/
 COPY sdk/js/react/package.json sdk/js/react/
+COPY sdk/js/react-native/package.json sdk/js/react-native/
 COPY examples/signup/package.json examples/signup/
 COPY docs/package.json docs/
 RUN npm ci --workspace web --include-workspace-root=false --no-audit --no-fund

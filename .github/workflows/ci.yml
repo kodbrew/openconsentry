@@ -46,6 +46,7 @@ jobs:
       - run: npm run build --workspace web
       - run: npm test --workspace @openconsentry/node
       - run: npm run build --workspace @openconsentry/react
+      - run: npm run build --workspace @openconsentry/react-native
 
   image:
     runs-on: ubuntu-latest

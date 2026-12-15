@@ -28,7 +28,7 @@ jobs:
       - name: Check the tag matches the package versions
         run: |
           want="${GITHUB_REF_NAME#sdk-js-v}"
-          for p in sdk/js/node sdk/js/react; do
+          for p in sdk/js/node sdk/js/react sdk/js/react-native; do
             have=$(node -p "require('./$p/package.json').version")
             [ "$have" = "$want" ] || { echo "$p is $have, tag says $want"; exit 1; }
           done
@@ -36,3 +36,4 @@ jobs:
       - run: npm test --workspace @openconsentry/node
       - run: npm publish --workspace @openconsentry/node
       - run: npm publish --workspace @openconsentry/react
+      - run: npm publish --workspace @openconsentry/react-native

@@ -37,12 +37,13 @@ test-go:
 test-js: node_modules
 	npm test --workspace @openconsentry/node
 	npm run build --workspace @openconsentry/react
+	npm run build --workspace @openconsentry/react-native
 
 check: node_modules
 	go vet ./... && (cd sdk/go && go vet ./...)
 	@test -z "$$(gofmt -l cmd internal sdk/go)" || (gofmt -l cmd internal sdk/go; exit 1)
 	npx tsc -b web
-	npm run build --workspace @openconsentry/node --workspace @openconsentry/react
+	npm run build --workspace @openconsentry/node --workspace @openconsentry/react --workspace @openconsentry/react-native
 
 image:
 	docker build --build-arg VERSION=$(VERSION) -t openconsentry:$(VERSION) .
