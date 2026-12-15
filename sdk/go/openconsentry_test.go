@@ -69,3 +69,15 @@ func TestRetryOnceThenFailClosed(t *testing.T) {
 		t.Fatalf("want one attempt with not_found, got err=%v calls=%d", err, calls)
 	}
 }
+
+// A document carries when it was published and whether it is backdated.
+func TestDocumentDecodesPublicationTimes(t *testing.T) {
+	var d Document
+	if err := json.Unmarshal([]byte(`{"document":"terms","version":1,"effective_at":"2023-01-01T00:00:00Z",
+		"published_at":"2026-01-01T09:30:00Z","backdated":true}`), &d); err != nil {
+		t.Fatal(err)
+	}
+	if !d.Backdated || d.PublishedAt == nil || d.PublishedAt.Year() != 2026 || d.EffectiveAt == nil || d.EffectiveAt.Year() != 2023 {
+		t.Fatalf("decoded: %+v", d)
+	}
+}

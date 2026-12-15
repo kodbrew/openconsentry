@@ -95,11 +95,16 @@ type Document struct {
 	VersionID   string     `json:"version_id"`
 	Version     int        `json:"version"`
 	EffectiveAt *time.Time `json:"effective_at"`
-	Language    string     `json:"language"`
-	Languages   []string   `json:"languages,omitempty"`
-	Title       string     `json:"title"`
-	BodyHTML    string     `json:"body_html,omitempty"`
-	SHA256      string     `json:"sha256"`
+	// PublishedAt is when the version was published, by the server clock.
+	PublishedAt *time.Time `json:"published_at"`
+	// Backdated is true when EffectiveAt is more than a minute before
+	// PublishedAt: the text of an earlier system, published here later.
+	Backdated bool     `json:"backdated"`
+	Language  string   `json:"language"`
+	Languages []string `json:"languages,omitempty"`
+	Title     string   `json:"title"`
+	BodyHTML  string   `json:"body_html,omitempty"`
+	SHA256    string   `json:"sha256"`
 	// AcceptedVersion is the version the customer last accepted, if any.
 	AcceptedVersion *int `json:"accepted_version,omitempty"`
 }

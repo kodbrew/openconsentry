@@ -26,6 +26,10 @@ export interface ConsentDocument {
   version_id: string
   version: number
   effective_at: string | null
+  /** When the version was published, by the server clock. */
+  published_at: string | null
+  /** True when effective_at is more than a minute before published_at: the text of an earlier system. */
+  backdated: boolean
   language: string
   languages?: string[]
   title: string
