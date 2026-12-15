@@ -324,16 +324,16 @@ func (s *Store) LockIdempotencyKey(ctx context.Context, tx pgx.Tx, workspaceID u
 
 // ChainReport is the result of verifying a chain.
 type ChainReport struct {
-	Mode      Mode   `json:"mode"`
-	Events    int64  `json:"events"`
-	HeadSeq   int64  `json:"head_seq"`
-	HeadHash  string `json:"head_hash"`
-	OK        bool   `json:"ok"`
-	FirstBad  int64  `json:"first_bad_seq,omitempty"`
+	Mode     Mode   `json:"mode"`
+	Events   int64  `json:"events"`
+	HeadSeq  int64  `json:"head_seq"`
+	HeadHash string `json:"head_hash"`
+	OK       bool   `json:"ok"`
+	FirstBad int64  `json:"first_bad_seq,omitempty"`
 	// PersonalChecked counts events whose raw personal values were checked against their HMACs.
-	PersonalChecked int64 `json:"personal_checked"`
-	Problem   string `json:"problem,omitempty"`
-	CheckedAt string `json:"checked_at"`
+	PersonalChecked int64  `json:"personal_checked"`
+	Problem         string `json:"problem,omitempty"`
+	CheckedAt       string `json:"checked_at"`
 }
 
 // VerifyChain recomputes every hash of a workspace/mode chain in one snapshot.
@@ -429,18 +429,18 @@ func (s *Store) VerifyChain(ctx context.Context, workspaceID uuid.UUID, mode Mod
 
 // Stats is a workspace overview.
 type Stats struct {
-	Documents       int `json:"documents"`
-	PublishedDocs   int `json:"published_documents"`
-	Drafts          int `json:"drafts"`
-	Gates           int `json:"gates"`
-	Customers       int `json:"customers"`
-	OutdatedCusts   int `json:"customers_outdated"`
-	Events30d       int `json:"events_30d"`
-	Accepted30d     int `json:"accepted_30d"`
-	Declined30d     int `json:"declined_30d"`
-	Withdrawn30d    int `json:"withdrawn_30d"`
-	MisconfigGates  int `json:"misconfigured_gates"`
-	Daily           []DailyCount `json:"daily"`
+	Documents      int          `json:"documents"`
+	PublishedDocs  int          `json:"published_documents"`
+	Drafts         int          `json:"drafts"`
+	Gates          int          `json:"gates"`
+	Customers      int          `json:"customers"`
+	OutdatedCusts  int          `json:"customers_outdated"`
+	Events30d      int          `json:"events_30d"`
+	Accepted30d    int          `json:"accepted_30d"`
+	Declined30d    int          `json:"declined_30d"`
+	Withdrawn30d   int          `json:"withdrawn_30d"`
+	MisconfigGates int          `json:"misconfigured_gates"`
+	Daily          []DailyCount `json:"daily"`
 }
 
 // DailyCount is events per day.

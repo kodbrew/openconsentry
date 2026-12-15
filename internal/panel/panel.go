@@ -5,12 +5,12 @@ package panel
 import (
 	"context"
 	"crypto/subtle"
-	"net/netip"
-	"sort"
 	"errors"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"net/url"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -230,11 +230,11 @@ func (s *Server) workspace(minRole string, h handler) http.Handler {
 	})
 }
 
-func currentUser(r *http.Request) store.User  { return r.Context().Value(userKey).(store.User) }
+func currentUser(r *http.Request) store.User    { return r.Context().Value(userKey).(store.User) }
 func currentWS(r *http.Request) store.Workspace { return r.Context().Value(wsKey).(store.Workspace) }
-func currentRole(r *http.Request) string       { return r.Context().Value(roleKey).(string) }
-func userID(r *http.Request) *uuid.UUID        { id := currentUser(r).ID; return &id }
-func wsID(r *http.Request) *uuid.UUID          { id := currentWS(r).ID; return &id }
+func currentRole(r *http.Request) string        { return r.Context().Value(roleKey).(string) }
+func userID(r *http.Request) *uuid.UUID         { id := currentUser(r).ID; return &id }
+func wsID(r *http.Request) *uuid.UUID           { id := currentWS(r).ID; return &id }
 
 func (s *Server) audit(r *http.Request, q store.Q, action, target string, details map[string]any) error {
 	var ws *uuid.UUID
@@ -244,7 +244,9 @@ func (s *Server) audit(r *http.Request, q store.Q, action, target string, detail
 	return s.Store.Audit(r.Context(), q, ws, userID(r), action, target, details)
 }
 
-func (s *Server) tx(r *http.Request, fn func(tx pgx.Tx) error) error { return s.Store.Tx(r.Context(), fn) }
+func (s *Server) tx(r *http.Request, fn func(tx pgx.Tx) error) error {
+	return s.Store.Tx(r.Context(), fn)
+}
 
 // ---- auth ----
 

@@ -4,8 +4,8 @@
 package config
 
 import (
-	"github.com/kodbrew/openconsentry/internal/httpx"
 	"fmt"
+	"github.com/kodbrew/openconsentry/internal/httpx"
 	"net/netip"
 	"net/url"
 	"os"

@@ -244,7 +244,9 @@ func (s *Server) setArchived(w http.ResponseWriter, r *http.Request, archived bo
 	return nil
 }
 
-func (s *Server) archiveDocument(w http.ResponseWriter, r *http.Request) error { return s.setArchived(w, r, true) }
+func (s *Server) archiveDocument(w http.ResponseWriter, r *http.Request) error {
+	return s.setArchived(w, r, true)
+}
 func (s *Server) restoreDocument(w http.ResponseWriter, r *http.Request) error {
 	return s.setArchived(w, r, false)
 }

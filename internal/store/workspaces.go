@@ -181,7 +181,9 @@ var roleRank = map[string]int{"viewer": 1, "editor": 2, "publisher": 3, "admin":
 func ValidRole(r string) bool { _, ok := roleRank[r]; return ok }
 
 // RoleAtLeast reports whether have grants want.
-func RoleAtLeast(have, want string) bool { return roleRank[have] >= roleRank[want] && roleRank[want] > 0 }
+func RoleAtLeast(have, want string) bool {
+	return roleRank[have] >= roleRank[want] && roleRank[want] > 0
+}
 
 // MemberRole returns a user's role in a workspace or "".
 func (s *Store) MemberRole(ctx context.Context, q Q, workspaceID, userID uuid.UUID) (string, error) {

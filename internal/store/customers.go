@@ -14,11 +14,11 @@ import (
 
 // Customer is an end user of a workspace's application.
 type Customer struct {
-	ID          uuid.UUID `json:"id"`
-	WorkspaceID uuid.UUID `json:"workspace_id"`
-	Mode        Mode      `json:"mode"`
-	ExternalID  string    `json:"external_id"`
-	DisplayName string    `json:"display_name"`
+	ID          uuid.UUID  `json:"id"`
+	WorkspaceID uuid.UUID  `json:"workspace_id"`
+	Mode        Mode       `json:"mode"`
+	ExternalID  string     `json:"external_id"`
+	DisplayName string     `json:"display_name"`
 	Email       string     `json:"email"`
 	Salt        []byte     `json:"-"`
 	ErasedAt    *time.Time `json:"erased_at"`
