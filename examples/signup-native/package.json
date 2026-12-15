@@ -22,5 +22,8 @@
     "web": "expo start --web",
     "sdk": "cd ../.. && npm run build --workspace @openconsentry/react --workspace @openconsentry/react-native && npm pack --pack-destination examples/signup-native/vendor --workspace @openconsentry/react --workspace @openconsentry/react-native"
   },
-  "private": true
+  "private": true,
+  "overrides": {
+    "minimatch": "^11.0.13"
+  }
 }
