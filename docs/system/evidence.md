@@ -18,11 +18,7 @@ Every accept, decline and withdrawal becomes an **event**. Events are only ever 
 
 Each workspace has two chains, one for live and one for test. Events in a chain are numbered 1, 2, 3, …
 
-```
-event 1                  event 2                  event 3
-canonical₁ ─sha256─▶ h₁  canonical₂ ─sha256─▶ h₂  canonical₃ ─sha256─▶ h₃
-(prev_hash = 000…)       (prev_hash = h₁)         (prev_hash = h₂)
-```
+<HashChain />
 
 `canonical` is a JSON object with a fixed field order containing every evidence field, including `prev_hash`; `hash` is the SHA-256 of those bytes. For example:
 

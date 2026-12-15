@@ -4,6 +4,7 @@ import './diagrams/diagrams.css'
 import GateSequence from './diagrams/GateSequence.vue'
 import SystemContext from './diagrams/SystemContext.vue'
 import DataModel from './diagrams/DataModel.vue'
+import HashChain from './diagrams/HashChain.vue'
 
 export default {
   extends: DefaultTheme,
@@ -11,5 +12,6 @@ export default {
     app.component('GateSequence', GateSequence)
     app.component('SystemContext', SystemContext)
     app.component('DataModel', DataModel)
+    app.component('HashChain', HashChain)
   },
 } satisfies Theme
