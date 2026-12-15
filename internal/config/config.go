@@ -47,11 +47,19 @@ type Config struct {
 	// Development only: allow http and internal provider addresses.
 	TranslateAllowInsecureURL bool
 
+	// TombstoneKey keys the fingerprints that erased customers' imported
+	// source ids leave behind, so an import cannot bring them back. Required;
+	// never stored in the database.
+	TombstoneKey string
+
 	ClientTokenTTL time.Duration
 	ShutdownDelay  time.Duration // how long /readyz reports draining before the listener closes
 	AutoMigrate    bool
 	Version        string
 }
+
+// MinTombstoneKeyLength is the shortest accepted OC_TOMBSTONE_KEY.
+const MinTombstoneKeyLength = 32
 
 // DefaultOpenAIModel is the model used for translation when
 // OC_TRANSLATE_OPENAI_MODEL is not set.
@@ -67,6 +75,17 @@ func (c Config) TranslationProviders() []string {
 		ps = append(ps, "openai")
 	}
 	return ps
+}
+
+// CheckTombstoneKey reports whether OC_TOMBSTONE_KEY is usable. The server
+// needs it for erasure and import: without it an erased customer could be
+// imported again, so `serve` refuses to start. Other commands (migrate, user,
+// verify) do not need it.
+func (c Config) CheckTombstoneKey() error {
+	if len(c.TombstoneKey) < MinTombstoneKeyLength {
+		return fmt.Errorf("configuration: OC_TOMBSTONE_KEY is required: at least %d characters of random data, e.g. from `openssl rand -hex 32` (keep it outside the database and never change it; see the configuration docs)", MinTombstoneKeyLength)
+	}
+	return nil
 }
 
 // OIDCEnabled reports whether OIDC login is configured.
@@ -142,6 +161,7 @@ func Load() (Config, error) {
 		ClientTokenTTL:   dur("OC_CLIENT_TOKEN_TTL", 15*time.Minute),
 		ClientIPHeader:   strings.ToLower(str("OC_CLIENT_IP_HEADER", "x-forwarded-for")),
 		AutoMigrate:      boolean("OC_AUTO_MIGRATE", false),
+		TombstoneKey:     str("OC_TOMBSTONE_KEY", ""),
 
 		TranslateDeepLKey:    str("OC_TRANSLATE_DEEPL_KEY", ""),
 		TranslateOpenAIKey:   str("OC_TRANSLATE_OPENAI_KEY", ""),

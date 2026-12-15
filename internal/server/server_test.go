@@ -3,7 +3,10 @@ package server_test
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
@@ -33,6 +36,8 @@ func newEnv(t *testing.T) *env { return newEnvWith(t, nil) }
 func newEnvWith(t *testing.T, adjust func(*config.Config)) *env {
 	pool := testdb.New(t)
 	st := store.New(pool)
+	sum := sha256.Sum256([]byte("openconsentry-test-tombstone|" + t.Name()))
+	st.TombstoneKey = []byte(hex.EncodeToString(sum[:]))
 	e := &env{t: t, st: st}
 	e.srv = httptest.NewUnstartedServer(nil)
 	e.srv.Start()
@@ -818,6 +823,19 @@ func TestImportKeys(t *testing.T) {
 	if st, body := apiCall(t, base, app.Secret, "POST", "/v1/gates/signup/check", map[string]any{"customer": "u9"}, nil); st != 200 || body["decision"] != "allow" {
 		t.Fatalf("check after import: %d %v", st, body)
 	}
+	// The document shows when it was published as well as the earlier date
+	// it took effect, and that it is backdated.
+	st, body = apiCall(t, base, app.Secret, "GET", "/v1/documents/terms", nil, nil)
+	pub, _ := time.Parse(time.RFC3339Nano, fmt.Sprint(body["published_at"]))
+	eff, _ := time.Parse(time.RFC3339Nano, fmt.Sprint(body["effective_at"]))
+	if st != 200 || body["backdated"] != true || !eff.Equal(time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)) || time.Since(pub) > time.Hour || time.Since(pub) < -time.Hour {
+		t.Fatalf("document: %d %v", st, body)
+	}
+	var details string
+	if err := e.st.Pool.QueryRow(context.Background(), `SELECT details::text FROM audit_log WHERE action = 'version.published'`).Scan(&details); err != nil ||
+		!strings.Contains(details, `"backdated": true`) || !strings.Contains(details, `"published_at"`) || !strings.Contains(details, `"effective_at"`) {
+		t.Fatalf("audit of the publication: %s %v", details, err)
+	}
 	// A browser's User-Agent header may hold any bytes. It is stored cut to
 	// 512 characters and as valid UTF-8, never failing the request.
 	st, chk := apiCall(t, base, app.Secret, "POST", "/v1/gates/signup/check", map[string]any{"customer": "u7"}, nil)
@@ -854,6 +872,16 @@ func TestImportKeys(t *testing.T) {
 		if st != 400 || details["index"] != float64(1) {
 			t.Errorf("%s: %d %v", name, st, body)
 		}
+	}
+
+	// Erasing the customer leaves a tombstone: the same decision cannot be
+	// imported again.
+	if st, body := apiCall(t, base, app.Secret, "DELETE", "/v1/customers/u9", nil, nil); st >= 300 {
+		t.Fatalf("erase: %d %v", st, body)
+	}
+	st, body = apiCall(t, base, imp.Secret, "POST", "/v1/import/events", batch, nil)
+	if apiErr, _ := body["error"].(map[string]any); st != 409 || apiErr["code"] != "import_erased" || apiErr["details"].(map[string]any)["index"] != float64(0) {
+		t.Fatalf("re-import after erasure: %d %v", st, body)
 	}
 }
 

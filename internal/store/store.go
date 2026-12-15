@@ -26,6 +26,10 @@ type Store struct {
 	Pool *pgxpool.Pool
 	// Now returns the current time; tests may replace it.
 	Now func() time.Time
+	// TombstoneKey keys the tombstones that erased customers' imported
+	// source ids leave (see ImportTombstone). It comes from the server's
+	// configuration and is never stored in the database.
+	TombstoneKey []byte
 	// verifying holds the chains being verified; a full verification is costly,
 	// so concurrent requests for the same chain are refused instead of stacked.
 	verifying sync.Map

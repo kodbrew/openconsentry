@@ -256,7 +256,8 @@ CREATE INDEX event_personal_retention_idx ON event_personal (recorded_at) WHERE 
 -- Source ids of imported decisions. Re-running an import never duplicates a
 -- decision: the primary key finds the event a source id was stored as. Not
 -- evidence (the chain holds only import_ref) and erasable: erasing a customer
--- deletes their rows, after which the same source id imports as a new customer.
+-- deletes their rows and leaves a tombstone per source id (import_tombstones),
+-- so the same source id cannot be imported again.
 CREATE TABLE import_refs (
     workspace_id uuid NOT NULL REFERENCES workspaces ON DELETE RESTRICT,
     mode         text NOT NULL CHECK (mode IN ('live', 'test')),
@@ -267,6 +268,19 @@ CREATE TABLE import_refs (
     PRIMARY KEY (workspace_id, mode, system, import_id)
 );
 CREATE INDEX import_refs_customer_idx ON import_refs (customer_id);
+
+-- Source ids of erased customers' imported decisions, so an import cannot
+-- bring an erased person back. ref is an HMAC of system || 0x00 || id keyed
+-- with a per-workspace key derived from the server's tombstone key
+-- (OC_TOMBSTONE_KEY), which is never stored in the database: a dump alone
+-- does not allow guessing ids against these rows. Nothing here links to a
+-- customer.
+CREATE TABLE import_tombstones (
+    workspace_id uuid NOT NULL REFERENCES workspaces ON DELETE CASCADE,
+    mode         text NOT NULL CHECK (mode IN ('live', 'test')),
+    ref          bytea NOT NULL CHECK (length(ref) = 32),
+    PRIMARY KEY (workspace_id, mode, ref)
+);
 
 CREATE TABLE chain_heads (
     workspace_id uuid NOT NULL REFERENCES workspaces ON DELETE RESTRICT,
@@ -339,8 +353,21 @@ CREATE TRIGGER consent_requests_append_only
     FOR EACH ROW EXECUTE FUNCTION oc_reject_change();
 
 -- A published version is frozen. A draft may be updated or published once.
+-- A version is created as a draft; publishing is the only way to become
+-- published, and it must follow the publication rules (see below), so the
+-- database enforces them whatever code runs against it.
 CREATE FUNCTION oc_guard_version() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+    last_effective timestamptz;
+    last_imported  timestamptz;
 BEGIN
+    IF TG_OP = 'INSERT' THEN
+        IF NEW.status <> 'draft' THEN
+            RAISE EXCEPTION 'openconsentry: a version is created as a draft'
+                USING ERRCODE = 'insufficient_privilege';
+        END IF;
+        RETURN NEW;
+    END IF;
     IF OLD.status = 'published' THEN
         RAISE EXCEPTION 'openconsentry: published version % is immutable', OLD.id
             USING ERRCODE = 'insufficient_privilege';
@@ -361,13 +388,52 @@ BEGIN
             RAISE EXCEPTION 'openconsentry: version % has no content', NEW.id
                 USING ERRCODE = 'check_violation';
         END IF;
+        IF NEW.status = 'published' THEN
+            -- Publication rules. published_at is the database clock of the
+            -- publishing transaction; nobody can choose it.
+            IF NEW.published_at IS DISTINCT FROM now() THEN
+                RAISE EXCEPTION 'openconsentry: published_at of version % must be the time of publication', NEW.id
+                    USING ERRCODE = 'check_violation';
+            END IF;
+            -- Versions take effect in the order of their numbers.
+            SELECT max(effective_at) INTO last_effective FROM document_versions
+                WHERE document_id = NEW.document_id AND status = 'published' AND id <> NEW.id;
+            IF last_effective IS NOT NULL AND NEW.effective_at <= last_effective THEN
+                RAISE EXCEPTION 'openconsentry: version % must take effect after %', NEW.id, last_effective
+                    USING ERRCODE = 'check_violation';
+            END IF;
+            -- A sanity bound against mistyped years (0201 for 2021).
+            IF NEW.effective_at < timestamptz '2000-01-01 00:00:00+00' THEN
+                RAISE EXCEPTION 'openconsentry: version % cannot take effect before 2000', NEW.id
+                    USING ERRCODE = 'check_violation';
+            END IF;
+            -- Imported decisions already point at an earlier version for
+            -- their time; a new version cannot claim that time.
+            SELECT max(occurred_at) INTO last_imported FROM consent_events
+                WHERE version_id IN (SELECT id FROM document_versions WHERE document_id = NEW.document_id)
+                  AND source = 'import';
+            IF last_imported IS NOT NULL AND NEW.effective_at <= last_imported THEN
+                RAISE EXCEPTION 'openconsentry: version % cannot take effect before imported decisions of earlier versions', NEW.id
+                    USING ERRCODE = 'check_violation';
+            END IF;
+            -- A past effective time (beyond one minute of clock tolerance) is
+            -- only for texts of an earlier system, before any decision about
+            -- the document was recorded here.
+            IF NEW.effective_at < now() - interval '1 minute' AND EXISTS (
+                SELECT 1 FROM consent_events
+                WHERE version_id IN (SELECT id FROM document_versions WHERE document_id = NEW.document_id)
+                  AND source <> 'import') THEN
+                RAISE EXCEPTION 'openconsentry: decisions about the document of version % were recorded, so it cannot take effect in the past', NEW.id
+                    USING ERRCODE = 'check_violation';
+            END IF;
+        END IF;
         RETURN NEW;
     END IF;
     RETURN OLD;
 END $$;
 
 CREATE TRIGGER document_versions_guard
-    BEFORE UPDATE OR DELETE ON document_versions
+    BEFORE INSERT OR UPDATE OR DELETE ON document_versions
     FOR EACH ROW EXECUTE FUNCTION oc_guard_version();
 
 -- Content belongs to one version for good: moving a row to another version

@@ -1,10 +1,12 @@
 package consent
 
 import (
+	"bytes"
 	"context"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"sort"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -90,6 +92,11 @@ func (s *Service) Import(ctx context.Context, sc Scope, in ImportInput) (ImportR
 	if len(in.Events) == 0 || len(in.Events) > MaxImportBatch {
 		return ImportResult{}, apperr.Invalid("between 1 and %d events are required", MaxImportBatch)
 	}
+	// Without the tombstone key an erased customer's decisions could be
+	// imported again unnoticed, so imports do not run at all.
+	if len(s.Store.TombstoneKey) < store.MinTombstoneKeyLength {
+		return ImportResult{}, store.ErrNoTombstoneKey
+	}
 	now := s.Store.Now()
 	metas := make([]string, len(in.Events))
 	seen := map[string]bool{}
@@ -134,6 +141,7 @@ func (s *Service) Import(ctx context.Context, sc Scope, in ImportInput) (ImportR
 		res = ImportResult{Events: make([]ImportedEventRef, len(in.Events))}
 		var news []store.NewEvent
 		var newIdx []int
+		var newVersion []int // the version number of each new event, for the placement check
 		for i, e := range in.Events {
 			occ := e.OccurredAt.UTC().Truncate(time.Microsecond)
 			doc, err := s.Store.DocumentByKey(ctx, tx, sc.Workspace.ID, e.Document)
@@ -166,6 +174,16 @@ func (s *Service) Import(ctx context.Context, sc Scope, in ImportInput) (ImportR
 				res.Events[i] = ImportedEventRef{ID: e.ID, Status: "existing", EventID: prev.ID, Seq: prev.Seq}
 				continue
 			}
+			// The customer this decision belonged to was erased; importing it
+			// again would bring them back.
+			erased, err := s.Store.IsImportErased(ctx, tx, sc.Workspace.ID, sc.Mode, in.System, e.ID)
+			if err != nil {
+				return err
+			}
+			if erased {
+				return apperr.Conflict("import_erased", "events[%d]: %s/%s belonged to a customer who was erased, so it cannot be imported again",
+					i, in.System, e.ID).With("index", i)
+			}
 			cs, err := s.Store.Contents(ctx, tx, v.ID)
 			if err != nil {
 				return err
@@ -186,9 +204,13 @@ func (s *Service) Import(ctx context.Context, sc Scope, in ImportInput) (ImportR
 				ImportSystem: in.System, ImportID: e.ID,
 			})
 			newIdx = append(newIdx, i)
+			newVersion = append(newVersion, v.Number)
 		}
 		if len(news) == 0 {
 			return nil
+		}
+		if err := s.checkImportPlacement(ctx, tx, news, newIdx, newVersion); err != nil {
+			return err
 		}
 		evs, err := s.Store.AppendEvents(ctx, tx, sc.Workspace.ID, sc.Mode, news)
 		if err != nil {
@@ -220,6 +242,49 @@ func (s *Service) Import(ctx context.Context, sc Scope, in ImportInput) (ImportR
 		return ImportResult{}, err
 	}
 	return res, nil
+}
+
+// checkImportPlacement makes sure each new imported decision happened while
+// its version was the one in effect: before the next version of the document
+// took effect. The documents are share-locked first (after the customers,
+// before the chain head, as recording does), so a concurrent publication is
+// ordered before or after the check; publishing in turn refuses an effective
+// time at or before an imported decision of an earlier version.
+func (s *Service) checkImportPlacement(ctx context.Context, tx pgx.Tx, news []store.NewEvent, idx, numbers []int) error {
+	var docs []uuid.UUID
+	seen := map[uuid.UUID]bool{}
+	for _, n := range news {
+		if !seen[n.DocumentID] {
+			seen[n.DocumentID] = true
+			docs = append(docs, n.DocumentID)
+		}
+	}
+	sort.Slice(docs, func(a, b int) bool { return bytes.Compare(docs[a][:], docs[b][:]) < 0 })
+	for _, d := range docs {
+		if _, err := tx.Exec(ctx, `SELECT 1 FROM documents WHERE id = $1 FOR SHARE`, d); err != nil {
+			return err
+		}
+	}
+	for j, n := range news {
+		var next int
+		var nextEff time.Time
+		err := tx.QueryRow(ctx, `SELECT number, effective_at FROM document_versions
+			WHERE document_id = $1 AND status = 'published' AND number > $2 ORDER BY number LIMIT 1`,
+			n.DocumentID, numbers[j]).Scan(&next, &nextEff)
+		if errors.Is(err, pgx.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if !n.OccurredAt.Before(nextEff) {
+			i := idx[j]
+			return apperr.Invalid("events[%d]: occurred_at is not before version %d of %q took effect (%s), so the customer saw that version, not version %d",
+				i, next, n.DocumentKey, nextEff.UTC().Format(time.RFC3339), numbers[j]).
+				With("index", i).With("next_version", next).With("next_effective_at", nextEff)
+		}
+	}
+	return nil
 }
 
 func (s *Service) importedEvent(ctx context.Context, q store.Q, sc Scope, system, id string) (store.Event, bool, error) {

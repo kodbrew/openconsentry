@@ -115,6 +115,9 @@ func serve() error {
 	if err != nil {
 		return err
 	}
+	if err := cfg.CheckTombstoneKey(); err != nil {
+		return err
+	}
 	log := obs.NewLogger(os.Stdout, cfg.LogLevel)
 	slog.SetDefault(log)
 	ctx, stop := context.WithCancel(context.Background())
@@ -156,6 +159,7 @@ func serve() error {
 	}
 
 	st := store.New(pool)
+	st.TombstoneKey = []byte(cfg.TombstoneKey)
 	handler := server.New(cfg, pool, log, st)
 	srv := &http.Server{
 		Addr: cfg.ListenAddr, Handler: handler,

@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"crypto/rand"
+	"errors"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -295,14 +296,23 @@ func (s *Store) ClientTokenByHash(ctx context.Context, q Q, hash []byte) (Client
 // EraseCustomer removes a customer's personal data: their id, profile, salt,
 // the raw values of their events and the source ids of their imported events.
 // Decisions and the chain remain, unlinkable.
+//
+// Each imported source id leaves a tombstone (see ImportTombstone), so that
+// importing the same decision again cannot bring the person back. Erasing a
+// customer with imported decisions fails without a tombstone key.
 func (s *Store) EraseCustomer(ctx context.Context, q Q, workspaceID, customerID uuid.UUID) error {
-	tag, err := q.Exec(ctx, `UPDATE customers SET external_id = 'erased:' || id::text, display_name = '', email = '',
-		salt = NULL, erased_at = now() WHERE workspace_id = $1 AND id = $2 AND erased_at IS NULL`, workspaceID, customerID)
+	var mode Mode
+	err := q.QueryRow(ctx, `UPDATE customers SET external_id = 'erased:' || id::text, display_name = '', email = '',
+		salt = NULL, erased_at = now() WHERE workspace_id = $1 AND id = $2 AND erased_at IS NULL RETURNING mode`,
+		workspaceID, customerID).Scan(&mode)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return apperr.NotFound("customer")
+	}
 	if err != nil {
 		return err
 	}
-	if tag.RowsAffected() == 0 {
-		return apperr.NotFound("customer")
+	if err := s.tombstoneImports(ctx, q, workspaceID, mode, customerID); err != nil {
+		return err
 	}
 	if _, err := q.Exec(ctx, `UPDATE event_personal SET external_id = NULL, ip = NULL, user_agent = NULL, network_key = NULL, metadata = NULL,
 		erased_at = now(), network_erased_at = coalesce(network_erased_at, now()) WHERE customer_id = $1`, customerID); err != nil {

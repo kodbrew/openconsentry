@@ -57,6 +57,11 @@ type DocumentView struct {
 	VersionID   uuid.UUID `json:"version_id"`
 	Version     int       `json:"version"`
 	EffectiveAt time.Time `json:"effective_at"`
+	// PublishedAt is when the version was published (server clock). It is
+	// earlier than EffectiveAt for a scheduled version and later for a
+	// backdated one: a text an earlier system showed, published here later.
+	PublishedAt time.Time `json:"published_at"`
+	Backdated   bool      `json:"backdated"`
 	Language    string    `json:"language"`
 	Title       string    `json:"title"`
 	BodyHTML    string    `json:"body_html,omitempty"`
@@ -86,11 +91,16 @@ type resolvedDoc struct {
 }
 
 func (s *Service) resolve(ctx context.Context, q store.Q, ws store.Workspace, documentID uuid.UUID, lang string) (resolvedDoc, error) {
+	return s.resolveAt(ctx, q, ws, documentID, lang, s.Store.Now())
+}
+
+// resolveAt is resolve for the version in effect at a given time.
+func (s *Service) resolveAt(ctx context.Context, q store.Q, ws store.Workspace, documentID uuid.UUID, lang string, at time.Time) (resolvedDoc, error) {
 	d, err := s.Store.DocumentByID(ctx, q, ws.ID, documentID)
 	if err != nil {
 		return resolvedDoc{}, err
 	}
-	v, err := s.Store.CurrentVersion(ctx, q, d.ID)
+	v, err := s.Store.CurrentVersionAt(ctx, q, d.ID, at)
 	if err != nil {
 		if apperr.Is(err, "not_found") {
 			return resolvedDoc{doc: d}, apperr.New(http.StatusConflict, "document_unpublished", "document %q has no version in effect", d.Key).
@@ -113,6 +123,7 @@ func view(r resolvedDoc, required bool, status string, withBody bool) DocumentVi
 	v := DocumentView{
 		Document: r.doc.Key, DocumentID: r.doc.ID, Name: r.doc.Name, Kind: r.doc.Kind, Required: required, Status: status,
 		VersionID: r.version.ID, Version: r.version.Number, EffectiveAt: *r.version.EffectiveAt,
+		PublishedAt: *r.version.PublishedAt, Backdated: r.version.Backdated,
 		Language: r.content.Language, Title: r.content.Title, SHA256: r.content.SHA256,
 	}
 	if withBody {
@@ -362,10 +373,12 @@ func (s *Service) Record(ctx context.Context, sc Scope, in RecordInput, source s
 			return nil
 		}
 		// A decision recorded at a gate must be about one of its documents, so
-		// the evidence never names a gate that did not show the text.
+		// the evidence never names a gate that did not show the text. The gate
+		// row is share-locked (after the customer, before the documents), so a
+		// concurrent gate edit is ordered before or after this check.
 		var inGate map[uuid.UUID]bool
 		if in.Gate != "" {
-			g, err := s.Store.GateByKey(ctx, tx, sc.Workspace.ID, in.Gate)
+			g, err := s.Store.ShareLockGateByKey(ctx, tx, sc.Workspace.ID, in.Gate)
 			if err != nil {
 				return err
 			}
@@ -374,6 +387,9 @@ func (s *Service) Record(ctx context.Context, sc Scope, in RecordInput, source s
 				inGate[gd.DocumentID] = true
 			}
 		}
+		// One time picks the versions in effect and is the events' recorded_at,
+		// so the evidence always names the version in effect when recorded.
+		at := s.Store.Now()
 		var news []store.NewEvent
 		for _, d := range in.Decisions {
 			doc, err := s.Store.DocumentByKey(ctx, tx, sc.Workspace.ID, d.Document)
@@ -387,7 +403,7 @@ func (s *Service) Record(ctx context.Context, sc Scope, in RecordInput, source s
 			if _, err := tx.Exec(ctx, `SELECT 1 FROM documents WHERE id = $1 FOR SHARE`, doc.ID); err != nil {
 				return err
 			}
-			r, err := s.resolve(ctx, tx, sc.Workspace, doc.ID, lang)
+			r, err := s.resolveAt(ctx, tx, sc.Workspace, doc.ID, lang, at)
 			if err != nil {
 				return err
 			}
@@ -410,7 +426,7 @@ func (s *Service) Record(ctx context.Context, sc Scope, in RecordInput, source s
 				IP: clipText(in.IP, 64), UserAgent: clipText(in.UserAgent, 512), Metadata: md,
 			})
 		}
-		evs, err := s.Store.AppendEvents(ctx, tx, sc.Workspace.ID, sc.Mode, news)
+		evs, err := s.Store.AppendEventsAt(ctx, tx, sc.Workspace.ID, sc.Mode, at, news)
 		if err != nil {
 			return err
 		}

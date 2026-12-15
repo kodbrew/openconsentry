@@ -220,6 +220,10 @@ type publicDocument struct {
 	VersionID   uuid.UUID  `json:"version_id"`
 	Version     int        `json:"version"`
 	EffectiveAt *time.Time `json:"effective_at"`
+	// PublishedAt is when the version was published (server clock); a
+	// backdated version took effect more than a minute before it.
+	PublishedAt *time.Time `json:"published_at"`
+	Backdated   bool       `json:"backdated"`
 	Language    string     `json:"language"`
 	Languages   []string   `json:"languages"`
 	Title       string     `json:"title"`
@@ -234,7 +238,7 @@ func (s *Server) publicDoc(ctx context.Context, sc consent.Scope, d store.Docume
 	}
 	c, _ := store.PickContent(cs, consent.NormalizeLanguage(sc.Workspace, lang), sc.Workspace.DefaultLanguage)
 	p := publicDocument{Document: d.Key, DocumentID: d.ID, Name: d.Name, Kind: d.Kind, VersionID: v.ID, Version: v.Number,
-		EffectiveAt: v.EffectiveAt, Language: c.Language, Languages: v.Languages, Title: c.Title, SHA256: c.SHA256}
+		EffectiveAt: v.EffectiveAt, PublishedAt: v.PublishedAt, Backdated: v.Backdated, Language: c.Language, Languages: v.Languages, Title: c.Title, SHA256: c.SHA256}
 	if body {
 		p.BodyHTML = c.BodyHTML
 	}

@@ -46,6 +46,11 @@ func TestGoSDK(t *testing.T) {
 	if err != nil || res.Allowed(err) || len(res.Pending) != 1 || res.Pending[0].BodyHTML == "" {
 		t.Fatalf("first check: %+v %v", res, err)
 	}
+	// The first text took effect in 2023 but was published now: both times
+	// and the backdated flag reach the SDK.
+	if p := res.Pending[0]; !p.Backdated || p.PublishedAt == nil || p.EffectiveAt == nil || !p.EffectiveAt.Before(*p.PublishedAt) {
+		t.Fatalf("backdated version in the SDK: %+v", p)
+	}
 	rec, err := oc.Record(ctx, openconsentry.RecordInput{Customer: "u-1", Gate: "signup",
 		Decisions: []openconsentry.Decision{openconsentry.Accepting(res.Pending[0])}, IP: "203.0.113.9"})
 	if err != nil || len(rec.Events) != 1 || !rec.Gate.Allowed(nil) {
@@ -59,6 +64,9 @@ func TestGoSDK(t *testing.T) {
 	res, err = oc.CheckGate(ctx, "signup", openconsentry.CheckInput{Customer: "u-1"})
 	if err != nil || res.Allowed(err) || res.Pending[0].Version != 2 || res.Pending[0].AcceptedVersion == nil || *res.Pending[0].AcceptedVersion != 1 {
 		t.Fatalf("after v2: %+v %v", res, err)
+	}
+	if p := res.Pending[0]; p.Backdated || p.PublishedAt == nil || !p.PublishedAt.Equal(*p.EffectiveAt) {
+		t.Fatalf("version published now in the SDK: %+v", p)
 	}
 	st, err := oc.Customer(ctx, "u-1")
 	if err != nil || len(st.Documents) != 1 || st.Documents[0].IsCurrent || *st.Documents[0].VersionNumber != 1 {

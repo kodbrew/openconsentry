@@ -79,3 +79,30 @@ func TestTranslationURLsMustBePublicHTTPS(t *testing.T) {
 		t.Fatal("non-http URL accepted with the flag")
 	}
 }
+
+// The server needs a tombstone key of at least 32 characters, from the
+// environment or a file; other commands load the configuration without it.
+func TestTombstoneKey(t *testing.T) {
+	baseEnv(t)
+	c, err := Load()
+	if err != nil {
+		t.Fatalf("loading without a tombstone key must work for migrate and user: %v", err)
+	}
+	if err := c.CheckTombstoneKey(); err == nil || !strings.Contains(err.Error(), "OC_TOMBSTONE_KEY") {
+		t.Fatalf("serve without a key: %v", err)
+	}
+	t.Setenv("OC_TOMBSTONE_KEY", strings.Repeat("k", MinTombstoneKeyLength-1))
+	if c, _ = Load(); c.CheckTombstoneKey() == nil {
+		t.Fatal("a short key must be refused")
+	}
+	key := strings.Repeat("0123456789abcdef", 4)
+	f := filepath.Join(t.TempDir(), "tombstone")
+	if err := os.WriteFile(f, []byte(key+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("OC_TOMBSTONE_KEY", "")
+	t.Setenv("OC_TOMBSTONE_KEY_FILE", f)
+	if c, err = Load(); err != nil || c.TombstoneKey != key || c.CheckTombstoneKey() != nil {
+		t.Fatalf("key from a file: %q %v", c.TombstoneKey, err)
+	}
+}

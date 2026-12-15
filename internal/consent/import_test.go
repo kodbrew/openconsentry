@@ -90,7 +90,8 @@ func TestImportNeverOverridesNewerState(t *testing.T) {
 	old := time.Now().AddDate(-1, 0, 0)
 	terms := f.legacyDoc("terms", "<p>v1</p>", old.AddDate(0, 0, -2))
 	f.gate("signup", store.GateDocumentSpec{DocumentID: terms.ID, Required: true})
-	v2since := old.AddDate(0, 0, -1)
+	// Each imported decision happened while its version was in effect.
+	v2since := old.Add(-90 * time.Minute)
 	f.publish(terms, "<p>v2</p>", &v2since)
 
 	// The customer accepts v2 live, today.
@@ -99,8 +100,8 @@ func TestImportNeverOverridesNewerState(t *testing.T) {
 
 	// The old system says they withdrew last year: kept as evidence, state unchanged.
 	res, err := f.svc.Import(f.ctx, f.sc, consent.ImportInput{System: "legacy", Events: []consent.ImportEvent{
-		{ID: "w1", Customer: "u1", Document: "terms", Version: 1, Action: "withdrawn", OccurredAt: old},
-		{ID: "a1", Customer: "u2", Document: "terms", Version: 1, Action: "accepted", OccurredAt: old},
+		{ID: "w1", Customer: "u1", Document: "terms", Version: 1, Action: "withdrawn", OccurredAt: old.Add(-2 * time.Hour)},
+		{ID: "a1", Customer: "u2", Document: "terms", Version: 1, Action: "accepted", OccurredAt: old.Add(-2 * time.Hour)},
 		{ID: "a2", Customer: "u2", Document: "terms", Version: 2, Action: "accepted", OccurredAt: old.Add(time.Hour)},
 		{ID: "w2", Customer: "u2", Document: "terms", Version: 2, Action: "withdrawn", OccurredAt: old.Add(-time.Hour)},
 	}})

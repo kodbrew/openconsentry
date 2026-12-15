@@ -70,10 +70,10 @@ func TestImportIDLeavesTheChainAndIsErased(t *testing.T) {
 	if rep, err := f.st.VerifyChain(f.ctx, f.ws.ID, store.Live); err != nil || !rep.OK {
 		t.Fatalf("chain after erasure: %+v %v", rep, err)
 	}
-	// With the id gone, the same source row imports again as a new decision.
-	again, err := f.svc.Import(f.ctx, f.sc, in)
-	if err != nil || again.Imported != 1 || again.Events[0].EventID == res.Events[0].EventID {
-		t.Fatalf("re-import after erasure: %+v %v", again, err)
+	// With the id gone, its tombstone still refuses the same source row, so
+	// the erased person cannot come back.
+	if _, err := f.svc.Import(f.ctx, f.sc, in); !apperr.Is(err, "import_erased") {
+		t.Fatalf("re-import after erasure: want import_erased, got %v", err)
 	}
 }
 

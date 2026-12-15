@@ -162,6 +162,14 @@ var zeroHash = make([]byte, 32)
 
 // AppendEvents appends events to the workspace/mode chain inside tx and updates customer state.
 func (s *Store) AppendEvents(ctx context.Context, tx pgx.Tx, workspaceID uuid.UUID, mode Mode, in []NewEvent) ([]Event, error) {
+	return s.AppendEventsAt(ctx, tx, workspaceID, mode, s.Now(), in)
+}
+
+// AppendEventsAt is AppendEvents with recorded_at set to now, the time the
+// caller used to pick the versions in effect, so that the evidence names the
+// version that was in effect at its recorded time.
+func (s *Store) AppendEventsAt(ctx context.Context, tx pgx.Tx, workspaceID uuid.UUID, mode Mode, now time.Time, in []NewEvent) ([]Event, error) {
+	now = now.UTC().Truncate(time.Microsecond)
 	if _, err := tx.Exec(ctx, `INSERT INTO chain_heads (workspace_id, mode, seq, hash) VALUES ($1, $2, 0, $3)
 		ON CONFLICT DO NOTHING`, workspaceID, mode, zeroHash); err != nil {
 		return nil, err
@@ -172,7 +180,6 @@ func (s *Store) AppendEvents(ctx context.Context, tx pgx.Tx, workspaceID uuid.UU
 		workspaceID, mode).Scan(&seq, &prev); err != nil {
 		return nil, err
 	}
-	now := s.Now()
 	out := make([]Event, 0, len(in))
 	for _, n := range in {
 		c := n.Customer
@@ -409,6 +416,62 @@ type ChainReport struct {
 	StateCustomerID string `json:"state_customer_id,omitempty"`
 	StateDocument   string `json:"state_document,omitempty"`
 	CheckedAt       string `json:"checked_at"`
+	// Links holds, in a customer export, the neighbours of each of the
+	// customer's events in the chain, so both links can be checked without
+	// the rest of the chain.
+	Links []ChainLink `json:"links,omitempty"`
+}
+
+// ChainLink ties one event to its neighbours in the chain.
+type ChainLink struct {
+	Seq int64 `json:"seq"`
+	// PrevEventHash is the stored hash of the event at seq-1 (64 zeros for
+	// the first event); it must equal this event's prev_hash.
+	PrevEventHash string `json:"prev_event_hash"`
+	// NextPrevHash is the stored prev_hash of the event at seq+1; it must
+	// equal this event's hash. Empty when this event is the chain head.
+	NextPrevHash string `json:"next_prev_hash,omitempty"`
+}
+
+// publishedVersion is what VerifyChain needs to know of a published version.
+type publishedVersion struct {
+	id          uuid.UUID
+	number      int
+	effectiveAt time.Time
+}
+
+// versionInEffectProblem checks that a decision recorded here (not imported)
+// names a version that was in effect at its recorded_at: the highest-numbered
+// published version of the document whose effective_at is at or before it.
+// BackdateGrace allows for clocks of app servers and the database that differ
+// slightly. A withdrawal names the version that was accepted, which may be
+// older, so it only has to have taken effect.
+func versionInEffectProblem(e Event, versions map[uuid.UUID][]publishedVersion) string {
+	if e.Source == "import" {
+		return ""
+	}
+	vs := versions[e.DocumentID]
+	var own *publishedVersion
+	for i := range vs {
+		if vs[i].id == e.VersionID {
+			own = &vs[i]
+		}
+	}
+	if own == nil {
+		return "event names a version that is not published"
+	}
+	if own.effectiveAt.After(e.RecordedAt.Add(BackdateGrace)) {
+		return "version was not in effect when the decision was recorded"
+	}
+	if e.Action == "withdrawn" {
+		return ""
+	}
+	for _, v := range vs {
+		if v.number > own.number && !v.effectiveAt.After(e.RecordedAt.Add(-BackdateGrace)) {
+			return "a newer version was in effect when the decision was recorded"
+		}
+	}
+	return ""
 }
 
 // personalMatches reports whether an event's raw personal values, which exist
@@ -584,6 +647,25 @@ func (s *Store) VerifyChain(ctx context.Context, workspaceID uuid.UUID, mode Mod
 		if err := srows.Err(); err != nil {
 			return err
 		}
+		versions := map[uuid.UUID][]publishedVersion{}
+		vrows, err := tx.Query(ctx, `SELECT document_id, id, number, effective_at FROM document_versions
+			WHERE workspace_id = $1 AND status = 'published'`, workspaceID)
+		if err != nil {
+			return err
+		}
+		for vrows.Next() {
+			var doc uuid.UUID
+			var v publishedVersion
+			if err := vrows.Scan(&doc, &v.id, &v.number, &v.effectiveAt); err != nil {
+				vrows.Close()
+				return err
+			}
+			versions[doc] = append(versions[doc], v)
+		}
+		vrows.Close()
+		if err := vrows.Err(); err != nil {
+			return err
+		}
 		rows, err := tx.Query(ctx, `SELECT `+eventCols+eventFrom+` WHERE e.workspace_id = $1 AND e.mode = $2 ORDER BY e.seq`, workspaceID, mode)
 		if err != nil {
 			return err
@@ -610,6 +692,9 @@ func (s *Store) VerifyChain(ctx context.Context, workspaceID uuid.UUID, mode Mod
 				fail(e.Seq, "previous hash does not match")
 			}
 			if p := checkEvent(e, salts[e.CustomerID], &rep.PersonalChecked); p != "" {
+				fail(e.Seq, p)
+			}
+			if p := versionInEffectProblem(e, versions); p != "" {
 				fail(e.Seq, p)
 			}
 			applyState(state, e)
@@ -642,10 +727,12 @@ func (s *Store) VerifyChain(ctx context.Context, workspaceID uuid.UUID, mode Mod
 
 // VerifyCustomerEvents checks one customer's events inside q, which should be
 // a repeatable-read snapshot: each event's hash and canonical form, that its
-// prev_hash is the stored hash of the event before it in the chain, and its
+// prev_hash is the stored hash of the event before it in the chain, that the
+// event after it (unless it is the head) stores its hash as prev_hash, and its
 // personal HMACs while the salt exists. It also checks that the chain head
-// names the stored hash of the event at its position. It does not walk the
-// whole chain and does not wait for a running VerifyChain.
+// names the stored hash of the event at its position. The neighbours' hashes
+// are returned in Links, so the export can be checked in both directions. It
+// does not walk the whole chain and does not wait for a running VerifyChain.
 func (s *Store) VerifyCustomerEvents(ctx context.Context, q Q, workspaceID uuid.UUID, mode Mode, salt []byte, evs []Event) (ChainReport, error) {
 	rep := ChainReport{Scope: "customer", Mode: mode, CheckedAt: s.Now().Format(time.RFC3339), HeadHash: hex.EncodeToString(zeroHash)}
 	var headHash []byte
@@ -656,6 +743,8 @@ func (s *Store) VerifyCustomerEvents(ctx context.Context, q Q, workspaceID uuid.
 	if err == nil {
 		rep.HeadHash = hex.EncodeToString(headHash)
 	}
+	// The hash of every event just before one of the customer's (and of the
+	// head), and the prev_hash of every event just after one.
 	var seqs []int64
 	if rep.HeadSeq > 0 {
 		seqs = append(seqs, rep.HeadSeq)
@@ -664,22 +753,27 @@ func (s *Store) VerifyCustomerEvents(ctx context.Context, q Q, workspaceID uuid.
 		if e.Seq > 1 {
 			seqs = append(seqs, e.Seq-1)
 		}
+		if e.Seq < rep.HeadSeq {
+			seqs = append(seqs, e.Seq+1)
+		}
 	}
-	prevs := map[int64]string{0: hex.EncodeToString(zeroHash)}
+	hashes := map[int64]string{0: hex.EncodeToString(zeroHash)}
+	prevHashes := map[int64]string{}
 	if len(seqs) > 0 {
-		rows, err := q.Query(ctx, `SELECT seq, encode(hash, 'hex') FROM consent_events WHERE workspace_id = $1 AND mode = $2 AND seq = ANY($3)`,
-			workspaceID, mode, seqs)
+		rows, err := q.Query(ctx, `SELECT seq, encode(hash, 'hex'), encode(prev_hash, 'hex') FROM consent_events
+			WHERE workspace_id = $1 AND mode = $2 AND seq = ANY($3)`, workspaceID, mode, seqs)
 		if err != nil {
 			return rep, err
 		}
 		for rows.Next() {
 			var seq int64
-			var h string
-			if err := rows.Scan(&seq, &h); err != nil {
+			var h, p string
+			if err := rows.Scan(&seq, &h, &p); err != nil {
 				rows.Close()
 				return rep, err
 			}
-			prevs[seq] = h
+			hashes[seq] = h
+			prevHashes[seq] = p
 		}
 		rows.Close()
 		if err := rows.Err(); err != nil {
@@ -691,9 +785,10 @@ func (s *Store) VerifyCustomerEvents(ctx context.Context, q Q, workspaceID uuid.
 			rep.FirstBad, rep.Problem = seq, p
 		}
 	}
-	if h, ok := prevs[rep.HeadSeq]; !ok || h != rep.HeadHash {
+	if h, ok := hashes[rep.HeadSeq]; !ok || h != rep.HeadHash {
 		fail(rep.HeadSeq, "chain head hash differs")
 	}
+	rep.Links = []ChainLink{}
 	for _, e := range evs {
 		rep.Events++
 		if e.Mode != mode || e.WorkspaceID != workspaceID {
@@ -702,11 +797,26 @@ func (s *Store) VerifyCustomerEvents(ctx context.Context, q Q, workspaceID uuid.
 		if e.Seq > rep.HeadSeq {
 			fail(e.Seq, "event is beyond the chain head")
 		}
-		if p, ok := prevs[e.Seq-1]; !ok {
+		link := ChainLink{Seq: e.Seq}
+		if p, ok := hashes[e.Seq-1]; !ok {
 			fail(e.Seq, "previous event is missing")
-		} else if p != e.PrevHash {
-			fail(e.Seq, "previous hash does not match")
+		} else {
+			link.PrevEventHash = p
+			if p != e.PrevHash {
+				fail(e.Seq, "previous hash does not match")
+			}
 		}
+		if e.Seq < rep.HeadSeq {
+			if p, ok := prevHashes[e.Seq+1]; !ok {
+				fail(e.Seq, "next event is missing")
+			} else {
+				link.NextPrevHash = p
+				if p != e.Hash {
+					fail(e.Seq, "next event does not link to this one")
+				}
+			}
+		}
+		rep.Links = append(rep.Links, link)
 		if p := checkEvent(e, salt, &rep.PersonalChecked); p != "" {
 			fail(e.Seq, p)
 		}

@@ -13,14 +13,19 @@ import (
 
 // ExportVersion is the exact published text referenced by events.
 type ExportVersion struct {
-	VersionID   uuid.UUID       `json:"version_id"`
-	Document    string          `json:"document"`
-	DocumentID  uuid.UUID       `json:"document_id"`
-	Name        string          `json:"name"`
-	Version     int             `json:"version"`
-	EffectiveAt *time.Time      `json:"effective_at"`
-	PublishedAt *time.Time      `json:"published_at"`
-	Contents    []store.Content `json:"contents"`
+	VersionID  uuid.UUID `json:"version_id"`
+	Document   string    `json:"document"`
+	DocumentID uuid.UUID `json:"document_id"`
+	Name       string    `json:"name"`
+	Version    int       `json:"version"`
+	// EffectiveAt is the time from which the text applied, as the publisher
+	// stated it; PublishedAt is when it was published here (server clock).
+	EffectiveAt *time.Time `json:"effective_at"`
+	PublishedAt *time.Time `json:"published_at"`
+	// Backdated is true when the version took effect more than a minute
+	// before it was published: a text an earlier system showed.
+	Backdated bool            `json:"backdated"`
+	Contents  []store.Content `json:"contents"`
 }
 
 // Export is a self-contained evidence package for one customer.
@@ -52,7 +57,8 @@ var verificationSteps = []string{
 	"The canonical JSON fields equal the event fields (id, seq, customer_id, document, version_id, action, timestamps and the *_hash fields).",
 	"Personal values are not in the chain. HMAC-SHA256 keyed with customer_salt (hex-decoded) over the UTF-8 bytes of customer and metadata equals subject_hash and metadata_hash; keyed with the event's network_key over ip and user_agent it equals ip_hash and ua_hash. Erased values and their keys are gone and cannot be checked.",
 	"For an imported event, HMAC-SHA256 keyed with customer_salt over the UTF-8 bytes of import_system, one zero byte and import_id equals import_ref (lowercase hex). The import_id is erased with the customer.",
-	"Events of this customer are a subset of the workspace chain: each prev_hash is the hash of the chain event just before it. chain.head_seq and chain.head_hash are the latest event of the whole chain at generation time. chain.scope is \"customer\": the server checked this customer's events and the head, not the whole chain.",
+	"Events of this customer are a subset of the workspace chain. chain.links has one entry per event: prev_event_hash is the stored hash of the chain event at seq-1 and must equal the event's prev_hash (64 zeros for seq 1); next_prev_hash is the stored prev_hash of the chain event at seq+1 and must equal the event's hash (absent only for the chain head). chain.head_seq and chain.head_hash are the latest event of the whole chain at generation time. chain.scope is \"customer\": the server checked this customer's events, their neighbours and the head, not the whole chain.",
+	"Each version shows effective_at (from when the text applied, as the publisher stated it) and published_at (when it was published, by the server clock, which nobody can set). backdated is true when effective_at is more than one minute before published_at: the text of an earlier system, published so that imported decisions point at the text in force when they were made. A decision recorded in OpenConsentry (source api or client) names the version in effect at its recorded_at.",
 }
 
 // ExportCustomer builds the evidence package for one customer. Everything in
@@ -103,7 +109,7 @@ func (s *Service) exportCustomer(ctx context.Context, q pgx.Tx, sc Scope, custom
 		}
 		versions = append(versions, ExportVersion{
 			VersionID: v.ID, Document: doc.Key, DocumentID: doc.ID, Name: doc.Name, Version: v.Number,
-			EffectiveAt: v.EffectiveAt, PublishedAt: v.PublishedAt, Contents: cs,
+			EffectiveAt: v.EffectiveAt, PublishedAt: v.PublishedAt, Backdated: v.Backdated, Contents: cs,
 		})
 	}
 	chain, err := s.Store.VerifyCustomerEvents(ctx, q, sc.Workspace.ID, c.Mode, c.Salt, evs)

@@ -2,6 +2,8 @@ package consent_test
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"sync"
 	"testing"
 	"time"
@@ -28,12 +30,19 @@ func setup(t *testing.T) *fixture {
 	t.Helper()
 	pool := testdb.New(t)
 	st := store.New(pool)
+	st.TombstoneKey = testTombstoneKey(t)
 	ctx := context.Background()
 	ws, err := st.CreateWorkspace(ctx, pool, store.WorkspaceInput{Slug: "shop", Name: "Shop", DefaultLanguage: "tr", Languages: []string{"en"}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	return &fixture{t: t, ctx: ctx, st: st, svc: &consent.Service{Store: st}, ws: ws, sc: consent.Scope{Workspace: ws, Mode: store.Live}}
+}
+
+// testTombstoneKey derives a tombstone key for one test at run time.
+func testTombstoneKey(t *testing.T) []byte {
+	sum := sha256.Sum256([]byte("openconsentry-test-tombstone|" + t.Name()))
+	return []byte(hex.EncodeToString(sum[:]))
 }
 
 func (f *fixture) doc(key, body string) store.Document {

@@ -162,6 +162,18 @@ func (s *Store) GateByKey(ctx context.Context, q Q, workspaceID uuid.UUID, key s
 	return g, err
 }
 
+// ShareLockGateByKey loads a gate with its documents after locking its row
+// FOR SHARE, so its membership cannot change until the transaction ends:
+// UpdateGate and DeleteGate write the gate row before its documents.
+func (s *Store) ShareLockGateByKey(ctx context.Context, q Q, workspaceID uuid.UUID, key string) (Gate, error) {
+	g, err := scanGate(q.QueryRow(ctx, `SELECT `+gateCols+` FROM gates WHERE workspace_id = $1 AND key = $2 FOR SHARE`, workspaceID, key))
+	if err != nil {
+		return g, notFound(err, "gate")
+	}
+	g.Documents, err = s.gateDocuments(ctx, q, g.ID)
+	return g, err
+}
+
 func (s *Store) gateDocuments(ctx context.Context, q Q, gateID uuid.UUID) ([]GateDocument, error) {
 	rows, err := q.Query(ctx, `SELECT d.id, d.key, d.name, gd.required, gd.position
 		FROM gate_documents gd JOIN documents d ON d.id = gd.document_id

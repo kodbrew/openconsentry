@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"net/http"
 	"regexp"
 	"sort"
 	"strings"
@@ -56,6 +57,9 @@ type Version struct {
 	CreatedAt     time.Time  `json:"created_at"`
 	UpdatedAt     time.Time  `json:"updated_at"`
 	Languages     []string   `json:"languages"`
+	// Backdated is true when the version took effect earlier than it was
+	// published (beyond BackdateGrace): a text an earlier system showed.
+	Backdated bool `json:"backdated"`
 }
 
 const versionCols = `v.id, v.document_id, v.number, v.status, v.change_summary, v.revision, v.effective_at,
@@ -70,6 +74,7 @@ func scanVersion(r pgx.Row) (Version, error) {
 	var v Version
 	err := r.Scan(&v.ID, &v.DocumentID, &v.Number, &v.Status, &v.ChangeSummary, &v.Revision, &v.EffectiveAt,
 		&v.PublishedAt, &v.PublishedBy, &v.UpdatedBy, &v.CreatedAt, &v.UpdatedAt, &v.Languages)
+	v.Backdated = IsBackdated(v.EffectiveAt, v.PublishedAt)
 	return v, err
 }
 
@@ -257,9 +262,15 @@ func (s *Store) VersionByID(ctx context.Context, q Q, documentID, id uuid.UUID) 
 
 // CurrentVersion returns the latest published version that is in effect, or not_found.
 func (s *Store) CurrentVersion(ctx context.Context, q Q, documentID uuid.UUID) (Version, error) {
+	return s.CurrentVersionAt(ctx, q, documentID, s.Now())
+}
+
+// CurrentVersionAt returns the latest published version that was in effect at
+// the given time, or not_found.
+func (s *Store) CurrentVersionAt(ctx context.Context, q Q, documentID uuid.UUID, at time.Time) (Version, error) {
 	v, err := scanVersion(q.QueryRow(ctx, `SELECT `+versionCols+versionFrom+`
 		WHERE v.document_id = $1 AND v.status = 'published' AND v.effective_at <= $2
-		ORDER BY v.number DESC LIMIT 1`, documentID, s.Now()))
+		ORDER BY v.number DESC LIMIT 1`, documentID, at))
 	return v, notFound(err, "published version")
 }
 
@@ -424,7 +435,27 @@ type PublishInput struct {
 	EffectiveAt *time.Time `json:"effective_at"`
 }
 
+// BackdateGrace is how far before its publication a version may take effect
+// without counting as backdated: clocks of app servers and the database can
+// differ slightly, and a form submitted "now" arrives a little later.
+const BackdateGrace = time.Minute
+
+// EarliestEffective is the earliest effective time a version may have, a
+// sanity bound against mistyped years.
+var EarliestEffective = time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)
+
+// IsBackdated reports whether a version took effect earlier than it was
+// published, beyond BackdateGrace.
+func IsBackdated(effectiveAt, publishedAt *time.Time) bool {
+	return effectiveAt != nil && publishedAt != nil && effectiveAt.Before(publishedAt.Add(-BackdateGrace))
+}
+
 // PublishDraft freezes the draft as a published version.
+//
+// Times come from the database clock of this transaction: published_at is
+// always its now(), and an effective time within BackdateGrace of it, or none,
+// becomes now() as well. The document_versions trigger enforces the same rules,
+// so they hold for any code that writes to the database.
 func (s *Store) PublishDraft(ctx context.Context, q Q, ws Workspace, documentID uuid.UUID, in PublishInput, by *uuid.UUID) (Version, error) {
 	if _, err := s.lockDocument(ctx, q, ws.ID, documentID); err != nil {
 		return Version{}, err
@@ -437,36 +468,65 @@ func (s *Store) PublishDraft(ctx context.Context, q Q, ws Workspace, documentID 
 	if in.Revision != rev {
 		return Version{}, apperr.Conflict("stale_revision", "the draft was changed after you reviewed it; review it again").With("revision", rev)
 	}
-	now := s.Now()
+	var now time.Time
+	if err := q.QueryRow(ctx, `SELECT now()`).Scan(&now); err != nil {
+		return Version{}, err
+	}
+	now = now.UTC()
 	eff := now
+	backdated := false
 	if in.EffectiveAt != nil {
 		eff = in.EffectiveAt.UTC().Truncate(time.Microsecond)
-		if eff.Before(now.Add(-time.Minute)) {
-			// A past effective time is for the texts an earlier system showed,
-			// so that their imported decisions can be dated when they happened.
-			// Once a decision about the document has been recorded here, its
-			// history in OpenConsentry is fixed: nothing may take effect before
-			// now. Recording locks the document too, so this check is ordered.
-			var recorded bool
-			if err := q.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM consent_events WHERE document_id = $1 AND source <> 'import')`,
-				documentID).Scan(&recorded); err != nil {
-				return Version{}, err
-			}
-			if recorded {
-				return Version{}, apperr.Conflict("backdate_not_allowed",
-					"decisions about this document have been recorded here, so a new version cannot take effect in the past")
-			}
+		if eff.Before(EarliestEffective) {
+			// A sanity bound against mistyped years (0201 for 2021).
+			return Version{}, apperr.New(http.StatusBadRequest, "effective_at_out_of_range",
+				"the effective date cannot be before %s; check the year", EarliestEffective.Format("2006-01-02")).
+				With("earliest", EarliestEffective)
+		}
+		if eff.Before(now.Add(-BackdateGrace)) {
+			backdated = true
 		} else if eff.Before(now) {
 			eff = now
+		}
+	}
+	if backdated {
+		// A past effective time is for the texts an earlier system showed,
+		// so that their imported decisions can be dated when they happened.
+		// Once a decision about the document has been recorded here, its
+		// history in OpenConsentry is fixed: nothing may take effect before
+		// now. Recording locks the document too, so this check is ordered.
+		var recorded bool
+		if err := q.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM consent_events
+			WHERE version_id IN (SELECT id FROM document_versions WHERE document_id = $1) AND source <> 'import')`,
+			documentID).Scan(&recorded); err != nil {
+			return Version{}, err
+		}
+		if recorded {
+			return Version{}, apperr.Conflict("backdate_not_allowed",
+				"decisions about this document have been recorded here, so a new version cannot take effect in the past")
 		}
 	}
 	var lastEff *time.Time
 	if err := q.QueryRow(ctx, `SELECT max(effective_at) FROM document_versions WHERE document_id = $1 AND status = 'published'`, documentID).Scan(&lastEff); err != nil {
 		return Version{}, err
 	}
-	if lastEff != nil && eff.Before(*lastEff) {
-		return Version{}, apperr.Conflict("effective_order", "a newer version must take effect after %s", lastEff.Format(time.RFC3339)).
+	if lastEff != nil && !eff.After(*lastEff) {
+		return Version{}, apperr.Conflict("effective_order", "a newer version must take effect after %s", lastEff.UTC().Format(time.RFC3339)).
 			With("earliest", lastEff)
+	}
+	// Imported decisions name the version that was in effect when they
+	// happened; a new version cannot take effect at or before one of them,
+	// or they would point at the wrong text. Imports lock the document too.
+	var lastImported *time.Time
+	if err := q.QueryRow(ctx, `SELECT max(occurred_at) FROM consent_events
+		WHERE version_id IN (SELECT id FROM document_versions WHERE document_id = $1) AND source = 'import'`,
+		documentID).Scan(&lastImported); err != nil {
+		return Version{}, err
+	}
+	if lastImported != nil && !eff.After(*lastImported) {
+		return Version{}, apperr.Conflict("backdate_before_imports",
+			"decisions imported for earlier versions happened until %s, so a new version must take effect after that",
+			lastImported.UTC().Format(time.RFC3339)).With("earliest", lastImported)
 	}
 	contents, err := s.Contents(ctx, q, vid)
 	if err != nil {
@@ -488,8 +548,8 @@ func (s *Store) PublishDraft(ctx context.Context, q Q, ws Workspace, documentID 
 	if !hasDefault {
 		return Version{}, apperr.Invalid("the default language (%s) is required", ws.DefaultLanguage)
 	}
-	if _, err := q.Exec(ctx, `UPDATE document_versions SET status = 'published', effective_at = $2, published_at = $3,
-		published_by = $4, updated_at = $3 WHERE id = $1`, vid, eff, now, by); err != nil {
+	if _, err := q.Exec(ctx, `UPDATE document_versions SET status = 'published', effective_at = $2, published_at = now(),
+		published_by = $3, updated_at = now() WHERE id = $1`, vid, eff, by); err != nil {
 		return Version{}, err
 	}
 	return s.VersionByID(ctx, q, documentID, vid)
