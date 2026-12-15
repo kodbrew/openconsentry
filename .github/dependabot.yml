@@ -1,0 +1,56 @@
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 3
+    groups:
+      github-actions:
+        update-types: [minor, patch]
+
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 3
+    groups:
+      gomod-root:
+        update-types: [minor, patch]
+
+  - package-ecosystem: gomod
+    directory: /sdk/go
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 3
+    groups:
+      gomod-sdk-go:
+        update-types: [minor, patch]
+
+  # Root npm workspace: web, docs, sdk/js/* and examples/signup share one lockfile.
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 3
+    groups:
+      npm-workspace:
+        update-types: [minor, patch]
+
+  - package-ecosystem: npm
+    directory: /examples/signup-native
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 2
+    groups:
+      npm-signup-native:
+        update-types: [minor, patch]
+
+  - package-ecosystem: npm
+    directory: /brand/scripts
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 2
+    groups:
+      npm-brand-scripts:
+        update-types: [minor, patch]
