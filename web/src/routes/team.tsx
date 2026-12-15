@@ -7,6 +7,7 @@ import { useWsApi } from '@/lib/ws'
 import { can, useMe, useWorkspace } from '@/lib/session'
 import type { AuditEntry, Member, Role } from '@/lib/types'
 import { useI18n } from '@/i18n'
+import { en, type MessageKey } from '@/i18n/en'
 import { PageHeader } from '@/components/shell'
 import { Table, Td, Th, Tr } from '@/components/table'
 import { SecretBox } from '@/components/copy'
@@ -326,7 +327,7 @@ function AuditLog() {
               <li key={a.id} className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 px-4 py-2 text-[13px]">
                 <span className="w-36 shrink-0 text-[12.5px] text-muted">{dateTime(a.created_at)}</span>
                 <span className="text-ink-2">{a.user_email || t('team.system')}</span>
-                <Mono>{a.action}</Mono>
+                {`audit.${a.action}` in en ? <span>{t(`audit.${a.action}` as MessageKey)}</span> : <Mono>{a.action}</Mono>}
                 {a.target && <span className="min-w-0 truncate text-muted">{a.target}</span>}
               </li>
             ))}

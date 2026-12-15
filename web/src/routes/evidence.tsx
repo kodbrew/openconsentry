@@ -102,7 +102,7 @@ export function EvidencePage() {
                       )}
                     </Td>
                     <Td>
-                      {e.document} <span className="text-muted">v{e.version}</span>
+                      {e.document_name || e.document} <span className="text-muted">v{e.version}</span>
                     </Td>
                     <Td>
                       <ActionBadge action={e.action} />
@@ -196,9 +196,20 @@ export function EventDetail({ event: e }: { event: ConsentEvent }) {
       <dl>
         {row(t('evidence.action'), <ActionBadge action={e.action} />)}
         {row(t('evidence.customer'), e.customer ? <Mono>{e.customer}</Mono> : <span className="text-muted">{t('evidence.erased')}</span>)}
-        {row(t('evidence.document'), `${e.document} v${e.version} (${e.language.toUpperCase()})`)}
+        {row(
+          t('evidence.document'),
+          <span>
+            {e.document_name || e.document} v{e.version} ({e.language.toUpperCase()}) <Mono className="text-muted">{e.document}</Mono>
+          </span>,
+        )}
         {row(t('evidence.textHash'), hash(e.sha256))}
-        {e.gate && row(t('evidence.gate'), <Mono>{e.gate}</Mono>)}
+        {e.gate &&
+          row(
+            t('evidence.gate'),
+            <span>
+              {e.gate_name || e.gate} <Mono className="text-muted">{e.gate}</Mono>
+            </span>,
+          )}
         {row(t('evidence.source'), t(`evidence.source.${e.source}`))}
         {row(t('evidence.occurred'), dateTime(e.occurred_at))}
         {row(t('evidence.recorded'), dateTime(e.recorded_at))}

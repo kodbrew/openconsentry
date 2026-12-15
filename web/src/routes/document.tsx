@@ -76,8 +76,14 @@ export function DocumentPage() {
         description={
           <span className="flex flex-wrap items-center gap-2">
             <Mono>{d.document.key}</Mono>
-            {d.document.kind && <span>· {d.document.kind}</span>}
-            {d.document.description && <span>· {d.document.description}</span>}
+            <span>
+              ·{' '}
+              {(() => {
+                const cur = d.versions.find((v) => v.id === d.current_version_id)
+                return cur ? t('doc.currentV', { v: cur.number }) : t('documents.notPublished')
+              })()}
+            </span>
+            <span>· {t('doc.inGates', { n: d.gates.length })}</span>
           </span>
         }
         actions={<DocumentActions doc={d.document} role={role} hasDraft={!!draft} onDraft={(v) => go(v, 'edit')} />}

@@ -3,7 +3,7 @@ import { Slot } from 'radix-ui'
 import { Loader2 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
-type Variant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'seal'
+type Variant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'dangerOutline' | 'seal'
 type Size = 'sm' | 'md' | 'icon'
 
 const variants: Record<Variant, string> = {
@@ -11,6 +11,7 @@ const variants: Record<Variant, string> = {
   secondary: 'bg-sheet text-ink border border-rule-strong hover:bg-wash',
   ghost: 'text-ink-2 hover:bg-wash hover:text-ink border border-transparent',
   danger: 'bg-rose text-white border border-rose hover:bg-rose/90',
+  dangerOutline: 'bg-sheet text-rose border border-rose/50 hover:bg-rose/10',
   seal: 'bg-seal text-white border border-seal hover:bg-seal/90',
 }
 const sizes: Record<Size, string> = {

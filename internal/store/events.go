@@ -51,6 +51,9 @@ type Event struct {
 	PrevHash       string     `json:"prev_hash"`
 	Hash           string     `json:"hash"`
 	Canonical      string     `json:"canonical"`
+	// Display names, current at read time; not evidence.
+	DocumentName string `json:"document_name"`
+	GateName     string `json:"gate_name"`
 }
 
 // MarshalJSON exposes metadata as raw JSON (null once erased).
@@ -226,16 +229,21 @@ const eventCols = `e.id, e.workspace_id, e.mode, e.seq, e.customer_id, coalesce(
 	coalesce(p.ip, ''), coalesce(p.user_agent, ''), coalesce(encode(p.network_key, 'hex'), ''), coalesce(p.metadata, ''),
 	encode(e.subject_hash, 'hex'), encode(e.ip_hash, 'hex'), encode(e.ua_hash, 'hex'), encode(e.metadata_hash, 'hex'),
 	p.network_erased_at, p.erased_at,
-	e.occurred_at, e.recorded_at, encode(e.prev_hash, 'hex'), encode(e.hash, 'hex'), e.canonical`
+	e.occurred_at, e.recorded_at, encode(e.prev_hash, 'hex'), encode(e.hash, 'hex'), e.canonical,
+	coalesce(dn.name, ''), coalesce(gn.name, '')`
 
-const eventFrom = ` FROM consent_events e LEFT JOIN event_personal p ON p.event_id = e.id `
+// eventFrom also joins the current document and gate names for display; they
+// are not part of the evidence and are not hashed.
+const eventFrom = ` FROM consent_events e LEFT JOIN event_personal p ON p.event_id = e.id
+	LEFT JOIN documents dn ON dn.id = e.document_id
+	LEFT JOIN gates gn ON gn.workspace_id = e.workspace_id AND gn.key = e.gate_key `
 
 func scanEvent(r pgx.Row) (Event, error) {
 	var e Event
 	err := r.Scan(&e.ID, &e.WorkspaceID, &e.Mode, &e.Seq, &e.CustomerID, &e.ExternalID, &e.DocumentID, &e.DocumentKey,
 		&e.VersionID, &e.VersionNumber, &e.Language, &e.SHA256, &e.Action, &e.GateKey, &e.Source, &e.IP, &e.UserAgent,
 		&e.NetworkKey, &e.Metadata, &e.SubjectHash, &e.IPHash, &e.UAHash, &e.MetadataHash, &e.NetworkErased, &e.PersonalErased,
-		&e.OccurredAt, &e.RecordedAt, &e.PrevHash, &e.Hash, &e.Canonical)
+		&e.OccurredAt, &e.RecordedAt, &e.PrevHash, &e.Hash, &e.Canonical, &e.DocumentName, &e.GateName)
 	return e, err
 }
 

@@ -192,6 +192,8 @@
 .legal del {
   background: var(--rose-wash);
   color: var(--rose);
+  text-decoration: line-through;
+  text-decoration-thickness: 1px;
 }
 
 .ProseMirror {

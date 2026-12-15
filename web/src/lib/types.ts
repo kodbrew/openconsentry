@@ -142,6 +142,9 @@ export interface DocumentState {
 }
 
 export interface ConsentEvent {
+  /** Current display names; empty when the document or gate is gone. */
+  document_name: string
+  gate_name: string
   id: string
   workspace_id: string
   mode: Mode

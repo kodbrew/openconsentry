@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { AlertTriangle, ArrowUpRight } from 'lucide-react'
@@ -94,7 +95,7 @@ export function OverviewPage() {
                     )}
                   </Td>
                   <Td>
-                    {e.document} <span className="text-muted">v{e.version}</span>
+                    {e.document_name || e.document} <span className="text-muted">v{e.version}</span>
                   </Td>
                   <Td>
                     <ActionBadge action={e.action} />
@@ -129,30 +130,54 @@ function Figure({ label, value, note, to, warn }: { label: string; value?: strin
 
 /** Daily accepted (seal) and declined (rose) decisions, stacked. */
 function Activity({ days }: { days: Stats['daily'] }) {
-  const { t, date } = useI18n()
+  const { t, date, number } = useI18n()
+  const [hover, setHover] = useState<number | null>(null)
   if (days.length === 0) return <p className="py-8 text-center text-[13px] text-muted">{t('overview.noEvents')}</p>
-  const max = Math.max(1, ...days.map((d) => d.accepted + d.declined))
+  const peak = Math.max(1, ...days.map((d) => d.accepted + d.declined))
+  // Round the axis up to a readable step so gridlines land on whole numbers.
+  const step = Math.pow(10, Math.floor(Math.log10(peak)))
+  const max = Math.ceil(peak / step) * step
+  const ticks = [max, max / 2, 0]
+  const shown = hover === null ? null : days[hover]
   return (
     <div>
-      <div className="flex h-32 items-end gap-[3px]" role="img" aria-label={t('overview.activity')}>
-        {days.map((d) => {
-          const total = d.accepted + d.declined
-          return (
-            <div
-              key={d.day}
-              className="flex h-full min-w-0 flex-1 flex-col justify-end"
-              title={`${date(d.day)} · ${t('overview.split', { a: d.accepted, d: d.declined })}`}
-            >
-              {d.declined > 0 && <div className="rounded-t-[2px] bg-rose/70" style={{ height: `${(d.declined / max) * 100}%` }} />}
-              <div
-                className={`bg-seal ${d.declined > 0 ? '' : 'rounded-t-[2px]'}`}
-                style={{ height: `${(d.accepted / max) * 100}%`, minHeight: total > 0 ? 2 : 0 }}
-              />
-            </div>
-          )
-        })}
+      <p className="mb-2 h-5 text-[12.5px] text-muted tabular-nums" aria-live="polite">
+        {shown ? `${date(shown.day)} · ${t('overview.chartSplit', { a: number(shown.accepted), d: number(shown.declined) })}` : ''}
+      </p>
+      <div className="flex gap-2">
+        <div className="flex h-32 flex-col justify-between text-right text-[11px] leading-none text-muted tabular-nums" aria-hidden>
+          {ticks.map((v) => (
+            <span key={v}>{number(v)}</span>
+          ))}
+        </div>
+        <div className="relative h-32 flex-1">
+          <div className="pointer-events-none absolute inset-0 flex flex-col justify-between" aria-hidden>
+            {ticks.map((v) => (
+              <div key={v} className="border-t border-dashed border-rule" />
+            ))}
+          </div>
+          <div className="relative flex h-full items-end gap-[3px]" role="img" aria-label={t('overview.activity')} onMouseLeave={() => setHover(null)}>
+            {days.map((d, i) => {
+              const total = d.accepted + d.declined
+              return (
+                <div
+                  key={d.day}
+                  className={`flex h-full min-w-0 flex-1 flex-col justify-end rounded-t-[2px] ${hover === i ? 'bg-wash' : ''}`}
+                  onMouseEnter={() => setHover(i)}
+                  title={`${date(d.day)} · ${t('overview.chartSplit', { a: d.accepted, d: d.declined })}`}
+                >
+                  {d.declined > 0 && <div className="rounded-t-[2px] bg-rose/70" style={{ height: `${(d.declined / max) * 100}%` }} />}
+                  <div
+                    className={`bg-seal ${d.declined > 0 ? '' : 'rounded-t-[2px]'}`}
+                    style={{ height: `${(d.accepted / max) * 100}%`, minHeight: total > 0 ? 2 : 0 }}
+                  />
+                </div>
+              )
+            })}
+          </div>
+        </div>
       </div>
-      <div className="mt-2 flex justify-between text-[12px] text-muted">
+      <div className="mt-2 flex justify-between pl-6 text-[12px] text-muted">
         <span>{date(days[0].day)}</span>
         <span className="flex gap-3">
           <span className="flex items-center gap-1.5">
@@ -161,7 +186,7 @@ function Activity({ days }: { days: Stats['daily'] }) {
           </span>
           <span className="flex items-center gap-1.5">
             <i className="size-2 rounded-sm bg-rose/70" />
-            {t('status.declined')}
+            {t('overview.chartDeclined')}
           </span>
         </span>
         <span>{date(days[days.length - 1].day)}</span>

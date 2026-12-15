@@ -224,7 +224,7 @@ export function CustomerPage() {
                 {t('customers.export')}
               </Button>
               {can(role, 'admin') && (
-                <Button variant="ghost" onClick={() => setErasing(true)}>
+                <Button variant="dangerOutline" onClick={() => setErasing(true)}>
                   <ShieldOff />
                   {t('customers.erase')}
                 </Button>
@@ -236,7 +236,29 @@ export function CustomerPage() {
 
       <Panel>
         <PanelHeader title={t('customers.standing')} description={t('customers.standingHint')} />
-        <Table>
+        {/* Phones: one stacked row per document instead of a wrapping table. */}
+        <ul className="divide-y divide-rule sm:hidden">
+          {documents.map((d) => (
+            <li key={d.document_id} className="space-y-1.5 px-4 py-3">
+              <Link to="/w/$ws/documents/$id" params={{ ws: ws.slug, id: d.document_id }} className="block text-[14px] font-medium hover:underline">
+                {d.document_name}
+              </Link>
+              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[13px]">
+                <DocStatusBadge status={stateOf(d)} />
+                {d.version_number ? (
+                  <span className="tabular-nums">
+                    v{d.version_number}
+                    {d.current_version && d.current_version !== d.version_number && (
+                      <span className="text-muted"> {t('customers.currentIs', { v: d.current_version })}</span>
+                    )}
+                  </span>
+                ) : null}
+                {d.decided_at && <span className="text-muted">· {relative(d.decided_at)}</span>}
+              </div>
+            </li>
+          ))}
+        </ul>
+        <Table className="hidden sm:block">
           <thead>
             <tr>
               <Th>{t('evidence.document')}</Th>
@@ -284,13 +306,13 @@ export function CustomerPage() {
             {events.map((e) => (
               <li key={e.id}>
                 <button onClick={() => setOpen(e)} className="flex w-full flex-wrap items-center gap-3 px-4 py-2.5 text-left hover:bg-wash/60">
-                  <span className="w-14 font-mono text-[12px] text-muted">#{e.seq}</span>
+                  <span className="font-mono sm:w-14 text-[12px] text-muted">#{e.seq}</span>
                   <ActionBadge action={e.action} />
-                  <span className="min-w-0 flex-1 truncate text-[13.5px]">
-                    {e.document} <span className="text-muted">v{e.version}</span>
-                    {e.gate && <span className="text-muted"> · {t('customers.atGate', { gate: e.gate })}</span>}
+                  <span className="min-w-0 flex-1 text-[13.5px] sm:truncate">
+                    {e.document_name || e.document} <span className="text-muted">v{e.version}</span>
+                    {e.gate && <span className="text-muted"> · {t('customers.atGate', { gate: e.gate_name || e.gate })}</span>}
                   </span>
-                  <span className="text-[12.5px] text-muted">{dateTime(e.occurred_at)}</span>
+                  <span className="w-full text-[12.5px] text-muted sm:w-auto">{dateTime(e.occurred_at)}</span>
                 </button>
               </li>
             ))}
