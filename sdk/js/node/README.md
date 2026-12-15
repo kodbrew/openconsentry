@@ -1,4 +1,4 @@
-# @openconsentry/node
+# @kodbrew/openconsentry-node
 
 Server-side client for [OpenConsentry](https://github.com/kodbrew/openconsentry#readme). Use it to:
 - check consent gates;
@@ -7,7 +7,7 @@ Server-side client for [OpenConsentry](https://github.com/kodbrew/openconsentry#
 - issue short-lived tokens for the browser.
 
 ```sh
-npm install @openconsentry/node
+npm install @kodbrew/openconsentry-node
 ```
 
 Node 20 or newer. No dependencies.
@@ -15,7 +15,7 @@ Node 20 or newer. No dependencies.
 ## Gate a step
 
 ```ts
-import { OpenConsentry, isAllowed, accepting } from '@openconsentry/node'
+import { OpenConsentry, isAllowed, accepting } from '@kodbrew/openconsentry-node'
 
 const oc = new OpenConsentry({ baseUrl: 'https://consent.example.com', apiKey: process.env.OPENCONSENTRY_KEY! })
 
@@ -41,7 +41,7 @@ await oc.record({ customer: user.id, gate: 'checkout', decisions: res.pending.ma
 | `updateCustomer(id, { display_name?, email? })` | Display data for the panel |
 | `customerEvents(id)` / `exportCustomer(id)` | History, or an evidence bundle with chain verification |
 | `eraseCustomer(id)` | Remove personal data. Decisions stay, unlinked. |
-| `createClientToken(customer)` | A 15-minute token for `@openconsentry/react` |
+| `createClientToken(customer)` | A 15-minute token for `@kodbrew/openconsentry-react` |
 | `documents(lang?)` / `document(key, lang?)` / `documentVersion(key, n, lang?)` | Published texts |
 | `importEvents({ system, events })` | Bring in decisions from a previous system (needs an import key) |
 

@@ -14,7 +14,8 @@ export default defineConfig({
       { text: 'Guide', link: '/guide/how-it-works' },
       { text: 'API', link: '/reference/api' },
       { text: 'SDKs', link: '/sdk/node' },
-      { text: 'Self-hosting', link: '/reference/deployment' },
+      { text: 'Integrating', link: '/integrate/web' },
+      { text: 'Self-hosting', link: '/self-hosting/production' },
     ],
     sidebar: [
       {
@@ -28,11 +29,55 @@ export default defineConfig({
         ],
       },
       {
+        text: 'How the system works',
+        items: [
+          { text: 'Overview', link: '/system/overview' },
+          { text: 'Documents and versions', link: '/system/documents' },
+          { text: 'Gates', link: '/system/gates' },
+          { text: 'Evidence', link: '/system/evidence' },
+          { text: 'Personal data', link: '/system/privacy' },
+          { text: 'Access and security', link: '/system/access' },
+        ],
+      },
+      {
+        text: 'Integrating',
+        items: [
+          { text: 'Web apps (React, Next.js)', link: '/integrate/web' },
+          { text: 'Mobile apps (React Native, Expo)', link: '/integrate/mobile' },
+          { text: 'Backends (Express, Next.js, NestJS)', link: '/integrate/backend' },
+          { text: 'Go services', link: '/integrate/go' },
+          { text: 'Any language (HTTP)', link: '/integrate/http' },
+          { text: 'Your own consent screen', link: '/integrate/custom-ui' },
+          { text: 'Common tasks', link: '/integrate/recipes' },
+          { text: 'Testing', link: '/integrate/testing' },
+        ],
+      },
+      {
         text: 'SDKs',
         items: [
           { text: 'Node.js', link: '/sdk/node' },
           { text: 'React', link: '/sdk/react' },
+          { text: 'React Native', link: '/sdk/react-native' },
           { text: 'Go', link: '/sdk/go' },
+        ],
+      },
+      {
+        text: 'Self-hosting',
+        items: [
+          { text: 'Running in production', link: '/self-hosting/production' },
+          { text: 'Connecting Authentik', link: '/self-hosting/authentik' },
+          { text: 'Other OIDC providers', link: '/self-hosting/oidc' },
+          { text: 'Backups and upgrades', link: '/self-hosting/operations' },
+          { text: 'Logs, metrics and traces', link: '/self-hosting/observability' },
+        ],
+      },
+      {
+        text: 'Development',
+        items: [
+          { text: 'Setting up', link: '/development/setup' },
+          { text: 'Tests', link: '/development/testing' },
+          { text: 'Releasing', link: '/development/releasing' },
+          { text: 'Contributing', link: '/development/contributing' },
         ],
       },
       {

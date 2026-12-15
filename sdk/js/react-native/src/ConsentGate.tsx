@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { ActivityIndicator, Linking, Modal, Pressable, SafeAreaView, ScrollView, StyleSheet, Text, View, type ViewStyle } from 'react-native'
 import { WebView } from 'react-native-webview'
-import { isAllowed, type BrowserClient, type ConsentDocument, type DecisionInput, type GateResult, type Receipt } from '@openconsentry/react/client'
+import { isAllowed, type BrowserClient, type ConsentDocument, type DecisionInput, type GateResult, type Receipt } from '@kodbrew/openconsentry-react/client'
 
 export interface ConsentLabels {
   title: string

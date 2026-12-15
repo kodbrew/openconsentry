@@ -85,7 +85,8 @@ internal/api             public REST API (/v1), API key + client tokens, CORS
 internal/panel           panel REST API (/api) and embedded SPA
 internal/obs             slog JSON logging, optional OpenTelemetry
 web/                     panel SPA (React, Vite, TanStack Router + Query, Tailwind)
-sdk/js                   @openconsentry/node (server) and @openconsentry/react
+sdk/js                   @kodbrew/openconsentry-node (server), @kodbrew/openconsentry-react,
+                         @kodbrew/openconsentry-react-native
 sdk/go                   Go client
 examples/                demo application
 ```
@@ -203,8 +204,9 @@ Known limits, accepted:
   run migrations with an owner role and the service with a separate role that
   has UPDATE, DELETE and TRUNCATE on evidence tables revoked (see
   `docs/reference/deployment.md`).
-- Each event has `seq` and `hash = SHA-256(prev_hash || canonical(event))` per
-  workspace and mode. `chain_heads` is locked during the insert so the chain is
+- Each event has `seq` and `hash = SHA-256(canonical(event))` per workspace and
+  mode, where the canonical form is fixed-order JSON that includes `prev_hash`
+  (see [Evidence](../system/evidence)). `chain_heads` is locked during the insert so the chain is
   linear.
 - `openconsentry verify` and the panel recompute the chain. An export includes
   events, the exact HTML of each referenced version, their hashes and the chain
@@ -243,16 +245,23 @@ with the customer salt as well.
   SQL text without parameters.
 - Migrations: embedded, forward-only, run by `openconsentry migrate` under an
   advisory lock.
-- Health: `/healthz` (process) and `/readyz` (database).
+- Health: `/healthz` (process), `/readyz` (database; 503 while draining) and
+  `/v1/health` (for SDK clients, no key).
+- Shutdown: on SIGTERM `/readyz` turns 503 for `OC_SHUTDOWN_DELAY` (5 s) so the
+  proxy stops sending traffic, then in-flight requests get up to 20 s.
 
 ## 7. Importing existing evidence
 
-`POST /v1/import/events` (admin key scope) accepts historical decisions with
-their original timestamps and the exact text; they are stored with
-`source=import` and chained like any other event so existing consent tables can
-be moved in.
+`POST /v1/import/events` takes only **import keys** (`purpose=import`). It
+accepts past decisions with their original time, the source system and the id
+there; they are stored with `source=import` and chained like any other event.
+Re-running an import is safe (idempotent per system and id), a batch is all or
+nothing, times may not be in the future, and an import never replaces a
+decision recorded live in OpenConsentry. See [Moving from another
+system](../guide/import).
 
 ## 8. Licensing
 
-Server: AGPL-3.0. SDKs and examples: Apache-2.0. Contributions under the
-Developer Certificate of Origin (DCO).
+Server: AGPL-3.0. SDKs and examples: Apache-2.0. Contributions are signed off
+under the Developer Certificate of Origin (DCO); see
+[Contributing](../development/contributing).

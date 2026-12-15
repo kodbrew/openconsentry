@@ -1,21 +1,21 @@
-# @openconsentry/react-native
+# @kodbrew/openconsentry-react-native
 
 A consent gate for React Native and Expo apps, using [OpenConsentry](https://github.com/kodbrew/openconsentry#readme). It shows the documents a person still has to accept, each in a full-screen reader, and renders its children only after the server answers `allow`.
 
 ```sh
-npm install @openconsentry/react-native react-native-webview
+npm install @kodbrew/openconsentry-react-native react-native-webview
 # Expo:
-npx expo install react-native-webview && npm install @openconsentry/react-native
+npx expo install react-native-webview && npm install @kodbrew/openconsentry-react-native
 ```
 
 Requires React Native 0.74+ and react-native-webview 13+. Expo Go includes react-native-webview.
 
 ## Use
 
-Your backend issues a client token for the signed-in user with `@openconsentry/node` `createClientToken`. Never put a secret key in an app.
+Your backend issues a client token for the signed-in user with `@kodbrew/openconsentry-node` `createClientToken`. Never put a secret key in an app.
 
 ```tsx
-import { createClient, ConsentGate, labelsTr } from '@openconsentry/react-native'
+import { createClient, ConsentGate, labelsTr } from '@kodbrew/openconsentry-react-native'
 
 const client = createClient({
   baseUrl: 'https://consent.example.com',

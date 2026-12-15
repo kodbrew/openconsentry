@@ -1,4 +1,4 @@
-# Development tasks. The server needs Go 1.26 and the panel needs Node 20+.
+# Development tasks. The server needs Go 1.26 and the panel needs Node 24 (the SDKs run on Node 20+).
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 TEST_DB ?= postgres://openconsentry:openconsentry@127.0.0.1:5453/openconsentry?sslmode=disable
 
@@ -35,15 +35,15 @@ test-go:
 	cd sdk/go && go test -race -count=1 ./...
 
 test-js: node_modules
-	npm test --workspace @openconsentry/node
-	npm run build --workspace @openconsentry/react
-	npm run build --workspace @openconsentry/react-native
+	npm test --workspace @kodbrew/openconsentry-node
+	npm run build --workspace @kodbrew/openconsentry-react
+	npm run build --workspace @kodbrew/openconsentry-react-native
 
 check: node_modules
 	go vet ./... && (cd sdk/go && go vet ./...)
 	@test -z "$$(gofmt -l cmd internal sdk/go)" || (gofmt -l cmd internal sdk/go; exit 1)
 	npx tsc -b web
-	npm run build --workspace @openconsentry/node --workspace @openconsentry/react --workspace @openconsentry/react-native
+	npm run build --workspace @kodbrew/openconsentry-node --workspace @kodbrew/openconsentry-react --workspace @kodbrew/openconsentry-react-native
 
 image:
 	docker build --build-arg VERSION=$(VERSION) -t openconsentry:$(VERSION) .

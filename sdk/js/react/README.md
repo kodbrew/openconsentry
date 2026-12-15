@@ -1,19 +1,19 @@
-# @openconsentry/react
+# @kodbrew/openconsentry-react
 
 A browser client and a `<ConsentGate>` component for [OpenConsentry](https://github.com/kodbrew/openconsentry#readme). The gate shows the documents a customer still has to accept, and renders its children only after the server answers `allow`.
 
 ```sh
-npm install @openconsentry/react
+npm install @kodbrew/openconsentry-react
 ```
 
 React 18 or newer.
 
 ## Use
 
-Your backend issues a client token for the signed-in user, using `@openconsentry/node` `createClientToken`. Never ship a secret key to the browser.
+Your backend issues a client token for the signed-in user, using `@kodbrew/openconsentry-node` `createClientToken`. Never ship a secret key to the browser.
 
 ```tsx
-import { createBrowserClient, ConsentGate, labelsTr } from '@openconsentry/react'
+import { createBrowserClient, ConsentGate, labelsTr } from '@kodbrew/openconsentry-react'
 
 const client = createBrowserClient({
   baseUrl: 'https://consent.example.com',

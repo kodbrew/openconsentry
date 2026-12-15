@@ -1,0 +1,214 @@
+# Running in production
+
+A worked setup for running OpenConsentry with Docker Compose, PostgreSQL and Caddy for TLS. It is for whoever deploys and operates the server. The reasoning (replicas, drain, probes, database roles) is in [Deployment](../reference/deployment); this page is the copy-and-adapt version.
+
+::: warning It sits in the critical path
+Gates fail closed. If OpenConsentry or its database is down, the steps it protects stop. The single-host Compose file below is a good start and a good staging setup. For production run at least two replicas on different hosts and a highly available PostgreSQL, as described in [Deployment](../reference/deployment#it-sits-in-the-critical-path).
+:::
+
+## The image
+
+The repository has no published image yet, so build it:
+
+```sh
+git clone https://github.com/kodbrew/openconsentry
+cd openconsentry
+docker build -t openconsentry:0.1.0 --build-arg VERSION=0.1.0 .
+```
+
+Or `make image`. The image is a static binary on `distroless/static`, runs as a non-root user, listens on 8080 and has no shell. Its built-in health check probes `/readyz`. Push it to your own registry if you run more than one host.
+
+## Layout
+
+```
+openconsentry/
+  compose.yaml
+  Caddyfile
+  initdb/01-roles.sh
+  secrets/
+    pg_superuser_password
+    oc_owner_password
+    oc_app_password
+    oc_database_url          # runtime role URL
+    oc_owner_database_url    # owner role URL, used only to migrate (never mounted in a service)
+```
+
+Create the secret files with strong random values and `chmod 600` them. Keep them out of git. Every OpenConsentry variable `X` can be read from a file with `X_FILE`, so secrets never appear in the environment or in `docker inspect`.
+
+```sh
+mkdir -p secrets && cd secrets
+for n in pg_superuser_password oc_owner_password oc_app_password; do openssl rand -hex 24 > $n; done
+printf 'postgres://oc_app:%s@postgres:5432/openconsentry?sslmode=disable' "$(cat oc_app_password)" > oc_database_url
+printf 'postgres://oc_owner:%s@postgres:5432/openconsentry?sslmode=disable' "$(cat oc_owner_password)" > oc_owner_database_url
+chmod 600 *
+```
+
+`sslmode=disable` is acceptable only because PostgreSQL is reachable on the private Compose network. Use `sslmode=require` or stronger for a database on another host.
+
+## The two database roles
+
+Use an **owner** that runs migrations and a **runtime** role for the server, which cannot change the schema or rewrite evidence. Why: [Database roles](../reference/deployment#database-roles).
+
+`initdb/01-roles.sh` runs once, on the first start of an empty database:
+
+```sh
+#!/bin/sh
+set -e
+psql -v ON_ERROR_STOP=1 --username postgres <<SQL
+CREATE ROLE oc_owner LOGIN PASSWORD '$(cat /run/secrets/oc_owner_password)';
+CREATE ROLE oc_app   LOGIN PASSWORD '$(cat /run/secrets/oc_app_password)';
+CREATE DATABASE openconsentry OWNER oc_owner;
+SQL
+psql -v ON_ERROR_STOP=1 --username postgres --dbname openconsentry <<'SQL'
+REVOKE ALL ON DATABASE openconsentry FROM PUBLIC;
+GRANT CONNECT ON DATABASE openconsentry TO oc_app;
+ALTER SCHEMA public OWNER TO oc_owner;
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+SQL
+```
+
+## Compose file
+
+```yaml
+# compose.yaml
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD_FILE: /run/secrets/pg_superuser_password
+    secrets: [pg_superuser_password, oc_owner_password, oc_app_password]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./initdb:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    networks: [internal]
+
+  openconsentry:
+    image: openconsentry:0.1.0
+    restart: unless-stopped
+    depends_on:
+      postgres: { condition: service_healthy }
+    environment:
+      OC_PUBLIC_URL: https://consent.example.com
+      OC_DATABASE_URL_FILE: /run/secrets/oc_database_url
+      OC_TRUSTED_PROXIES: 172.28.0.0/24
+      # OC_AUTO_MIGRATE stays off: migrations run with the owner role, below.
+    secrets: [oc_database_url]
+    stop_grace_period: 30s
+    networks: [internal]
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on: [openconsentry]
+    ports: ["80:80", "443:443"]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks: [internal]
+
+networks:
+  internal:
+    ipam:
+      config:
+        - subnet: 172.28.0.0/24
+
+volumes:
+  pgdata:
+  caddy_data:
+  caddy_config:
+
+secrets:
+  pg_superuser_password: { file: ./secrets/pg_superuser_password }
+  oc_owner_password: { file: ./secrets/oc_owner_password }
+  oc_app_password: { file: ./secrets/oc_app_password }
+  oc_database_url: { file: ./secrets/oc_database_url }
+```
+
+The `internal` network has a fixed subnet so that `OC_TRUSTED_PROXIES` can name it. The PostgreSQL port is not published.
+
+```
+# Caddyfile
+consent.example.com {
+	reverse_proxy openconsentry:8080 {
+		health_uri /readyz
+		health_interval 5s
+	}
+}
+```
+
+Caddy gets and renews a certificate for `consent.example.com` by itself once DNS points at the host and ports 80 and 443 are open. It sets `X-Forwarded-For` to the client's address.
+
+## Client IP: `OC_TRUSTED_PROXIES`
+
+The server records each decision's client IP and limits sign-in attempts per IP. Forwarded headers are read **only** from addresses in `OC_TRUSTED_PROXIES`; otherwise the connection's address is used, which behind a proxy is always the proxy. Set it to the network your proxy is on (here `172.28.0.0/24`). Do not put `0.0.0.0/0` there: a client could then fake its IP. If your proxy sets another header (for example `cf-connecting-ip` behind Cloudflare), set `OC_CLIENT_IP_HEADER`. See [Configuration](../reference/configuration#client-ip-and-proxies).
+
+## First start
+
+```sh
+docker compose up -d postgres
+
+# 1. Migrate with the owner role. Its URL is passed to this one-off
+#    container only; the running service never holds it. The empty
+#    OC_DATABASE_URL_FILE overrides the service's own setting, because
+#    a *_FILE variable wins over the plain one.
+docker compose run --rm \
+  -e OC_DATABASE_URL_FILE= \
+  -e OC_DATABASE_URL="$(cat secrets/oc_owner_database_url)" \
+  openconsentry migrate
+```
+
+Then grant the runtime role access, as the owner:
+
+```sh
+docker compose exec -T postgres psql -U oc_owner -d openconsentry <<'SQL'
+GRANT USAGE ON SCHEMA public TO oc_app;
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO oc_app;
+GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO oc_app;
+REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON schema_migrations FROM oc_app;
+REVOKE UPDATE, DELETE, TRUNCATE ON consent_events, audit_log, consent_requests FROM oc_app;
+SQL
+```
+
+Run these grants again after every upgrade that adds tables. Then start the server:
+
+```sh
+docker compose up -d
+docker compose ps    # openconsentry should become healthy
+```
+
+The server refuses to start while migrations are pending, which is what you want.
+
+## First superadmin
+
+```sh
+docker compose exec openconsentry /openconsentry user create \
+  --email you@example.com --superadmin --password-link
+```
+
+It prints a one-time link (valid 7 days) like `https://consent.example.com/setup#…`. Open it and choose a password. With single sign-on only, the first SSO sign-in with that verified email claims the account; see [Connecting Authentik](./authentik). Later, `openconsentry user password-link --email …` prints a reset link.
+
+Then follow [First run](../reference/deployment#first-run): create a workspace, set allowed origins, publish documents, build gates and create an application key.
+
+## Health endpoints
+
+| Endpoint | Use |
+|---|---|
+| `GET /healthz` | Liveness: 200 while the process runs |
+| `GET /readyz` | Readiness: 200 only when the database answers within 2 s, 503 while draining |
+| `GET /v1/health` | For your applications' own checks: `{"status":"ok"}` or 503 `{"status":"unavailable"}`; unaffected by draining |
+
+Restart on `/healthz`, route on `/readyz`, and never restart on readiness failures: a database outage would restart every instance at once. On SIGTERM an instance answers 503 on `/readyz` for `OC_SHUTDOWN_DELAY` (5 s by default), then stops, giving in-flight requests up to 20 s. Keep `stop_grace_period` at 30 s or more. If you change `OC_LISTEN_ADDR`, override the image health check with `openconsentry healthcheck --url …`.
+
+## Next
+
+- [Backups and upgrades](./operations)
+- [Logs, metrics and traces](./observability)
+- [Connecting Authentik](./authentik) or [other OIDC providers](./oidc)
+- Every setting: [Configuration](../reference/configuration)

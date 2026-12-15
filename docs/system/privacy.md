@@ -1,0 +1,42 @@
+# Personal data
+
+Evidence must last, but personal data must be erasable. OpenConsentry gets both by keeping personal values **out of the chain**: the chain holds only keyed fingerprints of them.
+
+## What is personal, and where it lives
+
+| Value | In the chain | Stored raw in |
+|---|---|---|
+| Your customer id | `subject_hash`: HMAC with the customer's own random key (salt) | customers, event_personal |
+| Display name, email (optional) | not in the chain | customers |
+| IP address, user agent | `ip_hash`, `ua_hash`: HMAC with a random key per event | event_personal |
+| Your metadata | `metadata_hash`: HMAC with the customer's salt | event_personal |
+
+Idempotency keys and request fingerprints are also HMACs with the customer's salt.
+
+A keyed fingerprint can't be reversed or matched against guesses without its key. While the keys exist, anyone holding the raw value can prove it matches. Once the key is deleted, the fingerprint is just noise.
+
+## Erasing a customer
+
+Admins can erase a customer in the panel; your server can call `DELETE /v1/customers/{id}`. In one transaction:
+- the customer's salt, display name and email are deleted, and their id is replaced with `erased:<random>`;
+- every raw personal value of their events is deleted: customer id, IP, user agent, metadata, and the per-event keys;
+- their client tokens are revoked;
+- the erasure is written to the audit log.
+
+What stays: the decisions themselves (which document, which version, accepted or declined, when) and the chain. The chain still verifies end to end, but nothing in it can be linked back to the person any more.
+
+If the same person signs up again with the same user id, they are a new customer and are asked to accept again.
+
+Typical use: call erase when a user deletes their account, or when you answer a deletion request.
+
+## Network retention
+
+IP addresses and user agents are useful evidence for a while, but not forever. In the workspace settings, set **network data retention** to a number of days. An hourly job then deletes the raw IP and user agent of older events, together with their per-event keys. The rest of the record stays, and the chain keeps verifying.
+
+## Logs and traces
+
+Server logs never contain IP addresses, emails, customer ids, tokens or request bodies. Traces carry only the method, route pattern and status. So logs can be shipped and kept without becoming a second copy of personal data.
+
+## Backups
+
+A backup holds personal data as it was when the backup was taken. If you restore one, erasures made after it are undone. Keep backups only as long as your erasure promises allow, or re-apply erasures after a restore; the audit log lists them as `customer.erased`.

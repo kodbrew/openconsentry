@@ -1,0 +1,202 @@
+# Backends (Express, Next.js, NestJS)
+
+How a Node.js backend uses `@kodbrew/openconsentry-node` to check gates, record decisions and issue client tokens. It is for backend developers; the browser side is in [Web apps](./web).
+
+```sh
+npm install @kodbrew/openconsentry-node
+```
+
+Node 20 or newer, no dependencies.
+
+```ts
+import { OpenConsentry, isAllowed, accepting, declining } from '@kodbrew/openconsentry-node'
+
+export const oc = new OpenConsentry({
+  baseUrl: process.env.OPENCONSENTRY_URL!, // https://consent.example.com
+  apiKey: process.env.OPENCONSENTRY_KEY!, // oc_live_… or oc_test_…
+})
+```
+
+Create the client once and reuse it. The key decides the workspace and the mode (live or test).
+
+## Fail closed
+
+A consent check that silently passes proves nothing. So:
+
+- `checkGate` throws on any error (network, timeout, 4xx, 5xx). Catch it and treat it as "not allowed".
+- Use `isAllowed(res)`. It is true only for an explicit `allow`, and false for `null`.
+- Each attempt times out after 5 s (`timeoutMs`). A dropped connection, a timeout or a 502/503/504 is retried once with the same idempotency key. A 4xx is never retried. Keep the timeout short; do not add more retries.
+- Do not cache `allow` beyond the current request.
+
+```ts
+const res = await oc.checkGate('checkout', { customer: user.id }).catch(() => null)
+if (!isAllowed(res)) {
+  // block, or return res.pending to your client
+}
+```
+
+Errors are `OpenConsentryError` with `status`, `code`, `message` and `details`. Codes are listed in the [API reference](../reference/api#errors).
+
+## Express middleware
+
+```ts
+import type { RequestHandler } from 'express'
+
+export const requireConsent =
+  (gate: string): RequestHandler =>
+  async (req, res, next) => {
+    const user = req.user // set by your auth middleware
+    if (!user) return res.status(401).end()
+
+    const result = await oc.checkGate(gate, { customer: user.id }).catch(() => null)
+    if (!isAllowed(result)) {
+      return res.status(409).json({ error: 'consent_required', gate })
+    }
+    next()
+  }
+
+app.post('/api/orders', requireLogin, requireConsent('checkout'), createOrder)
+```
+
+Issue a client token for the browser or mobile app:
+
+```ts
+app.post('/api/consent-token', requireLogin, async (req, res) => {
+  try {
+    const { token } = await oc.createClientToken(req.user.id)
+    res.set('Cache-Control', 'no-store').json({ token })
+  } catch {
+    res.status(502).end()
+  }
+})
+```
+
+## Next.js
+
+A route handler, as in [Web apps](./web#_2-issue-a-token-for-the-signed-in-user), or a server action that guards a mutation:
+
+```ts
+// app/actions.ts
+'use server'
+
+import { isAllowed } from '@kodbrew/openconsentry-node'
+import { oc } from '@/lib/openconsentry'
+import { getSessionUser } from '@/lib/auth'
+
+export async function placeOrder(formData: FormData) {
+  const user = await getSessionUser()
+  if (!user) throw new Error('unauthorized')
+
+  const res = await oc.checkGate('checkout', { customer: user.id }).catch(() => null)
+  if (!isAllowed(res)) throw new Error('consent_required')
+
+  // ...create the order
+}
+```
+
+Keep the SDK in server-only modules. The key must never reach a client component or a `NEXT_PUBLIC_` variable.
+
+## NestJS guard
+
+```ts
+import { CanActivate, ExecutionContext, Injectable, SetMetadata, ConflictException } from '@nestjs/common'
+import { Reflector } from '@nestjs/core'
+import { isAllowed } from '@kodbrew/openconsentry-node'
+import { oc } from './openconsentry'
+
+export const RequireConsent = (gate: string) => SetMetadata('consentGate', gate)
+
+@Injectable()
+export class ConsentGuard implements CanActivate {
+  constructor(private readonly reflector: Reflector) {}
+
+  async canActivate(ctx: ExecutionContext): Promise<boolean> {
+    const gate = this.reflector.get<string>('consentGate', ctx.getHandler())
+    if (!gate) return true
+    const req = ctx.switchToHttp().getRequest()
+    const res = await oc.checkGate(gate, { customer: req.user.id }).catch(() => null)
+    if (!isAllowed(res)) throw new ConflictException({ error: 'consent_required', gate })
+    return true
+  }
+}
+
+// @UseGuards(AuthGuard, ConsentGuard)
+// @RequireConsent('checkout')
+// @Post('orders')
+```
+
+## Recording decisions yourself
+
+When your server shows the documents (an API for your own mobile UI, or a server-rendered page), record what the person decided. Send back the `version_id` and `sha256` you received; they prove which exact text was shown.
+
+```ts
+const res = await oc.checkGate('signup', { customer: user.id, language: 'en' }).catch(() => null)
+if (!res) return fail()
+
+if (!isAllowed(res)) {
+  // show res.pending: each has title, body_html, version_id, sha256
+}
+
+// when the person accepted what was shown:
+const receipt = await oc.record({
+  customer: user.id,
+  gate: 'signup',
+  language: 'en',
+  decisions: res.pending.map(accepting), // or declining(d) for an optional one
+  ip: req.ip,
+  user_agent: req.get('user-agent'),
+  metadata: { screen: 'signup' },
+})
+if (isAllowed(receipt.gate)) {
+  // continue
+}
+```
+
+- `ip` and `user_agent` are the end user's, not your server's. They are optional, kept as evidence, and can be deleted after a retention period ([Personal data](../system/privacy)).
+- With `gate` set, the receipt includes the gate's new answer in `receipt.gate`, so you do not need a second check.
+- If a newer version took effect while the person was reading, `record` fails with `409 version_mismatch` and nothing is written. Fetch the gate again and show the new text.
+
+```ts
+import { OpenConsentryError } from '@kodbrew/openconsentry-node'
+
+try {
+  await oc.record({ /* ... */ })
+} catch (e) {
+  if (e instanceof OpenConsentryError && e.code === 'version_mismatch') {
+    // run checkGate again and show the new version
+  } else {
+    throw e
+  }
+}
+```
+
+## Withdrawing
+
+```ts
+await oc.withdraw({ customer: user.id, document: 'marketing' })
+```
+
+It records that the customer withdrew the version they last accepted. Without a standing acceptance it fails with `409 nothing_to_withdraw`.
+
+## Idempotency keys
+
+`record` and `withdraw` need an idempotency key. The SDK generates a UUID when you omit it, and reuses it across its own retry. If **you** retry a failed call (a queue, a job, a user pressing "Save" twice), pass the same key every time:
+
+```ts
+await oc.record({ customer: user.id, gate: 'signup', decisions, idempotency_key: `signup-${user.id}-${attemptId}` })
+```
+
+Keys are scoped to the customer, at most 200 characters. The same key with the same body returns the first receipt with `replayed: true`. The same key with a different body fails with `409 idempotency_mismatch`.
+
+## Other calls
+
+| Method | |
+|---|---|
+| `customer(id)` | Which version of each document the customer accepted, and whether it is current |
+| `updateCustomer(id, { display_name?, email? })` | Display data for the panel |
+| `customerEvents(id)`, `exportCustomer(id)` | History, evidence bundle |
+| `eraseCustomer(id)` | Remove personal data; irreversible |
+| `documents(lang?)`, `document(key, lang?)`, `documentVersion(key, n, lang?)` | Published texts |
+| `importEvents({ system, events })` | Past decisions ([import guide](../guide/import)) |
+
+See [Common tasks](./recipes) for how these fit together, and the [Node.js SDK](../sdk/node) page for the full reference.

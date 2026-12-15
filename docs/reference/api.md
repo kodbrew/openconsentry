@@ -193,8 +193,8 @@ Send batches oldest first and revoke the import key when you are done. Each batc
 
 | Package | Path | For |
 |---|---|---|
-| `@openconsentry/node` | `sdk/js/node` | Server-side JS and TS |
-| `@openconsentry/react` | `sdk/js/react` | Browser client and `<ConsentGate>` |
+| `@kodbrew/openconsentry-node` | `sdk/js/node` | Server-side JS and TS |
+| `@kodbrew/openconsentry-react` | `sdk/js/react` | Browser client and `<ConsentGate>` |
 | `github.com/kodbrew/openconsentry/sdk/go` | `sdk/go` | Go servers |
 
 `<ConsentGate client gate="signup">…</ConsentGate>` renders its children only after an `allow`.

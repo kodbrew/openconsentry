@@ -1,5 +1,5 @@
 {
-  "name": "@openconsentry/docs",
+  "name": "openconsentry-docs",
   "private": true,
   "type": "module",
   "scripts": {

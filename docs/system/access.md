@@ -1,0 +1,70 @@
+# Access and security
+
+## Panel accounts
+
+People sign in to the panel with:
+- **Email and password.** Passwords are hashed with argon2id. Sign-in attempts are limited per network and per account, and unknown emails are limited exactly like real ones, so the limit reveals nothing.
+- **Single sign-on (OIDC)**, with Authentik, Keycloak, Google or any OpenID Connect provider. See [Connecting Authentik](../self-hosting/authentik) and [Other OIDC providers](../self-hosting/oidc).
+- **Both.**
+
+New people get a one-time link, valid for 7 days, to choose a password or to sign in with SSO for the first time. The token sits in the part of the URL after `#`, so it never reaches server or proxy logs.
+
+### Roles
+
+Roles are per workspace; one person can be an admin in one workspace and a viewer in another.
+
+| Role | Can |
+|---|---|
+| **Viewer** | Read documents, gates, customers and evidence |
+| **Editor** | + create documents, write drafts |
+| **Publisher** | + publish versions, edit gates, verify the chain |
+| **Admin** | + manage members, API keys and settings; erase customers; read the audit log |
+
+An instance **superadmin** creates workspaces and manages all accounts. With SSO, `OC_OIDC_ADMIN_GROUP` makes a group in your identity provider the source of truth for superadmins.
+
+### Sessions
+
+- **Cookies:** sessions are cookies with `HttpOnly`, `SameSite=Lax`, and `Secure` over HTTPS. They expire after `OC_SESSION_TTL` of inactivity (12 h by default).
+- **CSRF:** every change needs a CSRF token and the exact origin.
+- **Instant effect:** when anything about an account changes, every existing session of that account stops working at once. This covers a password change, linking SSO, disabling the account, removal from a workspace, and a role change.
+
+**Rights are checked twice.** They are checked once when the request arrives, and again inside the database transaction that makes the change. So a person removed a moment ago cannot finish a change they started.
+
+### Audit log
+
+Every change made in the panel is logged with who and when: documents, versions, gates, keys, members, settings, erasures. Imports are logged too. Admins see it under **Team**.
+
+## API keys
+
+| Kind | Looks like | Can |
+|---|---|---|
+| **Application** | `oc_live_…` / `oc_test_…` | Check gates, record and withdraw decisions, read and erase customers, read documents, issue client tokens |
+| **Import** | `oc_live_…` / `oc_test_…` | Only `POST /v1/import/events` |
+
+- **Scope:** a key belongs to one workspace and one mode.
+- **Storage:** it is shown once when created; only its hash is stored. Last use is recorded.
+- **Revoking:** revoking is immediate, and also kills the client tokens the key issued.
+- **When an admin leaves:** the remove-member dialog lists the keys that person created, so they can be rotated.
+
+## Client tokens
+
+A client token (`oc_ct_…`) lets a browser or mobile app act for **one customer**, for 15 minutes (`OC_CLIENT_TOKEN_TTL`). Your backend creates it for the signed-in user with an application key. It can only:
+- check a gate;
+- record and withdraw decisions;
+- read that customer's status.
+
+It can't name a different customer, read documents in bulk, export or erase.
+
+**Browsers** are limited to the workspace's **allowed origins**: requests from any other site are refused, and CORS only answers allowed origins. **Mobile apps** send no origin, so for them the token alone is the limit.
+
+## Network
+
+- **Client IP:** forwarded headers are trusted only from the proxies you list in `OC_TRUSTED_PROXIES`. Otherwise the connection's address is used, so a client can't fake its IP.
+- **Security headers:** responses carry a strict content security policy for the panel, `X-Content-Type-Options`, `Referrer-Policy` and `frame-ancestors 'none'`.
+- **Outbound calls:** the server calls only your OIDC provider and, if set, your trace collector. It honours `HTTPS_PROXY`.
+
+## Known limits
+
+- **Accounts created by a workspace admin outlive that admin.** Removing the admin doesn't remove those accounts. Review members when an admin leaves.
+- **API keys outlive their creator.** They keep working after the person who created them leaves, until revoked.
+- **The per-account sign-in limit can be abused.** The limit (10 attempts in 10 minutes) also blocks the right password, so someone who knows an email can keep that account's password sign-in blocked. SSO is unaffected.

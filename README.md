@@ -64,9 +64,9 @@ Open the printed link, then create a workspace, a document, a gate and a key. Th
 
 | | Package | |
 |---|---|---|
-| Node.js | [`@openconsentry/node`](sdk/js/node) | Check gates, record decisions, read customers, issue browser tokens |
-| React | [`@openconsentry/react`](sdk/js/react) | `<ConsentGate>` and a browser client |
-| React Native | [`@openconsentry/react-native`](sdk/js/react-native) | `<ConsentGate>` for iOS and Android, with Expo support |
+| Node.js | [`@kodbrew/openconsentry-node`](sdk/js/node) | Check gates, record decisions, read customers, issue browser tokens |
+| React | [`@kodbrew/openconsentry-react`](sdk/js/react) | `<ConsentGate>` and a browser client |
+| React Native | [`@kodbrew/openconsentry-react-native`](sdk/js/react-native) | `<ConsentGate>` for iOS and Android, with Expo support |
 | Go | [`github.com/kodbrew/openconsentry/sdk/go`](sdk/go) | The same, for Go services |
 
 Any other language can use the [HTTP API](docs/reference/api.md) directly.
@@ -91,7 +91,7 @@ OpenConsentry sits in front of sign-ups and payments, so run it like a payment d
 | `examples/signup` | A small app using `<ConsentGate>`, with a Playwright test |
 | `docs/` | The documentation site |
 
-Development: `make db` starts PostgreSQL, `make run` builds and runs everything, and `make test` runs the Go and JS tests. You need Go 1.26 and Node 20+.
+Development: `make db` starts PostgreSQL, `make run` builds and runs everything, and `make test` runs the Go and JS tests. You need Go 1.26 and Node 24 (the SDKs run on Node 20+).
 
 ## License
 

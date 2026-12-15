@@ -1,5 +1,5 @@
 {
-  "name": "@openconsentry/panel",
+  "name": "openconsentry-panel",
   "private": true,
   "version": "0.0.0",
   "type": "module",

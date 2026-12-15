@@ -1,5 +1,5 @@
 import { createRoot } from 'react-dom/client'
-import { ConsentGate, createBrowserClient, labelsTr } from '@openconsentry/react'
+import { ConsentGate, createBrowserClient, labelsTr } from '@kodbrew/openconsentry-react'
 
 // One demo user per page load unless ?user= is given.
 const user = new URLSearchParams(location.search).get('user') ?? `demo-${crypto.randomUUID().slice(0, 8)}`
