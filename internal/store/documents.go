@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -444,6 +445,10 @@ const BackdateGrace = time.Minute
 // sanity bound against mistyped years.
 var EarliestEffective = time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)
 
+// MaxScheduleYears is how many years ahead of its publication a version may
+// take effect, a sanity bound against mistyped years.
+const MaxScheduleYears = 10
+
 // IsBackdated reports whether a version took effect earlier than it was
 // published, beyond BackdateGrace.
 func IsBackdated(effectiveAt, publishedAt *time.Time) bool {
@@ -457,7 +462,16 @@ func IsBackdated(effectiveAt, publishedAt *time.Time) bool {
 // becomes now() as well. The document_versions trigger enforces the same rules,
 // so they hold for any code that writes to the database.
 func (s *Store) PublishDraft(ctx context.Context, q Q, ws Workspace, documentID uuid.UUID, in PublishInput, by *uuid.UUID) (Version, error) {
+	// A long wait for the document lock fails instead of publishing much
+	// later than the times checked below.
+	if _, err := q.Exec(ctx, `SELECT set_config('lock_timeout', $1, true)`,
+		strconv.FormatInt(s.PublishLockTimeout.Milliseconds(), 10)+"ms"); err != nil {
+		return Version{}, err
+	}
 	if _, err := s.lockDocument(ctx, q, ws.ID, documentID); err != nil {
+		if isLockTimeout(err) {
+			return Version{}, apperr.Conflict("document_busy", "the document is being changed by someone else; try again")
+		}
 		return Version{}, err
 	}
 	var vid uuid.UUID
@@ -468,12 +482,14 @@ func (s *Store) PublishDraft(ctx context.Context, q Q, ws Workspace, documentID 
 	if in.Revision != rev {
 		return Version{}, apperr.Conflict("stale_revision", "the draft was changed after you reviewed it; review it again").With("revision", rev)
 	}
+	// The database clock now, under the lock: not the transaction's start.
 	var now time.Time
-	if err := q.QueryRow(ctx, `SELECT now()`).Scan(&now); err != nil {
+	if err := q.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&now); err != nil {
 		return Version{}, err
 	}
 	now = now.UTC()
 	eff := now
+	immediate := true // takes effect at its publication time, set by the database
 	backdated := false
 	if in.EffectiveAt != nil {
 		eff = in.EffectiveAt.UTC().Truncate(time.Microsecond)
@@ -483,10 +499,17 @@ func (s *Store) PublishDraft(ctx context.Context, q Q, ws Workspace, documentID 
 				"the effective date cannot be before %s; check the year", EarliestEffective.Format("2006-01-02")).
 				With("earliest", EarliestEffective)
 		}
+		if latest := now.AddDate(MaxScheduleYears, 0, 0); eff.After(latest) {
+			return Version{}, apperr.New(http.StatusBadRequest, "effective_at_out_of_range",
+				"the effective date cannot be more than %d years ahead; check the year", MaxScheduleYears).With("latest", latest)
+		}
 		if eff.Before(now.Add(-BackdateGrace)) {
 			backdated = true
+			immediate = false
 		} else if eff.Before(now) {
 			eff = now
+		} else {
+			immediate = false
 		}
 	}
 	if backdated {
@@ -548,8 +571,14 @@ func (s *Store) PublishDraft(ctx context.Context, q Q, ws Workspace, documentID 
 	if !hasDefault {
 		return Version{}, apperr.Invalid("the default language (%s) is required", ws.DefaultLanguage)
 	}
-	if _, err := q.Exec(ctx, `UPDATE document_versions SET status = 'published', effective_at = $2, published_at = now(),
-		published_by = $3, updated_at = now() WHERE id = $1`, vid, eff, by); err != nil {
+	// The trigger sets published_at to the database clock, and effective_at
+	// to the same value when none is given.
+	var effArg *time.Time
+	if !immediate {
+		effArg = &eff
+	}
+	if _, err := q.Exec(ctx, `UPDATE document_versions SET status = 'published', effective_at = $2, published_at = clock_timestamp(),
+		published_by = $3, updated_at = now() WHERE id = $1`, vid, effArg, by); err != nil {
 		return Version{}, err
 	}
 	return s.VersionByID(ctx, q, documentID, vid)

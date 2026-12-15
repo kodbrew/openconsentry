@@ -2,6 +2,8 @@ package config
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"net/netip"
 	"os"
@@ -95,7 +97,15 @@ func TestTombstoneKey(t *testing.T) {
 	if c, _ = Load(); c.CheckTombstoneKey() == nil {
 		t.Fatal("a short key must be refused")
 	}
-	key := strings.Repeat("0123456789abcdef", 4)
+	// Plainly non-random keys are refused.
+	for _, weak := range []string{strings.Repeat("ab", 20), "aaaaaaaaaabbbbbbbbbbccccccccccdddddddddd", strings.Repeat("0123456789abcdef", 4)} {
+		t.Setenv("OC_TOMBSTONE_KEY", weak)
+		if c, _ = Load(); c.CheckTombstoneKey() == nil {
+			t.Errorf("weak key %q must be refused", weak)
+		}
+	}
+	sum := sha256.Sum256([]byte("config-test-tombstone"))
+	key := hex.EncodeToString(sum[:])
 	f := filepath.Join(t.TempDir(), "tombstone")
 	if err := os.WriteFile(f, []byte(key+"\n"), 0o600); err != nil {
 		t.Fatal(err)

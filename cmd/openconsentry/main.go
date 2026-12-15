@@ -39,6 +39,7 @@ Usage:
   openconsentry user create --email E [--name N] [--superadmin] [--password-link]
   openconsentry user password-link --email E
   openconsentry verify --workspace SLUG [--mode live|test]
+  openconsentry tombstone-key replace --confirm
   openconsentry healthcheck [--url http://127.0.0.1:8080/readyz]
   openconsentry version
 
@@ -60,6 +61,8 @@ func main() {
 		err = userCmd(os.Args[2:])
 	case "verify":
 		err = verifyCmd(os.Args[2:])
+	case "tombstone-key":
+		err = tombstoneKeyCmd(os.Args[2:])
 	case "healthcheck":
 		err = healthcheck(os.Args[2:])
 	case "version":
@@ -160,6 +163,9 @@ func serve() error {
 
 	st := store.New(pool)
 	st.TombstoneKey = []byte(cfg.TombstoneKey)
+	if err := st.CheckTombstoneKey(ctx, pool); err != nil {
+		return err
+	}
 	handler := server.New(cfg, pool, log, st)
 	srv := &http.Server{
 		Addr: cfg.ListenAddr, Handler: handler,
@@ -377,5 +383,46 @@ func healthcheck(args []string) error {
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("status %d", resp.StatusCode)
 	}
+	return nil
+}
+
+// tombstoneKeyCmd makes OC_TOMBSTONE_KEY the database's tombstone key, on
+// purpose: tombstones made with the previous key stop being recognized.
+func tombstoneKeyCmd(args []string) error {
+	if len(args) == 0 || args[0] != "replace" {
+		return errors.New("usage: openconsentry tombstone-key replace --confirm")
+	}
+	fs := flag.NewFlagSet("tombstone-key replace", flag.ContinueOnError)
+	confirm := fs.Bool("confirm", false, "confirm that existing tombstones stop being recognized")
+	if err := fs.Parse(args[1:]); err != nil {
+		return err
+	}
+	cfg, err := loadConfig()
+	if err != nil {
+		return err
+	}
+	if err := cfg.CheckTombstoneKey(); err != nil {
+		return err
+	}
+	if !*confirm {
+		return errors.New("replacing the tombstone key makes every existing tombstone ineffective: decisions of customers erased so far could be imported again. Run again with --confirm to go ahead")
+	}
+	ctx := context.Background()
+	pool, err := openDB(ctx, cfg)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+	st := store.New(pool)
+	st.TombstoneKey = []byte(cfg.TombstoneKey)
+	var n int64
+	if err := st.Tx(ctx, func(tx pgx.Tx) error {
+		var err error
+		n, err = st.ReplaceTombstoneKey(ctx, tx)
+		return err
+	}); err != nil {
+		return err
+	}
+	fmt.Printf("The tombstone key was replaced. %d existing tombstones are no longer recognized.\n", n)
 	return nil
 }

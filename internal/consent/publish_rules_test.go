@@ -93,9 +93,8 @@ func TestPublishedAtAndBackdatedAreShown(t *testing.T) {
 	}
 }
 
-// rawPublish publishes the draft of a document with plain SQL, the way code
-// that bypasses the app would, inside a transaction that is rolled back.
-func (f *fixture) rawPublish(d store.Document, set string, args ...any) error {
+// rawDraft makes sure d has a draft with text and returns its id.
+func (f *fixture) rawDraft(d store.Document) uuid.UUID {
 	f.t.Helper()
 	var dr store.Version
 	if err := f.st.Tx(f.ctx, func(tx pgx.Tx) error {
@@ -110,15 +109,33 @@ func (f *fixture) rawPublish(d store.Document, set string, args ...any) error {
 	}); err != nil {
 		f.t.Fatal(err)
 	}
+	return dr.ID
+}
+
+// rawPublishIn publishes a draft with plain SQL inside tx, the way code that
+// bypasses the app would, and returns the stored published_at.
+func (f *fixture) rawPublishIn(tx pgx.Tx, vid uuid.UUID, set string, args ...any) (time.Time, error) {
+	f.t.Helper()
+	if _, err := tx.Exec(f.ctx, `UPDATE version_contents SET sha256 = sha256(convert_to(body_html, 'UTF8')) WHERE version_id = $1`, vid); err != nil {
+		return time.Time{}, err
+	}
+	var pub time.Time
+	err := tx.QueryRow(f.ctx, `UPDATE document_versions SET status = 'published', `+set+` WHERE id = $1 RETURNING published_at`,
+		append([]any{vid}, args...)...).Scan(&pub)
+	return pub, err
+}
+
+// rawPublish publishes the draft of d with plain SQL in a transaction that is
+// rolled back.
+func (f *fixture) rawPublish(d store.Document, set string, args ...any) error {
+	f.t.Helper()
+	vid := f.rawDraft(d)
 	tx, err := f.st.Pool.Begin(f.ctx)
 	if err != nil {
 		f.t.Fatal(err)
 	}
 	defer tx.Rollback(context.WithoutCancel(f.ctx)) //nolint:errcheck
-	if _, err := tx.Exec(f.ctx, `UPDATE version_contents SET sha256 = sha256(convert_to(body_html, 'UTF8')) WHERE version_id = $1`, dr.ID); err != nil {
-		f.t.Fatal(err)
-	}
-	_, err = tx.Exec(f.ctx, `UPDATE document_versions SET status = 'published', `+set+` WHERE id = $1`, append([]any{dr.ID}, args...)...)
+	_, err = f.rawPublishIn(tx, vid, set, args...)
 	return err
 }
 
@@ -138,20 +155,38 @@ func TestVersionTriggerEnforcesPublicationRules(t *testing.T) {
 		set  string
 		args []any
 	}{
-		{"published_at chosen by the caller", `effective_at = now(), published_at = now() - interval '1 hour'`, nil},
-		{"published_at in the future", `effective_at = now() + interval '1 day', published_at = now() + interval '1 hour'`, nil},
 		{"same effective time as the previous version", `effective_at = $2, published_at = now()`, []any{yearAgo}},
 		{"before the previous version", `effective_at = $2, published_at = now()`, []any{yearAgo.Add(-time.Hour)}},
 		{"before 2000", `effective_at = '1999-12-31T23:59:59Z', published_at = now()`, nil},
+		{"more than 10 years ahead", `effective_at = now() + interval '10 years 1 day', published_at = now()`, nil},
 	}
 	for _, c := range cases {
 		if err := f.rawPublish(terms, c.set, c.args...); err == nil {
 			t.Errorf("%s: must fail", c.name)
 		}
 	}
-	// The rules leave a correct publication alone.
+	// A stored text hash must be the hash of the text.
+	vid := f.rawDraft(terms)
+	func() {
+		tx, err := f.st.Pool.Begin(f.ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback(context.WithoutCancel(f.ctx)) //nolint:errcheck
+		if _, err := tx.Exec(f.ctx, `UPDATE version_contents SET sha256 = sha256('other') WHERE version_id = $1`, vid); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tx.Exec(f.ctx, `UPDATE document_versions SET status = 'published', effective_at = now(), published_at = now() WHERE id = $1`, vid); err == nil {
+			t.Error("a content hash that does not match its text must fail")
+		}
+	}()
+	// The rules leave a correct publication alone, and the caller's
+	// published_at is replaced by the database clock.
 	if err := f.rawPublish(terms, `effective_at = now(), published_at = now()`); err != nil {
 		t.Fatalf("a correct publication: %v", err)
+	}
+	if err := f.rawPublish(terms, `effective_at = NULL, published_at = NULL`); err != nil {
+		t.Fatalf("a publication without times: %v", err)
 	}
 	if err := f.rawPublish(terms, `effective_at = $2, published_at = now()`, yearAgo.Add(time.Hour)); err != nil {
 		t.Fatalf("a correct backdated publication: %v", err)
@@ -173,11 +208,130 @@ func TestVersionTriggerEnforcesPublicationRules(t *testing.T) {
 	// After a decision recorded here, no past effective time.
 	f.gate("signup", store.GateDocumentSpec{DocumentID: terms.ID, Required: true})
 	f.accept("signup", "u1", f.check("signup", "u1").Pending...)
-	if err := f.rawPublish(terms, `effective_at = now() - interval '2 minutes', published_at = now()`); err == nil {
+	if err := f.rawPublish(terms, `effective_at = clock_timestamp() - interval '2 minutes', published_at = now()`); err == nil {
 		t.Error("a backdated publication after a live decision must fail")
 	}
-	if err := f.rawPublish(terms, `effective_at = now() - interval '30 seconds', published_at = now()`); err != nil {
+	if err := f.rawPublish(terms, `effective_at = clock_timestamp() - interval '30 seconds', published_at = now()`); err != nil {
 		t.Fatalf("within the minute of tolerance: %v", err)
+	}
+}
+
+// published_at is the database clock when the row is published, not the
+// start of the transaction: a transaction opened long before cannot pass an
+// old time, its own or the caller's, as the publication time.
+func TestPublicationTimeIsNotTransactionStart(t *testing.T) {
+	f := setup(t)
+	terms := f.doc("terms", "<p>v1</p>")
+	vid := f.rawDraft(terms)
+	tx, err := f.st.Pool.Begin(f.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(context.WithoutCancel(f.ctx)) //nolint:errcheck
+	var start time.Time
+	if err := tx.QueryRow(f.ctx, `SELECT now()`).Scan(&start); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(1200 * time.Millisecond)
+	pub, err := f.rawPublishIn(tx, vid, `effective_at = now(), published_at = now() - interval '1 day'`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pub.Sub(start) < time.Second {
+		t.Fatalf("published_at %v is not the publication time (transaction start %v)", pub, start)
+	}
+	// The effective time the caller took from the transaction start is now
+	// more than a second before the publication; still within the grace.
+	_ = tx.Rollback(f.ctx)
+
+	// The app's publication behaves the same in an old transaction.
+	var v store.Version
+	err = f.st.Tx(f.ctx, func(tx pgx.Tx) error {
+		if err := tx.QueryRow(f.ctx, `SELECT now()`).Scan(&start); err != nil {
+			return err
+		}
+		time.Sleep(1200 * time.Millisecond)
+		dr, err := f.st.StartDraft(f.ctx, tx, f.ws.ID, terms.ID, nil)
+		if err != nil {
+			return err
+		}
+		v, err = f.st.PublishDraft(f.ctx, tx, f.ws, terms.ID, store.PublishInput{Revision: dr.Revision}, nil)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.PublishedAt.Sub(start) < time.Second || !v.EffectiveAt.Equal(*v.PublishedAt) {
+		t.Fatalf("app publication in an old transaction: start %v, %+v", start, v)
+	}
+}
+
+// Publishing needs READ COMMITTED, so the checks see decisions recorded
+// after an older snapshot was taken.
+func TestPublicationRefusesRepeatableRead(t *testing.T) {
+	f := setup(t)
+	terms := f.doc("terms", "<p>v1</p>")
+	vid := f.rawDraft(terms)
+	for _, iso := range []pgx.TxIsoLevel{pgx.RepeatableRead, pgx.Serializable} {
+		tx, err := f.st.Pool.BeginTx(f.ctx, pgx.TxOptions{IsoLevel: iso})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.rawPublishIn(tx, vid, `effective_at = now(), published_at = now()`); err == nil {
+			t.Errorf("%s: publishing must fail", iso)
+		}
+		_ = tx.Rollback(f.ctx)
+	}
+}
+
+// Versions are published in the order of their numbers.
+func TestPublicationFollowsVersionNumbers(t *testing.T) {
+	f := setup(t)
+	terms := f.doc("terms", "<p>v1</p>")
+	insertDraft := func(n int) uuid.UUID {
+		var id uuid.UUID
+		if err := f.st.Pool.QueryRow(f.ctx, `INSERT INTO document_versions (workspace_id, document_id, number, status)
+			VALUES ($1, $2, $3, 'draft') RETURNING id`, f.ws.ID, terms.ID, n).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.st.Pool.Exec(f.ctx, `INSERT INTO version_contents (version_id, language, title, body_html) VALUES ($1, 'tr', 't', '<p>x</p>')`, id); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	publish := func(id uuid.UUID) error {
+		return f.st.Tx(f.ctx, func(tx pgx.Tx) error {
+			_, err := f.rawPublishIn(tx, id, `effective_at = NULL`)
+			return err
+		})
+	}
+	if err := publish(insertDraft(3)); err != nil {
+		t.Fatalf("version 3: %v", err)
+	}
+	if err := publish(insertDraft(2)); err == nil {
+		t.Fatal("publishing version 2 after version 3 must fail")
+	}
+}
+
+// A long wait for the document lock fails instead of publishing late.
+func TestPublishGivesUpOnALockedDocument(t *testing.T) {
+	f := setup(t)
+	terms := f.doc("terms", "<p>v1</p>")
+	f.st.PublishLockTimeout = 200 * time.Millisecond
+	tx, err := f.st.Pool.Begin(f.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(context.WithoutCancel(f.ctx)) //nolint:errcheck
+	if _, err := tx.Exec(f.ctx, `SELECT 1 FROM documents WHERE id = $1 FOR UPDATE`, terms.ID); err != nil {
+		t.Fatal(err)
+	}
+	err = f.st.Tx(f.ctx, func(tx pgx.Tx) error {
+		_, err := f.st.PublishDraft(f.ctx, tx, f.ws, terms.ID, store.PublishInput{Revision: 1}, nil)
+		return err
+	})
+	if !apperr.Is(err, "document_busy") {
+		t.Fatalf("want document_busy, got %v", err)
 	}
 }
 
@@ -197,6 +351,11 @@ func TestPublishRulesInTheApp(t *testing.T) {
 		t.Fatalf("year 201: want effective_at_out_of_range, got %v", err)
 	} else if ae, _ := apperr.As(err); ae.Status != 400 {
 		t.Fatalf("year 201: want 400, got %d", ae.Status)
+	}
+	// Not more than 10 years ahead.
+	far := time.Now().AddDate(10, 0, 2)
+	if _, err := f.publishAt(terms, "<p>far</p>", &far); !apperr.Is(err, "effective_at_out_of_range") {
+		t.Fatalf("11 years ahead: want effective_at_out_of_range, got %v", err)
 	}
 	// Not at or before decisions imported for earlier versions.
 	occ := yearAgo.AddDate(0, 6, 0)
@@ -580,5 +739,113 @@ func TestRecordWaitsForGateChange(t *testing.T) {
 	}
 	if err := <-done; !apperr.Is(err, "invalid_request") {
 		t.Fatalf("after the gate dropped the document: want invalid_request, got %v", err)
+	}
+}
+
+// An export reads its neighbours in full: their hashed canonical text, shipped
+// in the export, is what links them, so changing a neighbour's prev_hash
+// column alone is reported.
+func TestExportChecksNeighboursFromTheirText(t *testing.T) {
+	f := setup(t)
+	terms := f.doc("terms", "<p>v1</p>")
+	f.gate("signup", store.GateDocumentSpec{DocumentID: terms.ID, Required: true})
+	for _, u := range []string{"a", "b", "c"} {
+		f.accept("signup", u, f.check("signup", u).Pending...)
+	}
+	st, _ := f.svc.Status(f.ctx, f.sc, "a")
+	exp, err := f.svc.ExportCustomer(f.ctx, f.sc, st.Customer.ID)
+	if err != nil || !exp.Chain.OK || len(exp.Chain.Neighbours) != 2 {
+		t.Fatalf("export: %+v %v", exp.Chain, err)
+	}
+	for _, n := range exp.Chain.Neighbours {
+		sum := sha256.Sum256([]byte(n.Canonical))
+		if hex.EncodeToString(sum[:]) != n.Hash || (n.Seq != 2 && n.Seq != 3) {
+			t.Fatalf("neighbour %+v", n)
+		}
+		if n.Seq == 2 && !strings.Contains(n.Canonical, `"prev_hash":"`+exp.Events[0].Hash+`"`) {
+			t.Fatalf("the next event's canonical text must name this event's hash: %s", n.Canonical)
+		}
+	}
+	if _, err := f.st.Pool.Exec(f.ctx, `ALTER TABLE consent_events DISABLE TRIGGER consent_events_append_only`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.st.Pool.Exec(f.ctx, `UPDATE consent_events SET prev_hash = sha256('x') WHERE seq = 2`); err != nil {
+		t.Fatal(err)
+	}
+	exp, err = f.svc.ExportCustomer(f.ctx, f.sc, st.Customer.ID)
+	if err != nil || exp.Chain.OK || exp.Chain.FirstBad != 2 || !strings.HasPrefix(exp.Chain.Problem, "neighbouring event: ") {
+		t.Fatalf("tampered neighbour column: %+v %v", exp.Chain, err)
+	}
+}
+
+// An export lists every published version of the documents involved and
+// checks that each decision recorded here names the version then in effect.
+func TestExportChecksVersionInEffect(t *testing.T) {
+	f := setup(t)
+	terms := f.doc("terms", "<p>v1</p>")
+	f.gate("signup", store.GateDocumentSpec{DocumentID: terms.ID, Required: true})
+	v1 := f.check("signup", "u1").Pending[0]
+	f.accept("signup", "u1", v1)
+	f.publish(terms, "<p>v2</p>", nil)
+	st, _ := f.svc.Status(f.ctx, f.sc, "u1")
+	exp, err := f.svc.ExportCustomer(f.ctx, f.sc, st.Customer.ID)
+	if err != nil || !exp.Chain.OK || len(exp.History) != 2 || exp.History[0].Version != 1 || exp.History[1].Version != 2 ||
+		exp.History[1].PublishedAt.IsZero() || exp.History[1].Backdated {
+		t.Fatalf("export: %+v %+v %v", exp.Chain, exp.History, err)
+	}
+	// An acceptance of v1 recorded long after v2 took effect.
+	f.st.Now = func() time.Time { return time.Now().Add(2 * time.Hour).UTC().Truncate(time.Microsecond) }
+	err = f.st.Tx(f.ctx, func(tx pgx.Tx) error {
+		c, err := f.st.EnsureCustomer(f.ctx, tx, f.ws.ID, store.Live, "u1")
+		if err != nil {
+			return err
+		}
+		sum, _ := hex.DecodeString(v1.SHA256)
+		_, err = f.st.AppendEvents(f.ctx, tx, f.ws.ID, store.Live, []store.NewEvent{{Customer: c, DocumentID: terms.ID, DocumentKey: "terms",
+			VersionID: v1.VersionID, VersionNumber: v1.Version, Language: v1.Language, SHA256: sum, Action: "accepted", Source: "api"}})
+		return err
+	})
+	f.st.Now = func() time.Time { return time.Now().UTC().Truncate(time.Microsecond) }
+	if err != nil {
+		t.Fatal(err)
+	}
+	exp, err = f.svc.ExportCustomer(f.ctx, f.sc, st.Customer.ID)
+	if err != nil || exp.Chain.OK || exp.Chain.Problem != "a newer version was in effect when the decision was recorded" {
+		t.Fatalf("export of a decision on a superseded version: %+v %v", exp.Chain, err)
+	}
+}
+
+// recorded_at is taken after the document locks, so a decision that waited
+// for a publication is dated when it was actually recorded.
+func TestRecordedAtIsTakenAfterTheLocks(t *testing.T) {
+	f := setup(t)
+	terms := f.doc("terms", "<p>t</p>")
+	f.gate("signup", store.GateDocumentSpec{DocumentID: terms.ID, Required: true})
+	p := f.check("signup", "u1").Pending[0]
+	tx, err := f.st.Pool.Begin(f.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(context.WithoutCancel(f.ctx)) //nolint:errcheck
+	if _, err := tx.Exec(f.ctx, `SELECT 1 FROM documents WHERE id = $1 FOR UPDATE`, terms.ID); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan consent.Receipt, 1)
+	go func() {
+		rec, err := f.svc.Record(f.ctx, f.sc, consent.RecordInput{Customer: "u1", Gate: "signup", Language: "tr",
+			Decisions: []consent.DecisionInput{{Document: "terms", VersionID: p.VersionID, SHA256: p.SHA256, Action: "accept"}}, IdempotencyKey: uuid.NewString()}, "api")
+		if err != nil {
+			t.Error(err)
+		}
+		done <- rec
+	}()
+	time.Sleep(400 * time.Millisecond)
+	released := time.Now()
+	if err := tx.Commit(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	rec := <-done
+	if len(rec.Events) != 1 || rec.Events[0].RecordedAt.Before(released.Add(-50*time.Millisecond)) {
+		t.Fatalf("recorded_at %v is before the lock was released at %v", rec.Events, released)
 	}
 }

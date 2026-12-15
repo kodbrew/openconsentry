@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
+	"errors"
+	"fmt"
 	"net/http"
 
 	"github.com/google/uuid"
@@ -87,4 +89,60 @@ func (s *Store) tombstoneImports(ctx context.Context, q Q, workspaceID uuid.UUID
 		}
 	}
 	return nil
+}
+
+// tombstoneKeyFingerprint identifies the tombstone key without revealing it.
+func (s *Store) tombstoneKeyFingerprint() ([]byte, error) {
+	if len(s.TombstoneKey) < MinTombstoneKeyLength {
+		return nil, ErrNoTombstoneKey
+	}
+	m := hmac.New(sha256.New, s.TombstoneKey)
+	m.Write([]byte("openconsentry.tombstone-key-check.v1"))
+	return m.Sum(nil), nil
+}
+
+// ErrTombstoneKeyChanged means the server was started with a tombstone key
+// other than the one the database's tombstones were made with.
+var ErrTombstoneKeyChanged = errors.New("OC_TOMBSTONE_KEY is not the key this database was used with. " +
+	"With another key, tombstones of erased customers are no longer recognized and their decisions could be imported again, " +
+	"so the server does not start. Restore the previous key; to change it on purpose, run `openconsentry tombstone-key replace --confirm` " +
+	"(see the configuration docs)")
+
+// CheckTombstoneKey records the tombstone key's fingerprint on first use and
+// afterwards refuses a different key.
+func (s *Store) CheckTombstoneKey(ctx context.Context, q Q) error {
+	fp, err := s.tombstoneKeyFingerprint()
+	if err != nil {
+		return err
+	}
+	if _, err := q.Exec(ctx, `INSERT INTO tombstone_key_check (fingerprint) VALUES ($1) ON CONFLICT (id) DO NOTHING`, fp); err != nil {
+		return fmt.Errorf("record tombstone key fingerprint: %w", err)
+	}
+	var stored []byte
+	if err := q.QueryRow(ctx, `SELECT fingerprint FROM tombstone_key_check`).Scan(&stored); err != nil {
+		return err
+	}
+	if !hmac.Equal(stored, fp) {
+		return ErrTombstoneKeyChanged
+	}
+	return nil
+}
+
+// ReplaceTombstoneKey makes the current key the database's tombstone key.
+// Existing tombstones, made with the previous key, stop being recognized.
+// It returns the number of tombstones affected and writes an audit entry.
+func (s *Store) ReplaceTombstoneKey(ctx context.Context, q Q) (int64, error) {
+	fp, err := s.tombstoneKeyFingerprint()
+	if err != nil {
+		return 0, err
+	}
+	var n int64
+	if err := q.QueryRow(ctx, `SELECT count(*) FROM import_tombstones`).Scan(&n); err != nil {
+		return 0, err
+	}
+	if _, err := q.Exec(ctx, `INSERT INTO tombstone_key_check (fingerprint) VALUES ($1)
+		ON CONFLICT (id) DO UPDATE SET fingerprint = EXCLUDED.fingerprint, set_at = now()`, fp); err != nil {
+		return 0, err
+	}
+	return n, s.Audit(ctx, q, nil, nil, "tombstone_key.replaced", "", map[string]any{"tombstones_no_longer_recognized": n})
 }

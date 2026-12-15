@@ -77,19 +77,20 @@ func TestImportIDLeavesTheChainAndIsErased(t *testing.T) {
 	}
 }
 
-// An export checks its own customer's events and the chain head, not the
-// whole chain, so it neither waits for nor fails on other customers' events.
+// An export checks its own customer's events, their neighbours and the chain
+// head, not the whole chain, so it neither waits for nor fails on other
+// customers' events elsewhere in the chain.
 func TestExportChecksOnlyItsCustomer(t *testing.T) {
 	f := setup(t)
 	terms := f.doc("terms", "<p>v1</p>")
 	f.gate("signup", store.GateDocumentSpec{DocumentID: terms.ID, Required: true})
-	for _, u := range []string{"a", "b", "c"} {
+	for _, u := range []string{"a", "b", "c", "d"} {
 		f.accept("signup", u, f.check("signup", u).Pending...)
 	}
 	if _, err := f.st.Pool.Exec(f.ctx, `ALTER TABLE consent_events DISABLE TRIGGER consent_events_append_only`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.st.Pool.Exec(f.ctx, `UPDATE consent_events SET action = 'declined' WHERE seq = 2`); err != nil {
+	if _, err := f.st.Pool.Exec(f.ctx, `UPDATE consent_events SET action = 'declined' WHERE seq = 3`); err != nil {
 		t.Fatal(err)
 	}
 	export := func(cust string) consent.Export {
@@ -104,11 +105,15 @@ func TestExportChecksOnlyItsCustomer(t *testing.T) {
 		return exp
 	}
 	a := export("a")
-	if !a.Chain.OK || a.Chain.Scope != "customer" || a.Chain.Events != 1 || a.Chain.HeadSeq != 3 || a.Chain.PersonalChecked != 1 {
+	if !a.Chain.OK || a.Chain.Scope != "customer" || a.Chain.Events != 1 || a.Chain.HeadSeq != 4 || a.Chain.PersonalChecked != 1 {
 		t.Fatalf("export of an untouched customer: %+v", a.Chain)
 	}
-	if b := export("b"); b.Chain.OK || b.Chain.FirstBad != 2 {
-		t.Fatalf("tampered event of the exported customer not reported: %+v", b.Chain)
+	if c := export("c"); c.Chain.OK || c.Chain.FirstBad != 3 {
+		t.Fatalf("tampered event of the exported customer not reported: %+v", c.Chain)
+	}
+	// A tampered neighbour is reported too: its link comes from its hashed text.
+	if b := export("b"); b.Chain.OK || b.Chain.FirstBad != 3 || !strings.HasPrefix(b.Chain.Problem, "neighbouring event: ") {
+		t.Fatalf("tampered neighbour not reported: %+v", b.Chain)
 	}
 	// The head must be the stored hash of the event at its position.
 	if _, err := f.st.Pool.Exec(f.ctx, `UPDATE chain_heads SET hash = sha256('x')`); err != nil {

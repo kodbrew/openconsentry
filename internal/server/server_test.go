@@ -827,13 +827,14 @@ func TestImportKeys(t *testing.T) {
 	// it took effect, and that it is backdated.
 	st, body = apiCall(t, base, app.Secret, "GET", "/v1/documents/terms", nil, nil)
 	pub, _ := time.Parse(time.RFC3339Nano, fmt.Sprint(body["published_at"]))
-	eff, _ := time.Parse(time.RFC3339Nano, fmt.Sprint(body["effective_at"]))
-	if st != 200 || body["backdated"] != true || !eff.Equal(time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)) || time.Since(pub) > time.Hour || time.Since(pub) < -time.Hour {
+	// Times are always written in UTC, whatever the server's time zone.
+	if st != 200 || body["backdated"] != true || body["effective_at"] != "2024-01-01T00:00:00Z" || !strings.HasSuffix(fmt.Sprint(body["published_at"]), "Z") ||
+		time.Since(pub) > time.Hour || time.Since(pub) < -time.Hour {
 		t.Fatalf("document: %d %v", st, body)
 	}
 	var details string
 	if err := e.st.Pool.QueryRow(context.Background(), `SELECT details::text FROM audit_log WHERE action = 'version.published'`).Scan(&details); err != nil ||
-		!strings.Contains(details, `"backdated": true`) || !strings.Contains(details, `"published_at"`) || !strings.Contains(details, `"effective_at"`) {
+		!strings.Contains(details, `"backdated": true`) || !strings.Contains(details, `"published_at"`) || !strings.Contains(details, `"effective_at": "2024-01-01T00:00:00Z"`) {
 		t.Fatalf("audit of the publication: %s %v", details, err)
 	}
 	// A browser's User-Agent header may hold any bytes. It is stored cut to

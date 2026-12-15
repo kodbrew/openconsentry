@@ -273,8 +273,11 @@ CREATE INDEX import_refs_customer_idx ON import_refs (customer_id);
 -- bring an erased person back. ref is an HMAC of system || 0x00 || id keyed
 -- with a per-workspace key derived from the server's tombstone key
 -- (OC_TOMBSTONE_KEY), which is never stored in the database: a dump alone
--- does not allow guessing ids against these rows. Nothing here links to a
--- customer.
+-- does not allow guessing ids against these rows. No column names a
+-- customer, but the limits are: a row is written in the same transaction as
+-- its erasure (so commit time and order can tie it to the erasure's audit
+-- entry), and whoever holds both the key and the database can test a guessed
+-- low-entropy source id (a row number, an email) against these rows.
 CREATE TABLE import_tombstones (
     workspace_id uuid NOT NULL REFERENCES workspaces ON DELETE CASCADE,
     mode         text NOT NULL CHECK (mode IN ('live', 'test')),
@@ -389,22 +392,50 @@ BEGIN
                 USING ERRCODE = 'check_violation';
         END IF;
         IF NEW.status = 'published' THEN
-            -- Publication rules. published_at is the database clock of the
-            -- publishing transaction; nobody can choose it.
-            IF NEW.published_at IS DISTINCT FROM now() THEN
-                RAISE EXCEPTION 'openconsentry: published_at of version % must be the time of publication', NEW.id
+            -- Publication rules. They read other rows, so they need to see
+            -- the latest committed state under the document's lock: a
+            -- REPEATABLE READ or SERIALIZABLE snapshot could miss decisions
+            -- recorded after it was taken.
+            IF current_setting('transaction_isolation') <> 'read committed' THEN
+                RAISE EXCEPTION 'openconsentry: publish versions in a READ COMMITTED transaction'
+                    USING ERRCODE = 'insufficient_privilege';
+            END IF;
+            -- Recording, withdrawing and importing share-lock the document,
+            -- so the checks below are ordered against them.
+            PERFORM 1 FROM documents WHERE id = NEW.document_id FOR UPDATE;
+            -- published_at is the database clock at this moment, never the
+            -- caller's value nor the transaction's start: nobody can choose
+            -- it. Without an effective time the version takes effect now.
+            NEW.published_at := clock_timestamp();
+            IF NEW.effective_at IS NULL THEN
+                NEW.effective_at := NEW.published_at;
+            END IF;
+            -- Every stored text hash is the SHA-256 of its text.
+            IF EXISTS (SELECT 1 FROM version_contents WHERE version_id = NEW.id
+                       AND sha256 <> sha256(convert_to(body_html, 'UTF8'))) THEN
+                RAISE EXCEPTION 'openconsentry: version % has a content hash that does not match its text', NEW.id
                     USING ERRCODE = 'check_violation';
             END IF;
-            -- Versions take effect in the order of their numbers.
+            -- Versions are published in the order of their numbers and take
+            -- effect in that order.
+            IF EXISTS (SELECT 1 FROM document_versions WHERE document_id = NEW.document_id
+                       AND status = 'published' AND number >= NEW.number) THEN
+                RAISE EXCEPTION 'openconsentry: version % must have a higher number than every published version', NEW.id
+                    USING ERRCODE = 'check_violation';
+            END IF;
             SELECT max(effective_at) INTO last_effective FROM document_versions
                 WHERE document_id = NEW.document_id AND status = 'published' AND id <> NEW.id;
             IF last_effective IS NOT NULL AND NEW.effective_at <= last_effective THEN
                 RAISE EXCEPTION 'openconsentry: version % must take effect after %', NEW.id, last_effective
                     USING ERRCODE = 'check_violation';
             END IF;
-            -- A sanity bound against mistyped years (0201 for 2021).
+            -- Sanity bounds against mistyped years (0201 for 2021, 2205 for 2025).
             IF NEW.effective_at < timestamptz '2000-01-01 00:00:00+00' THEN
                 RAISE EXCEPTION 'openconsentry: version % cannot take effect before 2000', NEW.id
+                    USING ERRCODE = 'check_violation';
+            END IF;
+            IF NEW.effective_at > NEW.published_at + interval '10 years' THEN
+                RAISE EXCEPTION 'openconsentry: version % cannot take effect more than 10 years after publication', NEW.id
                     USING ERRCODE = 'check_violation';
             END IF;
             -- Imported decisions already point at an earlier version for
@@ -419,7 +450,7 @@ BEGIN
             -- A past effective time (beyond one minute of clock tolerance) is
             -- only for texts of an earlier system, before any decision about
             -- the document was recorded here.
-            IF NEW.effective_at < now() - interval '1 minute' AND EXISTS (
+            IF NEW.effective_at < NEW.published_at - interval '1 minute' AND EXISTS (
                 SELECT 1 FROM consent_events
                 WHERE version_id IN (SELECT id FROM document_versions WHERE document_id = NEW.document_id)
                   AND source <> 'import') THEN
@@ -435,6 +466,33 @@ END $$;
 CREATE TRIGGER document_versions_guard
     BEFORE INSERT OR UPDATE OR DELETE ON document_versions
     FOR EACH ROW EXECUTE FUNCTION oc_guard_version();
+
+-- A fingerprint of the tombstone key, HMAC-SHA256(key,
+-- "openconsentry.tombstone-key-check.v1"), so a server started with another
+-- key refuses to run instead of silently making every tombstone ineffective.
+-- It is not the key and does not reveal it.
+CREATE TABLE tombstone_key_check (
+    id          boolean PRIMARY KEY DEFAULT true CHECK (id),
+    fingerprint bytea NOT NULL CHECK (length(fingerprint) = 32),
+    set_at      timestamptz NOT NULL DEFAULT now()
+);
+
+-- Tombstones are never changed or removed, except with their workspace.
+CREATE FUNCTION oc_guard_tombstone() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF TG_OP = 'DELETE' AND NOT EXISTS (SELECT 1 FROM workspaces WHERE id = OLD.workspace_id) THEN
+        RETURN OLD; -- the workspace is being deleted (ON DELETE CASCADE)
+    END IF;
+    RAISE EXCEPTION 'openconsentry: % on import_tombstones is not allowed', TG_OP
+        USING ERRCODE = 'insufficient_privilege';
+END $$;
+
+CREATE TRIGGER import_tombstones_guard
+    BEFORE UPDATE OR DELETE ON import_tombstones
+    FOR EACH ROW EXECUTE FUNCTION oc_guard_tombstone();
+CREATE TRIGGER import_tombstones_no_truncate
+    BEFORE TRUNCATE ON import_tombstones
+    FOR EACH STATEMENT EXECUTE FUNCTION oc_reject_change();
 
 -- Content belongs to one version for good: moving a row to another version
 -- would let a draft's text replace a published one.

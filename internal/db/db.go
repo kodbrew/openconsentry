@@ -3,14 +3,18 @@ package db
 
 import (
 	"context"
+	"crypto/sha256"
 	"embed"
+	"encoding/hex"
 	"fmt"
 	"io/fs"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/exaring/otelpgx"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -30,6 +34,13 @@ func Open(ctx context.Context, url, appName string) (*pgxpool.Pool, error) {
 		cfg.ConnConfig.RuntimeParams["application_name"] = appName
 	}
 	cfg.ConnConfig.RuntimeParams["timezone"] = "UTC"
+	// Times read from the database are in UTC whatever the server's own time
+	// zone is, so every JSON response and export writes them with "Z".
+	cfg.AfterConnect = func(_ context.Context, conn *pgx.Conn) error {
+		conn.TypeMap().RegisterType(&pgtype.Type{Name: "timestamptz", OID: pgtype.TimestamptzOID,
+			Codec: &pgtype.TimestamptzCodec{ScanLocation: time.UTC}})
+		return nil
+	}
 	// Spans for SQL statements; query parameters are never recorded.
 	cfg.ConnConfig.Tracer = otelpgx.NewTracer()
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
@@ -47,6 +58,66 @@ func Open(ctx context.Context, url, appName string) (*pgxpool.Pool, error) {
 type Migration struct {
 	Version string
 	SQL     string
+}
+
+// Checksum is the hex SHA-256 of the migration file, recorded when it is
+// applied. A changed file of an applied migration stops the server.
+func (m Migration) Checksum() string {
+	h := sha256.Sum256([]byte(m.SQL))
+	return hex.EncodeToString(h[:])
+}
+
+// checkApplied compares the recorded checksums of applied migrations with the
+// embedded files and returns an error naming the first that differs.
+func checkApplied(migs []Migration, applied map[string]*string) error {
+	for _, m := range migs {
+		sum, ok := applied[m.Version]
+		if !ok {
+			continue
+		}
+		if sum == nil {
+			return fmt.Errorf("migration %s was applied without a recorded checksum; this database was created by an older build, recreate it or migrate it with that build", m.Version)
+		}
+		if *sum != m.Checksum() {
+			return fmt.Errorf("migration %s has changed since it was applied to this database (checksum %s, file %s); the schema no longer matches the code, so the server will not start", m.Version, *sum, m.Checksum())
+		}
+	}
+	return nil
+}
+
+// appliedMigrations reads schema_migrations (empty if it does not exist).
+func appliedMigrations(ctx context.Context, q interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+	Query(context.Context, string, ...any) (pgx.Rows, error)
+}) (map[string]*string, error) {
+	var exists, hasSum bool
+	if err := q.QueryRow(ctx, `SELECT to_regclass('schema_migrations') IS NOT NULL,
+		EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'schema_migrations' AND column_name = 'checksum'
+			AND table_schema = current_schema())`).Scan(&exists, &hasSum); err != nil {
+		return nil, err
+	}
+	out := map[string]*string{}
+	if !exists {
+		return out, nil
+	}
+	sql := `SELECT version, NULL::text FROM schema_migrations`
+	if hasSum {
+		sql = `SELECT version, checksum FROM schema_migrations`
+	}
+	rows, err := q.Query(ctx, sql)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var v string
+		var sum *string
+		if err := rows.Scan(&v, &sum); err != nil {
+			return nil, err
+		}
+		out[v] = sum
+	}
+	return out, rows.Err()
 }
 
 // Migrations returns the embedded migrations in order.
@@ -86,24 +157,27 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) ([]string, error) {
 		return nil, fmt.Errorf("migration lock: %w", err)
 	}
 	defer conn.Exec(context.WithoutCancel(ctx), `SELECT pg_advisory_unlock($1)`, migrationLockID) //nolint:errcheck
+	done, err := appliedMigrations(ctx, conn)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkApplied(migs, done); err != nil {
+		return nil, err
+	}
 	if _, err := conn.Exec(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (
-		version text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())`); err != nil {
+		version text PRIMARY KEY, checksum text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now())`); err != nil {
 		return nil, fmt.Errorf("create schema_migrations: %w", err)
 	}
 	var applied []string
 	for _, m := range migs {
-		var exists bool
-		if err := conn.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE version = $1)`, m.Version).Scan(&exists); err != nil {
-			return applied, err
-		}
-		if exists {
+		if _, ok := done[m.Version]; ok {
 			continue
 		}
 		err := pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error {
 			if _, err := tx.Exec(ctx, m.SQL); err != nil {
 				return err
 			}
-			_, err := tx.Exec(ctx, `INSERT INTO schema_migrations (version) VALUES ($1)`, m.Version)
+			_, err := tx.Exec(ctx, `INSERT INTO schema_migrations (version, checksum) VALUES ($1, $2)`, m.Version, m.Checksum())
 			return err
 		})
 		if err != nil {
@@ -114,33 +188,23 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) ([]string, error) {
 	return applied, nil
 }
 
-// Pending reports migrations that have not been applied yet.
+// Pending reports migrations that have not been applied yet. It fails when
+// an applied migration's file has changed since it was applied.
 func Pending(ctx context.Context, pool *pgxpool.Pool) ([]string, error) {
 	migs, err := Migrations()
 	if err != nil {
 		return nil, err
 	}
-	var exists bool
-	if err := pool.QueryRow(ctx, `SELECT to_regclass('schema_migrations') IS NOT NULL`).Scan(&exists); err != nil {
+	done, err := appliedMigrations(ctx, pool)
+	if err != nil {
 		return nil, err
 	}
-	done := map[string]bool{}
-	if exists {
-		rows, err := pool.Query(ctx, `SELECT version FROM schema_migrations`)
-		if err != nil {
-			return nil, err
-		}
-		vs, err := pgx.CollectRows(rows, pgx.RowTo[string])
-		if err != nil {
-			return nil, err
-		}
-		for _, v := range vs {
-			done[v] = true
-		}
+	if err := checkApplied(migs, done); err != nil {
+		return nil, err
 	}
 	var out []string
 	for _, m := range migs {
-		if !done[m.Version] {
+		if _, ok := done[m.Version]; !ok {
 			out = append(out, m.Version)
 		}
 	}

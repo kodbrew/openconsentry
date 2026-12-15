@@ -85,7 +85,39 @@ func (c Config) CheckTombstoneKey() error {
 	if len(c.TombstoneKey) < MinTombstoneKeyLength {
 		return fmt.Errorf("configuration: OC_TOMBSTONE_KEY is required: at least %d characters of random data, e.g. from `openssl rand -hex 32` (keep it outside the database and never change it; see the configuration docs)", MinTombstoneKeyLength)
 	}
+	if weakKey(c.TombstoneKey) {
+		return fmt.Errorf("configuration: OC_TOMBSTONE_KEY looks weak (fewer than %d different characters, or a repeated pattern); use random data, e.g. from `openssl rand -hex 32`", minKeyDistinct)
+	}
 	return nil
+}
+
+// minKeyDistinct is the fewest different characters a tombstone key may
+// have. A hex key of 32 random bytes nearly always has all 16.
+const minKeyDistinct = 10
+
+// weakKey catches keys that are plainly not random: few different
+// characters, or a shorter pattern repeated.
+func weakKey(k string) bool {
+	seen := map[rune]bool{}
+	for _, r := range k {
+		seen[r] = true
+	}
+	if len(seen) < minKeyDistinct {
+		return true
+	}
+	for p := 1; p <= len(k)/2; p++ {
+		repeated := true
+		for i := p; i < len(k); i++ {
+			if k[i] != k[i%p] {
+				repeated = false
+				break
+			}
+		}
+		if repeated {
+			return true
+		}
+	}
+	return false
 }
 
 // OIDCEnabled reports whether OIDC login is configured.

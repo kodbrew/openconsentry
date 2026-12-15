@@ -39,8 +39,22 @@ type Export struct {
 	Current      []store.DocumentState `json:"current_state"`
 	Events       []store.Event         `json:"events"`
 	Versions     []ExportVersion       `json:"versions"`
-	Chain        store.ChainReport     `json:"chain"`
-	Verification []string              `json:"verification"`
+	// History lists every published version of the documents the events
+	// are about, so the version in effect at any time can be worked out.
+	History      []VersionTimes    `json:"version_history"`
+	Chain        store.ChainReport `json:"chain"`
+	Verification []string          `json:"verification"`
+}
+
+// VersionTimes is one published version of a document involved in an export.
+type VersionTimes struct {
+	Document    string    `json:"document"`
+	DocumentID  uuid.UUID `json:"document_id"`
+	VersionID   uuid.UUID `json:"version_id"`
+	Version     int       `json:"version"`
+	EffectiveAt time.Time `json:"effective_at"`
+	PublishedAt time.Time `json:"published_at"`
+	Backdated   bool      `json:"backdated"`
 }
 
 // ExportWorkspace identifies the workspace.
@@ -57,8 +71,8 @@ var verificationSteps = []string{
 	"The canonical JSON fields equal the event fields (id, seq, customer_id, document, version_id, action, timestamps and the *_hash fields).",
 	"Personal values are not in the chain. HMAC-SHA256 keyed with customer_salt (hex-decoded) over the UTF-8 bytes of customer and metadata equals subject_hash and metadata_hash; keyed with the event's network_key over ip and user_agent it equals ip_hash and ua_hash. Erased values and their keys are gone and cannot be checked.",
 	"For an imported event, HMAC-SHA256 keyed with customer_salt over the UTF-8 bytes of import_system, one zero byte and import_id equals import_ref (lowercase hex). The import_id is erased with the customer.",
-	"Events of this customer are a subset of the workspace chain. chain.links has one entry per event: prev_event_hash is the stored hash of the chain event at seq-1 and must equal the event's prev_hash (64 zeros for seq 1); next_prev_hash is the stored prev_hash of the chain event at seq+1 and must equal the event's hash (absent only for the chain head). chain.head_seq and chain.head_hash are the latest event of the whole chain at generation time. chain.scope is \"customer\": the server checked this customer's events, their neighbours and the head, not the whole chain.",
-	"Each version shows effective_at (from when the text applied, as the publisher stated it) and published_at (when it was published, by the server clock, which nobody can set). backdated is true when effective_at is more than one minute before published_at: the text of an earlier system, published so that imported decisions point at the text in force when they were made. A decision recorded in OpenConsentry (source api or client) names the version in effect at its recorded_at.",
+	"Events of this customer are a subset of the workspace chain. chain.neighbours holds the other chain events next to this customer's events (and the chain head) with their canonical text and hash: SHA-256 of each canonical equals its hash. chain.links has one entry per event: prev_event_hash is the hash of the chain event at seq-1 (from this export's events or chain.neighbours; 64 zeros for seq 1) and must equal the event's prev_hash; next_prev_hash is the prev_hash inside the canonical text of the chain event at seq+1 and must equal the event's hash (absent only for the chain head). chain.head_seq and chain.head_hash are the latest event of the whole chain at generation time; head_hash equals the hash of the event at head_seq. chain.scope is \"customer\": the server checked this customer's events, their neighbours and the head, not the whole chain.",
+	"Each version shows effective_at (from when the text applied, as the publisher stated it) and published_at (when it was published, by the server clock, which nobody can set). backdated is true when effective_at is more than one minute before published_at: the text of an earlier system, published so that imported decisions point at the text in force when they were made. version_history lists every published version of the documents involved. A decision recorded in OpenConsentry (source api or client, action accepted or declined) names the version in effect at its recorded_at: the highest-numbered version in version_history whose effective_at is at or before recorded_at, allowing one minute for clock differences. A withdrawal names the version that was accepted, which must have taken effect by its recorded_at.",
 }
 
 // ExportCustomer builds the evidence package for one customer. Everything in
@@ -112,6 +126,26 @@ func (s *Service) exportCustomer(ctx context.Context, q pgx.Tx, sc Scope, custom
 			EffectiveAt: v.EffectiveAt, PublishedAt: v.PublishedAt, Backdated: v.Backdated, Contents: cs,
 		})
 	}
+	history := []VersionTimes{}
+	seenDoc := map[uuid.UUID]bool{}
+	for _, e := range evs {
+		if seenDoc[e.DocumentID] {
+			continue
+		}
+		seenDoc[e.DocumentID] = true
+		vs, err := s.Store.ListVersions(ctx, q, e.DocumentID)
+		if err != nil {
+			return Export{}, err
+		}
+		for i := len(vs) - 1; i >= 0; i-- {
+			v := vs[i]
+			if v.Status != "published" {
+				continue
+			}
+			history = append(history, VersionTimes{Document: e.DocumentKey, DocumentID: e.DocumentID, VersionID: v.ID, Version: v.Number,
+				EffectiveAt: *v.EffectiveAt, PublishedAt: *v.PublishedAt, Backdated: v.Backdated})
+		}
+	}
 	chain, err := s.Store.VerifyCustomerEvents(ctx, q, sc.Workspace.ID, c.Mode, c.Salt, evs)
 	if err != nil {
 		return Export{}, err
@@ -125,7 +159,7 @@ func (s *Service) exportCustomer(ctx context.Context, q pgx.Tx, sc Scope, custom
 	return Export{
 		Format: "openconsentry.export.v1", GeneratedAt: s.Store.Now(),
 		Workspace: ExportWorkspace{ID: sc.Workspace.ID, Slug: sc.Workspace.Slug, Name: sc.Workspace.Name},
-		Mode:      c.Mode, Customer: c, CustomerSalt: hex.EncodeToString(c.Salt), Current: cur, Events: evs, Versions: versions, Chain: chain,
+		Mode:      c.Mode, Customer: c, CustomerSalt: hex.EncodeToString(c.Salt), Current: cur, Events: evs, Versions: versions, History: history, Chain: chain,
 		Verification: verificationSteps,
 	}, nil
 }

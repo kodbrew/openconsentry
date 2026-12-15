@@ -420,6 +420,18 @@ type ChainReport struct {
 	// customer's events in the chain, so both links can be checked without
 	// the rest of the chain.
 	Links []ChainLink `json:"links,omitempty"`
+	// Neighbours holds, in a customer export, the chain events next to the
+	// customer's events (and the head) that are not the customer's own: their
+	// canonical text and hash, so their links can be recomputed offline.
+	Neighbours []NeighbourEvent `json:"neighbours,omitempty"`
+}
+
+// NeighbourEvent is another customer's event next to one of the exported
+// customer's events. Its canonical text holds only ids and keyed hashes.
+type NeighbourEvent struct {
+	Seq       int64  `json:"seq"`
+	Hash      string `json:"hash"`
+	Canonical string `json:"canonical"`
 }
 
 // ChainLink ties one event to its neighbours in the chain.
@@ -726,13 +738,18 @@ func (s *Store) VerifyChain(ctx context.Context, workspaceID uuid.UUID, mode Mod
 }
 
 // VerifyCustomerEvents checks one customer's events inside q, which should be
-// a repeatable-read snapshot: each event's hash and canonical form, that its
-// prev_hash is the stored hash of the event before it in the chain, that the
-// event after it (unless it is the head) stores its hash as prev_hash, and its
-// personal HMACs while the salt exists. It also checks that the chain head
-// names the stored hash of the event at its position. The neighbours' hashes
-// are returned in Links, so the export can be checked in both directions. It
-// does not walk the whole chain and does not wait for a running VerifyChain.
+// a repeatable-read snapshot: each event's hash and canonical form, its
+// personal HMACs while the salt exists, that it names the version in effect
+// when it was recorded (see versionInEffectProblem), and its place in the
+// chain: its prev_hash is the hash of the event before it, and the event after
+// it (unless it is the head) names its hash as prev_hash. Neighbours are read
+// in full and checked like any event (hash and canonical form, without
+// personal values), so their links come from their hashed canonical text, not
+// from a column alone. The neighbours' canonical texts are returned in
+// Neighbours and the links in Links, so an export can be checked offline. It
+// also checks that the chain head names the stored hash of the event at its
+// position. It does not walk the whole chain and does not wait for a running
+// VerifyChain.
 func (s *Store) VerifyCustomerEvents(ctx context.Context, q Q, workspaceID uuid.UUID, mode Mode, salt []byte, evs []Event) (ChainReport, error) {
 	rep := ChainReport{Scope: "customer", Mode: mode, CheckedAt: s.Now().Format(time.RFC3339), HeadHash: hex.EncodeToString(zeroHash)}
 	var headHash []byte
@@ -743,50 +760,69 @@ func (s *Store) VerifyCustomerEvents(ctx context.Context, q Q, workspaceID uuid.
 	if err == nil {
 		rep.HeadHash = hex.EncodeToString(headHash)
 	}
-	// The hash of every event just before one of the customer's (and of the
-	// head), and the prev_hash of every event just after one.
-	var seqs []int64
-	if rep.HeadSeq > 0 {
-		seqs = append(seqs, rep.HeadSeq)
-	}
-	for _, e := range evs {
-		if e.Seq > 1 {
-			seqs = append(seqs, e.Seq-1)
-		}
-		if e.Seq < rep.HeadSeq {
-			seqs = append(seqs, e.Seq+1)
-		}
-	}
-	hashes := map[int64]string{0: hex.EncodeToString(zeroHash)}
-	prevHashes := map[int64]string{}
-	if len(seqs) > 0 {
-		rows, err := q.Query(ctx, `SELECT seq, encode(hash, 'hex'), encode(prev_hash, 'hex') FROM consent_events
-			WHERE workspace_id = $1 AND mode = $2 AND seq = ANY($3)`, workspaceID, mode, seqs)
-		if err != nil {
-			return rep, err
-		}
-		for rows.Next() {
-			var seq int64
-			var h, p string
-			if err := rows.Scan(&seq, &h, &p); err != nil {
-				rows.Close()
-				return rep, err
-			}
-			hashes[seq] = h
-			prevHashes[seq] = p
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
-			return rep, err
-		}
-	}
 	fail := func(seq int64, p string) {
 		if rep.Problem == "" {
 			rep.FirstBad, rep.Problem = seq, p
 		}
 	}
+	// The events just before and after each of the customer's, and the head.
+	own := map[int64]bool{}
+	for _, e := range evs {
+		own[e.Seq] = true
+	}
+	var seqs []int64
+	if rep.HeadSeq > 0 && !own[rep.HeadSeq] {
+		seqs = append(seqs, rep.HeadSeq)
+	}
+	for _, e := range evs {
+		if e.Seq > 1 && !own[e.Seq-1] {
+			seqs = append(seqs, e.Seq-1)
+		}
+		if e.Seq < rep.HeadSeq && !own[e.Seq+1] {
+			seqs = append(seqs, e.Seq+1)
+		}
+	}
+	hashes := map[int64]string{0: hex.EncodeToString(zeroHash)}
+	prevHashes := map[int64]string{}
+	for _, e := range evs {
+		hashes[e.Seq], prevHashes[e.Seq] = e.Hash, e.PrevHash
+	}
+	rep.Neighbours = []NeighbourEvent{}
+	if len(seqs) > 0 {
+		rows, err := q.Query(ctx, `SELECT `+eventCols+eventFrom+` WHERE e.workspace_id = $1 AND e.mode = $2 AND e.seq = ANY($3) ORDER BY e.seq`,
+			workspaceID, mode, seqs)
+		if err != nil {
+			return rep, err
+		}
+		var ns []Event
+		for rows.Next() {
+			n, err := scanEvent(rows)
+			if err != nil {
+				rows.Close()
+				return rep, err
+			}
+			ns = append(ns, n)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return rep, err
+		}
+		var unused int64
+		for _, n := range ns {
+			if p := checkEvent(n, nil, &unused); p != "" {
+				fail(n.Seq, "neighbouring event: "+p)
+				continue
+			}
+			hashes[n.Seq], prevHashes[n.Seq] = n.Hash, n.PrevHash
+			rep.Neighbours = append(rep.Neighbours, NeighbourEvent{Seq: n.Seq, Hash: n.Hash, Canonical: n.Canonical})
+		}
+	}
 	if h, ok := hashes[rep.HeadSeq]; !ok || h != rep.HeadHash {
 		fail(rep.HeadSeq, "chain head hash differs")
+	}
+	versions, err := s.publishedVersionsOf(ctx, q, evs)
+	if err != nil {
+		return rep, err
 	}
 	rep.Links = []ChainLink{}
 	for _, e := range evs {
@@ -820,9 +856,43 @@ func (s *Store) VerifyCustomerEvents(ctx context.Context, q Q, workspaceID uuid.
 		if p := checkEvent(e, salt, &rep.PersonalChecked); p != "" {
 			fail(e.Seq, p)
 		}
+		if p := versionInEffectProblem(e, versions); p != "" {
+			fail(e.Seq, p)
+		}
 	}
 	rep.OK = rep.Problem == ""
 	return rep, nil
+}
+
+// publishedVersionsOf loads the published versions of the documents the
+// events are about.
+func (s *Store) publishedVersionsOf(ctx context.Context, q Q, evs []Event) (map[uuid.UUID][]publishedVersion, error) {
+	out := map[uuid.UUID][]publishedVersion{}
+	var docs []uuid.UUID
+	for _, e := range evs {
+		if _, ok := out[e.DocumentID]; !ok {
+			out[e.DocumentID] = nil
+			docs = append(docs, e.DocumentID)
+		}
+	}
+	if len(docs) == 0 {
+		return out, nil
+	}
+	rows, err := q.Query(ctx, `SELECT document_id, id, number, effective_at FROM document_versions
+		WHERE document_id = ANY($1) AND status = 'published'`, docs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var doc uuid.UUID
+		var v publishedVersion
+		if err := rows.Scan(&doc, &v.id, &v.number, &v.effectiveAt); err != nil {
+			return nil, err
+		}
+		out[doc] = append(out[doc], v)
+	}
+	return out, rows.Err()
 }
 
 // Stats is a workspace overview.

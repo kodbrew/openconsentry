@@ -2,11 +2,13 @@
 package consent
 
 import (
+	"bytes"
 	"context"
 	"crypto/hmac"
 	"encoding/hex"
 	"encoding/json"
 	"net/http"
+	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -387,11 +389,8 @@ func (s *Service) Record(ctx context.Context, sc Scope, in RecordInput, source s
 				inGate[gd.DocumentID] = true
 			}
 		}
-		// One time picks the versions in effect and is the events' recorded_at,
-		// so the evidence always names the version in effect when recorded.
-		at := s.Store.Now()
-		var news []store.NewEvent
-		for _, d := range in.Decisions {
+		docs := make([]store.Document, len(in.Decisions))
+		for i, d := range in.Decisions {
 			doc, err := s.Store.DocumentByKey(ctx, tx, sc.Workspace.ID, d.Document)
 			if err != nil {
 				return err
@@ -399,10 +398,27 @@ func (s *Service) Record(ctx context.Context, sc Scope, in RecordInput, source s
 			if inGate != nil && !inGate[doc.ID] {
 				return apperr.Invalid("document %q is not part of gate %q", doc.Key, in.Gate).With("document", doc.Key)
 			}
-			// Lock the document so a concurrent publication is ordered before or after this check.
-			if _, err := tx.Exec(ctx, `SELECT 1 FROM documents WHERE id = $1 FOR SHARE`, doc.ID); err != nil {
+			docs[i] = doc
+		}
+		// Lock the documents, in id order, so a concurrent publication is
+		// ordered before or after this check.
+		locked := make([]uuid.UUID, len(docs))
+		for i, doc := range docs {
+			locked[i] = doc.ID
+		}
+		sort.Slice(locked, func(a, b int) bool { return bytes.Compare(locked[a][:], locked[b][:]) < 0 })
+		for _, id := range locked {
+			if _, err := tx.Exec(ctx, `SELECT 1 FROM documents WHERE id = $1 FOR SHARE`, id); err != nil {
 				return err
 			}
+		}
+		// One time, taken after the locks, picks the versions in effect and
+		// is the events' recorded_at, so the evidence always names the
+		// version in effect when recorded.
+		at := s.Store.Now()
+		var news []store.NewEvent
+		for i, d := range in.Decisions {
+			doc := docs[i]
 			r, err := s.resolveAt(ctx, tx, sc.Workspace, doc.ID, lang, at)
 			if err != nil {
 				return err

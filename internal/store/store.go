@@ -30,6 +30,9 @@ type Store struct {
 	// source ids leave (see ImportTombstone). It comes from the server's
 	// configuration and is never stored in the database.
 	TombstoneKey []byte
+	// PublishLockTimeout bounds the wait for a document's lock when
+	// publishing.
+	PublishLockTimeout time.Duration
 	// verifying holds the chains being verified; a full verification is costly,
 	// so concurrent requests for the same chain are refused instead of stacked.
 	verifying sync.Map
@@ -37,7 +40,8 @@ type Store struct {
 
 // New returns a Store.
 func New(pool *pgxpool.Pool) *Store {
-	return &Store{Pool: pool, Now: func() time.Time { return time.Now().UTC().Truncate(time.Microsecond) }}
+	return &Store{Pool: pool, Now: func() time.Time { return time.Now().UTC().Truncate(time.Microsecond) },
+		PublishLockTimeout: 5 * time.Second}
 }
 
 // Tx runs fn in a transaction.
@@ -77,6 +81,11 @@ func isUnique(err error) bool {
 func isFK(err error) bool {
 	var pe *pgconn.PgError
 	return errors.As(err, &pe) && pe.Code == "23503"
+}
+
+func isLockTimeout(err error) bool {
+	var pe *pgconn.PgError
+	return errors.As(err, &pe) && pe.Code == "55P03"
 }
 
 func isCheck(err error) bool {
