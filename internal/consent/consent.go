@@ -8,9 +8,11 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"net/http"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
@@ -365,6 +367,72 @@ type RecordInput struct {
 	IP             string          `json:"ip"`
 	UserAgent      string          `json:"user_agent"`
 	Metadata       json.RawMessage `json:"metadata"`
+	// Presentation says how the app presented the decisions. Optional:
+	// without it nothing about the presentation is stored. (omitempty keeps
+	// the idempotency fingerprint of requests without it as it was.)
+	Presentation *Presentation `json:"presentation,omitempty"`
+}
+
+// Presentation is how the app presented the decisions of one request.
+type Presentation struct {
+	// Method is explicit (the customer decided about the documents
+	// themselves) or clickwrap (they accepted them with the button that
+	// completes an action, such as "Buy").
+	Method string `json:"method"`
+	// ActionLabel is the button's label as the customer saw it, at most 80
+	// characters. Required for clickwrap.
+	ActionLabel string `json:"action_label"`
+	// Surface names where the button was, such as "paywall": at most 40 of
+	// a-z, 0-9, _ and -.
+	Surface string `json:"surface"`
+	// LinksShown is true when every document was shown as a link the
+	// customer could open. False when not sent.
+	LinksShown bool `json:"links_shown"`
+	// OpenedDocuments lists the keys of the documents the customer opened;
+	// each must be one of the request's decisions.
+	OpenedDocuments []string `json:"opened_documents"`
+}
+
+var surfaceRe = regexp.MustCompile(`^[a-z0-9_-]{0,40}$`)
+
+// check validates a presentation against the request's decisions and returns
+// the set of opened documents.
+func (p *Presentation) check(decisions []DecisionInput) (map[string]bool, error) {
+	switch p.Method {
+	case store.PresentationExplicit, store.PresentationClickwrap:
+	default:
+		return nil, apperr.Invalid("presentation.method must be explicit or clickwrap")
+	}
+	if !storableText(p.ActionLabel) || utf8.RuneCountInString(p.ActionLabel) > 80 ||
+		strings.IndexFunc(p.ActionLabel, unicode.IsControl) >= 0 || strings.TrimSpace(p.ActionLabel) != p.ActionLabel {
+		return nil, apperr.Invalid("presentation.action_label must be at most 80 characters of text, without control characters or surrounding spaces")
+	}
+	if p.Method == store.PresentationClickwrap && p.ActionLabel == "" {
+		return nil, apperr.Invalid("presentation.action_label is required for clickwrap: the label of the button the customer pressed")
+	}
+	if !surfaceRe.MatchString(p.Surface) {
+		return nil, apperr.Invalid("presentation.surface must be at most 40 of a-z, 0-9, _ and -")
+	}
+	inRequest := map[string]bool{}
+	for _, d := range decisions {
+		inRequest[d.Document] = true
+	}
+	opened := map[string]bool{}
+	for _, k := range p.OpenedDocuments {
+		if !inRequest[k] {
+			return nil, apperr.Invalid("presentation.opened_documents may name only documents of this request's decisions").With("document", k)
+		}
+		opened[k] = true
+	}
+	if p.Method == store.PresentationClickwrap {
+		for _, d := range decisions {
+			if d.Action != "accept" {
+				return nil, apperr.Invalid("clickwrap records acceptances only; ask about %q separately to record a decline", d.Document).
+					With("document", d.Document)
+			}
+		}
+	}
+	return opened, nil
 }
 
 // Receipt is the result of recording.
@@ -451,6 +519,12 @@ func (s *Service) Record(ctx context.Context, sc Scope, in RecordInput, source s
 		}
 		seenDoc[d.Document] = true
 	}
+	var opened map[string]bool
+	if in.Presentation != nil {
+		if opened, err = in.Presentation.check(in.Decisions); err != nil {
+			return Receipt{}, err
+		}
+	}
 	lang := NormalizeLanguage(sc.Workspace, in.Language)
 	fp := in
 	fp.IP, fp.UserAgent = "", ""
@@ -506,6 +580,21 @@ func (s *Service) Record(ctx context.Context, sc Scope, in RecordInput, source s
 			}
 			docs[i] = doc
 		}
+		// Consent is never accepted with clickwrap: only contracts and
+		// notices may be.
+		if p := in.Presentation; p != nil && p.Method == store.PresentationClickwrap {
+			var explicit []string
+			for _, doc := range docs {
+				if doc.Category != store.CategoryContract && doc.Category != store.CategoryNotice {
+					explicit = append(explicit, doc.Key)
+				}
+			}
+			if len(explicit) > 0 {
+				return apperr.New(http.StatusUnprocessableEntity, "consent_requires_explicit",
+					"%s cannot be accepted with clickwrap: consent needs its own explicit decision", strings.Join(explicit, ", ")).
+					With("documents", explicit)
+			}
+		}
 		// Lock the documents, in id order, so a concurrent publication is
 		// ordered before or after this check.
 		locked := make([]uuid.UUID, len(docs))
@@ -542,11 +631,16 @@ func (s *Service) Record(ctx context.Context, sc Scope, in RecordInput, source s
 			if d.Action == "decline" {
 				action = "declined"
 			}
-			news = append(news, store.NewEvent{
-				Customer: cust, DocumentID: doc.ID, DocumentKey: doc.Key, VersionID: r.version.ID, VersionNumber: r.version.Number,
+			ne := store.NewEvent{
+				Customer: cust, DocumentID: doc.ID, DocumentKey: doc.Key, DocumentName: doc.Name, VersionID: r.version.ID, VersionNumber: r.version.Number,
 				Language: r.content.Language, SHA256: sum, Action: action, GateKey: in.Gate, Source: source,
 				IP: clipText(in.IP, 64), UserAgent: clipText(in.UserAgent, 512), Metadata: md,
-			})
+			}
+			if p := in.Presentation; p != nil {
+				ne.Presentation = &store.Presentation{Method: p.Method, ActionLabel: p.ActionLabel, Surface: p.Surface,
+					LinksShown: p.LinksShown, DocumentOpened: opened[doc.Key]}
+			}
+			news = append(news, ne)
 		}
 		evs, err := s.Store.AppendEventsAt(ctx, tx, sc.Workspace.ID, sc.Mode, at, news)
 		if err != nil {
@@ -645,7 +739,7 @@ func (s *Service) Withdraw(ctx context.Context, sc Scope, in WithdrawInput, sour
 		}
 		sum, _ := hex.DecodeString(accepted.SHA256)
 		evs, err := s.Store.AppendEvents(ctx, tx, sc.Workspace.ID, sc.Mode, []store.NewEvent{{
-			Customer: cust, DocumentID: doc.ID, DocumentKey: doc.Key, VersionID: versionID, VersionNumber: accepted.VersionNumber,
+			Customer: cust, DocumentID: doc.ID, DocumentKey: doc.Key, DocumentName: doc.Name, VersionID: versionID, VersionNumber: accepted.VersionNumber,
 			Language: accepted.Language, SHA256: sum, Action: "withdrawn", Source: source,
 			IP: clipText(in.IP, 64), UserAgent: clipText(in.UserAgent, 512), Metadata: md,
 		}})

@@ -550,6 +550,7 @@ func (s *Server) clientRecord(w http.ResponseWriter, r *http.Request) error {
 		Decisions      []consent.DecisionInput `json:"decisions"`
 		IdempotencyKey string                  `json:"idempotency_key"`
 		Metadata       json.RawMessage         `json:"metadata"`
+		Presentation   *consent.Presentation   `json:"presentation"`
 	}
 	if err := httpx.Decode(r, &b); err != nil {
 		return err
@@ -557,7 +558,7 @@ func (s *Server) clientRecord(w http.ResponseWriter, r *http.Request) error {
 	ip, ua := s.network(r)
 	rec, err := s.Consent.Record(r.Context(), scopeFrom(r.Context()), consent.RecordInput{
 		Customer: customerFrom(r.Context()).ExternalID, Gate: b.Gate, Language: b.Language, Decisions: b.Decisions,
-		IdempotencyKey: b.IdempotencyKey, IP: ip, UserAgent: ua, Metadata: b.Metadata,
+		IdempotencyKey: b.IdempotencyKey, IP: ip, UserAgent: ua, Metadata: b.Metadata, Presentation: b.Presentation,
 	}, "client")
 	if err != nil {
 		return err

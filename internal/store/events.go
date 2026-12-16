@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -58,9 +59,79 @@ type Event struct {
 	// ImportID is the decision's id in the source system, from the erasable
 	// import_refs table; empty once the customer is erased. Not evidence.
 	ImportID string `json:"import_id,omitempty"`
+	// How the decision was presented, when the application said so with
+	// the request; empty (and absent from the canonical form) otherwise.
+	// PresentationMethod is explicit or clickwrap; ActionLabel is the label of
+	// the button the customer used and Surface where it was; LinksShown says
+	// whether the documents were shown as links, and DocumentOpened whether
+	// the customer opened this event's document.
+	PresentationMethod string `json:"presentation_method,omitempty"`
+	ActionLabel        string `json:"action_label,omitempty"`
+	Surface            string `json:"surface,omitempty"`
+	LinksShown         *bool  `json:"links_shown,omitempty"`
+	DocumentOpened     *bool  `json:"document_opened,omitempty"`
 	// Display names, current at read time; not evidence.
 	DocumentName string `json:"document_name"`
 	GateName     string `json:"gate_name"`
+	// PresentationText says in plain words how the decision was presented,
+	// from the fields above and the current document name; not evidence.
+	PresentationText string `json:"presentation_text,omitempty"`
+}
+
+// Presentation methods.
+const (
+	PresentationExplicit  = "explicit"
+	PresentationClickwrap = "clickwrap"
+)
+
+// Presentation is how one decision was presented, as stored with its event.
+type Presentation struct {
+	Method         string
+	ActionLabel    string
+	Surface        string
+	LinksShown     bool
+	DocumentOpened bool
+}
+
+// DescribePresentation says in plain words how an event's decision was
+// presented, for example: Clickwrap: 'Satın al' on paywall. Links shown.
+// Terms of use opened. It is empty for events recorded without a presentation.
+func DescribePresentation(e Event) string {
+	if e.PresentationMethod == "" {
+		return ""
+	}
+	var b strings.Builder
+	if e.PresentationMethod == PresentationClickwrap {
+		b.WriteString("Clickwrap")
+	} else {
+		b.WriteString("Explicit choice")
+	}
+	if e.ActionLabel != "" {
+		b.WriteString(": '" + e.ActionLabel + "'")
+	}
+	if e.Surface != "" {
+		b.WriteString(" on " + e.Surface)
+	}
+	b.WriteString(".")
+	if e.LinksShown != nil {
+		if *e.LinksShown {
+			b.WriteString(" Links shown.")
+		} else {
+			b.WriteString(" Links not shown.")
+		}
+	}
+	if e.DocumentOpened != nil {
+		name := e.DocumentName
+		if name == "" {
+			name = e.DocumentKey
+		}
+		if *e.DocumentOpened {
+			b.WriteString(" " + name + " opened.")
+		} else {
+			b.WriteString(" " + name + " not opened.")
+		}
+	}
+	return b.String()
 }
 
 // MarshalJSON exposes metadata as raw JSON (null once erased).
@@ -78,9 +149,11 @@ func (e Event) MarshalJSON() ([]byte, error) {
 
 // NewEvent is the input to AppendEvents.
 type NewEvent struct {
-	Customer      Customer
-	DocumentID    uuid.UUID
-	DocumentKey   string
+	Customer    Customer
+	DocumentID  uuid.UUID
+	DocumentKey string
+	// DocumentName is for display in the returned event only; it is not hashed.
+	DocumentName  string
 	VersionID     uuid.UUID
 	VersionNumber int
 	Language      string
@@ -95,6 +168,9 @@ type NewEvent struct {
 	// Imports only (Source "import").
 	ImportSystem string
 	ImportID     string
+	// Presentation is how the decision was presented; nil when the request
+	// did not say.
+	Presentation *Presentation
 }
 
 // canonicalV1 fixes field order for hashing. Do not reorder.
@@ -124,6 +200,14 @@ type canonicalV1 struct {
 	// Present only on imported events, so other events hash as before.
 	ImportSystem string `json:"import_system,omitempty"`
 	ImportRef    string `json:"import_ref,omitempty"`
+	// Present only on events recorded with a presentation, so other events
+	// hash as before. links_shown and document_opened are then always
+	// present, true or false.
+	PresentationMethod string `json:"presentation_method,omitempty"`
+	ActionLabel        string `json:"action_label,omitempty"`
+	Surface            string `json:"surface,omitempty"`
+	LinksShown         *bool  `json:"links_shown,omitempty"`
+	DocumentOpened     *bool  `json:"document_opened,omitempty"`
 }
 
 const tsLayout = "2006-01-02T15:04:05.000000Z"
@@ -133,14 +217,19 @@ func Canonical(e Event) []byte {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
-	_ = enc.Encode(canonicalV1{
+	c := canonicalV1{
 		V: 1, ID: e.ID.String(), Workspace: e.WorkspaceID.String(), Mode: string(e.Mode), Seq: e.Seq,
 		CustomerID: e.CustomerID.String(), SubjectHash: e.SubjectHash, Document: e.DocumentKey, DocumentID: e.DocumentID.String(),
 		VersionID: e.VersionID.String(), Version: e.VersionNumber, Language: e.Language, SHA256: e.SHA256,
 		Action: e.Action, Gate: e.GateKey, Source: e.Source, IPHash: e.IPHash, UAHash: e.UAHash, MetadataHash: e.MetadataHash,
 		OccurredAt: e.OccurredAt.UTC().Format(tsLayout), RecordedAt: e.RecordedAt.UTC().Format(tsLayout), PrevHash: e.PrevHash,
 		ImportSystem: e.ImportSystem, ImportRef: e.ImportRef,
-	})
+	}
+	if e.PresentationMethod != "" {
+		c.PresentationMethod, c.ActionLabel, c.Surface = e.PresentationMethod, e.ActionLabel, e.Surface
+		c.LinksShown, c.DocumentOpened = e.LinksShown, e.DocumentOpened
+	}
+	_ = enc.Encode(c)
 	return bytes.TrimRight(buf.Bytes(), "\n")
 }
 
@@ -218,7 +307,12 @@ func (s *Store) AppendEventsAt(ctx context.Context, tx pgx.Tx, workspaceID uuid.
 			SubjectHash: hex.EncodeToString(subj), IPHash: hex.EncodeToString(iph), UAHash: hex.EncodeToString(uah),
 			MetadataHash: hex.EncodeToString(mdh), NetworkKey: hex.EncodeToString(netKey),
 			OccurredAt: occ.UTC().Truncate(time.Microsecond), RecordedAt: now, PrevHash: hex.EncodeToString(prev),
-			ImportSystem: n.ImportSystem, ImportRef: ref, ImportID: n.ImportID,
+			ImportSystem: n.ImportSystem, ImportRef: ref, ImportID: n.ImportID, DocumentName: n.DocumentName,
+		}
+		if p := n.Presentation; p != nil {
+			links, opened := p.LinksShown, p.DocumentOpened
+			e.PresentationMethod, e.ActionLabel, e.Surface = p.Method, p.ActionLabel, p.Surface
+			e.LinksShown, e.DocumentOpened = &links, &opened
 		}
 		canon := Canonical(e)
 		h := sha256.Sum256(canon)
@@ -226,11 +320,13 @@ func (s *Store) AppendEventsAt(ctx context.Context, tx pgx.Tx, workspaceID uuid.
 		e.Canonical = string(canon)
 		if _, err := tx.Exec(ctx, `INSERT INTO consent_events (id, workspace_id, mode, seq, customer_id, subject_hash,
 			document_id, document_key, version_id, version_number, language, sha256, action, gate_key, source,
-			ip_hash, ua_hash, metadata_hash, occurred_at, recorded_at, prev_hash, hash, canonical, import_system, import_ref)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25)`,
+			ip_hash, ua_hash, metadata_hash, occurred_at, recorded_at, prev_hash, hash, canonical, import_system, import_ref,
+			presentation_method, action_label, surface, links_shown, document_opened)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30)`,
 			e.ID, workspaceID, mode, seq, c.ID, subj, e.DocumentID, e.DocumentKey, e.VersionID, e.VersionNumber,
 			e.Language, n.SHA256, e.Action, e.GateKey, e.Source, iph, uah, mdh,
-			e.OccurredAt, e.RecordedAt, prev, h[:], e.Canonical, e.ImportSystem, e.ImportRef); err != nil {
+			e.OccurredAt, e.RecordedAt, prev, h[:], e.Canonical, e.ImportSystem, e.ImportRef,
+			e.PresentationMethod, e.ActionLabel, e.Surface, e.LinksShown, e.DocumentOpened); err != nil {
 			return nil, err
 		}
 		if n.Source == "import" {
@@ -264,6 +360,7 @@ func (s *Store) AppendEventsAt(ctx context.Context, tx pgx.Tx, workspaceID uuid.
 			return nil, err
 		}
 		prev = h[:]
+		e.PresentationText = DescribePresentation(e)
 		out = append(out, e)
 	}
 	if _, err := tx.Exec(ctx, `UPDATE chain_heads SET seq = $3, hash = $4 WHERE workspace_id = $1 AND mode = $2`,
@@ -279,7 +376,8 @@ const eventCols = `e.id, e.workspace_id, e.mode, e.seq, e.customer_id, coalesce(
 	encode(e.subject_hash, 'hex'), encode(e.ip_hash, 'hex'), encode(e.ua_hash, 'hex'), encode(e.metadata_hash, 'hex'),
 	p.network_erased_at, p.erased_at,
 	e.occurred_at, e.recorded_at, encode(e.prev_hash, 'hex'), encode(e.hash, 'hex'), e.canonical,
-	e.import_system, e.import_ref, coalesce(ir.import_id, ''), coalesce(dn.name, ''), coalesce(gn.name, '')`
+	e.import_system, e.import_ref, coalesce(ir.import_id, ''), coalesce(dn.name, ''), coalesce(gn.name, ''),
+	e.presentation_method, e.action_label, e.surface, e.links_shown, e.document_opened`
 
 // eventFrom also joins the current document and gate names for display; they
 // are not part of the evidence and are not hashed.
@@ -293,7 +391,9 @@ func scanEvent(r pgx.Row) (Event, error) {
 	err := r.Scan(&e.ID, &e.WorkspaceID, &e.Mode, &e.Seq, &e.CustomerID, &e.ExternalID, &e.DocumentID, &e.DocumentKey,
 		&e.VersionID, &e.VersionNumber, &e.Language, &e.SHA256, &e.Action, &e.GateKey, &e.Source, &e.IP, &e.UserAgent,
 		&e.NetworkKey, &e.Metadata, &e.SubjectHash, &e.IPHash, &e.UAHash, &e.MetadataHash, &e.NetworkErased, &e.PersonalErased,
-		&e.OccurredAt, &e.RecordedAt, &e.PrevHash, &e.Hash, &e.Canonical, &e.ImportSystem, &e.ImportRef, &e.ImportID, &e.DocumentName, &e.GateName)
+		&e.OccurredAt, &e.RecordedAt, &e.PrevHash, &e.Hash, &e.Canonical, &e.ImportSystem, &e.ImportRef, &e.ImportID, &e.DocumentName, &e.GateName,
+		&e.PresentationMethod, &e.ActionLabel, &e.Surface, &e.LinksShown, &e.DocumentOpened)
+	e.PresentationText = DescribePresentation(e)
 	return e, err
 }
 

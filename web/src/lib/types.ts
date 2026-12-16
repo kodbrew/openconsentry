@@ -182,6 +182,18 @@ export interface ConsentEvent {
   import_id?: string
   /** HMAC of the source system and id, keyed with the customer's salt: what the chain holds. */
   import_ref?: string
+  /** How the decision was presented; absent on events recorded without it. */
+  presentation_method?: 'explicit' | 'clickwrap'
+  /** The button's words, exactly as shown (clickwrap). */
+  action_label?: string
+  /** Where in the app the decision was made, e.g. "paywall". */
+  surface?: string
+  /** Whether the documents were linked beside the button. */
+  links_shown?: boolean
+  /** Whether this event's document was opened before the decision. */
+  document_opened?: boolean
+  /** The same in one English sentence, as the export shows it. */
+  presentation_text?: string
   ip: string
   user_agent: string
   metadata: Record<string, unknown> | null
