@@ -151,6 +151,11 @@ func TestPublicPage(t *testing.T) {
 	if unknown.status != 404 || unknown.header.Get("Cache-Control") != "no-store" || unknown.header.Get("Content-Security-Policy") != publicdoc.CSP {
 		t.Fatalf("unknown slug: %d %v", unknown.status, unknown.header)
 	}
+	// The 404 is styled like the pages: it names the same stylesheet.
+	if css := regexp.MustCompile(`href="(/doc/assets/[0-9a-f]{16}\.css)"`).FindStringSubmatch(unknown.body); css == nil ||
+		!strings.Contains(p.body, css[1]) {
+		t.Fatalf("404 stylesheet: %s", unknown.body)
+	}
 	same404 := func(what string, p page) {
 		t.Helper()
 		if p.status != 404 || p.body != unknown.body {

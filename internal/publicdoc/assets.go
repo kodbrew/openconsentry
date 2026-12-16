@@ -61,6 +61,9 @@ func init() {
 		panic(err)
 	}
 	addAsset("mark.svg", mark)
+	// The 404 names the stylesheet and icon by their published paths, so it
+	// is rendered once they are known.
+	notFoundPage = renderNotFound()
 }
 
 // assetPath is the published path of a source asset.

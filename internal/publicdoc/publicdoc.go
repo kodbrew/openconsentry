@@ -292,8 +292,11 @@ var templateFS embed.FS
 
 var pageTmpl = template.Must(template.New("page.html").ParseFS(templateFS, "templates/page.html"))
 
-// notFoundPage is rendered once: every 404 is byte for byte the same.
-var notFoundPage = func() []byte {
+// notFoundPage is rendered once, when the assets are loaded (init in
+// assets.go): every 404 is byte for byte the same.
+var notFoundPage []byte
+
+func renderNotFound() []byte {
 	t := template.Must(template.New("notfound.html").ParseFS(templateFS, "templates/notfound.html"))
 	var buf bytes.Buffer
 	if err := t.Execute(&buf, map[string]string{"CSS": assetPath("doc.css"), "Icon": assetPath("mark.svg"),
@@ -301,7 +304,7 @@ var notFoundPage = func() []byte {
 		panic(err)
 	}
 	return buf.Bytes()
-}()
+}
 
 // siteURL is where "Powered by OpenConsentry" points.
 const siteURL = "https://kodbrew.github.io/openconsentry/"

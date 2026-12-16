@@ -107,23 +107,21 @@ export function PublicLinkCard({ detail: d, role }: { detail: DocumentDetail; ro
             <label htmlFor="public-slug" className="block text-[12.5px] font-medium">
               {t('publicLink.slug')}
             </label>
+            <p className="truncate font-mono text-[11.5px] text-muted" title={prefix}>
+              {prefix.replace(/^https?:\/\//, '')}
+            </p>
             <div className="flex items-center gap-2">
-              <div className="flex min-w-0 flex-1 items-center rounded-md border border-rule-strong bg-sheet focus-within:outline-2 focus-within:outline-focus">
-                <span className="max-w-[45%] shrink truncate pl-2.5 font-mono text-[12px] text-muted" title={prefix}>
-                  {prefix.replace(/^https?:\/\//, '')}
-                </span>
-                <Input
-                  id="public-slug"
-                  value={slug}
-                  onChange={(e) => setSlug(e.target.value.toLowerCase())}
-                  disabled={!canChange || busy}
-                  maxLength={40}
-                  spellCheck={false}
-                  autoComplete="off"
-                  aria-invalid={changed && !valid}
-                  className="h-8 min-w-0 flex-1 border-0 bg-transparent pl-0.5 font-mono text-[12px] focus-visible:outline-none"
-                />
-              </div>
+              <Input
+                id="public-slug"
+                value={slug}
+                onChange={(e) => setSlug(e.target.value.toLowerCase())}
+                disabled={!canChange || busy}
+                maxLength={40}
+                spellCheck={false}
+                autoComplete="off"
+                aria-invalid={changed && !valid}
+                className="h-8 min-w-0 flex-1 font-mono text-[12.5px]"
+              />
               {canChange && (
                 <Button size="sm" type="submit" disabled={!changed || !valid || busy}>
                   {t('common.save')}
