@@ -34,7 +34,8 @@ export interface ThemeColors {
 /**
  * A theme as an app passes it: any subset of the tokens per mode, plus the
  * shared corner radius and font family. Unset tokens fall through to the
- * server's theme and then to the OpenConsentry defaults, token by token.
+ * server's theme and then to the OpenConsentry defaults, token by token;
+ * `accent` and `accentForeground` resolve as a pair (see `mergeThemes`).
  */
 export interface ConsentTheme {
   light?: Partial<ThemeColors>
@@ -273,17 +274,33 @@ export function resolveTheme(mode: ColorMode, theme: ConsentTheme = {}): Resolve
  * Pass them in precedence order: the app's code, then the server's theme
  * (see `fromServerTheme`). Unset tokens fall through to the defaults when the
  * result is resolved. Invalid values are dropped, so they fall through too.
+ *
+ * `accent` and `accentForeground` are one pair: `accentForeground` is kept
+ * only from the level that gave the accent or a higher one. A lower level's
+ * foreground is dropped, and `resolveTheme` computes one for the accent in
+ * effect.
  */
 export function mergeThemes(...levels: (ConsentTheme | null | undefined)[]): ConsentTheme {
   const out: ConsentTheme = {}
-  for (const raw of [...levels].reverse()) {
+  const accentSet: Record<ColorMode, boolean> = { light: false, dark: false }
+  for (const raw of levels) {
     if (!raw) continue
     const level = clean(raw)
     for (const mode of ['light', 'dark'] as const) {
-      if (level[mode]) out[mode] = { ...out[mode], ...level[mode] }
+      const src = level[mode]
+      if (!src) continue
+      const c: Partial<ThemeColors> = { ...out[mode] }
+      for (const k of tokenNames) {
+        if (src[k] === undefined || c[k] !== undefined) continue
+        // A foreground under the level that gave the accent belongs to another accent.
+        if (k === 'accentForeground' && accentSet[mode]) continue
+        c[k] = src[k]
+      }
+      if (src.accent !== undefined) accentSet[mode] = true
+      out[mode] = c
     }
-    if (level.cornerRadius !== undefined) out.cornerRadius = level.cornerRadius
-    if (level.fontFamily !== undefined) out.fontFamily = level.fontFamily
+    if (out.cornerRadius === undefined && level.cornerRadius !== undefined) out.cornerRadius = level.cornerRadius
+    if (!('fontFamily' in out) && level.fontFamily !== undefined) out.fontFamily = level.fontFamily
   }
   return out
 }

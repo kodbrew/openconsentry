@@ -24,17 +24,47 @@ const vectors = JSON.parse(readFileSync(new URL('../../../theme-vectors.json', i
 const wire = (o) =>
   o && typeof o === 'object' && !Array.isArray(o) ? Object.fromEntries(Object.entries(o).map(([k, v]) => [wireName(k), wire(v)])) : o
 
+/** A mode's colours from the wire as the code level passes them (accent_foreground → accentForeground). */
+const camel = (o) => Object.fromEntries(Object.entries(o ?? {}).map(([k, v]) => [k.replace(/_([a-z])/g, (_, c) => c.toUpperCase()), v]))
+
 test('theme-vectors.json (snake_case): tokens, derived colours and failed checks match exactly', () => {
-  assert.ok(vectors.length >= 8)
+  assert.ok(vectors.length >= 12)
   for (const v of vectors) {
-    // The input is a mode's colours as the server sends them.
-    const r = resolveTheme(v.mode, fromServerTheme({ [v.mode]: v.input }))
-    const name = `${v.mode} ${JSON.stringify(v.input)}`
+    // `input` is the code level alone; `code` and `server` are two levels.
+    const code = { [v.mode]: camel(v.input ?? v.code) }
+    const server = fromServerTheme({ [v.mode]: v.server ?? {} })
+    const r = resolveTheme(v.mode, mergeThemes(code, server))
+    const name = `${v.mode} ${JSON.stringify(v.input ?? { code: v.code, server: v.server })}`
     assert.deepEqual(wire(r.tokens), v.tokens, name)
     assert.deepEqual(wire(r.derived), v.derived, name)
     const failed = r.report.filter((c) => !c.ok).map((c) => `${wireName(c.fg)} on ${wireName(c.bg)} ${c.ratio.toFixed(2)}:1 < ${c.min}:1`)
     assert.deepEqual(failed, v.failed_checks, name)
   }
+})
+
+test('accent and accentForeground resolve as one pair', () => {
+  const fg = (...levels) => resolveTheme('light', mergeThemes(...levels)).tokens.accentForeground
+  const server = fromServerTheme({ light: { accent: '#F59E0B', accent_foreground: '#FFFFFF' } })
+  // Code sets the accent only: the server's foreground is ignored and one is computed.
+  assert.equal(fg({ light: { accent: '#2563EB' } }, server), '#FFFFFF')
+  assert.equal(fg({ light: { accent: '#F59E0B' } }, fromServerTheme({ light: { accent_foreground: '#FFFFFF' } })), '#0E1222')
+  // Code sets both: the code's pair.
+  assert.equal(fg({ light: { accent: '#F59E0B', accentForeground: '#000000' } }, server), '#000000')
+  // Code sets neither: the server's pair; the server's accent alone gets a computed foreground.
+  assert.equal(fg({}, server), '#FFFFFF')
+  assert.equal(fg({}, fromServerTheme({ light: { accent: '#F59E0B' } })), '#0E1222')
+  // Code sets the foreground only: used with the accent in effect.
+  assert.equal(fg({ light: { accentForeground: '#000000' } }, server), '#000000')
+  assert.equal(fg({ light: { accentForeground: '#000000' } }), '#000000')
+  // Per mode: a dark accent in code leaves the light pair of the server alone.
+  const m = mergeThemes({ dark: { accent: '#2563EB' } }, server)
+  assert.deepEqual(m.light, { accent: '#F59E0B', accentForeground: '#FFFFFF' })
+  assert.deepEqual(m.dark, { accent: '#2563EB' })
+  // Nested code levels follow the same rule, and merging is associative.
+  const a = { light: { accent: '#2563EB' } }
+  const b = { light: { accentForeground: '#000000', text: '#111111' } }
+  assert.deepEqual(mergeThemes(a, mergeThemes(b, server)), mergeThemes(a, b, server))
+  assert.deepEqual(mergeThemes(a, b, server).light, { accent: '#2563EB', text: '#111111' })
 })
 
 test('the theme module has no DOM or React dependency and resolves the same', () => {
