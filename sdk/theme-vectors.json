@@ -1,0 +1,265 @@
+[
+  {
+    "mode": "light",
+    "input": {},
+    "tokens": {
+      "accent": "#0E7A6D",
+      "accent_foreground": "#FFFFFF",
+      "background": "#F5F6F8",
+      "surface": "#FFFFFF",
+      "text": "#18203A",
+      "secondary_text": "#596178",
+      "border": "#7A8297",
+      "error": "#B4233C"
+    },
+    "derived": {
+      "accent_pressed": "#0C685D",
+      "accent_text": "#0E7A6D",
+      "accent_line": "#0E7A6D",
+      "disabled_fill": "#EDEDEF",
+      "disabled_text": "#596178",
+      "disabled_outline": "#7A8297",
+      "subtle_fill": "#F3F4F5",
+      "divider": "#CACDD5",
+      "error_surface": "#F9EDEF",
+      "scrim": {
+        "color": "#18203A",
+        "alpha": 0.4
+      },
+      "accent_needs_edge": false
+    },
+    "failed_checks": []
+  },
+  {
+    "mode": "dark",
+    "input": {},
+    "tokens": {
+      "accent": "#3FB9A7",
+      "accent_foreground": "#0E1222",
+      "background": "#0E1222",
+      "surface": "#151A2E",
+      "text": "#E8EBF3",
+      "secondary_text": "#9AA2B7",
+      "border": "#66708C",
+      "error": "#F0758A"
+    },
+    "derived": {
+      "accent_pressed": "#5CC4B4",
+      "accent_text": "#3FB9A7",
+      "accent_line": "#3FB9A7",
+      "disabled_fill": "#262B3E",
+      "disabled_text": "#9AA2B7",
+      "disabled_outline": "#66708C",
+      "subtle_fill": "#202438",
+      "divider": "#353C54",
+      "error_surface": "#272135",
+      "scrim": {
+        "color": "#000000",
+        "alpha": 0.6
+      },
+      "accent_needs_edge": false
+    },
+    "failed_checks": []
+  },
+  {
+    "mode": "light",
+    "input": {
+      "accent": "#2563EB"
+    },
+    "tokens": {
+      "accent": "#2563EB",
+      "accent_foreground": "#FFFFFF",
+      "background": "#F5F6F8",
+      "surface": "#FFFFFF",
+      "text": "#18203A",
+      "secondary_text": "#596178",
+      "border": "#7A8297",
+      "error": "#B4233C"
+    },
+    "derived": {
+      "accent_pressed": "#1F54C8",
+      "accent_text": "#2563EB",
+      "accent_line": "#2563EB",
+      "disabled_fill": "#EDEDEF",
+      "disabled_text": "#596178",
+      "disabled_outline": "#7A8297",
+      "subtle_fill": "#F3F4F5",
+      "divider": "#CACDD5",
+      "error_surface": "#F9EDEF",
+      "scrim": {
+        "color": "#18203A",
+        "alpha": 0.4
+      },
+      "accent_needs_edge": false
+    },
+    "failed_checks": []
+  },
+  {
+    "mode": "dark",
+    "input": {
+      "accent": "#2563EB"
+    },
+    "tokens": {
+      "accent": "#2563EB",
+      "accent_foreground": "#FFFFFF",
+      "background": "#0E1222",
+      "surface": "#151A2E",
+      "text": "#E8EBF3",
+      "secondary_text": "#9AA2B7",
+      "border": "#66708C",
+      "error": "#F0758A"
+    },
+    "derived": {
+      "accent_pressed": "#1F54C8",
+      "accent_text": "#4C7EED",
+      "accent_line": "#2563EB",
+      "disabled_fill": "#262B3E",
+      "disabled_text": "#9AA2B7",
+      "disabled_outline": "#66708C",
+      "subtle_fill": "#202438",
+      "divider": "#353C54",
+      "error_surface": "#272135",
+      "scrim": {
+        "color": "#000000",
+        "alpha": 0.6
+      },
+      "accent_needs_edge": false
+    },
+    "failed_checks": []
+  },
+  {
+    "mode": "light",
+    "input": {
+      "accent": "#F59E0B"
+    },
+    "tokens": {
+      "accent": "#F59E0B",
+      "accent_foreground": "#0E1222",
+      "background": "#F5F6F8",
+      "surface": "#FFFFFF",
+      "text": "#18203A",
+      "secondary_text": "#596178",
+      "border": "#7A8297",
+      "error": "#B4233C"
+    },
+    "derived": {
+      "accent_pressed": "#F7AD30",
+      "accent_text": "#875F23",
+      "accent_line": "#B37819",
+      "disabled_fill": "#EDEDEF",
+      "disabled_text": "#596178",
+      "disabled_outline": "#7A8297",
+      "subtle_fill": "#F3F4F5",
+      "divider": "#CACDD5",
+      "error_surface": "#F9EDEF",
+      "scrim": {
+        "color": "#18203A",
+        "alpha": 0.4
+      },
+      "accent_needs_edge": true
+    },
+    "failed_checks": []
+  },
+  {
+    "mode": "dark",
+    "input": {
+      "accent": "#F59E0B"
+    },
+    "tokens": {
+      "accent": "#F59E0B",
+      "accent_foreground": "#0E1222",
+      "background": "#0E1222",
+      "surface": "#151A2E",
+      "text": "#E8EBF3",
+      "secondary_text": "#9AA2B7",
+      "border": "#66708C",
+      "error": "#F0758A"
+    },
+    "derived": {
+      "accent_pressed": "#F7AD30",
+      "accent_text": "#F59E0B",
+      "accent_line": "#F59E0B",
+      "disabled_fill": "#262B3E",
+      "disabled_text": "#9AA2B7",
+      "disabled_outline": "#66708C",
+      "subtle_fill": "#202438",
+      "divider": "#353C54",
+      "error_surface": "#272135",
+      "scrim": {
+        "color": "#000000",
+        "alpha": 0.6
+      },
+      "accent_needs_edge": false
+    },
+    "failed_checks": []
+  },
+  {
+    "mode": "light",
+    "input": {
+      "accent": "#F59E0B",
+      "accent_foreground": "#FFFFFF"
+    },
+    "tokens": {
+      "accent": "#F59E0B",
+      "accent_foreground": "#FFFFFF",
+      "background": "#F5F6F8",
+      "surface": "#FFFFFF",
+      "text": "#18203A",
+      "secondary_text": "#596178",
+      "border": "#7A8297",
+      "error": "#B4233C"
+    },
+    "derived": {
+      "accent_pressed": "#D08609",
+      "accent_text": "#875F23",
+      "accent_line": "#B37819",
+      "disabled_fill": "#EDEDEF",
+      "disabled_text": "#596178",
+      "disabled_outline": "#7A8297",
+      "subtle_fill": "#F3F4F5",
+      "divider": "#CACDD5",
+      "error_surface": "#F9EDEF",
+      "scrim": {
+        "color": "#18203A",
+        "alpha": 0.4
+      },
+      "accent_needs_edge": true
+    },
+    "failed_checks": [
+      "accent_foreground on accent 2.15:1 < 4.5:1"
+    ]
+  },
+  {
+    "mode": "light",
+    "input": {
+      "accent": "#777777"
+    },
+    "tokens": {
+      "accent": "#777777",
+      "accent_foreground": "#000000",
+      "background": "#F5F6F8",
+      "surface": "#FFFFFF",
+      "text": "#18203A",
+      "secondary_text": "#596178",
+      "border": "#7A8297",
+      "error": "#B4233C"
+    },
+    "derived": {
+      "accent_pressed": "#8B8B8B",
+      "accent_text": "#6E6E71",
+      "accent_line": "#777777",
+      "disabled_fill": "#EDEDEF",
+      "disabled_text": "#596178",
+      "disabled_outline": "#7A8297",
+      "subtle_fill": "#F3F4F5",
+      "divider": "#CACDD5",
+      "error_surface": "#F9EDEF",
+      "scrim": {
+        "color": "#18203A",
+        "alpha": 0.4
+      },
+      "accent_needs_edge": false
+    },
+    "failed_checks": []
+  }
+]
