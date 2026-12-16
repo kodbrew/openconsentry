@@ -100,24 +100,36 @@ final class StubProtocol: URLProtocol, @unchecked Sendable {
 }
 
 enum Fixtures {
-    static func doc(_ key: String, version: String, required: Bool = true) -> String {
-        """
-        {"document":"\(key)","document_id":"d-\(key)","name":"\(key) name","kind":"terms","required":\(required),
+    static func doc(_ key: String, version: String, required: Bool = true, category: String? = nil) -> String {
+        let c = category.map { "\"category\":\"\($0)\"," } ?? ""
+        return """
+        {"document":"\(key)","document_id":"d-\(key)","name":"\(key) name","kind":"terms",\(c)"required":\(required),
          "status":"missing","version_id":"\(version)","version":2,"effective_at":"2026-01-01T00:00:00Z",
          "published_at":"2026-01-01T00:00:00Z","backdated":false,"language":"en","title":"\(key) title",
          "body_html":"<p>text</p>","sha256":"sha-\(version)","accepted_version":1}
         """
     }
 
-    static func gate(_ decision: String, pending: [String] = [], optional: [String] = []) -> String {
+    static func gate(_ decision: String, pending: [String] = [], optional: [String] = [], gate: String = "signup",
+                     language: String = "en") -> String {
         """
-        {"decision":"\(decision)","gate":"signup","customer":"user-42","mode":"test","language":"en",
+        {"decision":"\(decision)","gate":"\(gate)","customer":"user-42","mode":"test","language":"\(language)",
          "pending":[\(pending.joined(separator: ","))],"optional_pending":[\(optional.joined(separator: ","))],
          "documents":[],"checked_at":"2026-01-02T00:00:00Z"}
         """
     }
 
     static let allow = gate("allow")
+
+    /// A single document as `GET /v1/client/documents/{key}` returns it.
+    static let document = """
+        {"document":"terms","document_id":"d1","name":"Terms","kind":"terms","category":"contract","required":false,
+         "status":"","version_id":"v3","version":3,"effective_at":"2026-12-01T10:00:00Z",
+         "published_at":"2026-12-01T09:00:00Z","backdated":false,"language":"en","title":"Terms of use",
+         "body_html":"<p>Hi</p>","sha256":"abc","public_url":"https://consent.example.com/doc/d_abc",
+         "versions":[{"version":3,"effective_at":"2026-12-01T10:00:00Z","languages":["en","tr"]},
+                     {"version":2,"effective_at":"2026-06-01T10:00:00Z","languages":["en"]}]}
+        """
 
     static func receipt(gate: String? = nil) -> String {
         let g = gate.map { ",\"gate\":\($0)" } ?? ""

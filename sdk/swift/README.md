@@ -103,11 +103,113 @@ ConsentGate(
 }
 ```
 
+## Open a single document
+
+`ConsentDocumentReader` opens one document in the gate's reader, read-only: the title, the text and **Close**, with the gate's accent and dark mode. Use it for a "Terms of use" link in settings, or next to a purchase button.
+
+```swift
+struct TermsLink: View {
+    @StateObject private var reader: ConsentDocumentReader
+
+    init(client: ConsentClient) {
+        _reader = StateObject(wrappedValue: ConsentDocumentReader(client: client))
+    }
+
+    var body: some View {
+        Button("Terms of use") {
+            Task { try? await reader.openDocument("terms") }
+        }
+        .documentReaderSheet(reader, labels: .en)
+    }
+}
+```
+
+- `openDocument(_:version:language:)` fetches the text with `client.getDocument(...)` and then shows the sheet. When the fetch fails, no sheet opens and the error is thrown.
+- Once the sheet is on screen, the key is added to `client.openedDocuments`. A purchase button sends these as evidence (below).
+- `documentReaderSheet(_:labels:accentColor:)` takes the same `labels` (it uses `close`) and `accentColor` as `ConsentGate`.
+
+The client alone has `getDocument(_:version:language:)`, which returns the document with `bodyHtml`, `category`, `publicUrl` and `versions` (the versions in effect, newest first, with their languages), and `documentUrl(_:)`, which returns the document's public web page, or nil when its public link is off in the panel.
+
+## Purchase buttons (clickwrap)
+
+A purchase button can accept documents with its own tap: "By tapping Subscribe you agree to Terms of use and Privacy notice." This is clickwrap. Each document has a category, set in the panel:
+- **`contract`** (terms of use, a sales contract) and **`notice`** (a privacy notice): may be accepted with a purchase button.
+- **`consent`** (explicit consent, for example marketing or KVKK açık rıza): never. The person must decide about it on its own. A document whose category was never set counts as consent.
+
+Your app draws the sentence and its links next to the button, in its own words and style. List `clickwrapDocuments(gate)`, the gate's required, pending contracts and notices; each link opens the document with `openDocument` (or its web page from `documentUrl`). When the button is tapped, call `recordClickwrap` with the same gate result:
+
+```swift
+struct Paywall: View {
+    let client: ConsentClient
+    let gate: GateResult // from client.checkGate("checkout")
+    @StateObject private var reader: ConsentDocumentReader
+
+    init(client: ConsentClient, gate: GateResult) {
+        self.client = client
+        self.gate = gate
+        _reader = StateObject(wrappedValue: ConsentDocumentReader(client: client))
+    }
+
+    var body: some View {
+        let docs = clickwrapDocuments(gate) // pending contracts and notices
+        VStack(spacing: 8) {
+            Button("Subscribe") { Task { await subscribe() } }
+            if !docs.isEmpty {
+                Text(sentence(docs))
+                    .font(.footnote)
+                    .foregroundColor(.secondary)
+                    .environment(\.openURL, OpenURLAction { url in
+                        guard let i = Int(url.absoluteString.dropFirst(4)), docs.indices.contains(i) else { return .systemAction }
+                        let doc = docs[i]
+                        Task { try? await reader.openDocument(doc.document, version: doc.version, language: doc.language) }
+                        return .handled
+                    })
+            }
+        }
+        .documentReaderSheet(reader)
+    }
+
+    /// "By tapping Subscribe you agree to Terms of use and Privacy notice."
+    func sentence(_ docs: [ConsentDocument]) -> AttributedString {
+        var s = AttributedString("By tapping Subscribe you agree to ")
+        for (i, doc) in docs.enumerated() {
+            if i > 0 { s += AttributedString(i == docs.count - 1 ? " and " : ", ") }
+            var link = AttributedString(doc.title)
+            link.link = URL(string: "doc:\(i)")
+            s += link
+        }
+        return s + AttributedString(".")
+    }
+
+    func subscribe() async {
+        do {
+            _ = try await client.recordClickwrap(gate: gate, actionLabel: "Subscribe", surface: "paywall")
+            // Now start the purchase.
+        } catch let e as ConsentRequiresExplicitError {
+            // e.documents need explicit consent: show them with ConsentGate first, then check the gate again.
+            _ = e.documents
+        } catch {
+            // Fail closed: do not start the purchase.
+        }
+    }
+}
+```
+
+- It accepts every document in `clickwrapDocuments(gate)` and sends a `presentation`: `method: "clickwrap"`, the button's `action_label`, the `surface`, and `opened_documents`, the keys of those documents the person opened in the reader in this session (`client.openedDocuments`). The evidence then reads, for example, "Clickwrap: 'Subscribe' on paywall. Terms of use opened; privacy notice not opened."
+- When the gate also has pending `consent` documents (`explicitDocuments(gate)`), it throws `ConsentRequiresExplicitError` with their keys and sends nothing.
+- With nothing to accept, it sends nothing and returns an empty receipt.
+- Pass the button's text exactly as shown (at most 80 characters) and a `surface` of at most 40 characters of `a-z`, `0-9`, `_` and `-`.
+- `client.resetOpenedDocuments()` forgets the opened documents, for example when another person signs in on the same client. A reader you build yourself can call `client.markDocumentOpened(_:)`.
+
+The full guide, with the evidence it stores: [Clickwrap](https://kodbrew.github.io/openconsentry/integrate/clickwrap). That page comes with the server release.
+
 ## The client alone
 
 `ConsentClient` has:
 - `checkGate(_:language:)`
-- `record(gate:language:decisions:idempotencyKey:metadata:)`
+- `record(gate:language:decisions:idempotencyKey:metadata:presentation:)`
+- `recordClickwrap(gate:actionLabel:surface:language:idempotencyKey:metadata:)`
+- `getDocument(_:version:language:)` and `documentUrl(_:)`
 - `withdraw(document:idempotencyKey:metadata:)`
 - `status()`
 
@@ -127,7 +229,7 @@ Errors:
 - A server error throws `ConsentError` with `status`, `code` (for example `version_mismatch`), `message` and `details`.
 - A network error or a timeout throws `URLError`, as does an answer larger than 16 MiB (`.dataLengthExceedsMaximum`).
 
-Requests time out after 5 s and are retried once on network errors and 502/503/504. An expired token is replaced once.
+Requests time out after 5 s and are retried once on network errors, timeouts and 502/503/504. An expired token is replaced once. An error your token provider throws is retried once only when it is a `URLError` (a network error or a timeout); any other error is passed on at once.
 
 ## License
 

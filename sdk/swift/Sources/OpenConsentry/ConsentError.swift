@@ -22,3 +22,22 @@ public struct ConsentError: Error, Sendable, Equatable, LocalizedError, CustomSt
     public var errorDescription: String? { message }
     public var description: String { "ConsentError(\(status) \(code)): \(message)" }
 }
+
+/// Thrown by ``ConsentClient/recordClickwrap(gate:actionLabel:surface:language:idempotencyKey:metadata:)``
+/// when the gate also has pending documents that need explicit consent.
+/// Nothing was sent. Ask for those with a consent form (for example
+/// `ConsentGate`), then check the gate again.
+public struct ConsentRequiresExplicitError: Error, Sendable, Equatable, LocalizedError, CustomStringConvertible {
+    /// Keys of the documents that need explicit consent.
+    public let documents: [String]
+
+    public init(documents: [String]) {
+        self.documents = documents
+    }
+
+    public var errorDescription: String? {
+        "OpenConsentry: \(documents.joined(separator: ", ")) need explicit consent and cannot be accepted with a purchase button"
+    }
+
+    public var description: String { "ConsentRequiresExplicitError(\(documents.joined(separator: ", ")))" }
+}

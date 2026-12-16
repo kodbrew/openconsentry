@@ -15,6 +15,8 @@ public final class ConsentClient: Sendable {
     private let session: URLSession
     private let token: TokenSource
 
+    private let opened = OpenedDocuments()
+
     /// - Parameters:
     ///   - baseURL: For example `https://consent.example.com`.
     ///   - token: A fixed client token.
@@ -70,16 +72,99 @@ public final class ConsentClient: Sendable {
     }
 
     /// Records decisions. Without an idempotency key a random one is used, so the retry never records twice.
+    ///
+    /// - Parameter presentation: How the decisions were asked for; nil (the default) for an explicit form,
+    ///   and then no `presentation` is sent.
     public func record(
         gate: String? = nil,
         language: String? = nil,
         decisions: [DecisionInput],
         idempotencyKey: String? = nil,
-        metadata: [String: JSONValue]? = nil
+        metadata: [String: JSONValue]? = nil,
+        presentation: Presentation? = nil
     ) async throws -> Receipt {
         try await request("POST", "/v1/client/consents", body: RecordBody(
             gate: gate, language: language, decisions: decisions,
-            idempotencyKey: idempotencyKey ?? newKey(), metadata: metadata))
+            idempotencyKey: idempotencyKey ?? newKey(), metadata: metadata, presentation: presentation))
+    }
+
+    /// Keys of the documents the person opened in this session, in the order
+    /// first opened. The `OpenConsentryUI` reader (`openDocument`) adds a key
+    /// once the document is on screen;
+    /// ``recordClickwrap(gate:actionLabel:surface:language:idempotencyKey:metadata:)``
+    /// sends the ones it records as `opened_documents`. It belongs to this
+    /// client object only.
+    public var openedDocuments: [String] { opened.keys }
+
+    /// Notes that the person opened `document` (a key), for a reader you built yourself.
+    public func markDocumentOpened(_ document: String) { opened.add(document) }
+
+    /// Forgets the opened documents, for example when another person signs in on the same client.
+    public func resetOpenedDocuments() { opened.reset() }
+
+    /// Records acceptance of the gate's pending contracts and notices by a tap
+    /// on a purchase button ("clickwrap"). Call it when the person taps the
+    /// button, with the gate result whose documents your text listed.
+    ///
+    /// It sends a `presentation` with the button's label, the surface and, as
+    /// `opened_documents`, those of these documents that are in
+    /// ``openedDocuments``. With nothing to accept it sends nothing and returns
+    /// an empty receipt.
+    ///
+    /// - Parameters:
+    ///   - gate: The gate check whose documents were shown next to the button.
+    ///   - actionLabel: The button's text, for example "Buy". At most 80 characters.
+    ///   - surface: Where the button is, for example "paywall". At most 40 characters of a-z, 0-9, _ and -.
+    ///   - language: Language of the texts shown; default the gate check's.
+    /// - Throws: ``ConsentRequiresExplicitError`` when the gate also has pending
+    ///   documents that need explicit consent. Nothing is sent; show those with
+    ///   a consent form first.
+    public func recordClickwrap(
+        gate: GateResult,
+        actionLabel: String,
+        surface: String,
+        language: String? = nil,
+        idempotencyKey: String? = nil,
+        metadata: [String: JSONValue]? = nil
+    ) async throws -> Receipt {
+        let explicit = explicitDocuments(gate)
+        if !explicit.isEmpty { throw ConsentRequiresExplicitError(documents: explicit.map(\.document)) }
+        let docs = clickwrapDocuments(gate)
+        if docs.isEmpty { return Receipt() }
+        return try await record(
+            gate: gate.gate.isEmpty ? nil : gate.gate,
+            language: language ?? (gate.language.isEmpty ? nil : gate.language),
+            decisions: docs.map {
+                DecisionInput(document: $0.document, versionId: $0.versionId, sha256: $0.sha256, action: .accept)
+            },
+            idempotencyKey: idempotencyKey,
+            metadata: metadata,
+            presentation: Presentation(
+                method: .clickwrap,
+                actionLabel: actionLabel,
+                surface: surface,
+                // The server accepts only keys among the recorded documents.
+                openedDocuments: docs.map(\.document).filter(Set(openedDocuments).contains)))
+    }
+
+    /// One document of the workspace with its text, as the person would read
+    /// it, and the versions in effect (``ConsentDocument/versions``).
+    ///
+    /// - Parameters:
+    ///   - key: The document's key, for example `"terms"`.
+    ///   - version: A version number in effect (default: the current one); others answer 404 `not_found`.
+    ///   - language: Language of the text (default: the workspace's).
+    public func getDocument(_ key: String, version: Int? = nil, language: String? = nil) async throws -> ConsentDocument {
+        var query: [String] = []
+        if let version { query.append("version=\(version)") }
+        if let language, !language.isEmpty { query.append("language=\(encodeComponent(language))") }
+        let path = "/v1/client/documents/\(encodeComponent(key))" + (query.isEmpty ? "" : "?" + query.joined(separator: "&"))
+        return try await request("GET", path, body: Optional<CheckBody>.none)
+    }
+
+    /// The document's public web page, or nil when its public link is off.
+    public func documentUrl(_ key: String) async throws -> URL? {
+        try await getDocument(key).publicUrl.flatMap(URL.init(string:))
     }
 
     /// Withdraws the customer's acceptance of the version they last accepted.
@@ -203,6 +288,27 @@ func retryable(_ error: Error) -> Bool {
     return e.code != .cancelled
 }
 
+/// The keys of opened documents, in the order first opened; safe from any thread.
+private final class OpenedDocuments: @unchecked Sendable {
+    private let lock = NSLock()
+    private var list: [String] = []
+
+    var keys: [String] {
+        lock.lock(); defer { lock.unlock() }
+        return list
+    }
+
+    func add(_ key: String) {
+        lock.lock(); defer { lock.unlock() }
+        if !list.contains(key) { list.append(key) }
+    }
+
+    func reset() {
+        lock.lock(); defer { lock.unlock() }
+        list = []
+    }
+}
+
 /// A fixed token, or a provider whose last token is kept until the server refuses it.
 private final class TokenSource: Sendable {
     private let fixed: String?
@@ -268,11 +374,12 @@ private struct RecordBody: Encodable {
     let decisions: [DecisionInput]
     let idempotencyKey: String
     let metadata: [String: JSONValue]?
+    let presentation: Presentation?
 
     enum CodingKeys: String, CodingKey {
         case gate, language, decisions
         case idempotencyKey = "idempotency_key"
-        case metadata
+        case metadata, presentation
     }
 }
 

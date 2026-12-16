@@ -176,7 +176,8 @@ private struct ConsentForm: View {
         }
         .sheet(isPresented: Binding(get: { model.openDocument != nil }, set: { if !$0 { model.close() } })) {
             if let doc = model.openDocument {
-                Reader(doc: doc, labels: labels, style: style,
+                Reader(doc: doc, closeLabel: labels.close, acceptLabel: labels.acceptAndClose,
+                       scrollToEndLabel: labels.scrollToEnd, style: style,
                        onClose: { model.close() },
                        onEnd: { model.markRead(doc) },
                        onAccept: { model.acceptInReader(doc) })
@@ -230,13 +231,17 @@ private struct ConsentForm: View {
     }
 }
 
-private struct Reader: View {
+/// The gate's reader. Without `onAccept` it is read-only: the title and
+/// Close, with no Accept button (``ConsentDocumentReader``).
+struct Reader: View {
     let doc: ConsentDocument
-    let labels: ConsentLabels
+    let closeLabel: String
+    var acceptLabel = ""
+    var scrollToEndLabel = ""
     let style: AccentStyle
     let onClose: () -> Void
-    let onEnd: () -> Void
-    let onAccept: () -> Void
+    var onEnd: () -> Void = {}
+    var onAccept: (() -> Void)?
     @State private var atEnd = false
 
     var body: some View {
@@ -245,7 +250,7 @@ private struct Reader: View {
                 Text(doc.title).font(.headline).lineLimit(2)
                 Spacer()
                 Button(action: onClose) {
-                    Text(labels.close).fontWeight(.semibold).foregroundColor(style.fill)
+                    Text(closeLabel).fontWeight(.semibold).foregroundColor(style.fill)
                         .frame(minHeight: 44)
                         .contentShape(Rectangle())
                 }
@@ -259,10 +264,12 @@ private struct Reader: View {
                     onEnd()
                 }
             }
-            FilledButton(label: atEnd ? labels.acceptAndClose : labels.scrollToEnd, style: style, disabled: !atEnd, action: onAccept)
-                .padding(.horizontal, 20)
-                .padding(.bottom, 12)
-                .padding(.top, 8)
+            if let onAccept {
+                FilledButton(label: atEnd ? acceptLabel : scrollToEndLabel, style: style, disabled: !atEnd, action: onAccept)
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 12)
+                    .padding(.top, 8)
+            }
         }
         #if os(macOS)
         .frame(minWidth: 480, minHeight: 560)
@@ -270,7 +277,7 @@ private struct Reader: View {
     }
 }
 
-private struct FilledButton: View {
+struct FilledButton: View {
     let label: String
     let style: AccentStyle
     var disabled = false

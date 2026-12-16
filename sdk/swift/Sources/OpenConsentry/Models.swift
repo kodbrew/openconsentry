@@ -22,12 +22,46 @@ public struct Decision: RawRepresentable, Hashable, Codable, Sendable, CustomStr
     public var description: String { rawValue }
 }
 
+/// What a document asks of the person, which decides how it may be accepted.
+///
+/// A value the SDK does not know still decodes, and counts as consent.
+public struct DocumentCategory: RawRepresentable, Hashable, Codable, Sendable, CustomStringConvertible {
+    public let rawValue: String
+    public init(rawValue: String) { self.rawValue = rawValue }
+
+    /// Explicit consent (for example marketing). Never accepted with a purchase button.
+    public static let consent = DocumentCategory(rawValue: "consent")
+    /// A contract, such as terms of use. May be accepted with a purchase button.
+    public static let contract = DocumentCategory(rawValue: "contract")
+    /// A notice, such as a privacy notice. Acknowledged, and may be shown with a purchase button.
+    public static let notice = DocumentCategory(rawValue: "notice")
+
+    /// True for a contract or a notice: ``ConsentClient/recordClickwrap(gate:actionLabel:surface:language:idempotencyKey:metadata:)``
+    /// may accept it.
+    public var allowsClickwrap: Bool { self == .contract || self == .notice }
+
+    public init(from decoder: Decoder) throws {
+        rawValue = try decoder.singleValueContainer().decode(String.self)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        try c.encode(rawValue)
+    }
+
+    public var description: String { rawValue }
+}
+
 /// A document version as shown to the person.
 public struct ConsentDocument: Codable, Hashable, Sendable {
     public var document: String
     public var documentId: String
     public var name: String
     public var kind: String
+    /// ``DocumentCategory/consent``, ``DocumentCategory/contract`` or ``DocumentCategory/notice``:
+    /// whether the document may be accepted with a purchase button. Only contracts and notices may.
+    /// A server that sends none means consent.
+    public var category: DocumentCategory
     public var required: Bool
     /// One of `missing`, `outdated`, `accepted`, `declined` or `withdrawn`.
     public var status: String
@@ -45,11 +79,15 @@ public struct ConsentDocument: Codable, Hashable, Sendable {
     public var bodyHtml: String?
     public var sha256: String
     public var acceptedVersion: Int?
+    /// The document's public web page, or nil when its public link is off.
+    public var publicUrl: String?
+    /// The versions in effect, newest first; present only on ``ConsentClient/getDocument(_:version:language:)``.
+    public var versions: [DocumentVersion]?
 
     enum CodingKeys: String, CodingKey {
         case document
         case documentId = "document_id"
-        case name, kind, required, status
+        case name, kind, category, required, status
         case versionId = "version_id"
         case version
         case effectiveAt = "effective_at"
@@ -58,6 +96,60 @@ public struct ConsentDocument: Codable, Hashable, Sendable {
         case bodyHtml = "body_html"
         case sha256
         case acceptedVersion = "accepted_version"
+        case publicUrl = "public_url"
+        case versions
+    }
+}
+
+extension ConsentDocument {
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        document = try c.decode(String.self, forKey: .document)
+        documentId = try c.decode(String.self, forKey: .documentId)
+        name = try c.decode(String.self, forKey: .name)
+        kind = try c.decode(String.self, forKey: .kind)
+        category = try c.decodeIfPresent(DocumentCategory.self, forKey: .category) ?? .consent
+        required = try c.decode(Bool.self, forKey: .required)
+        status = try c.decode(String.self, forKey: .status)
+        versionId = try c.decode(String.self, forKey: .versionId)
+        version = try c.decode(Int.self, forKey: .version)
+        effectiveAt = try c.decodeIfPresent(String.self, forKey: .effectiveAt)
+        publishedAt = try c.decodeIfPresent(String.self, forKey: .publishedAt)
+        backdated = try c.decode(Bool.self, forKey: .backdated)
+        language = try c.decode(String.self, forKey: .language)
+        title = try c.decode(String.self, forKey: .title)
+        bodyHtml = try c.decodeIfPresent(String.self, forKey: .bodyHtml)
+        sha256 = try c.decode(String.self, forKey: .sha256)
+        acceptedVersion = try c.decodeIfPresent(Int.self, forKey: .acceptedVersion)
+        publicUrl = try c.decodeIfPresent(String.self, forKey: .publicUrl)
+        versions = try c.decodeIfPresent([DocumentVersion].self, forKey: .versions)
+    }
+}
+
+/// One version of a document that is in effect, and its languages.
+public struct DocumentVersion: Codable, Hashable, Sendable {
+    public var version: Int
+    /// When the version took effect, RFC 3339.
+    public var effectiveAt: String?
+    public var languages: [String]
+
+    public init(version: Int, effectiveAt: String? = nil, languages: [String] = []) {
+        self.version = version
+        self.effectiveAt = effectiveAt
+        self.languages = languages
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case version
+        case effectiveAt = "effective_at"
+        case languages
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        version = try c.decode(Int.self, forKey: .version)
+        effectiveAt = try c.decodeIfPresent(String.self, forKey: .effectiveAt)
+        languages = try c.decodeIfPresent([String].self, forKey: .languages) ?? []
     }
 }
 
@@ -109,6 +201,49 @@ public struct DecisionInput: Codable, Hashable, Sendable {
     }
 }
 
+/// How the decisions were asked for. Sent with a recording; leave it out for
+/// an explicit form such as the consent gate.
+/// ``ConsentClient/recordClickwrap(gate:actionLabel:surface:language:idempotencyKey:metadata:)``
+/// fills it in for a purchase button.
+public struct Presentation: Codable, Hashable, Sendable {
+    public enum Method: String, Codable, Sendable {
+        /// The person decided about each document itself.
+        case explicit
+        /// The person accepted the documents with the button that completes an action, such as "Buy".
+        case clickwrap
+    }
+
+    public var method: Method
+    /// The button's text, for example "Buy". At most 80 characters.
+    public var actionLabel: String?
+    /// Where the button is, for example "paywall". At most 40 characters of a-z, 0-9, _ and -.
+    public var surface: String?
+    /// Keys of the documents the person opened. Always sent, empty when none.
+    public var openedDocuments: [String]
+
+    public init(method: Method, actionLabel: String? = nil, surface: String? = nil, openedDocuments: [String] = []) {
+        self.method = method
+        self.actionLabel = actionLabel
+        self.surface = surface
+        self.openedDocuments = openedDocuments
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case method
+        case actionLabel = "action_label"
+        case surface
+        case openedDocuments = "opened_documents"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        method = try c.decode(Method.self, forKey: .method)
+        actionLabel = try c.decodeIfPresent(String.self, forKey: .actionLabel)
+        surface = try c.decodeIfPresent(String.self, forKey: .surface)
+        openedDocuments = try c.decodeIfPresent([String].self, forKey: .openedDocuments) ?? []
+    }
+}
+
 /// The result of recording or withdrawing.
 public struct Receipt: Codable, Hashable, Sendable {
     public struct Event: Codable, Hashable, Sendable {
@@ -124,6 +259,12 @@ public struct Receipt: Codable, Hashable, Sendable {
     public var replayed: Bool
     /// The gate after recording, present when a gate was given.
     public var gate: GateResult?
+
+    public init(events: [Event] = [], replayed: Bool = false, gate: GateResult? = nil) {
+        self.events = events
+        self.replayed = replayed
+        self.gate = gate
+    }
 }
 
 /// True only for a successful check that answered allow.
@@ -131,4 +272,19 @@ public struct Receipt: Codable, Hashable, Sendable {
 /// Fail closed: treat any error, timeout or other answer as "not allowed".
 public func isAllowed(_ res: GateResult?) -> Bool {
     res?.decision == .allow
+}
+
+/// The gate's required, pending documents that a purchase button may accept:
+/// its contracts and notices. List these next to the button, and
+/// ``ConsentClient/recordClickwrap(gate:actionLabel:surface:language:idempotencyKey:metadata:)``
+/// accepts them. Optional documents are never included.
+public func clickwrapDocuments(_ res: GateResult?) -> [ConsentDocument] {
+    (res?.pending ?? []).filter { $0.category.allowsClickwrap }
+}
+
+/// The gate's required, pending documents that need explicit consent, so a
+/// purchase button can never accept them. Show them with a consent form first,
+/// for example `ConsentGate`.
+public func explicitDocuments(_ res: GateResult?) -> [ConsentDocument] {
+    (res?.pending ?? []).filter { !$0.category.allowsClickwrap }
 }
