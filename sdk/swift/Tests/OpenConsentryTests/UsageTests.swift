@@ -6,11 +6,11 @@ import OpenConsentryUI
 /// The README's examples compile against the public API.
 @MainActor
 final class UsageTests: XCTestCase {
-    func testReadmeExamplesCompile() {
-        let client = ConsentClient(baseURL: URL(string: "https://consent.example.com")!) {
+    func testReadmeExamplesCompile() throws {
+        let client = try ConsentClient(baseURL: URL(string: "https://consent.example.com")!) {
             "oc_ct_from_backend"
         }
-        _ = ConsentClient(baseURL: URL(string: "https://consent.example.com")!, token: "oc_ct_x")
+        _ = try ConsentClient(baseURL: URL(string: "https://consent.example.com")!, token: "oc_ct_x")
 
         _ = ConsentGate(client: client, gate: "signup", language: "tr", labels: .tr) {
             Text("form")

@@ -121,9 +121,20 @@ final class ConsentGateModel: ObservableObject {
             DecisionInput(document: $0.document, versionId: $0.versionId, sha256: $0.sha256,
                           action: agreed.contains($0.versionId) ? .accept : .decline)
         }
+        // The gate or client may change while the answer is on its way; an
+        // answer for the old one must not open the new one.
+        let mine = generation
+        let client = self.client
+        let gate = self.gate
+        func stale() -> Bool {
+            mine != generation || client !== self.client || gate != self.gate || Task.isCancelled
+        }
         do {
             let receipt = try await client.record(gate: gate, language: res.language, decisions: decisions, metadata: metadata)
-            if let g = receipt.gate, isAllowed(g) {
+            guard !stale() else { return }
+            if let g = receipt.gate, g.gate != gate || g.customer != res.customer {
+                await check() // the receipt is for another gate or customer: ask again
+            } else if let g = receipt.gate, isAllowed(g) {
                 setState(.allowed)
                 onAllow?(g, receipt)
             } else if let g = receipt.gate, g.decision == .consentRequired {
@@ -132,6 +143,7 @@ final class ConsentGateModel: ObservableObject {
                 await check()
             }
         } catch {
+            guard !stale() else { return }
             onError?(error)
             await check()
         }

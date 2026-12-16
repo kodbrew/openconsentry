@@ -7,6 +7,8 @@ final class StubProtocol: URLProtocol, @unchecked Sendable {
         case fail(URLError)
         /// Never answers (until the request is cancelled).
         case hang
+        /// Answers after a delay, off the loading thread.
+        case delayed(TimeInterval, Int, String)
     }
 
     struct Seen {
@@ -59,6 +61,15 @@ final class StubProtocol: URLProtocol, @unchecked Sendable {
             client?.urlProtocol(self, didFailWithError: e)
         case .hang:
             break
+        case .delayed(let seconds, let status, let body):
+            let request = self.request
+            DispatchQueue.global().asyncAfter(deadline: .now() + seconds) { [self] in
+                let res = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: "HTTP/1.1",
+                                          headerFields: ["Content-Type": "application/json"])!
+                client?.urlProtocol(self, didReceive: res, cacheStoragePolicy: .notAllowed)
+                client?.urlProtocol(self, didLoad: Data(body.utf8))
+                client?.urlProtocolDidFinishLoading(self)
+            }
         }
     }
 

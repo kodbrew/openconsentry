@@ -6,7 +6,7 @@ final class ClientTests: XCTestCase {
     let base = URL(string: "https://consent.example.com/")!
 
     func client(token: String = "oc_ct_fixed", timeout: TimeInterval = 5) -> ConsentClient {
-        ConsentClient(baseURL: base, token: token, timeout: timeout, session: StubProtocol.session())
+        try! ConsentClient(baseURL: base, token: token, timeout: timeout, session: StubProtocol.session())
     }
 
     func testCheckGateRequestShapeAndDecoding() async throws {
@@ -227,7 +227,7 @@ final class ClientTests: XCTestCase {
                 ? .respond(200, Fixtures.allow)
                 : .respond(401, #"{"error":{"code":"unauthorized","message":"expired"}}"#)
         }
-        let c = ConsentClient(baseURL: base, tokenProvider: { "t\(await tokens.next())" }, session: StubProtocol.session())
+        let c = try! ConsentClient(baseURL: base, tokenProvider: { "t\(await tokens.next())" }, session: StubProtocol.session())
         let allowedRes = try await c.checkGate("signup")
         XCTAssertTrue(isAllowed(allowedRes))
         XCTAssertEqual(StubProtocol.requests.map { $0.request.value(forHTTPHeaderField: "Authorization") }, ["Bearer t1", "Bearer t2"])
@@ -242,7 +242,7 @@ final class ClientTests: XCTestCase {
     func testTokenProviderRefreshesOnlyOnce() async {
         let tokens = Counter()
         StubProtocol.set { _ in .respond(401, #"{"error":{"code":"unauthorized","message":"expired"}}"#) }
-        let c = ConsentClient(baseURL: base, tokenProvider: { "t\(await tokens.next())" }, session: StubProtocol.session())
+        let c = try! ConsentClient(baseURL: base, tokenProvider: { "t\(await tokens.next())" }, session: StubProtocol.session())
         do {
             _ = try await c.checkGate("signup")
             XCTFail("expected an error")
@@ -289,6 +289,41 @@ final class ClientTests: XCTestCase {
         XCTAssertTrue(retryable(URLError(.notConnectedToInternet)))
         XCTAssertFalse(retryable(URLError(.cancelled)))
         XCTAssertFalse(retryable(CancellationError()))
+    }
+
+    func testPlainHttpIsRefusedExceptLoopbackOrOptIn() throws {
+        func code(_ url: String) -> URLError.Code? {
+            do {
+                _ = try ConsentClient(baseURL: URL(string: url)!, token: "t")
+                return nil
+            } catch let e as URLError {
+                return e.code
+            } catch {
+                return .unknown
+            }
+        }
+        XCTAssertEqual(code("http://consent.example.com"), .appTransportSecurityRequiresSecureConnection)
+        XCTAssertEqual(code("ftp://consent.example.com"), .unsupportedURL)
+        XCTAssertNil(code("https://consent.example.com"))
+        XCTAssertNil(code("http://localhost:8080"))
+        XCTAssertNil(code("http://127.0.0.1:8080/"))
+        XCTAssertNil(code("http://[::1]:8080"))
+        XCTAssertThrowsError(try ConsentClient(baseURL: URL(string: "http://consent.example.com")!, tokenProvider: { "t" }))
+        _ = try ConsentClient(baseURL: URL(string: "http://consent.internal")!, token: "t", allowInsecureHttp: true)
+        _ = try ConsentClient(baseURL: URL(string: "http://consent.internal")!, tokenProvider: { "t" }, allowInsecureHttp: true)
+    }
+
+    func testOversizedBodyFailsAsURLError() async {
+        let big = String(repeating: " ", count: maxBodyBytes + 1)
+        StubProtocol.set { _ in .respond(200, big) }
+        do {
+            _ = try await client(timeout: 30).checkGate("signup")
+            XCTFail("expected an error")
+        } catch let e as URLError {
+            XCTAssertEqual(e.code, .dataLengthExceedsMaximum)
+        } catch {
+            XCTFail("unexpected \(error)")
+        }
     }
 
     func testJSONValueRoundTrip() throws {

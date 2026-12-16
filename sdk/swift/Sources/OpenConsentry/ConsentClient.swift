@@ -6,6 +6,9 @@ import Foundation
 ///
 /// Every call fails closed: on any error it throws, and ``isAllowed(_:)`` is
 /// false for anything but an explicit `allow`.
+///
+/// The base URL must use `https`. Plain `http` is refused unless the host is
+/// `localhost`, `127.0.0.1` or `::1`, or you pass `allowInsecureHttp: true`.
 public final class ConsentClient: Sendable {
     private let base: String
     private let timeout: TimeInterval
@@ -17,8 +20,18 @@ public final class ConsentClient: Sendable {
     ///   - token: A fixed client token.
     ///   - timeout: Timeout per attempt in seconds (default 5). A failed attempt is retried once.
     ///   - session: The URL session to use (default `.shared`).
-    public convenience init(baseURL: URL, token: String, timeout: TimeInterval = 5, session: URLSession = .shared) {
-        self.init(baseURL: baseURL, source: TokenSource(fixed: token), timeout: timeout, session: session)
+    ///   - allowInsecureHttp: Allow a plain `http` URL for a host other than localhost.
+    /// - Throws: `URLError(.appTransportSecurityRequiresSecureConnection)` for a plain
+    ///   `http` URL that is not allowed, `URLError(.unsupportedURL)` for any other scheme.
+    public convenience init(
+        baseURL: URL,
+        token: String,
+        timeout: TimeInterval = 5,
+        session: URLSession = .shared,
+        allowInsecureHttp: Bool = false
+    ) throws {
+        try self.init(baseURL: baseURL, source: TokenSource(fixed: token), timeout: timeout, session: session,
+                      allowInsecureHttp: allowInsecureHttp)
     }
 
     /// - Parameters:
@@ -27,16 +40,22 @@ public final class ConsentClient: Sendable {
     ///     server answers 401, the token is replaced once and the call retried.
     ///   - timeout: Timeout per attempt in seconds (default 5). A failed attempt is retried once.
     ///   - session: The URL session to use (default `.shared`).
+    ///   - allowInsecureHttp: Allow a plain `http` URL for a host other than localhost.
+    /// - Throws: `URLError(.appTransportSecurityRequiresSecureConnection)` for a plain
+    ///   `http` URL that is not allowed, `URLError(.unsupportedURL)` for any other scheme.
     public convenience init(
         baseURL: URL,
         tokenProvider: @escaping @Sendable () async throws -> String,
         timeout: TimeInterval = 5,
-        session: URLSession = .shared
-    ) {
-        self.init(baseURL: baseURL, source: TokenSource(provider: tokenProvider), timeout: timeout, session: session)
+        session: URLSession = .shared,
+        allowInsecureHttp: Bool = false
+    ) throws {
+        try self.init(baseURL: baseURL, source: TokenSource(provider: tokenProvider), timeout: timeout, session: session,
+                      allowInsecureHttp: allowInsecureHttp)
     }
 
-    private init(baseURL: URL, source: TokenSource, timeout: TimeInterval, session: URLSession) {
+    private init(baseURL: URL, source: TokenSource, timeout: TimeInterval, session: URLSession, allowInsecureHttp: Bool) throws {
+        try checkBaseURL(baseURL, allowInsecureHttp: allowInsecureHttp)
         var b = baseURL.absoluteString
         while b.hasSuffix("/") { b.removeLast() }
         self.base = b
@@ -102,9 +121,9 @@ public final class ConsentClient: Sendable {
                 req.setValue("application/json", forHTTPHeaderField: "Content-Type")
                 req.httpBody = body
             }
-            let (data, res) = try await session.data(for: req)
+            let (bytes, res) = try await session.bytes(for: req)
             guard let http = res as? HTTPURLResponse else { throw URLError(.badServerResponse) }
-            return (http.statusCode, data)
+            return (http.statusCode, try await readLimited(bytes, expected: res.expectedContentLength))
         }
         if status == 401 && !retried && token.isProvider {
             return try await once(method, path, body, retried: true)
@@ -118,6 +137,45 @@ public final class ConsentClient: Sendable {
                 details: e?.details)
         }
         return data
+    }
+}
+
+/// The largest response body read, like the Kotlin client.
+let maxBodyBytes = 16 << 20
+
+/// Reads a body of at most ``maxBodyBytes``; a larger one fails with
+/// `URLError(.dataLengthExceedsMaximum)`.
+private func readLimited(_ bytes: URLSession.AsyncBytes, expected: Int64) async throws -> Data {
+    let tooLarge = URLError(.dataLengthExceedsMaximum, userInfo: [
+        NSLocalizedDescriptionKey: "OpenConsentry: response larger than \(maxBodyBytes) bytes",
+    ])
+    if expected > Int64(maxBodyBytes) { throw tooLarge }
+    var data = Data()
+    if expected > 0 { data.reserveCapacity(Int(expected)) }
+    for try await byte in bytes {
+        if data.count >= maxBodyBytes { throw tooLarge }
+        data.append(byte)
+    }
+    return data
+}
+
+private let loopbackHosts: Set<String> = ["localhost", "127.0.0.1", "::1", "[::1]"]
+
+/// Accepts https, and plain http only for a loopback host or with the opt-in,
+/// so a token never crosses the network in cleartext by mistake.
+func checkBaseURL(_ url: URL, allowInsecureHttp: Bool) throws {
+    let scheme = url.scheme?.lowercased()
+    let host = url.host?.lowercased() ?? ""
+    guard (scheme == "https" || scheme == "http") && !host.isEmpty else {
+        throw URLError(.unsupportedURL, userInfo: [
+            NSLocalizedDescriptionKey: "OpenConsentry: baseURL must be an http(s) URL with a host, got \(url.absoluteString)",
+        ])
+    }
+    guard scheme == "https" || allowInsecureHttp || loopbackHosts.contains(host) else {
+        throw URLError(.appTransportSecurityRequiresSecureConnection, userInfo: [
+            NSLocalizedDescriptionKey: "OpenConsentry: baseURL must use https (got \(url.absoluteString)); "
+                + "plain http is allowed only for localhost, 127.0.0.1 and ::1, or with allowInsecureHttp: true",
+        ])
     }
 }
 

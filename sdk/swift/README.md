@@ -41,7 +41,7 @@ The app fetches it with its own login:
 ```swift
 import OpenConsentry
 
-let client = ConsentClient(baseURL: URL(string: "https://consent.example.com")!) {
+let client = try ConsentClient(baseURL: URL(string: "https://consent.example.com")!) {
     var req = URLRequest(url: URL(string: "https://api.example.com/consent-token")!)
     req.httpMethod = "POST"
     req.setValue("Bearer \(await session.accessToken())", forHTTPHeaderField: "Authorization")
@@ -52,6 +52,8 @@ let client = ConsentClient(baseURL: URL(string: "https://consent.example.com")!)
 ```
 
 A token lasts 15 minutes. With a provider, an expired token is replaced once and the call retried. You can also pass a fixed token: `ConsentClient(baseURL:token:)`.
+
+The base URL must use `https`: the initializer throws for plain `http` unless the host is `localhost`, `127.0.0.1` or `::1`, or you pass `allowInsecureHttp: true`.
 
 Mobile requests carry no browser origin, so the workspace's allowed origins don't apply to them. The client token alone limits what the app can do: one customer, for 15 minutes.
 
@@ -123,7 +125,7 @@ if !isAllowed(res) {
 
 Errors:
 - A server error throws `ConsentError` with `status`, `code` (for example `version_mismatch`), `message` and `details`.
-- A network error or a timeout throws `URLError`.
+- A network error or a timeout throws `URLError`, as does an answer larger than 16 MiB (`.dataLengthExceedsMaximum`).
 
 Requests time out after 5 s and are retried once on network errors and 502/503/504. An expired token is replaced once.
 

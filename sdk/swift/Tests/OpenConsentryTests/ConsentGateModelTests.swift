@@ -11,8 +11,8 @@ final class ConsentGateModelTests: XCTestCase {
     func model(offerOptional: Bool = false, metadata: [String: JSONValue]? = nil) -> ConsentGateModel {
         allowed = []
         errors = []
-        let client = ConsentClient(baseURL: URL(string: "https://consent.example.com")!, token: "oc_ct_x",
-                                   timeout: 0.5, session: StubProtocol.session())
+        let client = try! ConsentClient(baseURL: URL(string: "https://consent.example.com")!, token: "oc_ct_x",
+                                        timeout: 0.5, session: StubProtocol.session())
         return ConsentGateModel(client: client, gate: "signup", language: "en", offerOptional: offerOptional, metadata: metadata,
                                 onAllow: { [unowned self] in allowed.append(($0, $1)) },
                                 onError: { [unowned self] in errors.append($0) })
@@ -268,5 +268,58 @@ final class ConsentGateModelTests: XCTestCase {
         XCTAssertTrue(html.contains(#"lang="en&quot;&gt;&lt;script&gt;""#))
         XCTAssertTrue(html.contains("<p>text</p>"))
         XCTAssertTrue(html.contains("messageHandlers.openconsentry.postMessage('end')"))
+    }
+
+    /// Shows the consent form and starts a submit whose answer (an allow
+    /// receipt) arrives late.
+    func startSlowSubmit(_ m: ConsentGateModel) async throws -> Task<Void, Never> {
+        serve(check: { .respond(200, Fixtures.gate("consent_required", pending: [self.terms])) },
+              record: { .delayed(0.3, 201, Fixtures.receipt(gate: Fixtures.allow)) })
+        await m.check()
+        let res = try XCTUnwrap(consentState(m))
+        m.acceptInReader(res.pending[0])
+        XCTAssertTrue(m.ready)
+        let submit = Task { await m.submit() }
+        for _ in 0..<100 where !StubProtocol.requests.contains(where: { $0.request.url!.path.hasSuffix("/consents") }) {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        return submit
+    }
+
+    func testLateReceiptDoesNotOpenAnotherGate() async throws {
+        let m = model()
+        let submit = try await startSlowSubmit(m)
+        // The view switches to another gate and client while the record is in flight.
+        m.gate = "checkout"
+        m.client = try ConsentClient(baseURL: URL(string: "https://consent.example.com")!, token: "oc_ct_other",
+                                     timeout: 0.5, session: StubProtocol.session())
+        await m.check()
+        XCTAssertNotNil(consentState(m))
+        await submit.value
+        XCTAssertNotNil(consentState(m), "the old receipt must not open the new gate")
+        XCTAssertNotEqual(m.state, .allowed)
+        XCTAssertTrue(allowed.isEmpty)
+    }
+
+    func testLateReceiptDoesNotOpenGateForAnotherClient() async throws {
+        let m = model()
+        let submit = try await startSlowSubmit(m)
+        // Only the client changes (another signed-in customer); no new check has run yet.
+        m.client = try ConsentClient(baseURL: URL(string: "https://consent.example.com")!, token: "oc_ct_other",
+                                     timeout: 0.5, session: StubProtocol.session())
+        await submit.value
+        XCTAssertNotEqual(m.state, .allowed)
+        XCTAssertTrue(allowed.isEmpty)
+    }
+
+    func testReceiptForAnotherCustomerIsNotTrusted() async throws {
+        serve(check: { .respond(200, Fixtures.gate("consent_required", pending: [self.terms])) },
+              record: { .respond(201, Fixtures.receipt(gate: Fixtures.allow.replacingOccurrences(of: "user-42", with: "user-7"))) })
+        let m = model()
+        await m.check()
+        m.acceptInReader(try XCTUnwrap(consentState(m)).pending[0])
+        await m.submit()
+        XCTAssertNotEqual(m.state, .allowed)
+        XCTAssertTrue(allowed.isEmpty)
     }
 }
