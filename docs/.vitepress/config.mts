@@ -69,6 +69,7 @@ export default defineConfig({
           { text: 'Mobile apps (React Native, Expo)', link: '/integrate/mobile' },
           { text: 'Backends (Express, Next.js, NestJS)', link: '/integrate/backend' },
           { text: 'Go services', link: '/integrate/go' },
+          { text: 'Kotlin and Java services', link: '/integrate/kotlin' },
           { text: 'Any language (HTTP)', link: '/integrate/http' },
           { text: 'Your own consent screen', link: '/integrate/custom-ui' },
           { text: 'Common tasks', link: '/integrate/recipes' },
