@@ -108,7 +108,7 @@ Both jobs have the condition `vars.NPM_PUBLISH_ENABLED == 'true'`. Until the rep
 
 ## Documentation
 
-`.github/workflows/docs.yml` builds this site and publishes it to GitHub Pages (`https://kodbrew.github.io/openconsentry/`). It runs on pushes to `master` that touch `docs/**`, `sdk/**/README.md` or the workflow itself, and manually (`workflow_dispatch`). It:
+`.github/workflows/docs.yml` builds this site and publishes it to GitHub Pages (`https://kodbrew.github.io/openconsentry/`). The site always describes the latest server release, so it deploys only from a release tag: on the push of a `v*` tag, or manually (`workflow_dispatch`) with that tag picked as the ref. A merge to `master` does not change the site. Pull requests that touch `docs/**`, `sdk/**/README.md` or the workflow only build it, so a dead link shows up before the release. It:
 
 1. in the `build` job, which has only `contents: read`: checks out, sets up Node 24, runs `npm ci`;
 2. runs `npm run build --workspace docs` (VitePress fails on dead internal links);
