@@ -548,6 +548,29 @@ class ConsentGateModelTest {
     }
 
     @Test
+    fun returningToAnEarlierGateChecksAgain() = runTest(UnconfinedTestDispatcher()) {
+        val api = FakeApi(
+            check = { n ->
+                when (n) {
+                    1 -> allow
+                    2 -> gate(GateResult.CONSENT_REQUIRED, listOf(privacy), key = "checkout")
+                    else -> gate(GateResult.CONSENT_REQUIRED, listOf(doc("terms", "v-terms-2")))
+                }
+            },
+        )
+        val m = model(api)
+        m.start("signup")
+        assertEquals(GateState.Allowed, m.ui.shownFor("signup"))
+        m.gate = "checkout"
+        m.start("checkout")
+        m.gate = "signup"
+        m.start("signup")
+        assertEquals("a new check, not the old allow", 3, api.checks)
+        assertEquals(listOf("v-terms-2"), (m.ui.shownFor("signup") as GateState.Consent).res.pending.map { it.versionId })
+        assertEquals(1, allowed.size)
+    }
+
+    @Test
     fun labels() {
         assertEquals("Continue", ConsentLabels.En.submit)
         assertEquals("Devam et", ConsentLabels.Tr.submit)
