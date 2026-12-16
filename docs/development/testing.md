@@ -57,7 +57,7 @@ This builds the Node SDK and runs `node --test test/*.test.js`:
 - `retry.test.js` tests the retry-once behaviour against a local stub HTTP server.
 - `e2e.test.js` talks to a real server and is **skipped** unless `OC_E2E_URL` and `OC_E2E_KEY` (a test key) are set. `OC_E2E_GATE` names the gate (default `signup`), which needs at least one required document.
 
-The React and React Native packages have no unit tests; `npm run build` type-checks them (`make test-js` and CI do this). The panel (`web/`) has a `test` script (`vitest run`), which `make` and CI do not run today.
+The React and React Native packages each have `npm test --workspace @openconsentry/react` (and `…/react-native`): it builds the package and renders `<ConsentGate>` with `react-test-renderer` and a fake client, checking that an answer arriving after the client or gate changed never opens the gate. The React Native test stubs `react-native` and `react-native-webview` (`test/setup.js`); build `@openconsentry/react` first, since the React Native package imports it. `make test-js` and CI run both. The panel (`web/`) has a `test` script (`vitest run`), which `make` and CI do not run today.
 
 ## The Playwright example
 
@@ -78,7 +78,7 @@ Playwright starts the example backend (port 5198) and Vite (port 5199) itself. I
 | Job | Steps |
 |---|---|
 | `go` | PostgreSQL 17 service, `go vet ./...`, `gofmt` check, `go test -race -count=1 ./...`, then vet and test in `sdk/go` |
-| `js` | Node 24, `npm ci`, `npx tsc -b web`, build the panel, test the Node SDK, build the React and React Native SDKs |
+| `js` | Node 24, `npm ci`, `npx tsc -b web`, build the panel, test the Node, React and React Native SDKs |
 | `image` | `docker build` of the image |
 
 Run `make check` and `make test` before you push; they cover the same ground.

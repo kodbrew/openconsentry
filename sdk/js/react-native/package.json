@@ -24,6 +24,7 @@
   "sideEffects": false,
   "scripts": {
     "build": "tsc -p tsconfig.json",
+    "test": "npm run build && node --import ./test/setup.js --test test/*.test.js",
     "prepublishOnly": "npm run build"
   },
   "dependencies": {
@@ -39,6 +40,7 @@
     "react": "19.3.1",
     "react-native": "0.89.1",
     "react-native-webview": "14.0.1",
+    "react-test-renderer": "19.3.1",
     "typescript": "5.9.3"
   },
   "publishConfig": {

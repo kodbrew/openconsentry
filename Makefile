@@ -36,8 +36,8 @@ test-go:
 
 test-js: node_modules
 	npm test --workspace @openconsentry/node
-	npm run build --workspace @openconsentry/react
-	npm run build --workspace @openconsentry/react-native
+	npm test --workspace @openconsentry/react
+	npm test --workspace @openconsentry/react-native
 
 check: node_modules
 	go vet ./... && (cd sdk/go && go vet ./...)
