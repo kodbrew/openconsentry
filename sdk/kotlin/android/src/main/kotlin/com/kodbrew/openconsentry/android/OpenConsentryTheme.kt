@@ -90,11 +90,14 @@ public data class OpenConsentryColors(
  * @property dark Colours in dark mode.
  * @property cornerRadius Cards and buttons, 0–24 dp. Dialogs get r + 4, checkboxes and badges
  *   r / 2 (between 2 and 6). [Dp.Unspecified]: the server's value, else 8 dp.
- * @property fontFamily A font of your app for every text style. Wins over [fontFamilyName].
+ * @property fontFamily A font of your app for every text style. When set, it wins over
+ *   [fontFamilyName] and the workspace's font name: both are ignored. The reader's page (a WebView)
+ *   cannot use a [FontFamily] and shows the system font; for your font there too, use
+ *   [fontFamilyName] with a font resource instead.
  * @property fontFamilyName The name of a font family the app has: a font resource (`"Inter"` finds
- *   `R.font.inter`, `"IBM Plex Sans"` finds `R.font.ibm_plex_sans`) or a system font. The SDK never
- *   downloads fonts; a name it cannot find falls back to the system font, with one warning in debug
- *   builds. The workspace's font name is looked up the same way.
+ *   `R.font.inter`, `"IBM Plex Sans"` finds `R.font.ibm_plex_sans`) or a system font. Used only when
+ *   [fontFamily] is null. The SDK never downloads fonts; a name it cannot find falls back to the
+ *   system font, with one warning in debug builds. The workspace's font name is looked up the same way.
  * @property darkTheme Light or dark: null follows the system (`isSystemInDarkTheme()`).
  */
 @Immutable
@@ -234,10 +237,7 @@ internal fun rememberOcTheme(code: OpenConsentryTheme, server: ConsentTheme?): O
     val context = LocalContext.current
     val theme = remember(code, server, dark) {
         val colors = resolveColors(dark, code.layers(dark, server))
-        // A font set in code wins over the server's name, also in the reader's page.
-        val name = code.fontFamilyName?.trim()?.takeIf { it.isNotEmpty() }
-            ?: server?.fontFamily?.takeIf { code.fontFamily == null }
-        val font = resolveFont(context, code.fontFamily, name)
+        val font = resolveFont(context, code.fontFamily, fontName(code, server))
         OcTheme(dark, colors, mergedRadius(code.cornerRadius, server?.cornerRadius).dp, font.first, font.second)
     }
     SideEffect {
@@ -273,8 +273,8 @@ internal fun fontResourceName(name: String): String =
     name.trim().lowercase(Locale.ROOT).replace(Regex("[^a-z0-9]+"), "_").trim('_')
 
 /**
- * The font for the Compose text and the reader's page. [code] wins. A [name]
- * is looked up as a font resource of the app, then as a system font; when
+ * The font for the Compose text and the reader's page. [code] wins (callers
+ * then pass no [name]). A [name] is looked up as a font resource of the app, then as a system font; when
  * neither has it, the system font is used and debug builds log one warning.
  */
 @SuppressLint("DiscouragedApi") // the name comes at run time, from the panel
@@ -295,6 +295,10 @@ private fun resolveFont(context: Context, code: FontFamily?, name: String?): Pai
     }
     return code to null
 }
+
+/** The font name to look up: none when [OpenConsentryTheme.fontFamily] is set, else the code's name, then the server's. */
+internal fun fontName(code: OpenConsentryTheme, server: ConsentTheme?): String? =
+    if (code.fontFamily != null) null else code.fontFamilyName?.trim()?.takeIf { it.isNotEmpty() } ?: server?.fontFamily
 
 private const val MAX_FONT_BYTES = 2 * 1024 * 1024
 

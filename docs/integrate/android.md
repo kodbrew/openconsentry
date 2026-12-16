@@ -96,7 +96,7 @@ OpenConsentryTheme(brand) {
 
 - Light or dark follows `isSystemInDarkTheme()`; `OpenConsentryTheme(darkTheme = true)` (or `false`) fixes it. The gate does not use your `MaterialTheme`'s colours.
 - Set only `accent` and the text on it is picked for you: white or Night (`#0E1222`), whichever contrasts more, even when the panel sets a foreground. A bright accent keeps its fill; links and the focus ring turn into a darker shade of it.
-- `fontFamily = FontFamily(Font(R.font.inter))` uses a font of your app. `fontFamilyName = "Inter"` (or the panel's font name) is looked up as a font resource (`R.font.inter`; `"IBM Plex Sans"` finds `R.font.ibm_plex_sans`) or a system font. The SDK never downloads fonts: a name it cannot find falls back to the system font.
+- `fontFamily = FontFamily(Font(R.font.inter))` uses a font of your app. When it is set, it wins over `fontFamilyName` and the panel's font name, which are then ignored; the reader's page, a web view, cannot use a `FontFamily` and shows the system font. Without it, `fontFamilyName = "Inter"` (or the panel's font name) is looked up as a font resource (`R.font.inter`; `"IBM Plex Sans"` finds `R.font.ibm_plex_sans`) or a system font. The SDK never downloads fonts: a name it cannot find falls back to the system font.
 - Your colours are never changed. In a debuggable build, each failed contrast check logs one warning with the tag `OpenConsentry`, for example `[OpenConsentry] theme: accent_foreground on accent is 2.15:1, needs 4.5:1`, and so does a font it cannot find. Release builds stay silent. `brand.validate()` returns the failed checks, for an assertion in your tests.
 - The earlier `accentColor` parameter still works, as a deprecated alias of `accent` in both modes.
 

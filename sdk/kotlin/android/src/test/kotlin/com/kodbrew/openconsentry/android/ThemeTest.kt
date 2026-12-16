@@ -1,6 +1,7 @@
 package com.kodbrew.openconsentry.android
 
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.kodbrew.openconsentry.ConsentTheme
@@ -188,6 +189,15 @@ class ThemeTest {
         assertEquals(blue, keep.light.accent)
         assertEquals(Color.Red, keep.dark.accent)
         assertEquals(OpenConsentryTheme(), OpenConsentryTheme().withAccent(Color.Unspecified))
+    }
+
+    @Test
+    fun fontFamilyWinsOverEveryName() {
+        val server = ConsentTheme(fontFamily = "Inter")
+        assertEquals(null, fontName(OpenConsentryTheme(fontFamily = FontFamily.Serif, fontFamilyName = "Lato"), server))
+        assertEquals("Lato", fontName(OpenConsentryTheme(fontFamilyName = " Lato "), server))
+        assertEquals("Inter", fontName(OpenConsentryTheme(fontFamilyName = " "), server))
+        assertEquals(null, fontName(OpenConsentryTheme(), null))
     }
 
     @Test
