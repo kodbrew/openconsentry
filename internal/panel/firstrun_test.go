@@ -394,6 +394,45 @@ func TestCreateFirstAdminUnderTheLock(t *testing.T) {
 	}
 }
 
+// A user created by another path (single sign-on, say) in a transaction that has not committed yet holds the shared
+// lock, so the first administrator waits for it and then sees the user: one user, and the setup answers 409.
+func TestCreateFirstAdminWaitsForAnotherUserCreation(t *testing.T) {
+	pool := testdb.New(t)
+	st := store.New(pool)
+	ctx := context.Background()
+	// Hashed first: under the race detector hashing takes longer than the wait below.
+	hash := auth.HashPassword(goodPassword)
+	tx, err := pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck // a no-op once committed
+	if _, err := st.CreateUser(ctx, tx, "sso@example.org", "SSO user", "", false); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		done <- st.Tx(ctx, func(tx pgx.Tx) error {
+			_, err := st.CreateFirstAdmin(ctx, tx, "owner@example.org", "", hash)
+			return err
+		})
+	}()
+	time.Sleep(300 * time.Millisecond)
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err == nil || err.Error() != store.ErrAlreadySetUp().Error() {
+		t.Fatalf("first administrator: %v, want already_set_up", err)
+	}
+	var users int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM users`).Scan(&users); err != nil {
+		t.Fatal(err)
+	}
+	if users != 1 {
+		t.Fatalf("%d users, want 1", users)
+	}
+}
+
 func TestFirstRunRateLimit(t *testing.T) {
 	e := newFirstRunEnv(t, firstRunOpts{})
 	for i := range limitPerAccount {
@@ -659,5 +698,41 @@ func TestFirstRunAfterSetupIsCheap(t *testing.T) {
 		if !e.s.limiter.take(ipBucket("192.0.2.10"), fmt.Sprintf("probe%d", i), false) {
 			t.Fatalf("requests after the setup used the address's budget (refused at %d)", i)
 		}
+	}
+}
+
+// Refusals in the states that last (timed out, single sign-on only) do not fill the log: the timed-out refusal is at
+// DEBUG and a rate-limited one is not logged, as for the sign-in.
+func TestFirstRunRefusalsDoNotFloodTheLog(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		opts  firstRunOpts
+		first int
+	}{
+		{"timed out", firstRunOpts{}, http.StatusGone},
+		{"single sign-on only", firstRunOpts{cfg: func(c *config.Config) { c.LocalAuth = false; c.OIDCAdminGroup = "consent-admins" }}, http.StatusForbidden},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newFirstRunEnv(t, tc.opts)
+			e.at(FirstRunWindow)
+			before := e.log.String()
+			limited := 0
+			for i := range 50 {
+				code, out, _ := e.create(req{}, "owner@example.org", goodPassword)
+				switch {
+				case code == http.StatusTooManyRequests && errCode(out) == "rate_limited":
+					limited++
+				case code != tc.first || limited > 0:
+					t.Fatalf("attempt %d: %d %v", i, code, out)
+				}
+			}
+			if limited == 0 {
+				t.Fatal("no attempt was rate-limited")
+			}
+			added := strings.TrimPrefix(e.log.String(), before)
+			if strings.Contains(added, `"level":"warn"`) || strings.Contains(added, `"level":"error"`) {
+				t.Fatalf("refusals logged at WARN or above:\n%s", added)
+			}
+		})
 	}
 }

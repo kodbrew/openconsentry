@@ -95,6 +95,8 @@ services:
       OC_OIDC_CLIENT_ID: openconsentry
       OC_OIDC_CLIENT_SECRET_FILE: /run/secrets/oc_oidc_secret
       OC_OIDC_ADMIN_GROUP: openconsentry-admins
+      # Single sign-on only: no first-run setup screen, so nothing is open to whoever reaches the panel first.
+      OC_AUTH_LOCAL: "false"
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
     secrets: [oc_database_url, oc_tombstone_key, oc_oidc_secret]
     stop_grace_period: 30s
@@ -110,8 +112,8 @@ services:
         traefik.enable: "true"
         traefik.http.routers.openconsentry.rule: Host(`consent.example.com`)
         traefik.http.routers.openconsentry.tls.certresolver: letsencrypt
-        # The panel port. Until the first administrator exists anyone who reaches it can create it: create it over
-        # 127.0.0.1 or an SSH tunnel before you add these labels, or keep the router private until then.
+        # The panel port. In Swarm the first administrator comes from the admin group: a member who signs in with
+        # single sign-on becomes an instance administrator. Password sign-in (OC_AUTH_LOCAL) can be turned on later.
         traefik.http.services.openconsentry.loadbalancer.server.port: "8080"
         traefik.http.services.openconsentry.loadbalancer.healthcheck.path: /readyz
         traefik.http.services.openconsentry.loadbalancer.healthcheck.interval: 5s

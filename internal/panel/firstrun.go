@@ -102,14 +102,16 @@ func (s *Server) StartFirstRun(ctx context.Context) error {
 	if exists || !s.Cfg.LocalAuth {
 		return nil
 	}
-	closes := s.firstRunCloses().UTC()
+	// Compared as it is, so that the monotonic reading is kept; UTC only for the log.
+	closes := s.firstRunCloses()
 	if !s.now().Before(closes) {
 		return nil
 	}
 	s.firstRunArmed.Store(true)
-	s.Log.WarnContext(ctx, "first-run setup open until "+closes.Format(time.RFC3339)+
+	closesUTC := closes.UTC()
+	s.Log.WarnContext(ctx, "first-run setup open until "+closesUTC.Format(time.RFC3339)+
 		"; anyone who can reach the panel can create the first administrator",
-		slog.String("event", "auth.first_run_open"), slog.Time("closes_at", closes))
+		slog.String("event", "auth.first_run_open"), slog.Time("closes_at", closesUTC))
 	return nil
 }
 
@@ -181,10 +183,11 @@ func (s *Server) firstRunStatus(w http.ResponseWriter, r *http.Request) error {
 //     answers);
 //   - once any user exists, 409 already_set_up at once, before anything is counted or logged, so that requests after
 //     the setup cost nothing and fill no log;
-//   - the per-client rate limit, shared with the sign-in (429 rate_limited);
+//   - the per-client rate limit, shared with the sign-in (429 rate_limited, not logged, as for the sign-in);
 //   - against DNS rebinding, https or an IP-literal / localhost Host (403 first_run_host_not_allowed, logged at DEBUG
 //     only: anyone can send such requests);
-//   - the window (410 setup_timed_out) and the password sign-in switch;
+//   - the window (410 setup_timed_out, logged at DEBUG: the state lasts until a restart) and the password sign-in
+//     switch;
 //   - the fields.
 func (s *Server) createFirstAdmin(w http.ResponseWriter, r *http.Request) error {
 	if !s.sameOrigin(r) {
@@ -204,7 +207,7 @@ func (s *Server) createFirstAdmin(w http.ResponseWriter, r *http.Request) error 
 	ip := httpx.ClientIP(r, s.Cfg.ClientIP())
 	ipKey, key := ipBucket(ip), "first_run:"+ipBucket(ip)
 	if !s.limiter.take(ipKey, key, false) {
-		s.firstRunRefused(r, slog.LevelWarn, "rate_limited")
+		// Not logged, as for the sign-in: in the timed-out and single sign-on states, which last, it would be unbounded.
 		return apperr.New(http.StatusTooManyRequests, "rate_limited", "too many attempts; try again in a few minutes")
 	}
 	if !s.firstRunHostAllowed(r) {
@@ -215,7 +218,7 @@ func (s *Server) createFirstAdmin(w http.ResponseWriter, r *http.Request) error 
 	case firstRunSSO:
 		return apperr.Forbidden("password sign-in is disabled")
 	case firstRunTimedOut:
-		s.firstRunRefused(r, slog.LevelWarn, "timed_out")
+		s.firstRunRefused(r, slog.LevelDebug, "timed_out")
 		return errSetupTimedOut()
 	}
 	var b struct {
