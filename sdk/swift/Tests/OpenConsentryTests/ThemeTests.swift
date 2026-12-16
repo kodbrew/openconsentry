@@ -25,13 +25,16 @@ private struct Vector: Decodable {
     }
 
     let mode: String
-    let input: [String: String]
+    /// The code level alone; a vector with `code` and `server` has two levels instead.
+    let input: [String: String]?
+    let code: [String: String]?
+    let server: [String: String]?
     let tokens: [String: String]
     let derived: Derived
     let failedChecks: [String]
 
     enum CodingKeys: String, CodingKey {
-        case mode, input, tokens, derived, failedChecks = "failed_checks"
+        case mode, input, code, server, tokens, derived, failedChecks = "failed_checks"
     }
 }
 
@@ -55,10 +58,12 @@ final class ThemeTests: XCTestCase {
 
     func testDerivedColoursMatchTheSharedVectors() throws {
         let all = try vectors()
-        XCTAssertGreaterThanOrEqual(all.count, 8)
+        XCTAssertGreaterThanOrEqual(all.count, 12)
+        XCTAssertEqual(all.filter { $0.server != nil }.count, 4)
         for v in all {
-            let r = ResolvedTheme.resolveColors(custom(v.input), dark: v.mode == "dark")
-            let name = "\(v.mode) \(v.input)"
+            let levels = ResolvedTheme.merge(code: custom(v.input ?? v.code ?? [:]), server: custom(v.server ?? [:]))
+            let r = ResolvedTheme.resolveColors(levels, dark: v.mode == "dark")
+            let name = "\(v.mode) \(v.input ?? [:]) code \(v.code ?? [:]) server \(v.server ?? [:])"
             let t = r.tokens
             let tokens: [String: RGB8] = [
                 "accent": t.accent, "accent_foreground": t.accentForeground, "background": t.background,
@@ -142,6 +147,39 @@ final class ThemeTests: XCTestCase {
         XCTAssertEqual(none.tokens, ResolvedTheme.lightDefaults)
         XCTAssertEqual(none.cornerRadius, 8)
         XCTAssertNil(none.fontFamily)
+    }
+
+    func testAccentAndItsForegroundResolveAsAPair() {
+        func hex(_ v: UInt32) -> Color {
+            Color(.sRGB, red: Double(v >> 16 & 0xFF) / 255, green: Double(v >> 8 & 0xFF) / 255,
+                  blue: Double(v & 0xFF) / 255, opacity: 1)
+        }
+        let amberPair = WorkspaceTheme(light: .init(accent: "#F59E0B", accentForeground: "#0E1222"),
+                                       dark: .init(), cornerRadius: nil, fontFamily: nil)
+        let fgOnly = WorkspaceTheme(light: .init(accentForeground: "#FFFFFF"), dark: .init(),
+                                    cornerRadius: nil, fontFamily: nil)
+        func resolve(_ code: OpenConsentryTheme, _ server: WorkspaceTheme) -> ResolvedTheme.Tokens {
+            ResolvedTheme.resolve(code: code, server: server, dark: false, warn: false).tokens
+        }
+        // Code sets the accent only: the server's foreground is dropped and one is computed.
+        var t = resolve(OpenConsentryTheme(accent: hex(0xF59E0B)), fgOnly)
+        XCTAssertEqual(t.accentForeground, .night)
+        t = resolve(OpenConsentryTheme(accent: hex(0x2563EB)), amberPair)
+        XCTAssertEqual(t.accent, RGB8(hex: 0x2563EB))
+        XCTAssertEqual(t.accentForeground, .white)
+        // Code sets both: the code's pair.
+        var both = OpenConsentryTheme()
+        both.light.accent = hex(0x2563EB)
+        both.light.accentForeground = hex(0xFFFF00)
+        XCTAssertEqual(resolve(both, amberPair).accentForeground, RGB8(hex: 0xFFFF00))
+        // Code sets neither: the server's pair.
+        XCTAssertEqual(resolve(OpenConsentryTheme(), amberPair).accentForeground, .night)
+        // Code sets the foreground only: used with the accent in effect.
+        var fg = OpenConsentryTheme()
+        fg.light.accentForeground = hex(0xFFFFFF)
+        t = resolve(fg, amberPair)
+        XCTAssertEqual(t.accent, RGB8(hex: 0xF59E0B))
+        XCTAssertEqual(t.accentForeground, .white)
     }
 
     func testAccentShortcutAndBadServerValues() {

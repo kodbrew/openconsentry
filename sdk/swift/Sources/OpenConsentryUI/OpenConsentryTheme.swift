@@ -284,16 +284,17 @@ struct ResolvedTheme: Equatable {
     static func resolve(code: OpenConsentryTheme, server: WorkspaceTheme?, dark: Bool, warn: Bool = true) -> ResolvedTheme {
         let p = dark ? code.dark : code.light
         let s = dark ? server?.dark : server?.light
-        func pick(_ c: Color?, _ h: String?) -> RGB8? {
-            if let c, let v = RGB8(color: c) { return v }
-            if let h, let v = RGB8(hex: h) { return v }
-            return nil
-        }
-        let custom = CustomTokens(
-            accent: pick(p.accent, s?.accent), accentForeground: pick(p.accentForeground, s?.accentForeground),
-            background: pick(p.background, s?.background), surface: pick(p.surface, s?.surface),
-            text: pick(p.text, s?.text), secondaryText: pick(p.secondaryText, s?.secondaryText),
-            border: pick(p.border, s?.border), error: pick(p.error, s?.error))
+        func rgb(_ c: Color?) -> RGB8? { c.flatMap { RGB8(color: $0) } }
+        func rgb(_ h: String?) -> RGB8? { h.flatMap { RGB8(hex: $0) } }
+        let custom = merge(
+            code: CustomTokens(
+                accent: rgb(p.accent), accentForeground: rgb(p.accentForeground), background: rgb(p.background),
+                surface: rgb(p.surface), text: rgb(p.text), secondaryText: rgb(p.secondaryText), border: rgb(p.border),
+                error: rgb(p.error)),
+            server: CustomTokens(
+                accent: rgb(s?.accent), accentForeground: rgb(s?.accentForeground), background: rgb(s?.background),
+                surface: rgb(s?.surface), text: rgb(s?.text), secondaryText: rgb(s?.secondaryText),
+                border: rgb(s?.border), error: rgb(s?.error)))
         var radius = code.cornerRadius ?? server?.cornerRadius.map { CGFloat($0) } ?? defaultRadius
         if !radius.isFinite { radius = defaultRadius }
         radius = min(max(radius, 0), 24)
@@ -326,6 +327,17 @@ struct ResolvedTheme: Equatable {
         var secondaryText: RGB8?
         var border: RGB8?
         var error: RGB8?
+    }
+
+    /// Merges the code and server levels per token, except that `accent` and `accent_foreground` are a pair:
+    /// the foreground comes only from the level that gave the accent or a higher one. When the code sets
+    /// `accent` alone, the server's foreground is dropped and ``resolveColors(_:dark:)`` computes one.
+    static func merge(code c: CustomTokens, server s: CustomTokens) -> CustomTokens {
+        CustomTokens(
+            accent: c.accent ?? s.accent,
+            accentForeground: c.accentForeground ?? (c.accent == nil ? s.accentForeground : nil),
+            background: c.background ?? s.background, surface: c.surface ?? s.surface, text: c.text ?? s.text,
+            secondaryText: c.secondaryText ?? s.secondaryText, border: c.border ?? s.border, error: c.error ?? s.error)
     }
 
     /// The colour part of the design's `resolveTheme`, exactly.

@@ -120,7 +120,7 @@ ConsentGate(client: client, gate: "signup") { SignupForm() }
 ```
 
 - Per mode (`light`, `dark`): `accent`, `accentForeground`, `background`, `surface`, `text`, `secondaryText`, `border`, `error`. Shared: `cornerRadius` (0 to 24, default 8) and `fontFamily` (a font the app bundles; nil is the system font). `OpenConsentryTheme(accent:)` sets one accent for both modes.
-- Each value you leave unset falls through to the workspace's appearance from the panel, then to the defaults (Seal `#0E7A6D` light, `#3FB9A7` dark, system font).
+- Each value you leave unset falls through to the workspace's appearance from the panel, then to the defaults (Seal `#0E7A6D` light, `#3FB9A7` dark, system font). `accent` and `accentForeground` are a pair: set `accent` alone in code and the panel's `accent_foreground` is ignored; the label on your accent is computed (white or dark).
 - Your colours are used as given; derived shades (pressed, links, focus ring, dividers) adapt to stay readable. Debug builds log one warning per failed contrast check and for a font the app lacks; release builds are silent. `theme.validate(.light)` returns the failed checks for your own tests.
 - `accentColor:` is a deprecated alias of the theme's accent.
 
