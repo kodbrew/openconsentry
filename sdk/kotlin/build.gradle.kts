@@ -43,7 +43,7 @@ tasks.withType<JavaCompile>().configureEach {
 tasks.test {
     useJUnitPlatform()
     // The live-server test runs only when OC_E2E_URL and OC_E2E_KEY are set.
-    listOf("OC_E2E_URL", "OC_E2E_KEY", "OC_E2E_GATE").forEach { name ->
+    listOf("OC_E2E_URL", "OC_E2E_KEY", "OC_E2E_GATE", "OC_E2E_CLICKWRAP_GATE").forEach { name ->
         System.getenv(name)?.let { environment(name, it) }
     }
 }

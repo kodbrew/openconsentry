@@ -74,7 +74,7 @@ oc.record(new RecordInput(userId, decisions, "checkout"));
 | Method | |
 |---|---|
 | `checkGate(gate, customer, language?)` | `allow` or `consent_required`, with the pending documents and their text |
-| `record(RecordInput(customer, decisions, gate?, language?, idempotencyKey?, ip?, userAgent?, metadata?))` | Store accept/decline decisions. An idempotency key is generated when omitted. |
+| `record(RecordInput(customer, decisions, gate?, language?, idempotencyKey?, ip?, userAgent?, metadata?, presentation?))` | Store accept/decline decisions. An idempotency key is generated when omitted. |
 | `withdraw(WithdrawInput(customer, document))` | Withdraw the latest acceptance |
 | `customer(id)` | Which version of each document they accepted, and whether it is current |
 | `updateCustomer(id, displayName?, email?)` | Display data for the panel |
@@ -106,6 +106,9 @@ if (!isAllowed(res)) {
 | `record(decisions, gate?, language?, idempotencyKey?, metadata?)` | Store decisions |
 | `withdraw(document, idempotencyKey?, metadata?)` | Withdraw the latest acceptance |
 | `status()` | Which version of each document the customer accepted |
+| `getDocument(key, version?, language?)` | One document with its text, `category`, `publicUrl` and the versions in effect |
+| `documentUrl(key)` | The document's public page, or null when its public link is off |
+| `recordClickwrap(gate, actionLabel, surface, language?, idempotencyKey?, metadata?)` | Accept the gate's pending contracts and notices with a purchase button |
 
 `ConsentClient(baseUrl, token)` takes a fixed token instead; then a 401 is an error. From Java:
 
@@ -114,6 +117,29 @@ ConsentClient.Blocking client = ConsentClient.withTokenSupplier(
         "https://consent.example.com", () -> backend.fetchConsentToken()).blocking();
 GateResult res = client.checkGate("signup", "en");
 ```
+
+## Open a single document
+
+```kotlin
+val terms = client.getDocument("terms", language = "en") // bodyHtml, category, publicUrl, versions
+val url: String? = client.documentUrl("terms")           // null when the public link is off
+```
+
+## Purchase buttons (clickwrap)
+
+Documents have a `category`: `consent`, `contract` or `notice`. Contracts and notices may be accepted with a tap on a purchase button, with the documents linked next to it; consent never may.
+
+```kotlin
+val res = client.checkGate("paywall")
+// Show clickwrapDocuments(res) as links next to the button, then on tap:
+try {
+    client.recordClickwrap(res, actionLabel = "Buy", surface = "paywall")
+} catch (e: ConsentRequiresExplicitException) {
+    // e.documents need explicit consent: ask for them with a consent form first
+}
+```
+
+It sends `presentation` with `links_shown` and `opened_documents` from `client.clickwrap`, which the Android SDK's footer and reader fill in; a custom footer calls `client.clickwrap.markLinksShown(keys)` and `markOpened(key)` itself. See the [clickwrap guide](https://kodbrew.github.io/openconsentry/integrate/clickwrap) (published with the server release that adds clickwrap).
 
 ## Errors
 

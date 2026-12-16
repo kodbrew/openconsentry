@@ -90,6 +90,7 @@ public class ConsentClient private constructor(
         language: String? = null,
         idempotencyKey: String? = null,
         metadata: JsonObject? = null,
+        presentation: Presentation? = null,
     ): Receipt {
         val body = buildJsonObject {
             if (gate != null) put("gate", gate)
@@ -97,9 +98,76 @@ public class ConsentClient private constructor(
             put("decisions", json.encodeToJsonElement(ListSerializer(DecisionInput.serializer()), decisions))
             put("idempotency_key", idempotencyKey ?: newKey())
             if (metadata != null) put("metadata", metadata)
+            if (presentation != null) put("presentation", json.encodeToJsonElement(Presentation.serializer(), presentation))
         }
         return call("POST", "/v1/client/consents", body.toString())
     }
+
+    /**
+     * What this customer saw around purchase buttons in this session: the
+     * documents shown as links and the ones opened in the SDK's reader. One
+     * per client; the Android reader and footer write to it.
+     */
+    public val clickwrap: ClickwrapSession = ClickwrapSession()
+
+    /**
+     * Records acceptance of the gate's pending contracts and notices by a tap
+     * on a purchase button ("clickwrap"). Call it when the customer taps the
+     * button, with the gate result the footer showed.
+     *
+     * It sends `links_shown` from [clickwrap] (true only when a footer laid out
+     * every one of these documents as a link) and the keys of those the
+     * customer opened. With nothing to accept it sends nothing and returns an
+     * empty receipt.
+     *
+     * @param gate The gate check whose documents were shown next to the button.
+     * @param actionLabel The button's text, for example "Buy". At most 80 characters.
+     * @param surface Where the button is, for example "paywall". At most 40 characters of a-z, 0-9, _ and -.
+     * @param language Language of the texts shown; default the gate check's.
+     * @throws ConsentRequiresExplicitException when the gate also has pending
+     *   documents that need explicit consent. Nothing is sent; show those with
+     *   a consent form first.
+     */
+    public suspend fun recordClickwrap(
+        gate: GateResult,
+        actionLabel: String,
+        surface: String,
+        language: String? = null,
+        idempotencyKey: String? = null,
+        metadata: JsonObject? = null,
+    ): Receipt {
+        val explicit = explicitDocuments(gate)
+        if (explicit.isNotEmpty()) throw ConsentRequiresExplicitException(explicit.map { it.document })
+        val docs = clickwrapDocuments(gate)
+        if (docs.isEmpty()) return Receipt()
+        return record(
+            decisions = docs.map(::accepting),
+            gate = gate.gate.ifEmpty { null },
+            language = language ?: gate.language.ifEmpty { null },
+            idempotencyKey = idempotencyKey,
+            metadata = metadata,
+            presentation = clickwrap.presentation(docs, actionLabel, surface),
+        )
+    }
+
+    /**
+     * One document of the workspace with its text, as the customer would read
+     * it, and the versions in effect. Without [version], the current one.
+     *
+     * @param key The document's key, for example `"terms"`.
+     * @param version A version number in effect; others answer 404 `not_found`.
+     * @param language Language of the text (default: the workspace's).
+     */
+    public suspend fun getDocument(key: String, version: Int? = null, language: String? = null): ConsentDocument {
+        val query = listOfNotNull(
+            version?.let { "version=$it" },
+            language?.takeIf { it.isNotEmpty() }?.let { "language=${enc(it)}" },
+        ).joinToString("&")
+        return call("GET", "/v1/client/documents/${enc(key)}" + if (query.isEmpty()) "" else "?$query")
+    }
+
+    /** The document's public web page, or null when its public link is off. */
+    public suspend fun documentUrl(key: String): String? = getDocument(key).publicUrl
 
     /** Withdraws the customer's acceptance of a document. An idempotency key is generated when null. */
     public suspend fun withdraw(document: String, idempotencyKey: String? = null, metadata: JsonObject? = null): Receipt {
@@ -137,7 +205,32 @@ public class ConsentClient private constructor(
             language: String? = null,
             idempotencyKey: String? = null,
             metadata: JsonObject? = null,
-        ): Receipt = runBlocking { this@ConsentClient.record(decisions, gate, language, idempotencyKey, metadata) }
+            presentation: Presentation? = null,
+        ): Receipt = runBlocking { this@ConsentClient.record(decisions, gate, language, idempotencyKey, metadata, presentation) }
+
+        /** See [ConsentClient.recordClickwrap]. */
+        @JvmOverloads
+        @Throws(OpenConsentryException::class, IOException::class)
+        public fun recordClickwrap(
+            gate: GateResult,
+            actionLabel: String,
+            surface: String,
+            language: String? = null,
+            idempotencyKey: String? = null,
+            metadata: JsonObject? = null,
+        ): Receipt = runBlocking {
+            this@ConsentClient.recordClickwrap(gate, actionLabel, surface, language, idempotencyKey, metadata)
+        }
+
+        /** See [ConsentClient.getDocument]. */
+        @JvmOverloads
+        @Throws(OpenConsentryException::class, IOException::class)
+        public fun getDocument(key: String, version: Int? = null, language: String? = null): ConsentDocument =
+            runBlocking { this@ConsentClient.getDocument(key, version, language) }
+
+        /** See [ConsentClient.documentUrl]. */
+        @Throws(OpenConsentryException::class, IOException::class)
+        public fun documentUrl(key: String): String? = runBlocking { this@ConsentClient.documentUrl(key) }
 
         /** See [ConsentClient.withdraw]. */
         @JvmOverloads

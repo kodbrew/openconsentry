@@ -1,5 +1,7 @@
 package com.kodbrew.openconsentry
 
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
@@ -16,6 +18,12 @@ public data class ConsentDocument(
     @SerialName("document_id") val documentId: String = "",
     val name: String = "",
     val kind: String = "",
+    /**
+     * [CONSENT], [CONTRACT] or [NOTICE]: whether the document may be accepted
+     * with a purchase button ([ConsentClient.recordClickwrap]). Only contracts
+     * and notices may.
+     */
+    val category: String = CONSENT,
     val required: Boolean = false,
     /** missing, outdated, accepted, declined or withdrawn. */
     val status: String = "",
@@ -34,8 +42,22 @@ public data class ConsentDocument(
     val sha256: String = "",
     /** The version the customer accepted before, when there is one. */
     @SerialName("accepted_version") val acceptedVersion: Int? = null,
+    /** The document's public page, or null when its public link is off. */
+    @SerialName("public_url") val publicUrl: String? = null,
+    /** The versions in effect, newest first; present on [ConsentClient.getDocument]. */
+    val versions: List<DocumentVersion>? = null,
 ) {
     public companion object {
+        /** Explicit consent (for example marketing). Never accepted with a purchase button. */
+        public const val CONSENT: String = "consent"
+
+        /** A contract, such as terms of use. May be accepted with a purchase button. */
+        public const val CONTRACT: String = "contract"
+
+        /** A notice, such as a privacy notice. Acknowledged, and may be shown with a purchase button. */
+        public const val NOTICE: String = "notice"
+
+
         public const val MISSING: String = "missing"
         public const val OUTDATED: String = "outdated"
         public const val ACCEPTED: String = "accepted"
@@ -43,6 +65,14 @@ public data class ConsentDocument(
         public const val WITHDRAWN: String = "withdrawn"
     }
 }
+
+/** One version of a document that is in effect, and its languages. */
+@Serializable
+public data class DocumentVersion(
+    val version: Int = 0,
+    @SerialName("effective_at") val effectiveAt: String? = null,
+    val languages: List<String> = emptyList(),
+)
 
 /** The server's answer for a gate. Use [isAllowed] to read it. */
 @Serializable
@@ -83,6 +113,31 @@ public data class DecisionInput(
     }
 }
 
+/**
+ * How the decisions were asked for. Sent with a recording; absent means an
+ * explicit form such as the consent gate. [ConsentClient.recordClickwrap]
+ * fills it in for a purchase button.
+ */
+@OptIn(ExperimentalSerializationApi::class)
+@Serializable
+public data class Presentation @JvmOverloads constructor(
+    /** [EXPLICIT] or [CLICKWRAP]. */
+    val method: String,
+    /** The button's text, for example "Buy". At most 80 characters. */
+    @SerialName("action_label") val actionLabel: String? = null,
+    /** Where the button is, for example "paywall". At most 40 characters of a-z, 0-9, _ and -. */
+    val surface: String? = null,
+    /** True only when every document was shown as a link next to the button. */
+    @EncodeDefault @SerialName("links_shown") val linksShown: Boolean = false,
+    /** Keys of the documents the customer opened. */
+    @EncodeDefault @SerialName("opened_documents") val openedDocuments: List<String> = emptyList(),
+) {
+    public companion object {
+        public const val EXPLICIT: String = "explicit"
+        public const val CLICKWRAP: String = "clickwrap"
+    }
+}
+
 /** Decisions to record for a customer. */
 @Serializable
 public data class RecordInput @JvmOverloads constructor(
@@ -95,6 +150,8 @@ public data class RecordInput @JvmOverloads constructor(
     val ip: String? = null,
     @SerialName("user_agent") val userAgent: String? = null,
     val metadata: JsonObject? = null,
+    /** How the decisions were asked for; null for an explicit form. */
+    val presentation: Presentation? = null,
 )
 
 /** Withdraws a customer's acceptance of a document. */
