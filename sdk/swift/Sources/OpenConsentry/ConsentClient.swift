@@ -162,7 +162,7 @@ public final class ConsentClient: Sendable {
         return try await request("GET", path, body: Optional<CheckBody>.none)
     }
 
-    /// The document's public web page, or nil when its public link is off.
+    /// The document's public web page, or nil when its public link is off or the server has no OC_PUBLIC_URL.
     public func documentUrl(_ key: String) async throws -> URL? {
         try await getDocument(key).publicUrl.flatMap(URL.init(string:))
     }
