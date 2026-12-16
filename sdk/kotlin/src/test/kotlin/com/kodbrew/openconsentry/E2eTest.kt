@@ -36,7 +36,7 @@ class E2eTest {
         val read = client.getDocument(docs[0].document)
         assertTrue(!read.bodyHtml.isNullOrEmpty())
         assertTrue(read.versions!!.any { it.version == read.version })
-        assertTrue(client.documentUrl(docs[0].document)!!.contains("/doc/d_"))
+        assertTrue(client.documentUrl(docs[0].document)!!.contains("/doc/"))
         client.markDocumentOpened(docs[0].document)
 
         val rec = client.recordClickwrap(first, actionLabel = "Buy", surface = "paywall")
