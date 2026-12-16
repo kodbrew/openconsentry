@@ -64,7 +64,7 @@ final client = ConsentClient.withTokenProvider(
 
 A token lasts 15 minutes. With a provider, an expired token is replaced once and the call retried. You can also pass a fixed token: `ConsentClient(baseUrl: ..., token: ...)`.
 
-The base URL must use `https`: the constructor throws an `ArgumentError` for plain `http` unless the host is `localhost`, `127.0.0.1` or `::1`, or you pass `allowInsecureHttp: true`.
+The base URL must use `https`: the constructor throws an `ArgumentError` for plain `http` unless the host is `localhost`, `127.0.0.1` or `::1`, or you pass `allowInsecureHttp: true`. Redirects are never followed: a 3xx answer fails as a `ConsentError`, so the token is never sent to another URL.
 
 Mobile requests carry no browser origin, so the workspace's allowed origins don't apply to them. The client token alone limits what the app can do: one customer, for 15 minutes.
 

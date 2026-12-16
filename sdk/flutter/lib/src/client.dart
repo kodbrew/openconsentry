@@ -165,6 +165,9 @@ final class ConsentClient {
   ) async {
     final res = await () async {
       final req = http.Request(method, Uri.parse(_base + path));
+      // A redirect would carry the token to another URL; a 3xx is returned
+      // as an error instead.
+      req.followRedirects = false;
       req.headers['Authorization'] = 'Bearer ${await _token(retried)}';
       if (body != null) {
         req.headers['Content-Type'] = 'application/json';

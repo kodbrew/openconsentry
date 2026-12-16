@@ -221,6 +221,21 @@ void main() {
     expect(rec.requests, hasLength(1));
   });
 
+  test('never follows a redirect; a 3xx is an error', () async {
+    final c = fixed(
+      (_, _) => http.Response(
+        '',
+        302,
+        headers: {'location': 'https://elsewhere.example.com/'},
+      ),
+    );
+    await expectLater(
+      c.status(),
+      throwsA(isA<ConsentError>().having((e) => e.status, 'status', 302)),
+    );
+    expect(rec.requests.single.followRedirects, isFalse);
+  });
+
   test('an error without a JSON body is http_error', () async {
     final c = fixed(
       (_, _) => http.Response('<html>oops</html>', 500, reasonPhrase: 'Oops'),
