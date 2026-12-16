@@ -58,13 +58,6 @@ type sessionInfo struct {
 	csrf string
 }
 
-func (s *Server) cookieName() string {
-	if s.Cfg.SecureCookies {
-		return "__Host-oc_session"
-	}
-	return "oc_session"
-}
-
 type handler func(w http.ResponseWriter, r *http.Request) error
 
 func (s *Server) serve(h handler) http.HandlerFunc {
@@ -156,11 +149,11 @@ func (s *Server) Routes(mux *http.ServeMux) {
 // ---- middleware ----
 
 func (s *Server) loadSession(r *http.Request) (store.User, sessionInfo, error) {
-	c, err := r.Cookie(s.cookieName())
+	c, err := r.Cookie(s.cookieName(r))
 	if err != nil || c.Value == "" {
 		return store.User{}, sessionInfo{}, apperr.Unauthorized("sign in required")
 	}
-	h := auth.HashToken(c.Value)
+	h := s.sessionHash(r, c.Value)
 	sess, u, err := s.Store.SessionByHash(r.Context(), s.Store.Pool, h, s.Cfg.SessionTTL)
 	if err != nil {
 		return store.User{}, sessionInfo{}, apperr.Unauthorized("sign in required")
@@ -174,7 +167,7 @@ func (s *Server) checkCSRF(r *http.Request, si sessionInfo) error {
 	case http.MethodGet, http.MethodHead, http.MethodOptions:
 		return nil
 	}
-	if o := r.Header.Get("Origin"); o != "" && !strings.EqualFold(o, s.Cfg.PublicURL) {
+	if !s.sameOrigin(r) {
 		return apperr.Forbidden("cross-origin request rejected")
 	}
 	if t := r.Header.Get("X-CSRF-Token"); t == "" || subtle.ConstantTimeCompare([]byte(t), []byte(si.csrf)) != 1 {
@@ -335,14 +328,11 @@ func (s *Server) authConfig(w http.ResponseWriter, r *http.Request) error {
 // against: the session is refused if the account changed since.
 func (s *Server) startSession(w http.ResponseWriter, r *http.Request, q store.Q, u store.User) error {
 	tok := auth.RandomToken(32)
-	if err := s.Store.CreateSession(r.Context(), q, auth.HashToken(tok), u, auth.RandomToken(24), s.Cfg.SessionTTL); err != nil {
+	if err := s.Store.CreateSession(r.Context(), q, s.sessionHash(r, tok), u, auth.RandomToken(24), s.Cfg.SessionTTL); err != nil {
 		return err
 	}
 	_ = s.Store.TouchLogin(r.Context(), q, u.ID)
-	http.SetCookie(w, &http.Cookie{
-		Name: s.cookieName(), Value: tok, Path: "/", HttpOnly: true, Secure: s.Cfg.SecureCookies,
-		SameSite: http.SameSiteLaxMode, MaxAge: int((30 * 24 * time.Hour).Seconds()),
-	})
+	http.SetCookie(w, s.sessionCookie(r, tok, 30*24*time.Hour))
 	s.Log.InfoContext(r.Context(), "user signed in", "event", "auth.login", "user_id", "u_"+u.ID.String())
 	return nil
 }
@@ -351,7 +341,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) error {
 	if !s.Cfg.LocalAuth {
 		return apperr.Forbidden("password sign-in is disabled")
 	}
-	if o := r.Header.Get("Origin"); o != "" && !strings.EqualFold(o, s.Cfg.PublicURL) {
+	if !s.sameOrigin(r) {
 		return apperr.Forbidden("cross-origin request rejected")
 	}
 	var b struct {
@@ -392,11 +382,10 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (s *Server) logout(w http.ResponseWriter, r *http.Request) error {
-	if c, err := r.Cookie(s.cookieName()); err == nil {
-		_ = s.Store.DeleteSession(r.Context(), s.Store.Pool, auth.HashToken(c.Value))
+	if c, err := r.Cookie(s.cookieName(r)); err == nil {
+		_ = s.Store.DeleteSession(r.Context(), s.Store.Pool, s.sessionHash(r, c.Value))
 	}
-	http.SetCookie(w, &http.Cookie{Name: s.cookieName(), Value: "", Path: "/", MaxAge: -1, HttpOnly: true,
-		Secure: s.Cfg.SecureCookies, SameSite: http.SameSiteLaxMode})
+	http.SetCookie(w, s.sessionCookie(r, "", -1))
 	httpx.JSON(w, 200, map[string]any{"ok": true})
 	return nil
 }

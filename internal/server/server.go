@@ -5,6 +5,7 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -30,7 +31,7 @@ func New(cfg config.Config, pool *pgxpool.Pool, log *slog.Logger, st *store.Stor
 		oidcClient = auth.NewOIDC(auth.OIDCConfig{
 			Issuer: cfg.OIDCIssuer, ClientID: cfg.OIDCClientID, ClientSecret: cfg.OIDCClientSecret,
 			RedirectURL: cfg.PublicURL + "/auth/oidc/callback", Scopes: cfg.OIDCScopes, GroupsClaim: cfg.OIDCGroupsClaim,
-			SecureCookie: cfg.SecureCookies,
+			SecureCookie: strings.HasPrefix(cfg.PublicURL, "https://"),
 		})
 	}
 	mux := http.NewServeMux()

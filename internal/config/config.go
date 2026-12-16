@@ -17,11 +17,12 @@ import (
 
 // Config is the server configuration.
 type Config struct {
-	DatabaseURL    string
-	ListenAddr     string
-	PublicURL      string // external base URL of the panel, e.g. https://consent.example.com
+	DatabaseURL string
+	ListenAddr  string
+	// PublicURL is the panel's public origin, e.g. https://consent.example.com (OC_PUBLIC_URL). Optional: required
+	// only with single sign-on (the exact redirect URI); when set, setup links use it.
+	PublicURL      string
 	LogLevel       string
-	SecureCookies  bool
 	TrustedProxies []netip.Prefix
 	ClientIPHeader string
 	SessionTTL     time.Duration
@@ -185,7 +186,7 @@ func Load() (Config, error) {
 	c := Config{
 		DatabaseURL:      str("OC_DATABASE_URL", ""),
 		ListenAddr:       str("OC_LISTEN_ADDR", ":8080"),
-		PublicURL:        strings.TrimRight(str("OC_PUBLIC_URL", "http://localhost:8080"), "/"),
+		PublicURL:        strings.ToLower(strings.TrimRight(str("OC_PUBLIC_URL", ""), "/")),
 		LogLevel:         strings.ToLower(str("OC_LOG_LEVEL", "info")),
 		SessionTTL:       dur("OC_SESSION_TTL", 12*time.Hour),
 		LocalAuth:        boolean("OC_AUTH_LOCAL", true),
@@ -242,11 +243,15 @@ func Load() (Config, error) {
 	if c.DatabaseURL == "" {
 		errs = append(errs, "OC_DATABASE_URL is required")
 	}
-	u, err := url.Parse(c.PublicURL)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || (u.Path != "" && u.Path != "/") {
-		errs = append(errs, "OC_PUBLIC_URL must be an origin like https://consent.example.com")
-	} else {
-		c.SecureCookies = boolean("OC_SECURE_COOKIES", u.Scheme == "https")
+	if c.PublicURL != "" {
+		u, err := url.Parse(c.PublicURL)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.Path != "" || u.RawQuery != "" {
+			errs = append(errs, "OC_PUBLIC_URL must be an origin like https://consent.example.com")
+		}
+	}
+	if c.OIDCIssuer != "" && c.PublicURL == "" {
+		errs = append(errs, "OC_PUBLIC_URL is required with OC_OIDC_ISSUER: the identity provider needs the exact "+
+			"redirect URI <OC_PUBLIC_URL>/auth/oidc/callback")
 	}
 	for _, p := range strings.FieldsFunc(str("OC_TRUSTED_PROXIES", ""), func(r rune) bool { return r == ',' || r == ' ' }) {
 		pfx, err := netip.ParsePrefix(p)

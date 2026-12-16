@@ -261,7 +261,11 @@ func userCmd(args []string) error {
 		if err := st.CreateUserToken(ctx, tx, auth.HashToken(tok), u.ID, purpose, nil, 7*24*time.Hour); err != nil {
 			return err
 		}
-		fmt.Printf("One-time link (valid 7 days): %s/setup#%s\n", cfg.PublicURL, tok)
+		if cfg.PublicURL != "" {
+			fmt.Printf("One-time link (valid 7 days): %s/setup#%s\n", cfg.PublicURL, tok)
+		} else {
+			fmt.Printf("One-time link (valid 7 days): open <your panel address>/setup#%s\n", tok)
+		}
 		return nil
 	}
 	switch args[0] {
