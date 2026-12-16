@@ -22,7 +22,7 @@ A running server never opens the setup again, even when every user is deleted la
 
 The panel says *For the first setup, open the panel by its IP address or over https.*
 
-Until the first administrator exists, the setup screen answers only over https (directly, or through a proxy listed in `OC_TRUSTED_PROXIES` that sends `X-Forwarded-Proto: https`) or at a host that is an IP address or `localhost`. A host name over plain http is refused: a web page you visit during the setup could point its own name at your server's address and create the administrator through your browser. Open the panel as `http://<server IP>:8080`, as `http://localhost:8080` through an SSH tunnel, or over https. After the setup, the panel works at any address.
+Until the first administrator exists, the setup screen answers only over https (directly, or through a proxy listed in `OC_TRUSTED_PROXIES` that sends `X-Forwarded-Proto: https`) or at a host that is an IP address or `localhost`. A host name over plain http is refused: a web page you visit during the setup could point its own name at your server's address and create the administrator through your browser. Reach the panel privately: publish the container's port on the server's loopback only (`127.0.0.1:8080:8080`), open an SSH tunnel (`ssh -L 8080:127.0.0.1:8080 <server>`), and open http://localhost:8080. On a private network or over a VPN, `http://<server IP>:8080` works too; do not open the port to the internet for it. After the setup, the panel works at any address.
 
 ## The setup screen does not appear
 
