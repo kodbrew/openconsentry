@@ -199,6 +199,10 @@ struct Paywall: View {
 }
 ```
 
+| Paywall | Document opened from it |
+|---|---|
+| ![A paywall with a Subscribe button and the line: By tapping Subscribe you agree to Terms of Use and Privacy Notice, with both names as links](/screenshots/ios-paywall.webp) | ![The terms of use in the reader sheet, with only a Close button](/screenshots/ios-document.webp) |
+
 - It accepts every document in `clickwrapDocuments(gate)` and sends a `presentation`: `method: "clickwrap"`, the button's `action_label`, the `surface`, and `opened_documents`, the keys of those documents the person opened in the reader in this session (`client.openedDocuments`). The evidence then reads, for example, "Clickwrap: 'Subscribe' on paywall. Terms of use opened; privacy notice not opened."
 - When the gate also has pending `consent` documents (`explicitDocuments(gate)`), it throws `ConsentRequiresExplicitError` with their keys and sends nothing.
 - With nothing to accept, it sends nothing and returns an empty receipt.
