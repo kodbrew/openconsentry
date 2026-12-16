@@ -67,6 +67,8 @@ Per token, the first that is set:
 
 The levels are merged token by token, not as whole objects. If the panel sets the accent and the radius and your code sets only the accent, the screen uses your code's accent and the panel's radius.
 
+One exception: `accent` and `accent_foreground` are a pair. The accent wins per token as above, but the foreground is taken only from the level that gave that accent or a higher one; if none of them sets it, it is computed from the accent (see above). So if your code sets only the accent, the panel's `accent_foreground` is ignored and a readable foreground is computed for your accent; if your code sets only `accent_foreground`, it is used with the accent in effect. The pressed colour, links, the focus ring and the reading progress are always derived from the accent in effect.
+
 The server sends the panel's values with every gate check and every `GET /v1/client/documents/{key}` as `theme`, with only the keys that are set:
 
 ```json
@@ -140,12 +142,12 @@ See the platform page: [React Native](../sdk/react-native.md).
 
 ### Android
 
-See the platform page: [Mobile apps](./mobile.md).
+See the platform page: [Android](./android).
 
 ### iOS
 
-See the platform page: [Mobile apps](./mobile.md).
+See the platform page: [iOS](./ios).
 
 ### Flutter
 
-See the platform page: [Mobile apps](./mobile.md).
+See the platform page: [Flutter](./flutter).
