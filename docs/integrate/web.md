@@ -99,12 +99,47 @@ When `token` is a function, the client calls it when it needs a token and, if th
 ### What the gate does
 
 - It asks the server, and renders its children only after `allow`.
-- It shows each pending document. A required document's box unlocks after its text has been scrolled to the end.
+- It shows each pending document as a card with a **Read** button. The button opens the document in the reader: full screen under 600 px wide, a 760 px dialog from 600 px up, with a reading-progress bar. Focus stays inside the reader, Escape closes it, and focus returns to the Read button.
+- A document's box unlocks once the document was opened. When the gate requires reading to the end (a per-gate setting in the panel, or the `requireScrollToEnd` prop), it unlocks once the reader reached the end of the text instead; the reader's button reads "Scroll to the end to accept" until then. For a screen reader, reaching the last element of the text counts as the end.
+- The reader's **Accept** ticks the box and closes; the card then shows "Read again" and a "✓ Read" mark.
 - Optional documents are unticked boxes that never block. An unticked box is recorded as a decline.
-- A failed check or save shows an error with a retry button; the children stay hidden.
+- A failed check shows an error with Try again; the children stay hidden. A failed save keeps the answers and shows a banner above Continue.
 - If a newer version takes effect while the form is open, it shows that version instead.
+- Every save carries the evidence of how the documents were shown: `presentation: { method: 'explicit', opened_documents, scrolled_documents, scroll_required }`.
 
-Props: `client`, `gate`, `language`, `labels` (`labelsEn`, `labelsTr` or a partial override), `loading`, `onAllow(res, receipt?)`, `onError(err)`, `metadata`, `offerOptional`, `className`. Full list in the [React SDK](../sdk/react).
+Props: `client`, `gate`, `language`, `labels` (`labelsEn`, `labelsTr` or a partial override), `theme`, `colorScheme`, `unstyled`, `requireScrollToEnd`, `loading`, `onAllow(res, receipt?)`, `onError(err)`, `metadata`, `offerOptional`, `className`. Full list in the [React SDK](../sdk/react).
+
+::: warning Changed in 0.2.0
+Earlier versions showed each text in an inline scroll box. The gate now uses the Read button and the reader, like the mobile SDKs, and records a presentation with every save. If your tests scrolled `.oc-gate__body`, open the reader instead (see `examples/signup/e2e/gate.spec.js`). The Turkish Continue button now reads "Devam".
+:::
+
+## Theming
+
+The gate and the reader take each colour, the corner radius and the font from the first place that sets it: the `theme` prop, then the workspace's **Appearance** in the panel (Settings), then the OpenConsentry defaults. The [theming guide](./theming) lists every token and the contrast rules.
+
+```tsx
+<ConsentGate
+  client={client}
+  gate="checkout"
+  theme={{
+    light: { accent: '#2563EB' },
+    dark: { accent: '#4C7EED' },
+    cornerRadius: 12,
+    fontFamily: 'Inter', // must already be loaded by your page
+  }}
+  colorScheme="auto" // follows prefers-color-scheme; or 'light' / 'dark'
+  requireScrollToEnd // this screen requires reading to the end, whatever the gate's setting
+>
+  <PayButton />
+</ConsentGate>
+```
+
+- Colour tokens per mode (`#RRGGBB`): `accent`, `accentForeground`, `background`, `surface`, `text`, `secondaryText`, `border`, `error`. Set any subset; the rest fall through. With only `accent`, the label colour on it is chosen for you.
+- Link, focus-ring, pressed and disabled colours are derived from the tokens so they keep their contrast; your colours are never changed.
+- OpenConsentry never downloads fonts. If the page has not loaded `fontFamily`, the system font is used.
+- In development builds each failed contrast check, and a font the page lacks, logs one `console.warn`. Production builds stay silent. To assert it in your own tests: `expect(validateTheme(theme)).toEqual([])`.
+- The theme is set as CSS custom properties on the gate's root, and the stylesheet is added once at runtime, so no CSS import is needed (React 19 renders it on the server too). With a strict Content Security Policy, allow inline styles, or pass `unstyled` and style the `oc-gate__…` and `oc-reader__…` class names yourself.
+- `<DocumentReader>` takes the same `theme`, `colorScheme` and `unstyled`.
 
 ## Where to put the gate
 
@@ -165,7 +200,7 @@ import { DocumentReader, labelsTr } from '@openconsentry/react'
 <button onClick={() => client.openDocument('terms').catch(showError)}>Kullanım koşulları</button>
 ```
 
-`openDocument(key, { version?, language? })` fetches the document with `getDocument` and shows it in a modal dialog: the title, the text and a close button (`labels.close`), with no accept box. It rejects when the fetch fails (nothing is shown then) or when no `<DocumentReader>` for this client is mounted, and resolves when the dialog closes. Once the dialog is on screen, the key is added to `client.openedDocuments`, which [clickwrap](#purchase-buttons-clickwrap) reports. The dialog's class names start with `oc-reader`.
+`openDocument(key, { version?, language? })` fetches the document with `getDocument` and shows it in the reader: the title, the version and language, the text and a close button (`labels.close`), with no accept button and no progress bar. The reader shows the loading, and a failed fetch with Try again. The promise rejects when the fetch fails or when no `<DocumentReader>` for this client is mounted, and resolves when the dialog closes. Once the dialog is on screen, the key is added to `client.openedDocuments`, which [clickwrap](#purchase-buttons-clickwrap) reports. The dialog's class names start with `oc-reader`.
 
 Without the reader, `getDocument` returns the document as the customer would read it: `body_html`, `category`, `public_url`, and `versions` (every version in effect, newest first, with its languages):
 
