@@ -80,6 +80,8 @@ jobs:
     needs: build
     if: vars.NPM_PUBLISH_ENABLED == 'true'
     runs-on: ubuntu-latest
+    # The environment only accepts sdk-js-v* tags and master (the manual rerun); see docs/development/repository.md.
+    environment: npm
     permissions:
       contents: read
       id-token: write
