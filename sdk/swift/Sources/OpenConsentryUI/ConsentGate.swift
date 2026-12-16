@@ -293,8 +293,16 @@ struct FilledButton: View {
                 .padding(.horizontal, 20)
                 .background(RoundedRectangle(cornerRadius: 10).fill(disabled ? style.disabledFill : style.fill))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(SolidButtonStyle())
         .disabled(disabled)
+    }
+}
+
+/// Draws the label as given. The plain style would also fade a disabled
+/// button, which would wash out the grey disabled colours.
+struct SolidButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.opacity(configuration.isPressed ? 0.8 : 1)
     }
 }
 
