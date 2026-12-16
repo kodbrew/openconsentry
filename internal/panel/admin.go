@@ -30,7 +30,7 @@ func (s *Server) passwordLink(r *http.Request, q store.Q, u store.User, purpose,
 	if err := s.Store.CreateUserToken(r.Context(), q, auth.HashToken(tok), u.ID, purpose, issuer, passwordLinkTTL); err != nil {
 		return "", err
 	}
-	return s.Cfg.PublicURL + "/setup#" + tok, nil
+	return s.panelOrigin(r) + "/setup#" + tok, nil
 }
 
 // resetWorkspacePassword voids a password that a workspace admin may know before the

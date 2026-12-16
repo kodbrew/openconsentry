@@ -9,7 +9,7 @@ The server refuses to start when a value is invalid and lists every problem in o
 | Variable | Default | |
 |---|---|---|
 | `OC_DATABASE_URL` | required | PostgreSQL URL, for example `postgres://oc_app:…@db:5432/openconsentry?sslmode=require`. Use the runtime role here ([deployment](deployment.md#database-roles)). |
-| `OC_PUBLIC_URL` | `http://localhost:8080` | The address people open the panel at. It must be an origin only (scheme and host), with no path. It is used in links, cookies and the OIDC redirect. |
+| `OC_PUBLIC_URL` | none | The address people open the panel at, as an origin only (scheme and host, no path). Required with OIDC, for the exact redirect URI. When set, password links use it. Without it the panel works at whatever address the browser uses: by IP, by name, or behind a proxy. |
 | `OC_LISTEN_ADDR` | `:8080` | Listen address. |
 | `OC_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error`. Logs are JSON on stdout. |
 | `OC_AUTO_MIGRATE` | `false` | Apply migrations at startup. Without it, `serve` refuses to start while migrations are pending; run `openconsentry migrate` (with the owner role) first. |
@@ -34,7 +34,16 @@ When a customer is erased, each source id of their [imported decisions](../guide
 |---|---|---|
 | `OC_AUTH_LOCAL` | `true` | Email and password accounts. At least one sign-in method must be on. |
 | `OC_SESSION_TTL` | `12h` | Idle lifetime of a panel session. |
-| `OC_SECURE_COOKIES` | `true` when `OC_PUBLIC_URL` is https | Set `Secure` on session cookies. |
+
+### Panel origin and cookies
+
+The panel needs no configured address. It takes the scheme and host the browser used, or `X-Forwarded-Proto` and `X-Forwarded-Host` from a trusted proxy, and:
+
+- rejects changes whose `Origin` header names another origin;
+- binds each session to that origin, so a session cookie presented at another host name finds no session;
+- sets the session cookie host-only and `HttpOnly`; over https it is `__Host-oc_session` with `Secure`, over plain http it is `oc_session`.
+
+Over plain http the password crosses the network unencrypted. Use http only on localhost or a private network; anywhere else, put the panel behind https.
 
 ### OIDC (Authentik, Keycloak, Google, …)
 
@@ -66,7 +75,7 @@ Without `OC_TRUSTED_PROXIES`, every request seems to come from the proxy: all de
 
 | Variable | Default | |
 |---|---|---|
-| `OC_TRUSTED_PROXIES` | none | Comma-separated addresses or CIDRs of your proxies, for example `10.0.0.0/8`. Forwarded headers are read only from these. |
+| `OC_TRUSTED_PROXIES` | none | Comma-separated addresses or CIDRs of your proxies, for example `10.0.0.0/8`. Forwarded headers are read only from these: the client IP header, and `X-Forwarded-Proto` and `X-Forwarded-Host` for the panel's origin. |
 | `OC_CLIENT_IP_HEADER` | `x-forwarded-for` | `x-forwarded-for`, `cf-connecting-ip`, `x-real-ip` or `true-client-ip`. |
 
 For `x-forwarded-for`, the client is the right-most address that is not a trusted proxy. All `X-Forwarded-For` header lines are read together, in order, as one list. A single-value header (`cf-connecting-ip` and the others) that arrives more than once is ignored, and the connection's address is used.

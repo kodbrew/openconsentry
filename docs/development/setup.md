@@ -49,7 +49,7 @@ OC_SHUTDOWN_DELAY=0s
 OC_TOMBSTONE_KEY=local-development-tombstone-key-not-secret
 ```
 
-Everything else is the default: it listens on `:8080` and `OC_PUBLIC_URL` is `http://localhost:8080`. Open http://localhost:8080.
+Everything else is the default: it listens on `:8080`. Open http://localhost:8080.
 
 Create the first superadmin in another terminal:
 
@@ -74,8 +74,7 @@ The defaults are enough. Useful ones:
 | Variable | Why |
 |---|---|
 | `OC_LOG_LEVEL=debug` | More logs |
-| `OC_PUBLIC_URL` | Must be the origin the browser uses. See the panel dev server below. |
-| `OC_SECURE_COOKIES=false` | Default for `http` URLs already |
+| `OC_PUBLIC_URL` | Only for OIDC tests (the redirect URI) |
 | `OC_CLIENT_TOKEN_TTL=2m` | To test token renewal |
 
 The full list is in [Configuration](../reference/configuration).
@@ -91,11 +90,7 @@ npm run dev --workspace web
 
 By default it proxies to `http://127.0.0.1:8080`; set `OC_DEV_BACKEND` to change that.
 
-The server rejects changes whose `Origin` header is not exactly `OC_PUBLIC_URL`, so when you use the dev server at `http://localhost:5173`, start the Go server with a matching public URL:
-
-```sh
-OC_PUBLIC_URL=http://localhost:5173 OC_DATABASE_URL=… OC_TOMBSTONE_KEY=local-development-tombstone-key-not-secret OC_AUTO_MIGRATE=true ./bin/openconsentry serve
-```
+The dev server proxies `/api` and `/auth` without rewriting the `Host` header, so the Go server sees the origin `http://localhost:5173` that the browser uses and accepts its changes. No extra setting is needed.
 
 Without the embedded panel build (`-tags ui`) the server has only a fallback page, which is fine when you use Vite.
 

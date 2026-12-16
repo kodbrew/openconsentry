@@ -116,3 +116,25 @@ func TestTombstoneKey(t *testing.T) {
 		t.Fatalf("key from a file: %q %v", c.TombstoneKey, err)
 	}
 }
+
+func TestPublicURL(t *testing.T) {
+	baseEnv(t)
+	c, err := Load()
+	if err != nil || c.PublicURL != "" {
+		t.Fatalf("optional public URL: %q %v", c.PublicURL, err)
+	}
+	t.Setenv("OC_PUBLIC_URL", "https://Consent.Example.com/")
+	if c, err = Load(); err != nil || c.PublicURL != "https://consent.example.com" {
+		t.Fatalf("normalized public URL: %q %v", c.PublicURL, err)
+	}
+	t.Setenv("OC_PUBLIC_URL", "https://consent.example.com/panel")
+	if _, err = Load(); err == nil || !strings.Contains(err.Error(), "OC_PUBLIC_URL") {
+		t.Fatalf("a path must be refused: %v", err)
+	}
+	t.Setenv("OC_PUBLIC_URL", "")
+	t.Setenv("OC_OIDC_ISSUER", "https://id.example.com")
+	t.Setenv("OC_OIDC_CLIENT_ID", "oc")
+	if _, err = Load(); err == nil || !strings.Contains(err.Error(), "OC_PUBLIC_URL is required with OC_OIDC_ISSUER") {
+		t.Fatalf("single sign-on without a public URL: %v", err)
+	}
+}
