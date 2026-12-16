@@ -1,0 +1,139 @@
+// The theme resolver against the shared vectors, the merge order, the contrast
+// maths and the CSS variables.
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import {
+  autoForeground,
+  contrastRatio,
+  contrastWarning,
+  defaultTheme,
+  fromServerTheme,
+  mergeThemes,
+  mixColors,
+  resolveTheme,
+  themeVariables,
+  validateTheme,
+  wireName,
+} from '../dist/index.js'
+import * as themeOnly from '../dist/theme.js'
+
+const vectors = JSON.parse(readFileSync(new URL('../../../theme-vectors.json', import.meta.url), 'utf8'))
+
+/** The SDK's names as the wire writes them (accentForeground → accent_foreground), recursively. */
+const wire = (o) =>
+  o && typeof o === 'object' && !Array.isArray(o) ? Object.fromEntries(Object.entries(o).map(([k, v]) => [wireName(k), wire(v)])) : o
+
+test('theme-vectors.json (snake_case): tokens, derived colours and failed checks match exactly', () => {
+  assert.ok(vectors.length >= 8)
+  for (const v of vectors) {
+    // The input is a mode's colours as the server sends them.
+    const r = resolveTheme(v.mode, fromServerTheme({ [v.mode]: v.input }))
+    const name = `${v.mode} ${JSON.stringify(v.input)}`
+    assert.deepEqual(wire(r.tokens), v.tokens, name)
+    assert.deepEqual(wire(r.derived), v.derived, name)
+    const failed = r.report.filter((c) => !c.ok).map((c) => `${wireName(c.fg)} on ${wireName(c.bg)} ${c.ratio.toFixed(2)}:1 < ${c.min}:1`)
+    assert.deepEqual(failed, v.failed_checks, name)
+  }
+})
+
+test('the theme module has no DOM or React dependency and resolves the same', () => {
+  assert.deepEqual(themeOnly.resolveTheme('dark', {}).derived, resolveTheme('dark', {}).derived)
+})
+
+test('contrast maths: WCAG ratios and mixing', () => {
+  assert.equal(contrastRatio('#000000', '#FFFFFF'), 21)
+  assert.equal(contrastRatio('#FFFFFF', '#FFFFFF'), 1)
+  assert.equal(contrastRatio('#0E7A6D', '#FFFFFF').toFixed(2), '5.22')
+  assert.equal(contrastRatio('#3FB9A7', '#151A2E').toFixed(2), '7.14')
+  assert.equal(contrastRatio('#596178', '#F5F6F8').toFixed(2), '5.70')
+  assert.equal(contrastRatio('#7A8297', '#FFFFFF').toFixed(2), '3.84')
+  assert.equal(mixColors('#000000', '#FFFFFF', 0), '#000000')
+  assert.equal(mixColors('#000000', '#FFFFFF', 1), '#FFFFFF')
+  assert.equal(mixColors('#000000', '#FFFFFF', 0.5), '#808080', 'rounded half up: 127.5 gives 128')
+  assert.equal(autoForeground('#2563EB'), '#FFFFFF')
+  assert.equal(autoForeground('#F59E0B'), '#0E1222')
+  assert.equal(autoForeground('#777777'), '#000000')
+})
+
+test('the defaults pass every check in both modes', () => {
+  assert.deepEqual(validateTheme(), [])
+  assert.deepEqual(validateTheme({ light: defaultTheme.light, dark: defaultTheme.dark }), [])
+})
+
+test('validateTheme lists the failed checks per mode, and the warning reads as documented', () => {
+  const failed = validateTheme({ light: { accent: '#F59E0B', accentForeground: '#FFFFFF' } })
+  assert.equal(failed.length, 1)
+  assert.equal(failed[0].mode, 'light')
+  assert.equal(contrastWarning(failed[0]), '[OpenConsentry] theme: accent_foreground on accent is 2.15:1, needs 4.5:1')
+  assert.equal(contrastWarning(failed[0], 'light'), '[OpenConsentry] theme: accent_foreground on accent is 2.15:1, needs 4.5:1 (light)')
+})
+
+test('merge: code over server over defaults, token by token', () => {
+  const server = fromServerTheme({ light: { accent: '#2563EB', text: '#111111' }, dark: { surface: '#000000' }, corner_radius: 12, font_family: 'Inter' })
+  assert.deepEqual(server, { light: { accent: '#2563EB', text: '#111111' }, dark: { surface: '#000000' }, cornerRadius: 12, fontFamily: 'Inter' })
+  const code = { light: { accent: '#F59E0B' }, cornerRadius: 4 }
+  const m = mergeThemes(code, server)
+  assert.deepEqual(m.light, { accent: '#F59E0B', text: '#111111' })
+  assert.deepEqual(m.dark, { surface: '#000000' })
+  assert.equal(m.cornerRadius, 4)
+  assert.equal(m.fontFamily, 'Inter')
+  const light = resolveTheme('light', m)
+  assert.equal(light.tokens.accent, '#F59E0B')
+  assert.equal(light.tokens.accentForeground, '#0E1222', 'derived for the accent that won')
+  assert.equal(light.tokens.background, defaultTheme.light.background, 'unset falls through to the default')
+  assert.equal(light.radius, 4)
+  assert.equal(light.radiusLarge, 8)
+  assert.equal(light.radiusSmall, 2)
+  // null in code asks for the system font over the server's.
+  assert.equal(mergeThemes({ fontFamily: null }, server).fontFamily, null)
+  assert.equal(resolveTheme('light', mergeThemes({ fontFamily: null }, server)).fontFamily, null)
+})
+
+test('server theme: {} and missing are no theme; only valid values are kept', () => {
+  assert.deepEqual(fromServerTheme({}), {})
+  assert.deepEqual(fromServerTheme(undefined), {})
+  assert.deepEqual(fromServerTheme(null), {})
+  assert.deepEqual(fromServerTheme({ light: { accent: '#2563eb', border: 'red' }, corner_radius: 40, font_family: '' }), { light: { accent: '#2563EB' } })
+  assert.deepEqual(resolveTheme('dark', fromServerTheme({})), resolveTheme('dark'))
+})
+
+test('server theme: snake_case keys map to the tokens; camelCase keys are ignored', () => {
+  const t = fromServerTheme({
+    light: { accent_foreground: '#0E1222', secondary_text: '#444444', accent: '#F59E0B' },
+    dark: { accentForeground: '#FFFFFF', secondaryText: '#AAAAAA', cornerRadius: 3 },
+    corner_radius: 6,
+    font_family: 'Inter',
+    cornerRadius: 20,
+    fontFamily: 'Other',
+  })
+  assert.deepEqual(t, { light: { accent: '#F59E0B', accentForeground: '#0E1222', secondaryText: '#444444' }, cornerRadius: 6, fontFamily: 'Inter' })
+  assert.deepEqual(fromServerTheme({ light: { accentForeground: '#FFFFFF' } }), {})
+})
+
+test('invalid code values fall through to the server and the defaults', () => {
+  const m = mergeThemes({ light: { accent: 'blue' }, cornerRadius: -1, fontFamily: '   ' }, { light: { accent: '#2563EB' }, cornerRadius: 16 })
+  assert.equal(m.light.accent, '#2563EB')
+  assert.equal(m.cornerRadius, 16)
+  assert.equal(m.fontFamily, undefined)
+  assert.equal(resolveTheme('light', { cornerRadius: 30 }).radius, 8)
+  assert.equal(resolveTheme('light', { cornerRadius: 24 }).radiusSmall, 6)
+  assert.equal(resolveTheme('light', { cornerRadius: 0 }).radiusSmall, 2)
+})
+
+test('themeVariables: both modes, radii and the font stack', () => {
+  const v = themeVariables({ light: { accent: '#F59E0B' }, cornerRadius: 12, fontFamily: 'IBM Plex Sans' })
+  assert.equal(v['--oc-l-accent'], '#F59E0B')
+  assert.equal(v['--oc-l-accent-fg'], '#0E1222')
+  assert.equal(v['--oc-l-accent-text'], '#875F23')
+  assert.equal(v['--oc-l-accent-edge'], '#B37819', 'a bright accent gets an accentLine edge')
+  assert.equal(v['--oc-d-accent'], '#3FB9A7', 'dark keeps its default')
+  assert.equal(v['--oc-d-accent-edge'], '#3FB9A7')
+  assert.equal(v['--oc-l-scrim'], 'rgba(24,32,58,0.4)')
+  assert.equal(v['--oc-d-scrim'], 'rgba(0,0,0,0.6)')
+  assert.equal(v['--oc-radius'], '12px')
+  assert.equal(v['--oc-radius-lg'], '16px')
+  assert.equal(v['--oc-radius-sm'], '6px')
+  assert.match(v['--oc-font'], /^"IBM Plex Sans",-apple-system/)
+  assert.match(themeVariables({})['--oc-font'], /^-apple-system/)
+})
