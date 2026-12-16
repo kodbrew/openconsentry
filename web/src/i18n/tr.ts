@@ -73,7 +73,7 @@ export const tr: Record<MessageKey, string> = {
   'setup.for': '{email} için',
   'setup.name': 'Adınız',
   'setup.password': 'Parola',
-  'setup.passwordHint': 'En az 10 karakter.',
+  'setup.passwordHint': 'En az 12 karakter.',
   'setup.repeat': 'Parolayı tekrar girin',
   'setup.mismatch': 'Parolalar aynı değil.',
   'setup.submit': 'Kaydet ve giriş yap',

@@ -68,7 +68,7 @@ export function AccountPage() {
             </Field>
             <Field label={t('account.newPassword')} hint={t('setup.passwordHint')}>
               {(id) => (
-                <Input id={id} type="password" autoComplete="new-password" minLength={10} required value={next} onChange={(e) => setNext(e.target.value)} />
+                <Input id={id} type="password" autoComplete="new-password" minLength={12} required value={next} onChange={(e) => setNext(e.target.value)} />
               )}
             </Field>
             <Button type="submit" variant="primary" loading={busy}>
