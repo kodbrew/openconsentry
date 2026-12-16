@@ -101,6 +101,7 @@ export default defineConfig({
           { text: 'Tests', link: '/development/testing' },
           { text: 'Releasing', link: '/development/releasing' },
           { text: 'Contributing', link: '/development/contributing' },
+          { text: 'Repository settings', link: '/development/repository' },
         ],
       },
       {

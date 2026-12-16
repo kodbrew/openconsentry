@@ -16,6 +16,11 @@
   <a href="https://kodbrew.github.io/openconsentry/reference/api">API</a>
 </p>
 
+<p align="center">
+  <a href="https://github.com/kodbrew/openconsentry/actions/workflows/ci.yml"><img src="https://github.com/kodbrew/openconsentry/actions/workflows/ci.yml/badge.svg?branch=master" alt="CI"></a>
+  <a href="https://scorecard.dev/viewer/?uri=github.com/kodbrew/openconsentry"><img src="https://api.scorecard.dev/projects/github.com/kodbrew/openconsentry/badge" alt="OpenSSF Scorecard"></a>
+</p>
+
 ---
 
 Every app has terms of use, a privacy notice, maybe a KVKK or GDPR notice and a marketing permission. Every app needs to show the current version at the right moment, stop the user until they accept it, and later prove who accepted which text and when. OpenConsentry does that once, for all your apps:
@@ -92,6 +97,8 @@ OpenConsentry sits in front of sign-ups and payments, so run it like a payment d
 | `docs/` | The documentation site |
 
 Development: `make db` starts PostgreSQL, `make run` builds and runs everything, and `make test` runs the Go and JS tests. You need Go 1.26 and Node 24 (the SDKs run on Node 20+).
+
+Contributions are welcome: see [Contributing](docs/development/contributing.md) and [MAINTAINERS.md](MAINTAINERS.md). Questions go to [Discussions](https://github.com/kodbrew/openconsentry/discussions).
 
 ## Security
 

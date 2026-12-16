@@ -6,7 +6,8 @@ How to contribute to OpenConsentry: what to open first, how to set up, the code 
 
 - **Bugs and small fixes:** open a pull request, or an issue first if you are not sure it is a bug.
 - **New features or behaviour changes:** open an issue first and describe the problem. OpenConsentry is evidence software, so some changes (the evidence chain, gate decisions, erasure) need careful discussion before code.
-- **Questions:** the [documentation](../guide/how-it-works) and [Architecture](../reference/architecture) answer most of them; otherwise open an issue.
+- **Questions:** the [documentation](../guide/how-it-works) and [Architecture](../reference/architecture) answer most of them; otherwise ask in [Discussions](https://github.com/kodbrew/openconsentry/discussions).
+- **First contribution:** issues labelled [`good first issue`](https://github.com/kodbrew/openconsentry/labels/good%20first%20issue) are small and well described; [`help wanted`](https://github.com/kodbrew/openconsentry/labels/help%20wanted) marks work we would welcome help with.
 
 Set up your machine with [Setting up](./setup).
 
@@ -23,6 +24,8 @@ Set up your machine with [Setting up](./setup).
    ```
 4. Update the documentation and SDK READMEs when behaviour or an API changes. Docs are in `docs/`; check names, options and examples against the code.
 5. Commit with a sign-off (below) and open a pull request. Say what changed and why, and how you tested it.
+
+The maintainer reviews every pull request; it merges after CI passes and the code owner approves. See [Repository settings](./repository) for the exact rules.
 
 ## Code style
 
