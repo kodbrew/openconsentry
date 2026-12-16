@@ -73,25 +73,52 @@ struct SignupScreen: View {
 
 | Light | Dark | Custom accent |
 |---|---|---|
-| ![The gate in light mode: two required documents and one optional, each with a Read button](/screenshots/ios-gate-light.webp) | ![The same gate in dark mode](/screenshots/ios-gate-dark.webp) | ![The gate with a teal accent colour](/screenshots/ios-gate-accent.webp) |
+| ![The gate in light mode: two required documents, one read and accepted, and an optional one with a Read button](/screenshots/ios-gate-light.webp) | ![The same gate in dark mode](/screenshots/ios-gate-dark.webp) | ![The gate with a blue accent colour](/screenshots/ios-gate-accent.webp) |
 
-- Each pending document is a card with a **Read** button. The reader opens the text full screen; at the end, **Accept** ticks the box. A box can only be ticked after reading.
-- Optional documents are unticked boxes that never block; an unticked one is recorded as declined.
-- **Continue** is enabled once every required box is ticked, and saves the decisions. Until then it is grey, in every accent.
+- Each pending document is a card with a **Read** button that opens the reader: full screen on phones, a 760 pt modal on iPad and other wide windows. **Accept** in the reader ticks the box and closes it.
+- Until a document was opened, its box shows a lock and the hint "Open and read the text to accept it."; afterwards the card shows **Read again** and a "✓ Read" mark.
+- Optional documents carry an **Optional** badge and are unticked boxes that never block; an unticked one is recorded as declined.
+- The footer says how many required documents are accepted ("1 of 2 required accepted"). **Continue** is grey with an outline until every required box is ticked, and saves the decisions. If saving fails, a banner says so and **Continue** tries again.
+- Loading shows the title with placeholder cards; a failed check shows **Try again**.
 - Web, mail and phone links in a text open outside the app. Every other link is blocked.
 - If a newer version took effect meanwhile, the gate shows it instead of passing.
 
-## Colours and dark mode
+## Theming
 
-The gate follows the view's colour scheme. `accentColor` sets the colour of buttons, links and ticked boxes:
+The gate and the reader follow the view's colour scheme. Set their look with `.openConsentryTheme(_:)` anywhere above them:
 
 ```swift
-ConsentGate(client: client, gate: "signup", accentColor: Color(red: 0x0f / 255, green: 0x76 / 255, blue: 0x6e / 255)) {
+ConsentGate(client: client, gate: "signup") {
+    SignupForm()
+}
+.openConsentryTheme(OpenConsentryTheme(
+    light: .init(accent: Color(red: 0x25 / 255, green: 0x63 / 255, blue: 0xEB / 255)),
+    dark: .init(accent: Color(red: 0x60 / 255, green: 0x8F / 255, blue: 0xF5 / 255)),
+    cornerRadius: 12,
+    fontFamily: "IBM Plex Sans"
+))
+```
+
+- Per mode: `accent`, `accentForeground`, `background`, `surface`, `text`, `secondaryText`, `border` and `error`; shared: `cornerRadius` (0 to 24, default 8) and `fontFamily`. `OpenConsentryTheme(accent:)` sets the same accent in both modes.
+- Each value you leave unset falls through to the workspace's appearance (panel → Settings → Appearance), then to the OpenConsentry defaults (Seal `#0E7A6D` in light mode, `#3FB9A7` in dark mode, and the system font).
+- Your colours are used as given. The shades derived from them adapt: with only `accent` set, the label on it is white or dark, whichever contrasts more; links and the focus ring get darker or lighter until they are readable.
+- `fontFamily` must be a font your app bundles; the SDK never downloads fonts. A family the app does not have falls back to the system font. Sizes follow Dynamic Type.
+- In debug builds, each failed contrast check and a missing font log one warning (`[OpenConsentry] theme: accentForeground on accent is 2.15:1, needs 4.5:1`). Nothing is refused, and release builds stay silent. `theme.validate(.light)` returns the failed checks, so you can assert them in your own tests.
+- `accentColor:` still works on `ConsentGate` and `documentReaderSheet`, but is deprecated.
+
+See [Theming the consent UI](./theming) for the tokens, the derived colours and the panel setting.
+
+## Reading to the end
+
+By default a box unlocks once its document was opened. With the gate's **Require scrolling to the end** setting in the panel, it unlocks only once the reader reached the end of the text; the reader's button reads "Scroll to the end to accept" until then. A screen can decide for itself:
+
+```swift
+ConsentGate(client: client, gate: "signup", requireScrollToEnd: true) {
     SignupForm()
 }
 ```
 
-Without it, the accent is `#1f4fd1` in light mode and the lighter `#7d9fff` in dark mode (`ConsentGateDefaults.accentColor` and `.accentColorDark`). A colour you pass is used as given in both modes. The text on buttons is white or near-black, whichever has more contrast with the accent.
+`nil` (the default) follows the gate's setting. With VoiceOver, reaching the last element of the text counts as the end. The gate records, with the decisions, which documents were opened, which were read to the end and whether that was required.
 
 ## Options
 
@@ -100,16 +127,16 @@ Without it, the accent is `#1f4fd1` in light mode and the lighter `#7d9fff` in d
 | `client`, `gate` | Required |
 | `language` | Language of the texts; the workspace default when nil |
 | `labels` | `.en` (default), `.tr`, or your own: `var l = ConsentLabels.en; l.submit = "Next"` |
-| `accentColor` | See above |
 | `offerOptional` | Also offer optional documents when the gate already allows |
+| `requireScrollToEnd` | See above; nil follows the gate's setting |
 | `metadata` | Stored with the decisions, for example `["screen": "signup"]` |
 | `onAllow(res, receipt)` | Called once the gate allows; `receipt` is set when decisions were just recorded |
 | `onError(error)` | Called when the check or the save fails |
-| `loading` | A view builder shown while checking (default: a spinner) |
+| `loading` | A view builder shown while checking (default: the title with placeholder cards) |
 
 ## Open a single document
 
-`ConsentDocumentReader` opens one document in the gate's reader, read-only: the title, the text and **Close**, with the gate's accent and dark mode. Use it for a "Terms of use" link in settings, or next to a purchase button.
+`ConsentDocumentReader` opens one document in the gate's reader, read-only: the title, the text and **Close**, with the gate's theme and dark mode. Use it for a "Terms of use" link in settings, or next to a purchase button.
 
 ```swift
 struct TermsLink: View {
@@ -128,9 +155,9 @@ struct TermsLink: View {
 }
 ```
 
-- `openDocument(_:version:language:)` fetches the text with `client.getDocument(...)` and then shows the sheet. When the fetch fails, no sheet opens and the error is thrown.
-- Once the sheet is on screen, the key is added to `client.openedDocuments`. A purchase button sends these as evidence (below).
-- `documentReaderSheet(_:labels:accentColor:)` takes the same `labels` (it uses `close`) and `accentColor` as `ConsentGate`.
+- `openDocument(_:version:language:)` shows the reader at once with a loading state and fetches the text with `client.getDocument(...)`. When the fetch fails, the reader shows the error with **Try again**, and the error is thrown.
+- Once the text is on screen, the key is added to `client.openedDocuments`. A purchase button sends these as evidence (below).
+- `documentReaderSheet(_:labels:)` takes the same `labels` as `ConsentGate` and the theme from `.openConsentryTheme(_:)`.
 
 The client alone has `getDocument(_:version:language:)`, which returns the document with `bodyHtml`, `category`, `publicUrl` and `versions` (the versions in effect, newest first, with their languages), and `documentUrl(_:)`, which returns the document's public web page, or nil when its public link is off in the panel or the server has no OC_PUBLIC_URL.
 
