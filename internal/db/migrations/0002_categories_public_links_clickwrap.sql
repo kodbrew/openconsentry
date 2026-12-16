@@ -7,11 +7,26 @@ ALTER TABLE documents
     ADD COLUMN category text NOT NULL DEFAULT 'consent' CHECK (category IN ('consent', 'contract', 'notice')),
     ADD COLUMN category_confirmed_at timestamptz;
 
--- Public document pages. public_id is NULL while the page is off; turning it
--- on, or making a new link, stores a fresh random id, so an old link stops
--- working at once.
+-- Public document pages at /doc/{workspace slug}/{public slug}. public_slug
+-- has the shape of a workspace slug and is unique within the workspace; it is
+-- set when the page is first turned on and kept while it is off.
+-- public_enabled is the switch. A changed slug breaks the old address.
 ALTER TABLE documents
-    ADD COLUMN public_id text UNIQUE CHECK (public_id ~ '^d_[a-z2-7]{16}$');
+    ADD COLUMN public_slug text CHECK (public_slug ~ '^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$'),
+    ADD COLUMN public_enabled boolean NOT NULL DEFAULT false,
+    ADD CONSTRAINT documents_public_slug_unique UNIQUE (workspace_id, public_slug),
+    ADD CONSTRAINT documents_public_enabled_slug CHECK (NOT public_enabled OR public_slug IS NOT NULL);
+
+-- /doc/assets/ serves the pages' stylesheet and fonts, so no workspace may be
+-- called "assets".
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM workspaces WHERE slug = 'assets') THEN
+        RAISE EXCEPTION 'a workspace has the slug "assets", which public document pages need for their files; '
+            'rename it before upgrading';
+    END IF;
+END $$;
+ALTER TABLE workspaces ADD CONSTRAINT workspaces_slug_not_reserved CHECK (slug <> 'assets');
 
 -- How a decision was presented, when the application said so with the
 -- request: explicitly, or as clickwrap (accepted by the button that completes

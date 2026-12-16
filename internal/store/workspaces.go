@@ -40,6 +40,10 @@ var (
 	originRe = regexp.MustCompile(`^https?://[a-z0-9.-]+(:[0-9]{1,5})?$`)
 )
 
+// ReservedWorkspaceSlug reports whether slug cannot name a workspace:
+// "assets" is the path of the public document pages' files, /doc/assets/.
+func ReservedWorkspaceSlug(slug string) bool { return slug == "assets" }
+
 // WorkspaceInput holds editable workspace fields.
 type WorkspaceInput struct {
 	Slug            string   `json:"slug"`
@@ -59,6 +63,9 @@ func (in *WorkspaceInput) normalize() error {
 	}
 	if !slugRe.MatchString(in.Slug) {
 		return apperr.Invalid("slug must be 1-40 lowercase letters, digits or dashes")
+	}
+	if ReservedWorkspaceSlug(in.Slug) {
+		return apperr.Invalid("slug %q is reserved", in.Slug).With("field", "slug")
 	}
 	if in.Name == "" || len(in.Name) > 120 {
 		return apperr.Invalid("name is required (max 120 characters)")

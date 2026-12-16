@@ -40,14 +40,14 @@ func (s *Server) publicBase(r *http.Request) string {
 
 // gateJSON writes a gate result with its public_url values filled.
 func (s *Server) gateJSON(w http.ResponseWriter, r *http.Request, res consent.GateResult) {
-	res.SetPublicURLs(s.publicBase(r))
+	res.SetPublicURLs(s.publicBase(r), scopeFrom(r.Context()).Workspace.Slug)
 	httpx.JSON(w, 200, res)
 }
 
 // receiptJSON writes a receipt; the gate result in it gets its public_url values.
 func (s *Server) receiptJSON(w http.ResponseWriter, r *http.Request, rec consent.Receipt) {
 	if rec.Gate != nil {
-		rec.Gate.SetPublicURLs(s.publicBase(r))
+		rec.Gate.SetPublicURLs(s.publicBase(r), scopeFrom(r.Context()).Workspace.Slug)
 	}
 	httpx.JSON(w, statusFor(rec), rec)
 }
@@ -259,7 +259,7 @@ type publicDocument struct {
 
 func (s *Server) publicDoc(r *http.Request, sc consent.Scope, d store.Document, v store.Version, lang string, body bool) (publicDocument, error) {
 	ctx := r.Context()
-	d.SetPublicURL(s.publicBase(r))
+	d.SetPublicURL(s.publicBase(r), sc.Workspace.Slug)
 	cs, err := s.Store.Contents(ctx, s.Store.Pool, v.ID)
 	if err != nil {
 		return publicDocument{}, err
@@ -605,7 +605,7 @@ func (s *Server) clientDocument(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	doc.SetPublicURL(s.publicBase(r))
+	doc.SetPublicURL(s.publicBase(r), scopeFrom(r.Context()).Workspace.Slug)
 	httpx.JSON(w, 200, doc)
 	return nil
 }

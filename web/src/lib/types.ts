@@ -79,6 +79,10 @@ export interface Document {
   category_confirmed_at: string | null
   /** The public page's absolute address; null while the public link is off. */
   public_url: string | null
+  /** The document's part of the public address, /doc/{workspace}/{slug}; null until the link is first turned on. */
+  public_slug: string | null
+  /** Whether the public page is on. */
+  public_enabled: boolean
   created_at: string
   archived_at: string | null
 }

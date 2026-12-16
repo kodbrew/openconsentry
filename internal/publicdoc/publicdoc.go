@@ -1,10 +1,11 @@
 // Package publicdoc serves the public pages of documents whose public link is
-// on: GET /doc/{public_id}, rendered on the server without JavaScript, and the
-// static assets they use under /doc/assets/.
+// on: GET /doc/{workspace slug}/{document slug}, rendered on the server without
+// JavaScript, and the static assets they use under /doc/assets/ ("assets" is
+// reserved as a workspace slug).
 //
-// Every page that cannot be shown (an unknown or disabled id, an archived
-// document or workspace, a version that is not in effect) answers with the
-// same 404, so the page reveals nothing about why.
+// Every page that cannot be shown (an unknown workspace or document slug, a
+// disabled page, an archived document or workspace, a version that is not in
+// effect) answers with the same 404, so the page reveals nothing about why.
 package publicdoc
 
 import (
@@ -47,7 +48,7 @@ const CSP = "default-src 'none'; style-src 'self'; font-src 'self'; img-src 'sel
 // Routes registers the pages on mux.
 func (h *Handler) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /doc/assets/{file}", serveAsset)
-	mux.HandleFunc("GET /doc/{public_id}", h.page)
+	mux.HandleFunc("GET /doc/{workspace}/{document}", h.page)
 	// Anything else under /doc/ is the same 404 as an unknown document.
 	mux.HandleFunc("/doc/", func(w http.ResponseWriter, r *http.Request) { h.notFound(w) })
 }
@@ -103,8 +104,8 @@ func (h *Handler) page(w http.ResponseWriter, r *http.Request) {
 // unknown document.
 func (h *Handler) render(r *http.Request) (body []byte, pinned, ok bool, err error) {
 	ctx := r.Context()
-	pid := r.PathValue("public_id")
-	if !store.ValidPublicID(pid) {
+	wsSlug, docSlug := r.PathValue("workspace"), r.PathValue("document")
+	if !store.ValidPublicSlug(wsSlug) || !store.ValidPublicSlug(docSlug) {
 		return nil, false, false, nil
 	}
 	q := r.URL.Query()
@@ -112,18 +113,18 @@ func (h *Handler) render(r *http.Request) (body []byte, pinned, ok bool, err err
 	if hasV && !versionRe.MatchString(vParam) {
 		return nil, false, false, nil
 	}
-	d, err := h.Store.DocumentByPublicID(ctx, h.Store.Pool, pid)
-	if err != nil {
-		return nil, false, false, ignoreNotFound(err)
-	}
-	if d.ArchivedAt != nil {
-		return nil, false, false, nil
-	}
-	ws, err := h.Store.WorkspaceByID(ctx, h.Store.Pool, d.WorkspaceID)
+	ws, err := h.Store.WorkspaceBySlug(ctx, h.Store.Pool, wsSlug)
 	if err != nil {
 		return nil, false, false, ignoreNotFound(err)
 	}
 	if ws.ArchivedAt != nil {
+		return nil, false, false, nil
+	}
+	d, err := h.Store.DocumentByPublicSlug(ctx, h.Store.Pool, ws.ID, docSlug)
+	if err != nil {
+		return nil, false, false, ignoreNotFound(err)
+	}
+	if !d.PublicEnabled || d.ArchivedAt != nil {
 		return nil, false, false, nil
 	}
 	versions, err := h.Store.EffectiveVersions(ctx, h.Store.Pool, d.ID, h.Store.Now())
@@ -149,7 +150,7 @@ func (h *Handler) render(r *http.Request) (body []byte, pinned, ok bool, err err
 	}
 	langParam := strings.ToLower(q.Get("lang"))
 	c, _ := store.PickContent(contents, langParam, ws.DefaultLanguage)
-	base := httpx.PublicOrigin(h.PublicURL, r, h.Trusted) + store.PublicPath(pid)
+	base := httpx.PublicOrigin(h.PublicURL, r, h.Trusted) + store.PublicPath(ws.Slug, docSlug)
 	data := buildPage(pageInput{
 		base: base, pinned: hasV, explicitLang: langParam != "" && langParam == c.Language,
 		doc: d, ws: ws, versions: versions, shown: shown, content: c, contents: contents,

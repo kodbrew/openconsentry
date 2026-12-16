@@ -108,7 +108,6 @@ func (s *Server) Routes(mux *http.ServeMux) {
 	mux.Handle("POST /api/w/{ws}/documents/{id}/archive", w("publisher", s.archiveDocument))
 	mux.Handle("POST /api/w/{ws}/documents/{id}/restore", w("publisher", s.restoreDocument))
 	mux.Handle("PUT /api/w/{ws}/documents/{id}/public-link", w("publisher", s.publicLink))
-	mux.Handle("POST /api/w/{ws}/documents/{id}/public-link/regenerate", w("publisher", s.regeneratePublicLink))
 	mux.Handle("GET /api/w/{ws}/documents/{id}/versions/{n}", w("viewer", s.getVersion))
 	mux.Handle("POST /api/w/{ws}/documents/{id}/draft", w("editor", s.startDraft))
 	mux.Handle("PUT /api/w/{ws}/documents/{id}/draft", w("editor", s.saveDraft))

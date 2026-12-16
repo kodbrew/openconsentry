@@ -77,15 +77,16 @@ type DocumentView struct {
 	AcceptedVersion *int `json:"accepted_version,omitempty"`
 	// PublicURL is the document's public page, or null when its public link
 	// is off. Filled by the HTTP layer (SetPublicURLs), which knows the base.
-	PublicURL *string `json:"public_url"`
-	publicID  *string
+	PublicURL  *string `json:"public_url"`
+	publicSlug *string
 }
 
-// SetPublicURL fills PublicURL from the public origin base.
-func (v *DocumentView) SetPublicURL(base string) {
+// SetPublicURL fills PublicURL from the public origin base and the
+// workspace's slug.
+func (v *DocumentView) SetPublicURL(base, workspaceSlug string) {
 	v.PublicURL = nil
-	if v.publicID != nil {
-		u := base + store.PublicPath(*v.publicID)
+	if v.publicSlug != nil {
+		u := base + store.PublicPath(workspaceSlug, *v.publicSlug)
 		v.PublicURL = &u
 	}
 }
@@ -104,10 +105,10 @@ type GateResult struct {
 }
 
 // SetPublicURLs fills public_url on every document of the result.
-func (g *GateResult) SetPublicURLs(base string) {
+func (g *GateResult) SetPublicURLs(base, workspaceSlug string) {
 	for _, l := range [][]DocumentView{g.Pending, g.OptionalPending, g.Documents} {
 		for i := range l {
-			l[i].SetPublicURL(base)
+			l[i].SetPublicURL(base, workspaceSlug)
 		}
 	}
 }
@@ -151,7 +152,7 @@ func (s *Service) resolveAt(ctx context.Context, q store.Q, ws store.Workspace, 
 func view(r resolvedDoc, required bool, status string, withBody bool) DocumentView {
 	v := DocumentView{
 		Document: r.doc.Key, DocumentID: r.doc.ID, Name: r.doc.Name, Kind: r.doc.Kind, Category: r.doc.Category,
-		Required: required, Status: status, publicID: r.doc.PublicID,
+		Required: required, Status: status, publicSlug: r.doc.PublicSlugIfOn(),
 		VersionID: r.version.ID, Version: r.version.Number, EffectiveAt: *r.version.EffectiveAt,
 		PublishedAt: *r.version.PublishedAt, Backdated: r.version.Backdated,
 		Language: r.content.Language, Title: r.content.Title, SHA256: r.content.SHA256,

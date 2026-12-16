@@ -42,6 +42,12 @@ func (s *shop) setLink(d store.Document, on bool) *string {
 	return out.PublicURL
 }
 
+// setSlug changes a document's public slug and returns the answer.
+func (s *shop) setSlug(d store.Document, slug string) (int, map[string]any) {
+	s.t.Helper()
+	return s.admin.do("PUT", "/api/w/shop/documents/"+d.ID.String()+"/public-link", map[string]any{"slug": slug}, nil)
+}
+
 func (s *shop) panelDoc(d store.Document) store.Document {
 	s.t.Helper()
 	var out struct {
@@ -50,8 +56,6 @@ func (s *shop) panelDoc(d store.Document) store.Document {
 	s.admin.must("GET", "/api/w/shop/documents/"+d.ID.String(), nil, &out)
 	return out.Document
 }
-
-var publicURLRe = regexp.MustCompile(`^(.+)/doc/(d_[a-z2-7]{16})$`)
 
 func TestPublicPage(t *testing.T) {
 	s := newShop(t, nil)
@@ -64,9 +68,13 @@ func TestPublicPage(t *testing.T) {
 	if s.panelDoc(d).PublicURL != nil {
 		t.Fatal("the public link must be off by default")
 	}
+	// Turned on, the slug comes from the key, under the workspace's slug.
 	u := s.setLink(d, true)
-	if u == nil || !publicURLRe.MatchString(*u) || !strings.HasPrefix(*u, s.e.srv.URL+"/doc/") {
+	if u == nil || *u != s.e.srv.URL+"/doc/shop/terms" {
 		t.Fatalf("public_url: %v", u)
+	}
+	if pd := s.panelDoc(d); !pd.PublicEnabled || pd.PublicSlug == nil || *pd.PublicSlug != "terms" {
+		t.Fatalf("panel document: %+v", pd)
 	}
 	if again := s.setLink(d, true); *again != *u {
 		t.Fatalf("turning an enabled link on again changed it: %s -> %s", *u, *again)
@@ -139,9 +147,9 @@ func TestPublicPage(t *testing.T) {
 		t.Fatalf("unknown language: %d", de.status)
 	}
 	// Scheduled, missing and malformed versions are the 404.
-	unknown := fetch(t, "GET", s.e.srv.URL+"/doc/d_aaaaaaaaaaaaaaaa", nil)
+	unknown := fetch(t, "GET", s.e.srv.URL+"/doc/shop/nothing-here", nil)
 	if unknown.status != 404 || unknown.header.Get("Cache-Control") != "no-store" || unknown.header.Get("Content-Security-Policy") != publicdoc.CSP {
-		t.Fatalf("unknown id: %d %v", unknown.status, unknown.header)
+		t.Fatalf("unknown slug: %d %v", unknown.status, unknown.header)
 	}
 	same404 := func(what string, p page) {
 		t.Helper()
@@ -157,59 +165,86 @@ func TestPublicPage(t *testing.T) {
 	for _, q := range []string{"?v=3", "?v=9", "?v=0", "?v=01", "?v=abc", "?v=", "?v=-1"} {
 		same404("version "+q, fetch(t, "GET", *u+q, nil))
 	}
-	same404("malformed id", fetch(t, "GET", s.e.srv.URL+"/doc/terms", nil))
+	same404("unknown workspace", fetch(t, "GET", s.e.srv.URL+"/doc/nobody/terms", nil))
+	same404("malformed slug", fetch(t, "GET", s.e.srv.URL+"/doc/shop/Terms", nil))
+	same404("workspace only", fetch(t, "GET", s.e.srv.URL+"/doc/shop", nil))
 	same404("nested path", fetch(t, "GET", *u+"/x", nil))
-	if h := fetch(t, "HEAD", s.e.srv.URL+"/doc/d_aaaaaaaaaaaaaaaa", nil); h.status != 404 || h.body != "" {
+	if h := fetch(t, "HEAD", s.e.srv.URL+"/doc/shop/nothing-here", nil); h.status != 404 || h.body != "" {
 		t.Fatalf("HEAD 404: %d", h.status)
 	}
 
-	// A new link: the old address is the 404 at once.
-	var regen store.Document
-	s.admin.must("POST", "/api/w/shop/documents/"+d.ID.String()+"/public-link/regenerate", nil, &regen)
-	if regen.PublicURL == nil || *regen.PublicURL == *u {
-		t.Fatalf("regenerated: %v", regen.PublicURL)
+	// A new slug: the old address is the 404 at once, with no redirect.
+	if st, g := s.setSlug(d, "kullanim-kosullari"); st != 200 || g["public_url"] != s.e.srv.URL+"/doc/shop/kullanim-kosullari" {
+		t.Fatalf("new slug: %d %v", st, g)
 	}
-	same404("old link after regenerate", fetch(t, "GET", *u, nil))
-	same404("old pinned link after regenerate", fetch(t, "GET", *u+"?v=1", nil))
-	if p := fetch(t, "GET", *regen.PublicURL, nil); p.status != 200 {
+	moved := s.e.srv.URL + "/doc/shop/kullanim-kosullari"
+	same404("old link after a slug change", fetch(t, "GET", *u, nil))
+	same404("old pinned link after a slug change", fetch(t, "GET", *u+"?v=1", nil))
+	if p := fetch(t, "GET", moved, nil); p.status != 200 {
 		t.Fatalf("new link: %d", p.status)
 	}
-
-	// Archived: the 404; restored: back.
-	s.admin.must("POST", "/api/w/shop/documents/"+d.ID.String()+"/archive", nil, nil)
-	same404("archived document", fetch(t, "GET", *regen.PublicURL, nil))
-	if st, _ := s.admin.do("POST", "/api/w/shop/documents/"+d.ID.String()+"/public-link/regenerate", nil, nil); st != 409 {
-		t.Fatalf("new link for an archived document: %d", st)
+	for _, bad := range []string{"", "Kosullar", "-terms", "terms-", "a b", "kurallar_1", strings.Repeat("a", 41)} {
+		if st, g := s.setSlug(d, bad); st != 400 || errCode(g) != "invalid_request" {
+			t.Fatalf("slug %q: %d %v", bad, st, g)
+		}
 	}
+	// Unique within the workspace.
+	privacy := s.doc("privacy", "Gizlilik", "notice")
+	s.publish(privacy, trTerms, nil)
+	s.setLink(privacy, true)
+	if st, g := s.setSlug(privacy, "kullanim-kosullari"); st != 409 || errCode(g) != "slug_taken" {
+		t.Fatalf("a taken slug: %d %v", st, g)
+	}
+	// Saving the same slug again changes nothing and is not audited.
+	if st, _ := s.setSlug(d, "kullanim-kosullari"); st != 200 {
+		t.Fatalf("same slug: %d", st)
+	}
+
+	// Archived: the 404; restored: back. An archived document cannot be turned on.
+	s.admin.must("POST", "/api/w/shop/documents/"+d.ID.String()+"/archive", nil, nil)
+	same404("archived document", fetch(t, "GET", moved, nil))
 	s.admin.must("POST", "/api/w/shop/documents/"+d.ID.String()+"/restore", nil, nil)
-	if p := fetch(t, "GET", *regen.PublicURL, nil); p.status != 200 {
+	if p := fetch(t, "GET", moved, nil); p.status != 200 {
 		t.Fatalf("restored: %d", p.status)
 	}
 
-	// Off: the 404, and public_url is null.
+	// Off: the 404, and public_url is null. The slug is kept for the next time.
 	if off := s.setLink(d, false); off != nil {
 		t.Fatalf("public_url after off: %v", *off)
 	}
-	same404("disabled link", fetch(t, "GET", *regen.PublicURL, nil))
-	if s.panelDoc(d).PublicURL != nil {
-		t.Fatal("public_url after off")
+	same404("disabled link", fetch(t, "GET", moved, nil))
+	if pd := s.panelDoc(d); pd.PublicURL != nil || pd.PublicEnabled || pd.PublicSlug == nil || *pd.PublicSlug != "kullanim-kosullari" {
+		t.Fatalf("after off: %+v", pd)
 	}
-	if st, _ := s.admin.do("POST", "/api/w/shop/documents/"+d.ID.String()+"/public-link/regenerate", nil, nil); st != 409 {
-		t.Fatalf("regenerate while off: %d", st)
+	s.admin.must("POST", "/api/w/shop/documents/"+d.ID.String()+"/archive", nil, nil)
+	if st, g := s.admin.do("PUT", "/api/w/shop/documents/"+d.ID.String()+"/public-link", map[string]any{"enabled": true}, nil); st != 409 ||
+		errCode(g) != "document_archived" {
+		t.Fatalf("turning on an archived document: %d %v", st, g)
 	}
-	for action, want := range map[string]int{"document.public_link_enabled": 1, "document.public_link_regenerated": 1, "document.public_link_disabled": 1} {
+	s.admin.must("POST", "/api/w/shop/documents/"+d.ID.String()+"/restore", nil, nil)
+	if on := s.setLink(d, true); on == nil || *on != moved {
+		t.Fatalf("on again: %v", on)
+	}
+	if st, _ := s.admin.do("PUT", "/api/w/shop/documents/"+d.ID.String()+"/public-link", map[string]any{}, nil); st != 400 {
+		t.Fatalf("an empty change: %d", st)
+	}
+	for action, want := range map[string]int{"document.public_link_enabled": 3, "document.public_slug_changed": 1, "document.public_link_disabled": 1} {
 		if n := auditCount(t, s.e, action); n != want {
 			t.Fatalf("%s audited %d times", action, n)
 		}
 	}
 
-	// A document with no version in effect yet is the 404 too.
+	// A document with no version in effect yet is the 404 too. Its default
+	// slug avoids one that is taken: "draft_only" and "draft-only" both make "draft-only".
 	draftOnly := s.doc("draft-only", "Draft only", "notice")
 	du := s.setLink(draftOnly, true)
 	same404("no version in effect", fetch(t, "GET", *du, nil))
+	other := s.doc("draft_only", "Draft only 2", "notice")
+	if ou := s.setLink(other, true); ou == nil || *ou != s.e.srv.URL+"/doc/shop/draft-only-2" {
+		t.Fatalf("default slug next to a taken one: %v", ou)
+	}
 
 	// So is every page of an archived workspace.
-	s.setLink(d, true)
 	live := s.panelDoc(d).PublicURL
 	s.admin.must("POST", "/api/admin/workspaces/shop/archive", map[string]any{"archived": true}, nil)
 	same404("archived workspace", fetch(t, "GET", *live, nil))
@@ -225,8 +260,14 @@ func TestPublicLinkRolesAndAssets(t *testing.T) {
 	}
 	pub := s.member("pub@example.com", "publisher")
 	pub.must("PUT", "/api/w/shop/documents/"+d.ID.String()+"/public-link", map[string]any{"enabled": true}, nil)
-	if st, _ := ed.do("POST", "/api/w/shop/documents/"+d.ID.String()+"/public-link/regenerate", nil, nil); st != 403 {
-		t.Fatalf("editor made a new link: %d", st)
+	if st, _ := ed.do("PUT", "/api/w/shop/documents/"+d.ID.String()+"/public-link", map[string]any{"slug": "other"}, nil); st != 403 {
+		t.Fatalf("editor changed the slug: %d", st)
+	}
+
+	// "assets" is the files' path, so no workspace may have it as its slug.
+	if st, g := s.admin.do("POST", "/api/admin/workspaces", map[string]any{"slug": "assets", "name": "Assets"}, nil); st != 400 ||
+		errCode(g) != "invalid_request" {
+		t.Fatalf("workspace slug assets: %d %v", st, g)
 	}
 
 	// The stylesheet and fonts are served from here, cached for good.
@@ -256,12 +297,12 @@ func TestPublicLinkRolesAndAssets(t *testing.T) {
 func TestPublicURLBase(t *testing.T) {
 	s := newShop(t, func(c *config.Config) { c.PublicURL = "https://consent.example.com" })
 	d := s.doc("terms", "Terms", "contract")
-	if u := s.setLink(d, true); u == nil || !strings.HasPrefix(*u, "https://consent.example.com/doc/d_") {
+	if u := s.setLink(d, true); u == nil || *u != "https://consent.example.com/doc/shop/terms" {
 		t.Fatalf("with OC_PUBLIC_URL: %v", u)
 	}
 	s2 := newShop(t, func(c *config.Config) { c.PublicURL = "" })
 	d2 := s2.doc("terms", "Terms", "contract")
-	if u := s2.setLink(d2, true); u == nil || !strings.HasPrefix(*u, s2.e.srv.URL+"/doc/d_") {
+	if u := s2.setLink(d2, true); u == nil || *u != s2.e.srv.URL+"/doc/shop/terms" {
 		t.Fatalf("without OC_PUBLIC_URL: %v (server %s)", u, s2.e.srv.URL)
 	}
 }

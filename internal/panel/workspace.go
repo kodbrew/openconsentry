@@ -95,7 +95,7 @@ func (s *Server) listDocuments(w http.ResponseWriter, r *http.Request) error {
 	}
 	base := s.panelOrigin(r)
 	for i := range docs {
-		docs[i].SetPublicURL(base)
+		docs[i].SetPublicURL(base, currentWS(r).Slug)
 	}
 	httpx.JSON(w, 200, map[string]any{"documents": docs})
 	return nil
@@ -128,7 +128,7 @@ func (s *Server) createDocument(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	d.SetPublicURL(s.panelOrigin(r))
+	d.SetPublicURL(s.panelOrigin(r), currentWS(r).Slug)
 	httpx.JSON(w, http.StatusCreated, d)
 	return nil
 }
@@ -205,7 +205,7 @@ func (s *Server) getDocument(w http.ResponseWriter, r *http.Request) error {
 	if vs == nil {
 		vs = []store.Version{}
 	}
-	d.SetPublicURL(s.panelOrigin(r))
+	d.SetPublicURL(s.panelOrigin(r), currentWS(r).Slug)
 	httpx.JSON(w, 200, map[string]any{"document": d, "versions": vs, "current_version_id": curID, "gates": uses,
 		"stats": stats, "role": currentRole(r)})
 	return nil
@@ -252,65 +252,51 @@ func (s *Server) updateDocument(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	d.SetPublicURL(s.panelOrigin(r))
+	d.SetPublicURL(s.panelOrigin(r), currentWS(r).Slug)
 	httpx.JSON(w, 200, d)
 	return nil
 }
 
-// setPublicLink turns the public page on or off, or gives it a new address.
-// The old address stops working at once.
-func (s *Server) setPublicLink(w http.ResponseWriter, r *http.Request, change string) error {
+// publicLink turns the public page on or off and sets its slug. A new slug
+// replaces the old address, which stops working at once.
+func (s *Server) publicLink(w http.ResponseWriter, r *http.Request) error {
 	id, err := pathUUID(r, "id", "document")
 	if err != nil {
 		return err
 	}
+	var ch store.PublicLinkChange
+	if err := httpx.Decode(r, &ch); err != nil {
+		return err
+	}
 	var d store.Document
 	err = s.tx(r, func(tx pgx.Tx) error {
-		before, after, err := s.Store.SetPublicLink(r.Context(), tx, currentWS(r).ID, id, change)
+		before, after, err := s.Store.SetPublicLink(r.Context(), tx, currentWS(r).ID, id, ch)
 		if err != nil {
 			return err
 		}
 		d = after
-		action := ""
-		switch {
-		case change == store.PublicLinkRegenerate:
-			action = "document.public_link_regenerated"
-		case before.PublicID == nil && after.PublicID != nil:
-			action = "document.public_link_enabled"
-		case before.PublicID != nil && after.PublicID == nil:
-			action = "document.public_link_disabled"
-		default:
-			return nil // already as asked
+		if !before.PublicEnabled && after.PublicEnabled {
+			if err := s.audit(r, tx, "document.public_link_enabled", d.Key, map[string]any{"slug": *after.PublicSlug}); err != nil {
+				return err
+			}
 		}
-		// The id itself is not logged: the audit log is not where links are handed out.
-		return s.audit(r, tx, action, d.Key, nil)
+		if before.PublicSlug != nil && after.PublicSlug != nil && *before.PublicSlug != *after.PublicSlug {
+			if err := s.audit(r, tx, "document.public_slug_changed", d.Key,
+				map[string]any{"from": *before.PublicSlug, "to": *after.PublicSlug, "enabled": after.PublicEnabled}); err != nil {
+				return err
+			}
+		}
+		if before.PublicEnabled && !after.PublicEnabled {
+			return s.audit(r, tx, "document.public_link_disabled", d.Key, map[string]any{"slug": *after.PublicSlug})
+		}
+		return nil
 	})
 	if err != nil {
 		return err
 	}
-	d.SetPublicURL(s.panelOrigin(r))
+	d.SetPublicURL(s.panelOrigin(r), currentWS(r).Slug)
 	httpx.JSON(w, 200, d)
 	return nil
-}
-
-func (s *Server) publicLink(w http.ResponseWriter, r *http.Request) error {
-	var b struct {
-		Enabled *bool `json:"enabled"`
-	}
-	if err := httpx.Decode(r, &b); err != nil {
-		return err
-	}
-	if b.Enabled == nil {
-		return apperr.Invalid(`send {"enabled": true} or {"enabled": false}`)
-	}
-	if *b.Enabled {
-		return s.setPublicLink(w, r, store.PublicLinkOn)
-	}
-	return s.setPublicLink(w, r, store.PublicLinkOff)
-}
-
-func (s *Server) regeneratePublicLink(w http.ResponseWriter, r *http.Request) error {
-	return s.setPublicLink(w, r, store.PublicLinkRegenerate)
 }
 
 func (s *Server) setArchived(w http.ResponseWriter, r *http.Request, archived bool) error {
@@ -627,7 +613,7 @@ func (s *Server) previewGate(w http.ResponseWriter, r *http.Request) error {
 	if anonymous {
 		res.Customer = ""
 	}
-	res.SetPublicURLs(s.panelOrigin(r))
+	res.SetPublicURLs(s.panelOrigin(r), currentWS(r).Slug)
 	httpx.JSON(w, 200, res)
 	return nil
 }
