@@ -15,6 +15,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -28,7 +31,6 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -44,7 +46,8 @@ import com.kodbrew.openconsentry.ConsentDocument
 internal fun Reader(
     doc: ConsentDocument,
     labels: ConsentLabels,
-    color: Color,
+    style: AccentStyle,
+    dark: Boolean,
     onClose: () -> Unit,
     onEnd: () -> Unit,
     onAccept: () -> Unit,
@@ -52,7 +55,9 @@ internal fun Reader(
     var atEnd by remember(doc.versionId) { mutableStateOf(false) }
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxSize()) {
-            Column(Modifier.fillMaxSize()) {
+            // The header is laid out before the WebView and never scrolls, so it
+            // shows on the first frame; the insets keep it clear of the status bar.
+            Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -70,12 +75,13 @@ internal fun Reader(
                         labels.close,
                         fontSize = 15.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = color,
+                        color = style.fill,
                         modifier = Modifier.clickable(role = Role.Button, onClick = onClose).padding(4.dp),
                     )
                 }
                 ReaderWebView(
-                    html = remember(doc) { readerPage(doc) },
+                    html = remember(doc, dark) { readerPage(doc, dark) },
+                    dark = dark,
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                     onEnd = {
                         if (!atEnd) {
@@ -86,7 +92,7 @@ internal fun Reader(
                 )
                 FilledButton(
                     label = if (atEnd) labels.acceptAndClose else labels.scrollToEnd,
-                    color = color,
+                    style = style,
                     enabled = atEnd,
                     modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 12.dp),
                     onClick = onAccept,
@@ -104,7 +110,7 @@ internal fun Reader(
  */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-private fun ReaderWebView(html: String, modifier: Modifier, onEnd: () -> Unit) {
+private fun ReaderWebView(html: String, dark: Boolean, modifier: Modifier, onEnd: () -> Unit) {
     val latestOnEnd by rememberUpdatedState(onEnd)
     AndroidView(
         modifier = modifier,
@@ -120,6 +126,7 @@ private fun ReaderWebView(html: String, modifier: Modifier, onEnd: () -> Unit) {
                 settings.setGeolocationEnabled(false)
                 // The page is complete as given: no images, fonts or frames from the network.
                 settings.blockNetworkLoads = true
+                setBackgroundColor(readerBackground(dark))
                 webViewClient = ReaderClient()
                 addJavascriptInterface(ReaderBridge { latestOnEnd() }, READER_BRIDGE)
                 loadDataWithBaseURL("about:blank", html, "text/html", "utf-8", null)

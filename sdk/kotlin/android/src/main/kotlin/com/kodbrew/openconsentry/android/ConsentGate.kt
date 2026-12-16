@@ -17,6 +17,7 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -31,6 +32,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -65,7 +67,9 @@ import java.util.UUID
  * @param labels [ConsentLabels.En] (default), [ConsentLabels.Tr], or your own.
  * @param offerOptional Also offer optional documents when the gate already allows. They never block.
  * @param metadata Stored with the decisions, for example `{"screen": "signup"}`.
- * @param accentColor Colour of buttons and ticked boxes (default #1f4fd1).
+ * @param accentColor Colour of buttons, links and ticked boxes. Default: #1f4fd1 in a light theme and the
+ *   lighter tint #7d9fff in a dark one, decided by the luminance of `MaterialTheme.colorScheme.surface`. A
+ *   colour you pass is used as given in both.
  * @param onAllow Called once the gate allows, with the receipt when decisions were just recorded.
  * @param onError Called when the check or the recording fails. The gate stays closed.
  * @param loading Shown while checking (default: a spinner).
@@ -80,7 +84,7 @@ public fun ConsentGate(
     labels: ConsentLabels = ConsentLabels.En,
     offerOptional: Boolean = false,
     metadata: JsonObject? = null,
-    accentColor: Color = ConsentGateDefaults.AccentColor,
+    accentColor: Color = Color.Unspecified,
     onAllow: ((GateResult, Receipt?) -> Unit)? = null,
     onError: ((Throwable) -> Unit)? = null,
     loading: @Composable () -> Unit = { ConsentGateDefaults.Spinner(labels.loading, modifier) },
@@ -101,6 +105,8 @@ public fun ConsentGate(
         model.start(key)
     }
 
+    val dark = MaterialTheme.colorScheme.surface.isDark()
+    val style = accentStyle(accentColor, dark)
     val ui by model.state.collectAsState()
     // start() runs after this frame; until then a state for the old key shows as loading.
     when (ui.shownFor(key)) {
@@ -115,16 +121,19 @@ public fun ConsentGate(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Text(labels.error, fontSize = 15.sp, lineHeight = 21.sp, textAlign = TextAlign.Center)
-            FilledButton(labels.retry, accentColor, onClick = model::retry)
+            FilledButton(labels.retry, style, onClick = model::retry)
         }
-        is GateState.Consent -> ConsentForm(ui, model, labels, accentColor, modifier)
+        is GateState.Consent -> ConsentForm(ui, model, labels, style, dark, modifier)
     }
 }
 
 /** Defaults of [ConsentGate]. */
 public object ConsentGateDefaults {
-    /** #1f4fd1 */
-    public val AccentColor: Color = Color(0xFF1F4FD1)
+    /** #1f4fd1, the default accent in a light theme. */
+    public val AccentColor: Color = AccentLight
+
+    /** #7d9fff, the default accent in a dark theme. */
+    public val AccentColorDark: Color = AccentDark
 
     /** The default loading view: a spinner. */
     @Composable
@@ -171,7 +180,14 @@ private fun rememberModel(): ConsentGateModel {
 }
 
 @Composable
-private fun ConsentForm(ui: GateUi, model: ConsentGateModel, labels: ConsentLabels, color: Color, modifier: Modifier) {
+private fun ConsentForm(
+    ui: GateUi,
+    model: ConsentGateModel,
+    labels: ConsentLabels,
+    style: AccentStyle,
+    dark: Boolean,
+    modifier: Modifier,
+) {
     Column(
         modifier = modifier
             .verticalScroll(rememberScrollState())
@@ -181,11 +197,11 @@ private fun ConsentForm(ui: GateUi, model: ConsentGateModel, labels: ConsentLabe
         Text(labels.title, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.semantics { heading() })
         Text(labels.intro, fontSize = 15.sp, lineHeight = 21.sp)
         for (doc in ui.documents) {
-            DocumentCard(doc, isRead = doc.versionId in ui.read, isAgreed = doc.versionId in ui.agreed, labels, color, model)
+            DocumentCard(doc, isRead = doc.versionId in ui.read, isAgreed = doc.versionId in ui.agreed, labels, style, model)
         }
         FilledButton(
             label = if (ui.busy) labels.submitting else labels.submit,
-            color = color,
+            style = style,
             enabled = ui.ready && !ui.busy,
             modifier = Modifier.padding(top = 8.dp),
             onClick = model::submitAsync,
@@ -195,7 +211,8 @@ private fun ConsentForm(ui: GateUi, model: ConsentGateModel, labels: ConsentLabe
         Reader(
             doc = doc,
             labels = labels,
-            color = color,
+            style = style,
+            dark = dark,
             onClose = model::close,
             onEnd = { model.markRead(doc) },
             onAccept = { model.acceptInReader(doc) },
@@ -211,7 +228,7 @@ private fun DocumentCard(
     isRead: Boolean,
     isAgreed: Boolean,
     labels: ConsentLabels,
-    color: Color,
+    style: AccentStyle,
     model: ConsentGateModel,
 ) {
     Column(
@@ -238,7 +255,7 @@ private fun DocumentCard(
             if (isRead) labels.reread else labels.read,
             fontSize = 15.sp,
             fontWeight = FontWeight.SemiBold,
-            color = color,
+            color = style.fill,
             modifier = Modifier
                 .clickable(role = Role.Button) { model.open(doc) }
                 .padding(vertical = 4.dp),
@@ -256,11 +273,11 @@ private fun DocumentCard(
             Box(
                 modifier = Modifier
                     .size(22.dp)
-                    .background(if (isAgreed) color else Color.Transparent, box)
-                    .border(BorderStroke(1.5.dp, if (isAgreed) color else Color(0xFF8E8E93)), box),
+                    .background(if (isAgreed) style.fill else Color.Transparent, box)
+                    .border(BorderStroke(1.5.dp, if (isAgreed) style.fill else Color(0xFF8E8E93)), box),
                 contentAlignment = Alignment.Center,
             ) {
-                if (isAgreed) Text("✓", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                if (isAgreed) Text("✓", color = style.text, fontSize = 14.sp, fontWeight = FontWeight.Bold)
             }
             Text(if (isRead) labels.agree else labels.readFirst, fontSize = 15.sp, lineHeight = 21.sp)
         }
@@ -270,7 +287,7 @@ private fun DocumentCard(
 @Composable
 internal fun FilledButton(
     label: String,
-    color: Color,
+    style: AccentStyle,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     onClick: () -> Unit,
@@ -278,13 +295,16 @@ internal fun FilledButton(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .alpha(if (enabled) 1f else 0.5f)
+            .alpha(if (enabled) 1f else style.disabledAlpha)
             .clip(RoundedCornerShape(10.dp))
-            .background(color)
+            .background(style.fill)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .padding(vertical = 14.dp, horizontal = 20.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(label, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+        Text(label, color = style.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
     }
 }
+
+/** Whether a surface colour is dark: the SDK's reader and accent follow the Compose theme, not the Activity's. */
+internal fun Color.isDark(): Boolean = luminance() < 0.5f

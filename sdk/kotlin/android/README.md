@@ -32,6 +32,19 @@ fun SignupScreen() {
 
 Keep one `ConsentClient` per signed-in user, for example in your DI graph or a ViewModel, not created on every recomposition. Mobile requests carry no browser origin, so the workspace's allowed origins don't apply to them. The client token alone limits what the app can do: one customer, for 15 minutes.
 
+## Plain http in development
+
+The base URL must use `https`. The core allows plain `http` only for `localhost`, `127.0.0.1` and `::1`. The emulator's host alias **`10.0.2.2` is not covered by that exception**, so a server on your development machine needs `allowInsecureHttp = true` on the `ConsentClient`, which `ConsentGate` takes as built:
+
+```kotlin
+val client = ConsentClient(
+    baseUrl = if (BuildConfig.DEBUG) "http://10.0.2.2:8080" else "https://consent.example.com",
+    allowInsecureHttp = BuildConfig.DEBUG, // never true in a release build
+) { api.consentToken() }
+```
+
+A cleartext request also needs the app to allow it: a debug-only `network_security_config` with `cleartextTrafficPermitted="true"` for `10.0.2.2`, or `android:usesCleartextTraffic="true"` in a debug manifest. Redirects are never followed.
+
 ## How the gate behaves
 
 - **Reading unlocks the box.** Each document is a card with **Read**. The reader shows the text in a WebView; at the end, **Accept** ticks the box. The box can be ticked only after reading.
@@ -45,7 +58,7 @@ Keep one `ConsentClient` per signed-in user, for example in your DI graph or a V
 Parameters:
 - **`labels`**: `ConsentLabels.En` (default), `ConsentLabels.Tr`, or your own, for example `ConsentLabels.En.copy(submit = "Next")`.
 - **`language`**: language of the texts (default: the workspace's).
-- **`accentColor`**: colour of buttons and ticked boxes (default `#1f4fd1`).
+- **`accentColor`**: colour of buttons, links and ticked boxes. Default `#1f4fd1` in a light theme and the lighter tint `#7d9fff` in a dark one (at least 4.5:1 against dark surfaces: 7.44:1 on `#111111`, 7.33:1 on `#141218`, 5.49:1 on `#2c2c2e`). Light or dark is decided from the luminance of `MaterialTheme.colorScheme.surface`. A colour you pass is used as given in both. Text on the accent is white or near-black, whichever has more contrast (at least 4.5:1 on both default accents).
 - **`loading`**: what to show while checking (default: a spinner).
 - **`onAllow`** and **`onError`**: callbacks. `onAllow` gets the gate's answer and, when decisions were just recorded, the receipt.
 - **`metadata`**: a `JsonObject` stored with the decisions, for example `buildJsonObject { put("screen", "signup") }`.
@@ -67,7 +80,7 @@ ConsentGate(
 
 ## The reader
 
-The text is HTML that the server sanitized when it was saved. The reader adds a title, styles (with a dark mode) and a small script that reports when the end was reached, then shows it in an `android.webkit.WebView`:
+The text is HTML that the server sanitized when it was saved. The reader adds a title, styles and a small script that reports when the end was reached, then shows it in an `android.webkit.WebView`. The page colours (and the WebView's background) follow the Compose theme, not the Activity theme or `prefers-color-scheme`: a light `MaterialTheme` gets a light reader even inside a dark-only Activity theme. The title and **Close** are Compose views above the WebView, so they show on the first frame without a scroll:
 - JavaScript is on only for that script, which calls one bridge method; network loads (so images from the web too), file and content access, DOM storage, geolocation and new windows are off.
 - Only the page itself (`about:blank`) and its anchors load in the reader.
 - `http`, `https`, `mailto` and `tel` links open outside the app through an `ACTION_VIEW` intent; anything else (`data:`, `file:`, `content:`, `intent:`, app links) is blocked. WebView runs `javascript:` links without asking the app, so those rely on the server removing them when it sanitizes the text.

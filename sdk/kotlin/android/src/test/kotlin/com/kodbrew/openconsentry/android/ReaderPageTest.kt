@@ -40,7 +40,7 @@ class ReaderPageTest {
             language = "en\"><script>",
             bodyHtml = "<p>text</p>",
         )
-        val html = readerPage(doc)
+        val html = readerPage(doc, dark = false)
         assertTrue(html.contains("<h1>&lt;b&gt;&quot;T&amp;C&quot;&lt;/b&gt;</h1>"))
         assertTrue(html.contains("lang=\"en&quot;&gt;&lt;script&gt;\""))
         assertTrue("the body is the server's sanitized HTML, as is", html.contains("<p>text</p>"))
@@ -50,8 +50,44 @@ class ReaderPageTest {
 
     @Test
     fun pageWithoutBody() {
-        val html = readerPage(ConsentDocument(title = "Terms", language = "tr"))
+        val html = readerPage(ConsentDocument(title = "Terms", language = "tr"), dark = false)
         assertTrue(html.contains("<html lang=\"tr\">"))
         assertTrue(html.contains("<h1>Terms</h1>\n<script>"))
+    }
+
+    private val doc = ConsentDocument(title = "Terms", language = "en", bodyHtml = "<p>x</p>")
+
+    @Test
+    fun pageColorsFollowTheDarkFlag() {
+        val light = readerPage(doc, dark = false)
+        assertTrue(light.contains("background:#ffffff;color:#1d1d1f"))
+        assertTrue(light.contains("a{color:#1f4fd1}"))
+        assertTrue(light.contains("color-scheme:light"))
+
+        val dark = readerPage(doc, dark = true)
+        assertTrue(dark.contains("background:#111111;color:#eeeeee"))
+        assertTrue(dark.contains("a{color:#7d9fff}"))
+        assertTrue(dark.contains("color-scheme:dark"))
+    }
+
+    @Test
+    fun pageNeverFollowsTheActivityThemeOrSystem() {
+        for (dark in listOf(false, true)) {
+            assertFalse(readerPage(doc, dark).contains("prefers-color-scheme"))
+        }
+    }
+
+    @Test
+    fun darkLinkColorMatchesTheAccent() {
+        assertEquals("#7d9fff", DarkReader.link)
+        assertEquals("#1f4fd1", LightReader.link)
+        assertEquals(0xFF111111.toInt(), readerBackground(true))
+        assertEquals(0xFFFFFFFF.toInt(), readerBackground(false))
+    }
+
+    @Test
+    fun headerComesBeforeTheScrollingPage() {
+        // The title and Close are native views above the WebView, so they need no scroll; the page itself starts with the h1.
+        assertTrue(readerPage(doc, dark = true).contains("<body><h1>Terms</h1>"))
     }
 }
