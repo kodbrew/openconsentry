@@ -158,6 +158,16 @@ class ConsentGateController extends ChangeNotifier {
               : DecisionAction.decline,
         ),
     ];
+    // The gate or client may change while the answer is on its way; an
+    // answer for the old one must not open the new one.
+    final mine = _generation;
+    final client = this.client;
+    final gate = this.gate;
+    bool stale() =>
+        _disposed ||
+        mine != _generation ||
+        !identical(client, this.client) ||
+        gate != this.gate;
     try {
       final receipt = await client.record(
         gate: gate,
@@ -165,9 +175,12 @@ class ConsentGateController extends ChangeNotifier {
         decisions: decisions,
         metadata: metadata,
       );
-      if (_disposed) return;
+      if (stale()) return;
       final g = receipt.gate;
-      if (g != null && isAllowed(g)) {
+      if (g != null &&
+          (g.gate != gate || g.customer != state.result.customer)) {
+        await check(); // the receipt is for another gate or customer: ask again
+      } else if (g != null && isAllowed(g)) {
         _setState(const GateAllowed());
         onAllow?.call(g, receipt);
       } else if (g != null && g.decision == Decision.consentRequired) {
@@ -176,7 +189,7 @@ class ConsentGateController extends ChangeNotifier {
         await check();
       }
     } catch (e) {
-      if (_disposed) return;
+      if (stale()) return;
       onError?.call(e);
       await check();
     } finally {

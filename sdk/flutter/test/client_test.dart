@@ -325,4 +325,84 @@ void main() {
     await expectLater(c.checkGate('signup'), throwsA(isA<ConsentError>()));
     expect(rec.requests, hasLength(1));
   });
+
+  group('base URL', () {
+    ConsentClient make(String url, {bool insecure = false}) =>
+        ConsentClient(baseUrl: url, token: 't', allowInsecureHttp: insecure);
+
+    test('plain http is refused for a remote host', () {
+      expect(
+        () => make('http://consent.example.com'),
+        throwsA(
+          isA<ArgumentError>().having(
+            (e) => e.message,
+            'message',
+            contains('https'),
+          ),
+        ),
+      );
+      expect(
+        () => ConsentClient.withTokenProvider(
+          baseUrl: 'http://consent.example.com',
+          tokenProvider: () async => 't',
+        ),
+        throwsArgumentError,
+      );
+      expect(() => make('ftp://consent.example.com'), throwsArgumentError);
+      expect(() => make('consent.example.com'), throwsArgumentError);
+    });
+
+    test('https, loopback http and the opt-in are accepted', () {
+      make('https://consent.example.com');
+      make('http://localhost:8080');
+      make('http://127.0.0.1:8080/');
+      make('http://[::1]:8080');
+      make('http://consent.internal', insecure: true);
+      ConsentClient.withTokenProvider(
+        baseUrl: 'http://consent.internal',
+        tokenProvider: () async => 't',
+        allowInsecureHttp: true,
+      );
+    });
+  });
+
+  group('response size', () {
+    const limit = 16 << 20;
+
+    ConsentClient streaming(int size, {bool announce = false}) => ConsentClient(
+      baseUrl: 'https://consent.example.com',
+      token: 't',
+      httpClient: MockClient.streaming((req, _) async {
+        Stream<List<int>> chunks() async* {
+          const chunk = 1 << 20;
+          for (var sent = 0; sent < size; sent += chunk) {
+            yield List<int>.filled(
+              sent + chunk > size ? size - sent : chunk,
+              0x20,
+            );
+          }
+        }
+
+        return http.StreamedResponse(
+          chunks(),
+          200,
+          contentLength: announce ? size : null,
+        );
+      }),
+    );
+
+    test('a body over 16 MiB fails as a ClientException', () async {
+      await expectLater(
+        streaming(limit + 1).checkGate('signup'),
+        throwsA(isA<http.ClientException>()),
+      );
+    });
+
+    test('an announced body over 16 MiB fails before reading', () async {
+      await expectLater(
+        streaming(limit + 1, announce: true).checkGate('signup'),
+        throwsA(isA<http.ClientException>()),
+      );
+    });
+  });
 }

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 
@@ -32,6 +33,10 @@ final class ConsentError implements Exception {
 ///
 /// Every call fails closed: on any error it throws, and [isAllowed] is false
 /// for anything but an explicit `allow`.
+///
+/// The base URL must use `https`. Plain `http` throws an [ArgumentError]
+/// unless the host is `localhost`, `127.0.0.1` or `::1`, or
+/// `allowInsecureHttp` is true.
 final class ConsentClient {
   /// A client with a fixed client token.
   ///
@@ -42,7 +47,8 @@ final class ConsentClient {
     required String token,
     Duration timeout = const Duration(seconds: 5),
     http.Client? httpClient,
-  }) : this._(baseUrl, token, null, timeout, httpClient);
+    bool allowInsecureHttp = false,
+  }) : this._(baseUrl, token, null, timeout, httpClient, allowInsecureHttp);
 
   /// A client that fetches a fresh client token from your server. When the
   /// server answers 401, the token is replaced once and the call retried.
@@ -51,7 +57,15 @@ final class ConsentClient {
     required Future<String> Function() tokenProvider,
     Duration timeout = const Duration(seconds: 5),
     http.Client? httpClient,
-  }) : this._(baseUrl, null, tokenProvider, timeout, httpClient);
+    bool allowInsecureHttp = false,
+  }) : this._(
+         baseUrl,
+         null,
+         tokenProvider,
+         timeout,
+         httpClient,
+         allowInsecureHttp,
+       );
 
   ConsentClient._(
     String baseUrl,
@@ -59,7 +73,8 @@ final class ConsentClient {
     this._provider,
     this._timeout,
     http.Client? httpClient,
-  ) : _base = baseUrl.replaceFirst(RegExp(r'/+$'), ''),
+    bool allowInsecureHttp,
+  ) : _base = _checkBaseUrl(baseUrl, allowInsecureHttp),
       _fixed = token,
       _http = httpClient ?? http.Client();
 
@@ -155,7 +170,7 @@ final class ConsentClient {
         req.headers['Content-Type'] = 'application/json';
         req.body = body;
       }
-      return http.Response.fromStream(await _http.send(req));
+      return _readLimited(await _http.send(req));
     }().timeout(_timeout);
     if (res.statusCode == 401 && !retried && _provider != null) {
       return _once(method, path, body, true);
@@ -183,6 +198,63 @@ final class ConsentClient {
     if (cached != null && !fresh) return cached;
     return _cached = await _provider!();
   }
+}
+
+/// The largest response body read, like the Kotlin client.
+const _maxBodyBytes = 16 << 20;
+
+/// Reads a body of at most [_maxBodyBytes]; a larger one fails with an
+/// [http.ClientException], like other network errors.
+Future<http.Response> _readLimited(http.StreamedResponse res) async {
+  http.ClientException tooLarge() => http.ClientException(
+    'OpenConsentry: response larger than $_maxBodyBytes bytes',
+    res.request?.url,
+  );
+  final length = res.contentLength;
+  if (length != null && length > _maxBodyBytes) throw tooLarge();
+  final bytes = BytesBuilder(copy: false);
+  await for (final chunk in res.stream) {
+    if (bytes.length + chunk.length > _maxBodyBytes) throw tooLarge();
+    bytes.add(chunk);
+  }
+  return http.Response.bytes(
+    bytes.takeBytes(),
+    res.statusCode,
+    request: res.request,
+    headers: res.headers,
+    isRedirect: res.isRedirect,
+    persistentConnection: res.persistentConnection,
+    reasonPhrase: res.reasonPhrase,
+  );
+}
+
+const _loopbackHosts = {'localhost', '127.0.0.1', '::1', '[::1]'};
+
+/// Accepts https, and plain http only for a loopback host or with the opt-in,
+/// so a token never crosses the network in cleartext by mistake. Returns the
+/// URL without trailing slashes.
+String _checkBaseUrl(String baseUrl, bool allowInsecureHttp) {
+  final uri = Uri.tryParse(baseUrl);
+  final scheme = uri?.scheme.toLowerCase();
+  final host = uri?.host.toLowerCase() ?? '';
+  if ((scheme != 'https' && scheme != 'http') || host.isEmpty) {
+    throw ArgumentError.value(
+      baseUrl,
+      'baseUrl',
+      'OpenConsentry: must be an http(s) URL with a host',
+    );
+  }
+  if (scheme == 'http' &&
+      !allowInsecureHttp &&
+      !_loopbackHosts.contains(host)) {
+    throw ArgumentError.value(
+      baseUrl,
+      'baseUrl',
+      'OpenConsentry: must use https; plain http is allowed only for '
+          'localhost, 127.0.0.1 and ::1, or with allowInsecureHttp: true',
+    );
+  }
+  return baseUrl.replaceFirst(RegExp(r'/+$'), '');
 }
 
 Map<String, dynamic>? _errorBody(String text) {

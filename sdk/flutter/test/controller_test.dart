@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -25,6 +26,7 @@ class Server {
         recorded.add(jsonDecode(req.body) as Map<String, dynamic>);
         next = records.removeAt(0);
       }
+      if (next is Future<http.Response>) return next;
       if (next is http.Response) return next;
       return http.Response(js(next), 200);
     }),
@@ -195,5 +197,77 @@ void main() {
     expect(errors.single, isA<ConsentError>());
     expect(c.state, isA<GateConsent>());
     expect(c.agreed, isEmpty, reason: 'the check reset the form');
+  });
+
+  group('a late submit answer', () {
+    late Completer<http.Response> answer;
+    late List<(GateResult, Receipt?)> allows;
+    late ConsentGateController c;
+
+    Future<void> startSubmit() async {
+      allows = [];
+      answer = Completer<http.Response>();
+      server.checks.add(gate('consent_required', pending: [terms]));
+      server.records.add(answer.future);
+      c = make(allows: allows);
+      await c.check();
+      c.acceptInReader(c.documents.single);
+    }
+
+    Future<void> flush() async {
+      for (var i = 0; i < 10; i++) {
+        await Future<void>.delayed(Duration.zero);
+      }
+    }
+
+    http.Response allowReceipt() =>
+        http.Response(js(receipt(gate: gate('allow'))), 201);
+
+    test('does not open a gate that changed meanwhile', () async {
+      await startSubmit();
+      final submitting = c.submit();
+      await flush();
+      expect(server.recorded, hasLength(1), reason: 'record is in flight');
+
+      // The widget switches to another gate and client.
+      final other = Server()
+        ..checks.add(gate('consent_required', pending: [terms]));
+      c
+        ..client = other.client()
+        ..gate = 'checkout';
+      await c.check();
+      expect(c.state, isA<GateConsent>());
+
+      answer.complete(allowReceipt());
+      await submitting;
+      expect(c.state, isA<GateConsent>());
+      expect(allows, isEmpty);
+    });
+
+    test('does not open the gate for another client', () async {
+      await startSubmit();
+      final submitting = c.submit();
+      await flush();
+      c.client = Server().client(); // another customer, no check yet
+      answer.complete(allowReceipt());
+      await submitting;
+      expect(c.state, isNot(isA<GateAllowed>()));
+      expect(allows, isEmpty);
+    });
+
+    test('a receipt for another customer is not trusted', () async {
+      await startSubmit();
+      server.checks.add(gate('consent_required', pending: [terms]));
+      final submitting = c.submit();
+      answer.complete(
+        http.Response(
+          js(receipt(gate: {...gate('allow'), 'customer': 'user-7'})),
+          201,
+        ),
+      );
+      await submitting;
+      expect(c.state, isA<GateConsent>());
+      expect(allows, isEmpty);
+    });
   });
 }
