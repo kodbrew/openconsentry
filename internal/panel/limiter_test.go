@@ -60,7 +60,8 @@ func TestBudget(t *testing.T) {
 	now := time.Unix(1000, 0)
 	b := newBudget(time.Minute, 2, 10)
 	b.now = func() time.Time { return now }
-	if !b.take("a") || !b.take("a") || b.take("a") {
+	first, second, third := b.take("a"), b.take("a"), b.take("a")
+	if !first || !second || third {
 		t.Fatal("third event within the window must be refused")
 	}
 	if !b.take("b") {

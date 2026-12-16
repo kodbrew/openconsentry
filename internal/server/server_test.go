@@ -840,6 +840,9 @@ func TestImportKeys(t *testing.T) {
 	// A browser's User-Agent header may hold any bytes. It is stored cut to
 	// 512 characters and as valid UTF-8, never failing the request.
 	st, chk := apiCall(t, base, app.Secret, "POST", "/v1/gates/signup/check", map[string]any{"customer": "u7"}, nil)
+	if st != 200 {
+		t.Fatalf("gate check: %d %v", st, chk)
+	}
 	pend := chk["pending"].([]any)[0].(map[string]any)
 	st, body = apiCall(t, base, app.Secret, "POST", "/v1/client-tokens", map[string]any{"customer": "u7"}, nil)
 	if st != 201 {
