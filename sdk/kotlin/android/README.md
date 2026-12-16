@@ -98,7 +98,7 @@ OpenConsentryTheme(theme) { // or ConsentGate(..., theme = theme)
 ```
 
 - **Light or dark** follows `isSystemInDarkTheme()`; `OpenConsentryTheme(darkTheme = true / false)` fixes it. The SDK draws with its own tokens, not with your `MaterialTheme`.
-- **Accent only:** when you set `accent` without `accentForeground`, the text on it is white or Night (`#0E1222`), whichever contrasts more.
+- **Accent and its foreground are a pair:** `accentForeground` is taken only from the level that set the accent in effect, or a higher one. When you set `accent` in code without `accentForeground`, the panel's foreground is not used: the text on it is white or Night (`#0E1222`), whichever contrasts more. An `accentForeground` set alone in code goes with the accent in effect.
 - **Font:** `fontFamily` takes a `FontFamily` of your app. `fontFamilyName`, and the panel's font name, are looked up as a font resource (`"IBM Plex Sans"` finds `R.font.ibm_plex_sans`) or a system font; the SDK never downloads fonts. A name it cannot find falls back to the system font with one warning in debug builds. A single-file font resource is also used in the reader's page.
 - **Contrast:** your colours are never changed. In a debuggable app, each failed check logs one warning (`Log.w`, tag `OpenConsentry`), for example `[OpenConsentry] theme: accent_foreground on accent is 2.15:1, needs 4.5:1`; release builds stay silent. `theme.validate()` returns the failed checks, to assert in your own tests.
 - `accentColor` still works as a deprecated alias of the accent in both modes.

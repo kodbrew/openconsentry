@@ -185,15 +185,20 @@ private val checkList = listOf(
 
 /**
  * Merges [layers] (highest precedence first: code, then server) over the
- * mode's defaults, token by token, and derives the rest. When an accent is
- * set at some level and no level sets its foreground, the foreground is picked
- * for that accent.
+ * mode's defaults, token by token, and derives the rest.
+ *
+ * accent and accent_foreground are a pair: the foreground is taken only from
+ * the level that gave the accent or a higher one. When no such level sets it,
+ * it is picked for the accent in effect; with no accent set anywhere, the
+ * defaults' pair is used.
  */
 internal fun resolveColors(dark: Boolean, layers: List<TokenInput>): ResolvedColors {
     val def = if (dark) DarkDefaults else LightDefaults
     fun pick(f: (TokenInput) -> Int?): Int? = layers.firstNotNullOfOrNull(f)
-    val accent = pick { it.accent }
-    val fg = pick { it.accentForeground }
+    val accentLevel = layers.indexOfFirst { it.accent != null }
+    val accent = layers.getOrNull(accentLevel)?.accent
+    val fgLevels = if (accentLevel < 0) layers else layers.take(accentLevel + 1)
+    val fg = fgLevels.firstNotNullOfOrNull { it.accentForeground }
     val t = Tokens(
         accent = accent ?: def.accent,
         accentForeground = fg ?: if (accent != null) Rgb.autoForeground(accent) else def.accentForeground,

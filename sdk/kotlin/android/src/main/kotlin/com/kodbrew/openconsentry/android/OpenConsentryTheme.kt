@@ -34,8 +34,10 @@ import java.util.concurrent.ConcurrentHashMap
  * server) is used, else the OpenConsentry default.
  *
  * @property accent Primary button, ticked box, links, focus ring, reading progress.
- * @property accentForeground Label and tick on [accent]. When you set only [accent], white or
- *   Night (#0E1222) is picked, whichever contrasts more (black if neither reaches 4.5:1).
+ * @property accentForeground Label and tick on [accent]. It pairs with the accent: when you set only
+ *   [accent], the workspace's foreground is not used and white or Night (#0E1222) is picked,
+ *   whichever contrasts more (black if neither reaches 4.5:1). Set alone, it goes with the accent
+ *   in effect.
  * @property background Page or dialog ground.
  * @property surface Cards, footer bar, reader.
  * @property text Titles, body, checkbox labels.
@@ -69,7 +71,9 @@ public data class OpenConsentryColors(
  * The theme of the consent gate and the document reader. Every value is
  * optional; per token, a value set here wins over the workspace's Appearance
  * (panel: Settings → Appearance, sent by the server), which wins over the
- * OpenConsentry default. Provide it for a whole screen with
+ * OpenConsentry default. Exception: accent and accentForeground are a pair; the
+ * foreground comes only from the level that gave the accent or a higher one,
+ * else it is picked for that accent. Provide it for a whole screen with
  * `OpenConsentryTheme(theme) { … }`, or pass it as `theme` to [ConsentGate]
  * and [DocumentReaderSheet].
  *

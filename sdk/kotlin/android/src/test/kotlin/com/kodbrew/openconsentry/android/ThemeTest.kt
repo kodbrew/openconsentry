@@ -46,10 +46,17 @@ class ThemeTest {
 
     @Test
     fun everyVectorDerivesExactlyTheSameColours() {
-        assertTrue(vectors.size >= 8)
+        assertTrue(vectors.size >= 12)
+        assertTrue("some vectors have two levels", vectors.any { "server" in it })
         for ((i, v) in vectors.withIndex()) {
             val dark = v["mode"]!!.jsonPrimitive.content == "dark"
-            val r = resolveColors(dark, listOf(input(v["input"]!!.jsonObject)))
+            // "input" is the code level alone; "code" and "server" are the two levels.
+            val layers = if ("input" in v) {
+                listOf(input(v["input"]!!.jsonObject))
+            } else {
+                listOf(input(v["code"]!!.jsonObject), input(v["server"]!!.jsonObject))
+            }
+            val r = resolveColors(dark, layers)
             val tokens = v["tokens"]!!.jsonObject
             for (name in tokenNames) {
                 assertEquals("vector $i token $name", tokens[name]!!.jsonPrimitive.content, Rgb.hex(r.tokens[name]))
@@ -129,15 +136,46 @@ class ThemeTest {
     }
 
     @Test
-    fun aForegroundFromAnyLevelIsKept() {
-        val server = ConsentTheme(light = ThemeColors(accentForeground = "#FFFFFF"))
-        val code = OpenConsentryTheme(light = OpenConsentryColors(accent = Color(0xFFF59E0B)))
-        val t = resolveColors(false, code.layers(false, server)).tokens
-        assertEquals(Rgb.WHITE, t.accentForeground)
+    fun accentAndForegroundResolveAsAPair() {
+        val amber = Color(0xFFF59E0B)
+        fun fg(code: OpenConsentryColors, server: ThemeColors) =
+            resolveColors(false, OpenConsentryTheme(light = code).layers(false, ConsentTheme(light = server))).tokens
+                .let { it.accent to it.accentForeground }
+
+        assertEquals(
+            "code accent only: the server's foreground is ignored",
+            0xF59E0B to Rgb.NIGHT,
+            fg(OpenConsentryColors(accent = amber), ThemeColors(accent = "#2563EB", accentForeground = "#FFFFFF")),
+        )
+        assertEquals(
+            "code sets both",
+            0xF59E0B to Rgb.WHITE,
+            fg(OpenConsentryColors(accent = amber, accentForeground = Color.White), ThemeColors(accentForeground = "#0E1222")),
+        )
+        assertEquals("the server's pair", 0xF59E0B to Rgb.WHITE, fg(OpenConsentryColors(), ThemeColors(accent = "#F59E0B", accentForeground = "#FFFFFF")))
+        assertEquals("the server's accent alone", 0xF59E0B to Rgb.NIGHT, fg(OpenConsentryColors(), ThemeColors(accent = "#F59E0B")))
+        assertEquals(
+            "code foreground alone goes with the accent in effect",
+            0x2563EB to 0x0E1222,
+            fg(OpenConsentryColors(accentForeground = Color(0xFF0E1222)), ThemeColors(accent = "#2563EB")),
+        )
+        assertEquals(
+            "a server foreground with the default accent",
+            LightDefaults.accent to 0x0E1222,
+            fg(OpenConsentryColors(), ThemeColors(accentForeground = "#0E1222")),
+        )
+        assertEquals("nothing set", LightDefaults.accent to LightDefaults.accentForeground, fg(OpenConsentryColors(), ThemeColors()))
+    }
+
+    @Test
+    fun validateReportsTheForegroundInEffect() {
+        val server = ConsentTheme(light = ThemeColors(accent = "#F59E0B", accentForeground = "#FFFFFF"))
         assertEquals(
             listOf(ContrastIssue("light", "accent_foreground", "accent", Rgb.contrast(0xFFFFFF, 0xF59E0B), 4.5)),
-            code.validate(server),
+            OpenConsentryTheme().validate(server),
         )
+        val code = OpenConsentryTheme(light = OpenConsentryColors(accent = Color(0xFFF59E0B)))
+        assertEquals(emptyList<ContrastIssue>(), code.validate(server))
     }
 
     @Test
