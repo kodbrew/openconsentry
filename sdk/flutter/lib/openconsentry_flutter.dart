@@ -3,6 +3,8 @@
 library;
 
 export 'src/client.dart' show ConsentClient, ConsentError;
+export 'src/consent_gate.dart' show ConsentGate;
+export 'src/labels.dart' show ConsentLabels;
 export 'src/models.dart'
     show
         ConsentDocument,
