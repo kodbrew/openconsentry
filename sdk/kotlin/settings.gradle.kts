@@ -61,7 +61,13 @@ if (!jvmOnly && sdk != null && file(sdk).isDirectory) {
     gradle.rootProject {
         buildscript {
             repositories {
-                google()
+                google {
+                    content {
+                        includeGroupByRegex("com\\.android.*")
+                        includeGroupByRegex("com\\.google.*")
+                        includeGroupByRegex("androidx.*")
+                    }
+                }
                 mavenCentral()
             }
             dependencies {
