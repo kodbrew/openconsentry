@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { ActivityIndicator, Linking, Modal, Pressable, SafeAreaView, ScrollView, StyleSheet, Text, View, type ViewStyle } from 'react-native'
 import { WebView } from 'react-native-webview'
-import { isAllowed, type BrowserClient, type ConsentDocument, type DecisionInput, type GateResult, type Receipt } from '@openconsentry/react/client'
+import { attachDocumentReader, isAllowed, type BrowserClient, type ConsentDocument, type DecisionInput, type GateResult, type Receipt } from '@openconsentry/react/client'
 
 export interface ConsentLabels {
   title: string
@@ -282,11 +282,88 @@ function ConsentForm({
   )
 }
 
+export interface DocumentReaderProps {
+  /** The client whose `openDocument` shows documents here. */
+  client: BrowserClient
+  /** Only `close` is used: the close button's text. */
+  labels?: Partial<ConsentLabels>
+  /** Colour of the close button (default #1f4fd1), as in the gate. */
+  accentColor?: string
+}
+
+interface Opened {
+  doc: ConsentDocument
+  shown: () => void
+  done: () => void
+}
+
+/**
+ * The reader that `client.openDocument(key)` shows a document in: the gate's
+ * full-screen reader with the title, Close and the text, and no accept
+ * button. Mount one once, for example next to your navigator; it renders
+ * nothing until a document is opened. The key is added to
+ * `client.openedDocuments` once the reader is on screen.
+ */
+export function DocumentReader({ client, labels: custom, accentColor = '#1f4fd1' }: DocumentReaderProps) {
+  const labels = { ...labelsEn, ...custom }
+  const [open, setOpen] = useState<Opened | null>(null)
+
+  useEffect(
+    () =>
+      attachDocumentReader(
+        client,
+        (doc, shown) =>
+          new Promise<void>((done) => {
+            setOpen((prev) => {
+              prev?.done() // a newer document replaces the one on screen
+              return { doc, shown, done }
+            })
+          }),
+      ),
+    [client],
+  )
+
+  // A reader that goes away settles the document it was showing.
+  const current = useRef<Opened | null>(null)
+  current.current = open
+  useEffect(() => () => current.current?.done(), [])
+
+  // The modal reports when it is on screen (onShow); a document that replaces
+  // another while it is up is on screen at once.
+  const visible = useRef(false)
+  useEffect(() => {
+    if (open && visible.current) open.shown()
+  }, [open])
+
+  return (
+    <Reader
+      doc={open?.doc ?? null}
+      labels={labels}
+      color={accentColor}
+      onShow={() => {
+        visible.current = true
+        current.current?.shown()
+      }}
+      onClose={() => {
+        visible.current = false
+        open?.done()
+        setOpen((o) => (o === open ? null : o))
+      }}
+    />
+  )
+}
+
+/**
+ * The full-screen reader of the gate and of `openDocument`. With `onAccept`
+ * its button accepts once the text was scrolled to the end; without, it is
+ * read-only.
+ */
 function Reader({
   doc,
   labels,
   color,
   onClose,
+  onShow,
   onEnd,
   onAccept,
 }: {
@@ -294,13 +371,14 @@ function Reader({
   labels: ConsentLabels
   color: string
   onClose: () => void
-  onEnd: (d: ConsentDocument) => void
-  onAccept: (d: ConsentDocument) => void
+  onShow?: () => void
+  onEnd?: (d: ConsentDocument) => void
+  onAccept?: (d: ConsentDocument) => void
 }) {
   const [atEnd, setAtEnd] = useState(false)
   useEffect(() => setAtEnd(false), [doc?.version_id])
   return (
-    <Modal visible={!!doc} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
+    <Modal visible={!!doc} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose} onShow={onShow}>
       {doc && (
         <SafeAreaView style={s.reader}>
           <View style={s.readerHead}>
@@ -318,7 +396,7 @@ function Reader({
             onMessage={(e) => {
               if (e.nativeEvent.data === 'end' && !atEnd) {
                 setAtEnd(true)
-                onEnd(doc)
+                onEnd?.(doc)
               }
             }}
             onShouldStartLoadWithRequest={(req) => readerNavigation(req.url)}
@@ -328,9 +406,11 @@ function Reader({
             javaScriptCanOpenWindowsAutomatically={false}
             allowFileAccess={false}
           />
-          <View style={s.readerFoot}>
-            <Button label={atEnd ? labels.acceptAndClose : labels.scrollToEnd} color={color} disabled={!atEnd} onPress={() => onAccept(doc)} />
-          </View>
+          {onAccept && (
+            <View style={s.readerFoot}>
+              <Button label={atEnd ? labels.acceptAndClose : labels.scrollToEnd} color={color} disabled={!atEnd} onPress={() => onAccept(doc)} />
+            </View>
+          )}
         </SafeAreaView>
       )}
     </Modal>

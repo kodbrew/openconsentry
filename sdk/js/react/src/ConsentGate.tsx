@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { isAllowed, type BrowserClient, type ConsentDocument, type GateResult, type Receipt } from './client.js'
 
 export interface ConsentLabels {
@@ -13,6 +13,8 @@ export interface ConsentLabels {
   loading: string
   error: string
   retry: string
+  /** The close button of `DocumentReader`. */
+  close: string
 }
 
 export const labelsEn: ConsentLabels = {
@@ -27,6 +29,7 @@ export const labelsEn: ConsentLabels = {
   loading: 'Checking…',
   error: 'We could not check your consent right now.',
   retry: 'Try again',
+  close: 'Close',
 }
 
 export const labelsTr: ConsentLabels = {
@@ -41,6 +44,7 @@ export const labelsTr: ConsentLabels = {
   loading: 'Kontrol ediliyor…',
   error: 'Onay durumunuz şu anda kontrol edilemedi.',
   retry: 'Yeniden dene',
+  close: 'Kapat',
 }
 
 export interface ConsentGateProps {
@@ -275,7 +279,7 @@ function DocumentBlock({
         ref={box}
         className="oc-gate__body"
         tabIndex={0}
-        style={{ maxHeight: 280, overflowY: 'auto', border: '1px solid rgba(127,127,127,.35)', borderRadius: 6, padding: '8px 12px' }}
+        style={{ ...bodyStyle, maxHeight: 280 }}
       >
         {/* body_html is sanitized by the server before it is stored. */}
         <div dangerouslySetInnerHTML={{ __html: doc.body_html ?? '' }} />
@@ -289,6 +293,9 @@ function DocumentBlock({
     </section>
   )
 }
+
+/** The scroll box of a document's text, in the gate and in `DocumentReader`. */
+export const bodyStyle: CSSProperties = { overflowY: 'auto', border: '1px solid rgba(127,127,127,.35)', borderRadius: 6, padding: '8px 12px' }
 
 function cls(...c: (string | undefined)[]) {
   return c.filter(Boolean).join(' ')
