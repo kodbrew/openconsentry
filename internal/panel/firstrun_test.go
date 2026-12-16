@@ -661,3 +661,39 @@ func TestFirstRunAfterSetupIsCheap(t *testing.T) {
 		}
 	}
 }
+
+// Refusals in the states that last (timed out, single sign-on only) do not fill the log: the timed-out refusal is at
+// DEBUG and a rate-limited one is not logged, as for the sign-in.
+func TestFirstRunRefusalsDoNotFloodTheLog(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		opts  firstRunOpts
+		first int
+	}{
+		{"timed out", firstRunOpts{}, http.StatusGone},
+		{"single sign-on only", firstRunOpts{cfg: func(c *config.Config) { c.LocalAuth = false; c.OIDCAdminGroup = "consent-admins" }}, http.StatusForbidden},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newFirstRunEnv(t, tc.opts)
+			e.at(FirstRunWindow)
+			before := e.log.String()
+			limited := 0
+			for i := range 50 {
+				code, out, _ := e.create(req{}, "owner@example.org", goodPassword)
+				switch {
+				case code == http.StatusTooManyRequests && errCode(out) == "rate_limited":
+					limited++
+				case code != tc.first || limited > 0:
+					t.Fatalf("attempt %d: %d %v", i, code, out)
+				}
+			}
+			if limited == 0 {
+				t.Fatal("no attempt was rate-limited")
+			}
+			added := strings.TrimPrefix(e.log.String(), before)
+			if strings.Contains(added, `"level":"warn"`) || strings.Contains(added, `"level":"error"`) {
+				t.Fatalf("refusals logged at WARN or above:\n%s", added)
+			}
+		})
+	}
+}
