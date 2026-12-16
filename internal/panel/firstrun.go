@@ -101,14 +101,16 @@ func (s *Server) StartFirstRun(ctx context.Context) error {
 	if exists || !s.Cfg.LocalAuth {
 		return nil
 	}
-	closes := s.firstRunCloses().UTC()
+	// Compared as it is, so that the monotonic reading is kept; UTC only for the log.
+	closes := s.firstRunCloses()
 	if !s.now().Before(closes) {
 		return nil
 	}
 	s.firstRunArmed.Store(true)
-	s.Log.WarnContext(ctx, "first-run setup open until "+closes.Format(time.RFC3339)+
+	closesUTC := closes.UTC()
+	s.Log.WarnContext(ctx, "first-run setup open until "+closesUTC.Format(time.RFC3339)+
 		"; anyone who can reach the panel can create the first administrator",
-		slog.String("event", "auth.first_run_open"), slog.Time("closes_at", closes))
+		slog.String("event", "auth.first_run_open"), slog.Time("closes_at", closesUTC))
 	return nil
 }
 
