@@ -38,6 +38,33 @@ final class AccentStyleTests: XCTestCase {
         XCTAssertEqual(style.fill, Color(red: 0, green: 0.5, blue: 0.375))
     }
 
+    func testDisabledButtonIsTheSameNeutralGreyForEveryAccent() {
+        XCTAssertEqual(AccentStyle.disabledRGB(dark: false).fill, RGB8(hex: 0xe5e5ea))
+        XCTAssertEqual(AccentStyle.disabledRGB(dark: false).text, RGB8(hex: 0x636366))
+        XCTAssertEqual(AccentStyle.disabledRGB(dark: true).fill, RGB8(hex: 0x3a3a3c))
+        XCTAssertEqual(AccentStyle.disabledRGB(dark: true).text, RGB8(hex: 0xaeaeb2))
+        for dark in [false, true] {
+            let off = AccentStyle.disabledRGB(dark: dark)
+            for custom in [nil, Color(red: 0, green: 0.5, blue: 0.375)] {
+                let style = AccentStyle.resolve(custom: custom, dark: dark)
+                XCTAssertEqual(style.disabledFill, off.fill.color)
+                XCTAssertEqual(style.disabledText, off.text.color)
+            }
+        }
+    }
+
+    func testDisabledButtonContrast() {
+        let light = AccentStyle.disabledRGB(dark: false)
+        XCTAssertEqual(RGB8.contrast(light.text, light.fill), 4.77, accuracy: 0.01)
+        XCTAssertGreaterThanOrEqual(RGB8.contrast(light.text, RGB8(hex: 0xffffff)), 3)
+        let dark = AccentStyle.disabledRGB(dark: true)
+        XCTAssertEqual(RGB8.contrast(dark.text, dark.fill), 5.13, accuracy: 0.01)
+        for bg in [0x111111, 0x000000] {
+            XCTAssertGreaterThanOrEqual(RGB8.contrast(dark.text, RGB8(hex: bg)), 3, "background \(bg)")
+        }
+        for off in [light, dark] { XCTAssertGreaterThanOrEqual(RGB8.contrast(off.text, off.fill), 3) }
+    }
+
     func testContrastMaths() {
         XCTAssertEqual(RGB8.contrast(RGB8(hex: 0x000000), RGB8(hex: 0xffffff)), 21, accuracy: 0.001)
         XCTAssertEqual(RGB8.contrast(RGB8(hex: 0x1f4fd1), RGB8(hex: 0xffffff)), 6.78, accuracy: 0.01)

@@ -43,8 +43,10 @@ struct RGB8: Equatable {
 struct AccentStyle: Equatable {
     var fill: Color
     var text: Color
-    /// Opacity of a disabled button: 0.5 in light mode, 0.75 in dark mode, where the default accent's text keeps 4.5:1 or more.
-    var disabledOpacity: Double = 0.5
+    /// Fill of a disabled button: a neutral grey, the same for every accent.
+    var disabledFill: Color
+    /// Label of a disabled button, readable on ``disabledFill`` and on the page.
+    var disabledText: Color
 
     /// Default accent in light mode: #1f4fd1.
     static let defaultLight = RGB8(hex: 0x1f4fd1)
@@ -52,6 +54,14 @@ struct AccentStyle: Equatable {
     static let defaultDark = RGB8(hex: 0x7d9fff)
     static let white = RGB8(hex: 0xffffff)
     static let nearBlack = RGB8(hex: 0x111111)
+
+    /// A disabled button in light mode: label #636366 on #e5e5ea (4.77:1). One rule in every SDK.
+    static let disabledLight = (fill: RGB8(hex: 0xe5e5ea), text: RGB8(hex: 0x636366))
+    /// A disabled button in dark mode: label #aeaeb2 on #3a3a3c (5.13:1).
+    static let disabledDark = (fill: RGB8(hex: 0x3a3a3c), text: RGB8(hex: 0xaeaeb2))
+
+    /// The disabled fill and label for the mode, whatever the accent.
+    static func disabledRGB(dark: Bool) -> (fill: RGB8, text: RGB8) { dark ? disabledDark : disabledLight }
 
     /// White or near-black, whichever has more contrast on `fill`.
     static func textColor(on fill: RGB8) -> RGB8 {
@@ -67,15 +77,14 @@ struct AccentStyle: Equatable {
     }
 
     static func resolve(custom: Color?, dark: Bool) -> AccentStyle {
+        let off = disabledRGB(dark: dark)
         if let custom {
-            guard let rgb = RGB8(color: custom) else { return AccentStyle(fill: custom, text: .white, disabledOpacity: opacity(dark)) }
-            return AccentStyle(fill: custom, text: textColor(on: rgb).color, disabledOpacity: opacity(dark))
+            let text = RGB8(color: custom).map { textColor(on: $0).color } ?? .white
+            return AccentStyle(fill: custom, text: text, disabledFill: off.fill.color, disabledText: off.text.color)
         }
         let r = resolveRGB(custom: nil, dark: dark)
-        return AccentStyle(fill: r.fill.color, text: r.text.color, disabledOpacity: opacity(dark))
+        return AccentStyle(fill: r.fill.color, text: r.text.color, disabledFill: off.fill.color, disabledText: off.text.color)
     }
-
-    static func opacity(_ dark: Bool) -> Double { dark ? 0.75 : 0.5 }
 }
 
 extension RGB8 {

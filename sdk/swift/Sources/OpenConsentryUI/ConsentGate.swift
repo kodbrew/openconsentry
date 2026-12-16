@@ -200,11 +200,7 @@ private struct ConsentForm: View {
                         .overlay(RoundedRectangle(cornerRadius: 4).stroke(Color.secondary.opacity(0.5), lineWidth: 0.5))
                 }
             }
-            Button { model.open(doc) } label: {
-                Text(isRead ? labels.reread : labels.read).fontWeight(.semibold).foregroundColor(style.fill)
-            }
-            .buttonStyle(.plain)
-            .padding(.vertical, 4)
+            ReadButton(label: isRead ? labels.reread : labels.read, outlined: !isRead, style: style) { model.open(doc) }
             Button { model.toggle(doc) } label: {
                 HStack(spacing: 10) {
                     ZStack {
@@ -250,6 +246,8 @@ private struct Reader: View {
                 Spacer()
                 Button(action: onClose) {
                     Text(labels.close).fontWeight(.semibold).foregroundColor(style.fill)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
             }
@@ -282,14 +280,39 @@ private struct FilledButton: View {
         Button(action: action) {
             Text(label)
                 .font(.body.weight(.semibold))
-                .foregroundColor(style.text)
+                .foregroundColor(disabled ? style.disabledText : style.text)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 14)
                 .padding(.horizontal, 20)
-                .background(RoundedRectangle(cornerRadius: 10).fill(style.fill))
+                .background(RoundedRectangle(cornerRadius: 10).fill(disabled ? style.disabledFill : style.fill))
         }
         .buttonStyle(.plain)
         .disabled(disabled)
-        .opacity(disabled ? style.disabledOpacity : 1)
+    }
+}
+
+/// A card's Read action: an outlined button before the text was opened, a
+/// text link after. Both are at least 44 points tall.
+struct ReadButton: View {
+    let label: String
+    let outlined: Bool
+    let style: AccentStyle
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(label)
+                .font(.subheadline.weight(.semibold))
+                .foregroundColor(style.fill)
+                .padding(.horizontal, outlined ? 14 : 0)
+                .frame(minHeight: 44)
+                .background {
+                    if outlined {
+                        RoundedRectangle(cornerRadius: 8).strokeBorder(style.fill, lineWidth: 1.5)
+                    }
+                }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }
