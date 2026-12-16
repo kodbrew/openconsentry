@@ -2,7 +2,9 @@ package store
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
+	"encoding/base32"
 	"encoding/hex"
 	"net/http"
 	"regexp"
@@ -38,6 +40,25 @@ type Document struct {
 	CategoryConfirmedAt *time.Time `json:"category_confirmed_at"`
 	CreatedAt           time.Time  `json:"created_at"`
 	ArchivedAt          *time.Time `json:"archived_at"`
+	// PublicID is the id in the document's public page address, /doc/{id};
+	// nil while the page is off. Responses carry the absolute PublicURL instead.
+	PublicID *string `json:"-"`
+	// PublicURL is the absolute address of the public page, or null when it
+	// is off. The store leaves it empty: whoever answers a request fills it
+	// with SetPublicURL, since the address depends on where the server is.
+	PublicURL *string `json:"public_url"`
+}
+
+// PublicPath is the path of a public document page.
+func PublicPath(publicID string) string { return "/doc/" + publicID }
+
+// SetPublicURL fills PublicURL from the public origin base (no trailing slash).
+func (d *Document) SetPublicURL(base string) {
+	d.PublicURL = nil
+	if d.PublicID != nil {
+		u := base + PublicPath(*d.PublicID)
+		d.PublicURL = &u
+	}
 }
 
 // Document categories.
@@ -58,11 +79,11 @@ func ValidCategory(c string) bool {
 	return c == CategoryConsent || c == CategoryContract || c == CategoryNotice
 }
 
-const docCols = `id, workspace_id, key, name, kind, description, category, category_confirmed_at, created_at, archived_at`
+const docCols = `id, workspace_id, key, name, kind, description, category, category_confirmed_at, created_at, archived_at, public_id`
 
 func docDest(d *Document) []any {
 	return []any{&d.ID, &d.WorkspaceID, &d.Key, &d.Name, &d.Kind, &d.Description, &d.Category, &d.CategoryConfirmedAt,
-		&d.CreatedAt, &d.ArchivedAt}
+		&d.CreatedAt, &d.ArchivedAt, &d.PublicID}
 }
 
 func scanDoc(r pgx.Row) (Document, error) {
@@ -224,6 +245,83 @@ func (s *Store) DocumentByID(ctx context.Context, q Q, workspaceID, id uuid.UUID
 func (s *Store) LockDocumentRow(ctx context.Context, q Q, workspaceID, id uuid.UUID) (Document, error) {
 	d, err := scanDoc(q.QueryRow(ctx, `SELECT `+docCols+` FROM documents WHERE workspace_id = $1 AND id = $2 FOR UPDATE`, workspaceID, id))
 	return d, notFound(err, "document")
+}
+
+// publicIDRe is the shape of a public page id: "d_" and 16 characters of
+// lowercase base32.
+var publicIDRe = regexp.MustCompile(`^d_[a-z2-7]{16}$`)
+
+// ValidPublicID reports whether id has the shape of a public page id.
+func ValidPublicID(id string) bool { return publicIDRe.MatchString(id) }
+
+// NewPublicID returns a fresh public page id: "d_" and 80 random bits in
+// lowercase base32.
+func NewPublicID() string {
+	b := make([]byte, 10)
+	if _, err := rand.Read(b); err != nil {
+		panic(err) // crypto/rand does not fail on supported platforms
+	}
+	return "d_" + strings.ToLower(base32.StdEncoding.EncodeToString(b))
+}
+
+// Public page changes for SetPublicLink.
+const (
+	PublicLinkOn         = "on"
+	PublicLinkOff        = "off"
+	PublicLinkRegenerate = "regenerate"
+)
+
+// SetPublicLink turns a document's public page on or off, or gives it a new
+// address. Turning it on keeps an existing address; a new address replaces
+// the old one, which stops working at once. It returns the document as it was
+// before and as it is now.
+func (s *Store) SetPublicLink(ctx context.Context, q Q, workspaceID, id uuid.UUID, change string) (before, after Document, err error) {
+	before, err = s.LockDocumentRow(ctx, q, workspaceID, id)
+	if err != nil {
+		return before, after, err
+	}
+	next := before.PublicID
+	switch change {
+	case PublicLinkOn:
+		if next == nil {
+			pid := NewPublicID()
+			next = &pid
+		}
+	case PublicLinkRegenerate:
+		if before.PublicID == nil {
+			return before, after, apperr.Conflict("public_link_off", "the public link is off; turn it on first")
+		}
+		pid := NewPublicID()
+		next = &pid
+	case PublicLinkOff:
+		next = nil
+	default:
+		return before, after, apperr.Invalid("unknown public link change")
+	}
+	if (change == PublicLinkOn || change == PublicLinkRegenerate) && before.ArchivedAt != nil {
+		return before, after, apperr.Conflict("document_archived", "the document is archived")
+	}
+	after, err = scanDoc(q.QueryRow(ctx, `UPDATE documents SET public_id = $3 WHERE workspace_id = $1 AND id = $2 RETURNING `+docCols,
+		workspaceID, id, next))
+	return before, after, notFound(err, "document")
+}
+
+// DocumentByPublicID loads the document whose public page has the given id.
+func (s *Store) DocumentByPublicID(ctx context.Context, q Q, publicID string) (Document, error) {
+	d, err := scanDoc(q.QueryRow(ctx, `SELECT `+docCols+` FROM documents WHERE public_id = $1`, publicID))
+	return d, notFound(err, "document")
+}
+
+// EffectiveVersions returns the published versions of a document that are in
+// effect at the given time (the current one and those it replaced), newest
+// first. Scheduled versions and drafts are left out.
+func (s *Store) EffectiveVersions(ctx context.Context, q Q, documentID uuid.UUID, at time.Time) ([]Version, error) {
+	rows, err := q.Query(ctx, `SELECT `+versionCols+versionFrom+`
+		WHERE v.document_id = $1 AND v.status = 'published' AND v.effective_at <= $2 ORDER BY v.number DESC`, documentID, at)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (Version, error) { return scanVersion(r) })
 }
 
 // DocumentByKey loads a document of a workspace by key.

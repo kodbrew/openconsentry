@@ -77,6 +77,8 @@ export interface Document {
   category: Category
   /** When an administrator last saved the category; null while it is the default it was given. */
   category_confirmed_at: string | null
+  /** The public page's absolute address; null while the public link is off. */
+  public_url: string | null
   created_at: string
   archived_at: string | null
 }

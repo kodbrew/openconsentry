@@ -664,6 +664,20 @@ export const en = {
   'category.filterUnconfirmed': 'Documents without a category',
   'category.allConfirmed': 'Every document has a category',
   'category.allConfirmedHint': 'Contracts and notices can now be accepted with clickwrap where your app uses it.',
+  // Public link of a document
+  'publicLink.title': 'Public link',
+  'publicLink.offHint': 'Off. Turn it on to give the document a page anyone with the link can read, for example to link from your website or an email.',
+  'publicLink.onHint': 'Anyone with this link can read the versions in effect and their history. Drafts and scheduled versions stay hidden.',
+  'publicLink.noVersionHint': 'The page shows “not available” until a version of this document takes effect.',
+  'publicLink.open': 'Open the public page',
+  'publicLink.regenerate': 'New link',
+  'publicLink.regenerateTitle': 'Make a new link?',
+  'publicLink.regenerateHint': 'The current link stops working at once. Anyone who opens it will see that the document is not available. Share the new link wherever the old one was.',
+  'publicLink.regenerateConfirm': 'Make a new link',
+  'publicLink.turnedOn': 'The public link is on',
+  'publicLink.turnedOff': 'The public link is off',
+  'publicLink.regenerated': 'New link made. The old one no longer works.',
+  'publicLink.publisherOnly': 'Only publishers and admins can change the public link.',
 } as const
 
 export type MessageKey = keyof typeof en

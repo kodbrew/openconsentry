@@ -93,6 +93,10 @@ func (s *Server) listDocuments(w http.ResponseWriter, r *http.Request) error {
 	if docs == nil {
 		docs = []store.DocumentSummary{}
 	}
+	base := s.panelOrigin(r)
+	for i := range docs {
+		docs[i].SetPublicURL(base)
+	}
 	httpx.JSON(w, 200, map[string]any{"documents": docs})
 	return nil
 }
@@ -124,6 +128,7 @@ func (s *Server) createDocument(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	d.SetPublicURL(s.panelOrigin(r))
 	httpx.JSON(w, http.StatusCreated, d)
 	return nil
 }
@@ -200,6 +205,7 @@ func (s *Server) getDocument(w http.ResponseWriter, r *http.Request) error {
 	if vs == nil {
 		vs = []store.Version{}
 	}
+	d.SetPublicURL(s.panelOrigin(r))
 	httpx.JSON(w, 200, map[string]any{"document": d, "versions": vs, "current_version_id": curID, "gates": uses,
 		"stats": stats, "role": currentRole(r)})
 	return nil
@@ -246,8 +252,65 @@ func (s *Server) updateDocument(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	d.SetPublicURL(s.panelOrigin(r))
 	httpx.JSON(w, 200, d)
 	return nil
+}
+
+// setPublicLink turns the public page on or off, or gives it a new address.
+// The old address stops working at once.
+func (s *Server) setPublicLink(w http.ResponseWriter, r *http.Request, change string) error {
+	id, err := pathUUID(r, "id", "document")
+	if err != nil {
+		return err
+	}
+	var d store.Document
+	err = s.tx(r, func(tx pgx.Tx) error {
+		before, after, err := s.Store.SetPublicLink(r.Context(), tx, currentWS(r).ID, id, change)
+		if err != nil {
+			return err
+		}
+		d = after
+		action := ""
+		switch {
+		case change == store.PublicLinkRegenerate:
+			action = "document.public_link_regenerated"
+		case before.PublicID == nil && after.PublicID != nil:
+			action = "document.public_link_enabled"
+		case before.PublicID != nil && after.PublicID == nil:
+			action = "document.public_link_disabled"
+		default:
+			return nil // already as asked
+		}
+		// The id itself is not logged: the audit log is not where links are handed out.
+		return s.audit(r, tx, action, d.Key, nil)
+	})
+	if err != nil {
+		return err
+	}
+	d.SetPublicURL(s.panelOrigin(r))
+	httpx.JSON(w, 200, d)
+	return nil
+}
+
+func (s *Server) publicLink(w http.ResponseWriter, r *http.Request) error {
+	var b struct {
+		Enabled *bool `json:"enabled"`
+	}
+	if err := httpx.Decode(r, &b); err != nil {
+		return err
+	}
+	if b.Enabled == nil {
+		return apperr.Invalid(`send {"enabled": true} or {"enabled": false}`)
+	}
+	if *b.Enabled {
+		return s.setPublicLink(w, r, store.PublicLinkOn)
+	}
+	return s.setPublicLink(w, r, store.PublicLinkOff)
+}
+
+func (s *Server) regeneratePublicLink(w http.ResponseWriter, r *http.Request) error {
+	return s.setPublicLink(w, r, store.PublicLinkRegenerate)
 }
 
 func (s *Server) setArchived(w http.ResponseWriter, r *http.Request, archived bool) error {

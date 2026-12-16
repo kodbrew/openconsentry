@@ -654,4 +654,18 @@ export const tr: Record<MessageKey, string> = {
   'category.filterUnconfirmed': 'Kategorisi seçilmemiş belgeler',
   'category.allConfirmed': 'Her belgenin kategorisi seçildi',
   'category.allConfirmedHint': 'Uygulamanız kullanıyorsa sözleşmeler ve bilgilendirme metinleri artık clickwrap ile kabul ettirilebilir.',
+  // Belgenin herkese açık bağlantısı
+  'publicLink.title': 'Herkese açık bağlantı',
+  'publicLink.offHint': 'Kapalı. Açarsanız belge, bağlantıya sahip herkesin okuyabileceği bir sayfaya kavuşur; örneğin web sitenizden ya da bir e-postadan bağlantı verebilirsiniz.',
+  'publicLink.onHint': 'Bu bağlantıya sahip herkes yürürlükteki sürümleri ve geçmişlerini okuyabilir. Taslaklar ve ileri tarihli sürümler görünmez.',
+  'publicLink.noVersionHint': 'Bu belgenin bir sürümü yürürlüğe girene kadar sayfada “ulaşılamıyor” yazar.',
+  'publicLink.open': 'Herkese açık sayfayı aç',
+  'publicLink.regenerate': 'Yeni bağlantı',
+  'publicLink.regenerateTitle': 'Yeni bağlantı oluşturulsun mu?',
+  'publicLink.regenerateHint': 'Şu anki bağlantı hemen çalışmaz hale gelir. Onu açan herkes belgeye ulaşılamadığını görür. Eski bağlantıyı paylaştığınız her yerde yenisini kullanın.',
+  'publicLink.regenerateConfirm': 'Yeni bağlantı oluştur',
+  'publicLink.turnedOn': 'Herkese açık bağlantı açıldı',
+  'publicLink.turnedOff': 'Herkese açık bağlantı kapatıldı',
+  'publicLink.regenerated': 'Yeni bağlantı oluşturuldu. Eskisi artık çalışmıyor.',
+  'publicLink.publisherOnly': 'Herkese açık bağlantıyı yalnızca Yayımcı ve Yönetici rolündekiler değiştirebilir.',
 }

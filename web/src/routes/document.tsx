@@ -43,6 +43,7 @@ import { PublishDialog } from '@/components/doc/publish-dialog'
 import { CustomerPreview } from '@/components/doc/preview'
 import { Compare } from '@/components/doc/compare'
 import { CategoryBadge, CategorySelect } from '@/components/doc/category'
+import { PublicLinkCard } from '@/components/doc/public-link'
 import { MachineNotice, TranslateMenu, TranslateOptions, TranslateProgress, useMachineTranslation, useTranslateFlow } from '@/components/doc/translate'
 
 type UrlTab = 'edit' | 'read' | 'preview' | 'compare'
@@ -306,6 +307,7 @@ function DocumentWorkspace({ detail: d }: { detail: DocumentDetail }) {
           )}
           {selected && !isDraft && <VersionCard version={selected} state={state!} detail={d} />}
           <VersionList detail={d} selected={selected} onSelect={(v) => go(v.number, tab)} />
+          <PublicLinkCard detail={d} role={role} />
           <GatesCard detail={d} />
         </aside>
       </div>
