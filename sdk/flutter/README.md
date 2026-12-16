@@ -14,6 +14,23 @@ Requires Flutter 3.47+ (Dart 3.13+). Runs on Android and iOS; the reader uses [`
 flutter pub add openconsentry_flutter
 ```
 
+On Android 11 and later, `url_launcher` can only open `mailto:` and `tel:` links found in a document if your app declares them. Add this to `android/app/src/main/AndroidManifest.xml`, inside `<manifest>`:
+
+```xml
+<queries>
+  <intent>
+    <action android:name="android.intent.action.SENDTO" />
+    <data android:scheme="mailto" />
+  </intent>
+  <intent>
+    <action android:name="android.intent.action.DIAL" />
+    <data android:scheme="tel" />
+  </intent>
+</queries>
+```
+
+`https:` links need no entry. Without it, tapping an email or phone link in a document does nothing.
+
 ## Get a client token from your backend
 
 An app must never contain a secret key. Your backend issues a client token for the signed-in user (`POST /v1/client-tokens` with the secret key, or `createClientToken` in `@openconsentry/node`) and returns it to the app:
