@@ -677,6 +677,7 @@ export const en = {
   // Public link of a document
   'publicLink.title': 'Public link',
   'publicLink.offHint': 'Off. Turn it on to give the document a page anyone with the link can read, for example to link from your website or an email.',
+  'publicLink.needsPublicURL': 'On, but there is no shareable link yet. Set OC_PUBLIC_URL to the address end users reach this server at, and the link appears here.',
   'publicLink.onHint': 'Anyone with this link can read the versions in effect and their history. Drafts and scheduled versions stay hidden.',
   'publicLink.noVersionHint': 'The page shows “not available” until a version of this document takes effect.',
   'publicLink.open': 'Open the public page',

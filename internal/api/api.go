@@ -28,14 +28,15 @@ type Server struct {
 	Log            *slog.Logger
 	ClientIP       httpx.ClientIPConfig
 	ClientTokenTTL time.Duration
-	// PublicURL is OC_PUBLIC_URL, the base of public_url when set. Without
-	// it, public_url uses the origin the application called the API at.
+	// PublicURL is OC_PUBLIC_URL, the only base of public_url. Without it
+	// public_url is null: the origin an application called the API at is
+	// often an internal address that end users cannot open.
 	PublicURL string
 }
 
-// publicBase is the origin public_url values start with.
-func (s *Server) publicBase(r *http.Request) string {
-	return httpx.PublicOrigin(s.PublicURL, r, s.ClientIP.Trusted)
+// publicBase is the origin public_url values start with, or "" for none.
+func (s *Server) publicBase(*http.Request) string {
+	return s.PublicURL
 }
 
 // gateJSON writes a gate result with its public_url values filled.

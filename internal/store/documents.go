@@ -63,11 +63,12 @@ func (d Document) PublicSlugIfOn() *string {
 	return d.PublicSlug
 }
 
-// SetPublicURL fills PublicURL from the public origin base (no trailing
-// slash) and the document's workspace slug.
+// SetPublicURL fills PublicURL from base, OC_PUBLIC_URL without a trailing
+// slash, and the document's workspace slug. With no base it stays null: a
+// link for end users is never built from the address a caller happened to use.
 func (d *Document) SetPublicURL(base, workspaceSlug string) {
 	d.PublicURL = nil
-	if slug := d.PublicSlugIfOn(); slug != nil {
+	if slug := d.PublicSlugIfOn(); slug != nil && base != "" {
 		u := base + PublicPath(workspaceSlug, *slug)
 		d.PublicURL = &u
 	}

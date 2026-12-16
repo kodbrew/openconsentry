@@ -186,11 +186,11 @@ func RequestOrigin(r *http.Request, trusted []netip.Prefix) string {
 	return scheme + "://" + strings.ToLower(host)
 }
 
-// PublicOrigin is the base of links that leave the server for other people,
-// such as public document pages: publicURL (OC_PUBLIC_URL) when set, else the
-// origin of the request. Only OC_PUBLIC_URL gives every caller the same,
-// stable address; the request's origin is what that caller used, which for
-// an application calling the API is its own address for the server.
+// PublicOrigin is the base of the links inside a public document page (other
+// versions, languages, the printed address): publicURL (OC_PUBLIC_URL) when
+// set, else the origin the visitor used to reach the page. It is never used
+// for public_url in API or panel responses: those are handed to end users by
+// someone else, so they come only from OC_PUBLIC_URL.
 func PublicOrigin(publicURL string, r *http.Request, trusted []netip.Prefix) string {
 	if publicURL != "" {
 		return publicURL

@@ -667,6 +667,7 @@ export const tr: Record<MessageKey, string> = {
   // Belgenin herkese açık bağlantısı
   'publicLink.title': 'Herkese açık bağlantı',
   'publicLink.offHint': 'Kapalı. Açarsanız belge, bağlantıya sahip herkesin okuyabileceği bir sayfaya kavuşur; örneğin web sitenizden ya da bir e-postadan bağlantı verebilirsiniz.',
+  'publicLink.needsPublicURL': 'Açık, ama henüz paylaşılabilir bir bağlantı yok. OC_PUBLIC_URL değerini son kullanıcıların bu sunucuya ulaştığı adrese ayarlayın; bağlantı burada görünür.',
   'publicLink.onHint': 'Bu bağlantıya sahip herkes yürürlükteki sürümleri ve geçmişlerini okuyabilir. Taslaklar ve ileri tarihli sürümler görünmez.',
   'publicLink.noVersionHint': 'Bu belgenin bir sürümü yürürlüğe girene kadar sayfada “ulaşılamıyor” yazar.',
   'publicLink.open': 'Herkese açık sayfayı aç',

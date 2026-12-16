@@ -81,11 +81,11 @@ type DocumentView struct {
 	publicSlug *string
 }
 
-// SetPublicURL fills PublicURL from the public origin base and the
-// workspace's slug.
+// SetPublicURL fills PublicURL from base (OC_PUBLIC_URL) and the workspace's
+// slug. With no base it stays null.
 func (v *DocumentView) SetPublicURL(base, workspaceSlug string) {
 	v.PublicURL = nil
-	if v.publicSlug != nil {
+	if v.publicSlug != nil && base != "" {
 		u := base + store.PublicPath(workspaceSlug, *v.publicSlug)
 		v.PublicURL = &u
 	}

@@ -93,6 +93,8 @@ export function PublicLinkCard({ detail: d, role }: { detail: DocumentDetail; ro
             </div>
             <p className="text-[12.5px] text-muted">{d.current_version_id ? t('publicLink.onHint') : t('publicLink.noVersionHint')}</p>
           </>
+        ) : doc.public_enabled ? (
+          <p className="text-[12.5px] text-muted">{t('publicLink.needsPublicURL')}</p>
         ) : (
           <p className="text-[12.5px] text-muted">{t('publicLink.offHint')}</p>
         )}

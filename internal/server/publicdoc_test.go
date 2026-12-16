@@ -298,16 +298,35 @@ func TestPublicLinkRolesAndAssets(t *testing.T) {
 	}
 }
 
-// public_url uses OC_PUBLIC_URL when it is set, else the request's origin.
+// public_url is built from OC_PUBLIC_URL only. Without it public_url is null in
+// panel, server API and client API responses even while the link is on, so an
+// address the caller happened to use never reaches end users; the page itself
+// is still served on any host.
 func TestPublicURLBase(t *testing.T) {
 	s := newShop(t, func(c *config.Config) { c.PublicURL = "https://consent.example.com" })
 	d := s.doc("terms", "Terms", "contract")
 	if u := s.setLink(d, true); u == nil || *u != "https://consent.example.com/doc/shop/terms" {
 		t.Fatalf("with OC_PUBLIC_URL: %v", u)
 	}
+
 	s2 := newShop(t, func(c *config.Config) { c.PublicURL = "" })
 	d2 := s2.doc("terms", "Terms", "contract")
-	if u := s2.setLink(d2, true); u == nil || *u != s2.e.srv.URL+"/doc/shop/terms" {
-		t.Fatalf("without OC_PUBLIC_URL: %v (server %s)", u, s2.e.srv.URL)
+	s2.publish(d2, trTerms, nil)
+	if u := s2.setLink(d2, true); u != nil {
+		t.Fatalf("panel public_url without OC_PUBLIC_URL: %v", *u)
+	}
+	if pd := s2.panelDoc(d2); !pd.PublicEnabled || pd.PublicURL != nil {
+		t.Fatalf("panel document: enabled %v url %v", pd.PublicEnabled, pd.PublicURL)
+	}
+	if st, g := s2.api("GET", "/v1/documents/terms", nil); st != 200 || g["public_url"] != nil {
+		t.Fatalf("server API public_url: %d %v", st, g["public_url"])
+	}
+	ct := s2.clientToken("user-1")
+	st, g := apiCall(t, s2.e.srv.URL, ct, "GET", "/v1/client/documents/terms", nil, map[string]string{"Origin": "https://shop.example.com"})
+	if st != 200 || g["public_url"] != nil {
+		t.Fatalf("client API public_url: %d %v", st, g["public_url"])
+	}
+	if p := fetch(t, "GET", s2.e.srv.URL+"/doc/shop/terms", nil); p.status != 200 {
+		t.Fatalf("page without OC_PUBLIC_URL: %d", p.status)
 	}
 }

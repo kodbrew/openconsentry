@@ -77,7 +77,7 @@ A document can have a public page that anyone can open without signing in: for a
 
 Only publishers and admins can turn a link on or off or change its slug, and each is written to the audit log (`document.public_link_enabled`, `document.public_link_disabled`, `document.public_slug_changed`). The workspace slug cannot be changed, and no workspace can be called `assets`: that path holds the pages' stylesheet and fonts. Every document the API returns has `public_url`, the address, or `null` while the link is off.
 
-The address uses `OC_PUBLIC_URL` when it is set. Set it if you hand out links: otherwise the address follows whatever origin the request came to, which for an app's API calls may not be the one you want customers to see ([configuration](../reference/configuration.md)). Caches may keep a page for up to five minutes, and a page pinned to a version (`?v=`) for up to a day, even after the link is turned off.
+The address is built from [`OC_PUBLIC_URL`](../reference/configuration.md) only, so set it to the address your customers reach the server at. Without it the link can still be turned on and the page is served at `/doc/…` on any address the server answers, but the panel shows no link and `public_url` is `null` in API responses: the address an app or an operator happened to use, often an internal one, is never handed to customers. Caches may keep a page for up to five minutes, and a page pinned to a version (`?v=`) for up to a day, even after the link is turned off.
 
 ## In the API
 
