@@ -79,6 +79,8 @@ The workflow `.github/workflows/release-npm.yml` runs on tags matching `sdk-js-v
 
 **`publish`** runs after `build`. It is the only job with `id-token: write`. It does not check out the repository and runs no `npm ci` or `npm install`, so no dependency install script ever runs next to the publishing identity. It downloads the tarballs and runs `npm publish <tarball> --provenance --access public --ignore-scripts` for each one. The tarballs are built once, in `build`, and the files that are published are exactly the files that were tested and built there.
 
+A version that is already on npm is skipped, so a run that stopped halfway can be finished. To repeat a failed run, open the workflow in the Actions tab, choose **Run workflow** and enter the existing tag (for example `sdk-js-v0.1.1`). That run takes the workflow file from the default branch and the code from the tag, so a fix to the workflow itself does not need a new tag. Release tags cannot be moved or deleted.
+
 ### Trusted publishing
 
 The `publish` job uses npm trusted publishing with OIDC (`id-token: write`). No npm token is stored in the repository, and `--provenance` attaches a provenance statement to each package. For this to work, each package on npmjs.com must list this GitHub repository and the workflow file `release-npm.yml` as its trusted publisher. Set that up once per package before the first release.

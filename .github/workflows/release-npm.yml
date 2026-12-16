@@ -10,11 +10,22 @@
 # the tarballs that "build" produced.
 #
 # Switched off until the repository variable NPM_PUBLISH_ENABLED is "true".
+#
+# A failed run can be repeated with "Run workflow" and the existing tag as
+# input: the workflow file comes from the default branch, the code from the tag.
+# Versions that are already on npm are skipped, so a partial publish can be
+# finished.
 name: Release npm packages
 
 on:
   push:
     tags: ['sdk-js-v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing tag to publish, e.g. sdk-js-v0.1.1'
+        required: true
+        type: string
 
 permissions: {}
 
@@ -24,9 +35,15 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
     steps:
+      - name: Check the tag name
+        run: |
+          [[ "$TAG" =~ ^sdk-js-v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "not a JS SDK tag: $TAG"; exit 1; }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: refs/tags/${{ env.TAG }}
           persist-credentials: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
@@ -34,7 +51,7 @@ jobs:
           package-manager-cache: false
       - name: Check the tag matches the package versions
         run: |
-          want="${GITHUB_REF_NAME#sdk-js-v}"
+          want="${TAG#sdk-js-v}"
           for p in sdk/js/node sdk/js/react sdk/js/react-native; do
             have=$(node -p "require('./$p/package.json').version")
             [ "$have" = "$want" ] || { echo "$p is $have, tag says $want"; exit 1; }
@@ -79,6 +96,14 @@ jobs:
       - name: Publish the tarballs
         run: |
           ls -l tarballs
-          for t in tarballs/*.tgz; do
+          # "./" matters: npm reads a bare "tarballs/x.tgz" as a GitHub repository.
+          # The glob is alphabetical, so @openconsentry/react is published before
+          # @openconsentry/react-native, which depends on it.
+          for t in ./tarballs/*.tgz; do
+            id=$(tar -xOzf "$t" package/package.json | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const p=JSON.parse(s);console.log(p.name+"@"+p.version)})')
+            if npm view "$id" version >/dev/null 2>&1; then
+              echo "$id is already on npm, skipping"
+              continue
+            fi
             npm publish "$t" --provenance --access public --ignore-scripts
           done
