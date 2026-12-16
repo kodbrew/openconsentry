@@ -64,9 +64,9 @@ fun SignupScreen(client: ConsentClient) {
 |---|---|
 | ![The reader with the terms text and a Scroll to the end to accept button](/screenshots/android-reader-light.webp) | ![The reader in a dark theme](/screenshots/android-reader-dark.webp) |
 
-- Each pending document is a card with **Read**. The reader opens the text full screen; at the end, **Accept** ticks the box. A box can only be ticked after reading.
+- Each pending document is a card with a **Read** button. The reader opens the text full screen; at the end, **Accept** ticks the box. A box can only be ticked after reading.
 - Optional documents are unticked boxes that never block; an unticked one is recorded as declined.
-- **Continue** is enabled once every required box is ticked, and saves the decisions.
+- **Continue** is enabled once every required box is ticked, and saves the decisions. Until then it is grey, whatever the accent.
 - Web, mail and phone links in a text open in another app. Every other link is blocked.
 - If a newer version took effect meanwhile, the gate shows it instead of passing.
 - The state lives in a ViewModel of the screen, so rotation keeps the form. A new `client`, `gate`, `language` or `offerOptional` starts a new check.
@@ -85,6 +85,8 @@ ConsentGate(client = client, gate = "signup", accentColor = Color(0xFF0F766E)) {
 
 Without it, the accent is `#1f4fd1` in a light theme and the lighter `#7d9fff` in a dark one. A colour you pass is used as given in both. The text on buttons is white or near-black, whichever has more contrast with the accent.
 
+A disabled button never uses the accent: it is `#e5e5ea` with `#636366` text in a light theme and `#3a3a3c` with `#aeaeb2` text in a dark one, so it cannot pass for an enabled button, even with a dark custom accent.
+
 ## Options
 
 | Parameter | |
@@ -99,6 +101,65 @@ Without it, the accent is `#1f4fd1` in a light theme and the lighter `#7d9fff` i
 | `onError(e)` | Called when the check or the save fails |
 | `loading` | What to show while checking (default: a spinner) |
 | `modifier` | Applied to the form, the error message and the default spinner |
+
+## Open a single document
+
+To show one document outside the gate, for example from a settings screen, use a `DocumentReader`. It fetches the text with `getDocument` and shows it in the gate's reader, with only a **Close** button:
+
+```kotlin
+val reader = rememberDocumentReader(client, language = "en", onError = { e -> log.warn("document", e) })
+DocumentReaderSheet(reader, labels = ConsentLabels.En) // once on the screen
+
+TextButton(onClick = { reader.openDocument("terms") }) { Text("Terms of use") }
+```
+
+`openDocument(key, version?, language?)` shows the current version unless you pass one. A document shown this way is added to `client.openedDocuments`, which clickwrap below sends. For a link to the document's public web page instead, `client.documentUrl("terms")` returns it, or null when its public link is off.
+
+## Purchase buttons (clickwrap)
+
+A document has a `category`: `consent`, `contract` or `notice`, set in the panel. Contracts (terms of use, a sales contract) and notices (a privacy notice) may be accepted by tapping a purchase button, with the documents named next to it. Consent (for example KVKK explicit consent, marketing) never may: it needs its own box, so ask for it with `ConsentGate` first.
+
+Your paywall draws the sentence under the button. Make each document's name a link that calls `openDocument`, and call `recordClickwrap` with the same gate result when the button is tapped:
+
+```kotlin
+val reader = rememberDocumentReader(client, language = "en")
+DocumentReaderSheet(reader)
+
+val docs = clickwrapDocuments(gate) // the gate's pending contracts and notices
+val sentence = buildAnnotatedString {
+    append("By tapping Subscribe you agree to ")
+    docs.forEachIndexed { i, doc ->
+        if (i > 0) append(if (i == docs.lastIndex) " and " else ", ")
+        // The version and language shown, so the customer reads exactly what they accept.
+        withLink(LinkAnnotation.Clickable(doc.document) { reader.openDocument(doc.document, doc.version, doc.language) }) {
+            append(doc.title)
+        }
+    }
+    append(".")
+}
+
+Button(onClick = {
+    scope.launch {
+        try {
+            client.recordClickwrap(gate, actionLabel = "Subscribe", surface = "paywall")
+            startPurchase()
+        } catch (e: ConsentRequiresExplicitException) {
+            // e.documents need explicit consent: show ConsentGate for that gate first
+        }
+    }
+}) { Text("Subscribe") }
+Text(sentence, style = MaterialTheme.typography.bodySmall)
+```
+
+| Paywall | Reader opened from it |
+|---|---|
+| ![A paywall with a Subscribe button and the line: By tapping Subscribe you agree to Terms of use and Privacy notice, with both names as links](/screenshots/android-paywall.webp) | ![The terms of use in the reader, with only a Close button](/screenshots/android-document.webp) |
+
+- `recordClickwrap` accepts the gate's pending contracts and notices, and sends the button's label, the surface and, as `opened_documents`, those of them the customer opened with `openDocument` on this client.
+- It throws `ConsentRequiresExplicitException` before sending anything when the gate also has pending consent documents.
+- For a web link instead of the reader, use `client.documentUrl(key)`; a document opened in the browser does not count as opened.
+
+The [clickwrap guide](https://kodbrew.github.io/openconsentry/integrate/clickwrap) covers when to use it and what the evidence shows. It comes with the server release that adds clickwrap.
 
 ## Plain http in development
 
@@ -147,7 +208,7 @@ See [Kotlin and Java services](./kotlin) or [Backends](./backend).
 
 ## Without the component
 
-`ConsentClient` has `checkGate`, `record`, `withdraw` and `status`, so you can build your own screen. See [In an app](./kotlin#in-an-app) and [Your own consent screen](./custom-ui). The text in `bodyHtml` is HTML that the server sanitized; show it in a `WebView` with JavaScript and network loads off, as the gate's reader does.
+`ConsentClient` has `checkGate`, `record`, `withdraw`, `status`, `getDocument`, `documentUrl` and `recordClickwrap`, so you can build your own screen. See [In an app](./kotlin#in-an-app) and [Your own consent screen](./custom-ui). The text in `bodyHtml` is HTML that the server sanitized; show it in a `WebView` with JavaScript and network loads off, as the gate's reader does.
 
 ## Related
 

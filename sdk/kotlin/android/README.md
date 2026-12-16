@@ -47,7 +47,7 @@ A cleartext request also needs the app to allow it: a debug-only `network_securi
 
 ## How the gate behaves
 
-- **Reading unlocks the box.** Each document is a card with **Read**. The reader shows the text in a WebView; at the end, **Accept** ticks the box. The box can be ticked only after reading.
+- **Reading unlocks the box.** Each document is a card with a **Read** button. The reader shows the text in a WebView; at the end, **Accept** ticks the box. The box can be ticked only after reading.
 - **Optional documents never block.** They are unticked boxes; an unticked one is recorded as declined.
 - **Continue needs every required box.** It is enabled once all required boxes are ticked, and then saves the decisions.
 - **Links open outside the app.** Web, mail and phone links in a text open in another app. The reader never navigates; every other link is blocked.
@@ -85,9 +85,29 @@ The text is HTML that the server sanitized when it was saved. The reader adds a 
 - Only the page itself (`about:blank`) and its anchors load in the reader.
 - `http`, `https`, `mailto` and `tel` links open outside the app through an `ACTION_VIEW` intent; anything else (`data:`, `file:`, `content:`, `intent:`, app links) is blocked. WebView runs `javascript:` links without asking the app, so those rely on the server removing them when it sanitizes the text.
 
+## Open a single document
+
+```kotlin
+val reader = rememberDocumentReader(client)
+DocumentReaderSheet(reader) // once on the screen: the gate's reader, with only Close
+TextButton(onClick = { reader.openDocument("terms") }) { Text("Terms of use") }
+```
+
+`openDocument(key, version?, language?)` fetches the document with `getDocument` and shows it. A document shown there is added to `client.openedDocuments`, which `recordClickwrap` sends.
+
+## Purchase buttons (clickwrap)
+
+Contracts and notices (a document's `category`) may be accepted with a tap on a purchase button; consent documents never may. Your paywall names `clickwrapDocuments(gate)` under the button, each name calling `reader.openDocument(key)`, and on tap:
+
+```kotlin
+client.recordClickwrap(gate, actionLabel = "Subscribe", surface = "paywall")
+```
+
+It sends `opened_documents` from the documents opened with `openDocument` on this client, and throws `ConsentRequiresExplicitException` when the gate also has pending consent documents: show those with `ConsentGate`. See the [clickwrap guide](https://kodbrew.github.io/openconsentry/integrate/clickwrap) (published with the server release that adds clickwrap).
+
 ## The client alone
 
-`ConsentClient` comes from `com.kodbrew:openconsentry`: `checkGate`, `record`, `withdraw` and `status`. See the [Kotlin/JVM SDK](https://kodbrew.github.io/openconsentry/sdk/kotlin#in-an-app) to build your own screen.
+`ConsentClient` comes from `com.kodbrew:openconsentry`: `checkGate`, `record`, `withdraw`, `status`, `getDocument`, `documentUrl` and `recordClickwrap`. See the [Kotlin/JVM SDK](https://kodbrew.github.io/openconsentry/sdk/kotlin#in-an-app) to build your own screen.
 
 ## License
 
