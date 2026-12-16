@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -221,5 +222,92 @@ void main() {
     expect(page, contains('lang="tr&quot;"'));
     expect(page, contains('<p>text</p>'));
     expect(page, contains("window.OpenConsentry.postMessage('end')"));
+  });
+
+  group('when the client or gate changes', () {
+    /// A client whose checks come from [answer], counting the gates asked.
+    ConsentClient clientFor(
+      Future<http.Response> Function(String gate) answer,
+      List<String> asked,
+    ) => ConsentClient(
+      baseUrl: 'https://consent.example.com',
+      token: 't',
+      httpClient: MockClient((req) {
+        final gate = req.url.pathSegments[req.url.pathSegments.length - 2];
+        asked.add(gate);
+        return answer(gate);
+      }),
+    );
+
+    Widget app(ConsentClient client, String gate, List<String> builds) =>
+        MaterialApp(
+          home: Scaffold(
+            body: ConsentGate(
+              client: client,
+              gate: gate,
+              child: Builder(
+                builder: (_) {
+                  builds.add(gate);
+                  return const Text('protected');
+                },
+              ),
+            ),
+          ),
+        );
+
+    Future<http.Response> allow(String _) async =>
+        http.Response(js(gate('allow')), 200);
+
+    testWidgets('the child is not built for a new client before its check', (
+      tester,
+    ) async {
+      final builds = <String>[];
+      final asked = <String>[];
+      await tester.pumpWidget(app(clientFor(allow, asked), 'signup', builds));
+      await tester.pump();
+      expect(find.text('protected'), findsOneWidget);
+
+      builds.clear();
+      final late = Completer<http.Response>();
+      final other = clientFor((_) => late.future, asked);
+      await tester.pumpWidget(app(other, 'signup', builds));
+      expect(builds, isEmpty, reason: 'the old allow is not shown');
+      expect(find.text('protected'), findsNothing);
+
+      late.complete(
+        http.Response(
+          js(gate('consent_required', pending: [doc('terms')])),
+          200,
+        ),
+      );
+      await tester.pump();
+      expect(builds, isEmpty);
+      expect(asked, ['signup', 'signup']);
+    });
+
+    testWidgets('returning to a gate checks it again', (tester) async {
+      final builds = <String>[];
+      final asked = <String>[];
+      final late = Completer<http.Response>();
+      final client = clientFor(
+        (g) => g == 'signup' && asked.length > 1 ? late.future : allow(g),
+        asked,
+      );
+      await tester.pumpWidget(app(client, 'signup', builds));
+      await tester.pump();
+      await tester.pumpWidget(app(client, 'checkout', builds));
+      await tester.pump();
+      builds.clear();
+
+      await tester.pumpWidget(app(client, 'signup', builds));
+      await tester.pump();
+      expect(asked, ['signup', 'checkout', 'signup']);
+      expect(builds, isEmpty, reason: 'no cached allow while checking');
+
+      late.complete(http.Response(js(gate('allow')), 200));
+      await tester.pump();
+      await tester.pump();
+      expect(builds, ['signup']);
+    });
   });
 }
