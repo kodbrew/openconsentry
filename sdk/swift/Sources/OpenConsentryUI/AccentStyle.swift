@@ -47,6 +47,9 @@ struct AccentStyle: Equatable {
     var disabledFill: Color
     /// Label of a disabled button, readable on ``disabledFill`` and on the page.
     var disabledText: Color
+    /// Instructional and secondary text, such as the hint by an unread box:
+    /// at least 4.5:1 on the page in both modes.
+    var secondaryText: Color
 
     /// Default accent in light mode: #1f4fd1.
     static let defaultLight = RGB8(hex: 0x1f4fd1)
@@ -59,6 +62,14 @@ struct AccentStyle: Equatable {
     static let disabledLight = (fill: RGB8(hex: 0xe5e5ea), text: RGB8(hex: 0x636366))
     /// A disabled button in dark mode: label #aeaeb2 on #3a3a3c (5.13:1).
     static let disabledDark = (fill: RGB8(hex: 0x3a3a3c), text: RGB8(hex: 0xaeaeb2))
+
+    /// Secondary text in light mode: #636366, 5.99:1 on white and 5.37:1 on #f2f2f7. One rule in every SDK.
+    static let secondaryLight = RGB8(hex: 0x636366)
+    /// Secondary text in dark mode: #aeaeb2, 9.50:1 on black and 6.30:1 on #2c2c2e.
+    static let secondaryDark = RGB8(hex: 0xaeaeb2)
+
+    /// The secondary text colour for the mode, whatever the accent.
+    static func secondaryRGB(dark: Bool) -> RGB8 { dark ? secondaryDark : secondaryLight }
 
     /// The disabled fill and label for the mode, whatever the accent.
     static func disabledRGB(dark: Bool) -> (fill: RGB8, text: RGB8) { dark ? disabledDark : disabledLight }
@@ -80,10 +91,12 @@ struct AccentStyle: Equatable {
         let off = disabledRGB(dark: dark)
         if let custom {
             let text = RGB8(color: custom).map { textColor(on: $0).color } ?? .white
-            return AccentStyle(fill: custom, text: text, disabledFill: off.fill.color, disabledText: off.text.color)
+            return AccentStyle(fill: custom, text: text, disabledFill: off.fill.color, disabledText: off.text.color,
+                               secondaryText: secondaryRGB(dark: dark).color)
         }
         let r = resolveRGB(custom: nil, dark: dark)
-        return AccentStyle(fill: r.fill.color, text: r.text.color, disabledFill: off.fill.color, disabledText: off.text.color)
+        return AccentStyle(fill: r.fill.color, text: r.text.color, disabledFill: off.fill.color, disabledText: off.text.color,
+                           secondaryText: secondaryRGB(dark: dark).color)
     }
 }
 

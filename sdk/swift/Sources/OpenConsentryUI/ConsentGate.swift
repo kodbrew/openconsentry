@@ -195,7 +195,7 @@ private struct ConsentForm: View {
                 if !doc.required {
                     Text(labels.optional)
                         .font(.caption)
-                        .foregroundColor(.secondary)
+                        .foregroundColor(style.secondaryText)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 1)
                         .overlay(RoundedRectangle(cornerRadius: 4).stroke(Color.secondary.opacity(0.5), lineWidth: 0.5))
@@ -214,14 +214,15 @@ private struct ConsentForm: View {
                         }
                     }
                     .frame(width: 22, height: 22)
+                    // Only the box looks disabled until the text was read; the hint stays readable.
+                    .opacity(isRead ? 1 : 0.5)
                     Text(isRead ? labels.agree : labels.readFirst)
                         .multilineTextAlignment(.leading)
-                        .foregroundColor(.primary)
+                        .foregroundColor(isRead ? .primary : style.secondaryText)
                 }
             }
-            .buttonStyle(.plain)
+            .buttonStyle(SolidButtonStyle())
             .disabled(!isRead)
-            .opacity(isRead ? 1 : 0.5)
             .padding(.vertical, 4)
             .accessibilityAddTraits(isAgreed ? .isSelected : [])
         }

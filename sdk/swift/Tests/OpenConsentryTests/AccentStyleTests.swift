@@ -65,6 +65,27 @@ final class AccentStyleTests: XCTestCase {
         for off in [light, dark] { XCTAssertGreaterThanOrEqual(RGB8.contrast(off.text, off.fill), 3) }
     }
 
+    func testHintAndSecondaryTextReachAA() {
+        XCTAssertEqual(AccentStyle.secondaryRGB(dark: false), RGB8(hex: 0x636366))
+        XCTAssertEqual(AccentStyle.secondaryRGB(dark: true), RGB8(hex: 0xaeaeb2))
+        let light = AccentStyle.secondaryRGB(dark: false)
+        XCTAssertEqual(RGB8.contrast(light, RGB8(hex: 0xffffff)), 5.99, accuracy: 0.01)
+        for bg in [0xffffff, 0xf2f2f7] {
+            XCTAssertGreaterThanOrEqual(RGB8.contrast(light, RGB8(hex: bg)), 4.5, "light background \(bg)")
+        }
+        let dark = AccentStyle.secondaryRGB(dark: true)
+        XCTAssertEqual(RGB8.contrast(dark, RGB8(hex: 0x000000)), 9.50, accuracy: 0.05)
+        for bg in [0x000000, 0x111111, 0x1c1c1e, 0x2c2c2e] {
+            XCTAssertGreaterThanOrEqual(RGB8.contrast(dark, RGB8(hex: bg)), 4.5, "dark background \(bg)")
+        }
+        for dark in [false, true] {
+            for custom in [nil, Color(red: 0x0f / 255.0, green: 0x76 / 255.0, blue: 0x6e / 255.0)] {
+                let style = AccentStyle.resolve(custom: custom, dark: dark)
+                XCTAssertEqual(style.secondaryText, AccentStyle.secondaryRGB(dark: dark).color)
+            }
+        }
+    }
+
     func testContrastMaths() {
         XCTAssertEqual(RGB8.contrast(RGB8(hex: 0x000000), RGB8(hex: 0xffffff)), 21, accuracy: 0.001)
         XCTAssertEqual(RGB8.contrast(RGB8(hex: 0x1f4fd1), RGB8(hex: 0xffffff)), 6.78, accuracy: 0.01)

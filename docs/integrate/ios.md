@@ -140,7 +140,7 @@ A purchase button can accept documents with its own tap: "By tapping Subscribe y
 - **`contract`** (terms of use, a sales contract) and **`notice`** (a privacy notice): may be accepted with a purchase button.
 - **`consent`** (explicit consent, for example marketing or KVKK açık rıza): never. The person must decide about it on its own. A document whose category was never set counts as consent.
 
-Your app draws the sentence and its links next to the button, in its own words and style. List `clickwrapDocuments(gate)`, the gate's required, pending contracts and notices; each link opens the document with `openDocument` (or its web page from `documentUrl`). When the button is tapped, call `recordClickwrap` with the same gate result:
+Your app draws the sentence and its links next to the button, in its own words and style. List `clickwrapDocuments(gate)`, the gate's required, pending contracts and notices; each link opens the document with `reader.openDocument(_:version:language:)` (or its web page from `client.documentUrl(_:)`). When the button is tapped, call `recordClickwrap` with the same gate result:
 
 ```swift
 struct Paywall: View {
