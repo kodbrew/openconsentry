@@ -16,11 +16,29 @@ export type Decision = 'allow' | 'consent_required'
 export type DocumentStatus = 'missing' | 'outdated' | 'accepted' | 'declined' | 'withdrawn'
 export type Action = 'accept' | 'decline'
 
+/**
+ * Whether a document may be accepted with a purchase button (clickwrap):
+ * contracts and notices may, consent never may.
+ */
+export type DocumentCategory = 'consent' | 'contract' | 'notice'
+
+/** The document categories. A document without one counts as consent. */
+export const DocumentCategory = {
+  /** Explicit consent, for example marketing. Never accepted with a purchase button. */
+  consent: 'consent',
+  /** A contract, such as terms of use. May be accepted with a purchase button. */
+  contract: 'contract',
+  /** A notice, such as a privacy notice. Acknowledged; may be shown with a purchase button. */
+  notice: 'notice',
+} as const
+
 export interface ConsentDocument {
   document: string
   document_id: string
   name: string
   kind: string
+  /** consent, contract or notice. Missing (an older server) counts as consent. */
+  category?: DocumentCategory
   required: boolean
   status: DocumentStatus
   version_id: string
@@ -38,6 +56,8 @@ export interface ConsentDocument {
   sha256: string
   /** The version the customer accepted before, when there is one. */
   accepted_version?: number
+  /** The document's public web page, or null when its public link is off or the server has no OC_PUBLIC_URL. */
+  public_url?: string | null
 }
 
 export interface GateResult {
@@ -59,6 +79,21 @@ export interface DecisionInput {
   action: Action
 }
 
+/**
+ * How the decisions were asked for, stored with each event as evidence.
+ * Without one the server records as before, and stores nothing about it.
+ */
+export interface Presentation {
+  /** explicit: the customer decided about each document; clickwrap: they pressed the button that completes an action. */
+  method: 'explicit' | 'clickwrap'
+  /** The button's words, exactly as shown: at most 80 characters. Required for clickwrap. */
+  action_label?: string
+  /** Where the decision was made, for example paywall: at most 40 characters of a-z, 0-9, _ and -. */
+  surface?: string
+  /** Keys of the documents the customer opened; each must be one of the request's documents. Sent as [] when omitted. */
+  opened_documents?: string[]
+}
+
 export interface RecordInput {
   customer: string
   gate?: string
@@ -69,6 +104,12 @@ export interface RecordInput {
   ip?: string
   user_agent?: string
   metadata?: Record<string, unknown>
+  /**
+   * How the decisions were asked for. Without it, none is sent. With
+   * method clickwrap, every decision must be accept and every document a
+   * contract or notice (422 consent_requires_explicit otherwise).
+   */
+  presentation?: Presentation
 }
 
 export interface WithdrawInput {
@@ -98,6 +139,14 @@ export interface ConsentEvent {
   ip: string
   user_agent: string
   metadata: unknown
+  /** Only on events recorded with a presentation. */
+  presentation_method?: 'explicit' | 'clickwrap'
+  action_label?: string
+  surface?: string
+  /** Whether this event's document was among the presentation's opened_documents. */
+  document_opened?: boolean
+  /** The presentation in one sentence, for display. */
+  presentation_text?: string
   occurred_at: string
   recorded_at: string
   prev_hash: string
@@ -184,6 +233,22 @@ export class OpenConsentryError extends Error {
   }
 }
 
+/**
+ * 422 consent_requires_explicit: a clickwrap presentation included documents
+ * that need explicit consent. Nothing was recorded. Ask for `documents` with
+ * an explicit choice.
+ */
+export class ConsentRequiresExplicitError extends OpenConsentryError {
+  constructor(
+    /** Keys of the documents that need explicit consent. */
+    readonly documents: string[],
+    message = `${documents.join(', ')} need explicit consent and cannot be accepted with a purchase button`,
+  ) {
+    super(422, 'consent_requires_explicit', message, { documents })
+    this.name = 'ConsentRequiresExplicitError'
+  }
+}
+
 /** True only for a successful check that answered allow. */
 export function isAllowed(res: GateResult | null | undefined): boolean {
   return !!res && res.decision === 'allow'
@@ -230,7 +295,12 @@ export class OpenConsentry {
 
   /** Records the customer's decisions as evidence. */
   record(input: RecordInput): Promise<Receipt> {
-    return this.request('POST', '/v1/consents', { ...input, idempotency_key: input.idempotency_key ?? newKey() })
+    const { presentation, ...rest } = input
+    return this.request('POST', '/v1/consents', {
+      ...rest,
+      idempotency_key: input.idempotency_key ?? newKey(),
+      ...(presentation ? { presentation: wirePresentation(presentation) } : {}),
+    })
   }
 
   /** Records that the customer withdrew their acceptance of a document. */
@@ -317,15 +387,34 @@ export class OpenConsentry {
         signal: ctrl.signal,
       })
       const data = parse(await res.text())
-      if (!res.ok) {
-        const e = data?.error ?? {}
-        throw new OpenConsentryError(res.status, e.code ?? 'http_error', e.message ?? res.statusText, e.details)
-      }
+      if (!res.ok) throw toError(res.status, res.statusText, data)
       return data as T
     } finally {
       clearTimeout(timer)
     }
   }
+}
+
+function wirePresentation(p: Presentation) {
+  return {
+    method: p.method,
+    ...(p.action_label !== undefined ? { action_label: p.action_label } : {}),
+    ...(p.surface !== undefined ? { surface: p.surface } : {}),
+    opened_documents: p.opened_documents ?? [],
+  }
+}
+
+function toError(status: number, statusText: string, data: any): OpenConsentryError {
+  const e = data?.error ?? {}
+  const details = e.details && typeof e.details === 'object' ? (e.details as Record<string, unknown>) : undefined
+  if (status === 422 && e.code === 'consent_requires_explicit') {
+    const listed = Array.isArray(details?.documents) ? (details.documents as unknown[]) : []
+    return new ConsentRequiresExplicitError(
+      listed.filter((x): x is string => typeof x === 'string'),
+      typeof e.message === 'string' ? e.message : undefined,
+    )
+  }
+  return new OpenConsentryError(status, e.code ?? 'http_error', e.message ?? statusText, details)
 }
 
 function parse(text: string): any {
