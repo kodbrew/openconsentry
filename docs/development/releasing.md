@@ -143,3 +143,4 @@ For an action with a path (`owner/repo/path@v1`), look up `owner/repo`. Check th
 4. Go SDK: tag `sdk/go/vX.Y.Z` if the SDK changed.
 5. npm: bump the three versions, tag `sdk-js-vX.Y.Z` if a JavaScript SDK changed (all three are published together).
 6. Check that the docs describe any new behaviour, and that the SDK READMEs match the code.
+
