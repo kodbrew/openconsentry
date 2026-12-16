@@ -16,14 +16,26 @@ class ThemeTest {
     @Test
     fun `the gate check carries the workspace theme and the scroll setting`() {
         val res = gate(
-            ""","theme":{"light":{"accent":"#2563EB","accentForeground":"#FFFFFF"},"dark":{"surface":"#10162A"},
+            ""","theme":{"light":{"accent":"#2563EB","accent_foreground":"#FFFFFF","background":"#F5F6F8","surface":"#FFFFFF",
+"text":"#18203A","secondary_text":"#596178","border":"#7A8297","error":"#B4233C"},"dark":{"surface":"#10162A"},
 "corner_radius":12,"font_family":"Inter"},"require_scroll_to_end":true""",
         )
-        assertEquals(ThemeColors(accent = "#2563EB", accentForeground = "#FFFFFF"), res.theme.light)
+        assertEquals(
+            ThemeColors("#2563EB", "#FFFFFF", "#F5F6F8", "#FFFFFF", "#18203A", "#596178", "#7A8297", "#B4233C"),
+            res.theme.light,
+        )
         assertEquals(ThemeColors(surface = "#10162A"), res.theme.dark)
         assertEquals(12.0, res.theme.cornerRadius)
         assertEquals("Inter", res.theme.fontFamily)
         assertTrue(res.requireScrollToEnd)
+    }
+
+    @Test
+    fun `camelCase colour keys are not read`() {
+        val res = gate(""","theme":{"light":{"accentForeground":"#FFFFFF","secondaryText":"#596178","accent":"#2563EB"},"cornerRadius":4,"fontFamily":"Inter"}""")
+        assertEquals(ThemeColors(accent = "#2563EB"), res.theme.light)
+        assertNull(res.theme.cornerRadius)
+        assertNull(res.theme.fontFamily)
     }
 
     @Test
@@ -61,9 +73,9 @@ class ThemeTest {
 
     @Test
     fun `a theme writes back only the keys that are set`() {
-        val t = ConsentTheme(light = ThemeColors(accent = "#2563EB"), cornerRadius = 12.0)
+        val t = ConsentTheme(light = ThemeColors(accent = "#2563EB", accentForeground = "#FFFFFF"), cornerRadius = 12.0)
         assertEquals(
-            Json.parseToJsonElement("""{"light":{"accent":"#2563EB"},"corner_radius":12.0}"""),
+            Json.parseToJsonElement("""{"light":{"accent":"#2563EB","accent_foreground":"#FFFFFF"},"corner_radius":12.0}"""),
             json.encodeToJsonElement(ConsentTheme.serializer(), t),
         )
         assertEquals(t, json.decodeFromString(ConsentTheme.serializer(), json.encodeToString(ConsentTheme.serializer(), t)))

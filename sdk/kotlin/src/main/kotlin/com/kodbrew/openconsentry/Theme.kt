@@ -1,6 +1,7 @@
 package com.kodbrew.openconsentry
 
 import kotlinx.serialization.KSerializer
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.descriptors.SerialDescriptor
 import kotlinx.serialization.descriptors.buildClassSerialDescriptor
@@ -19,16 +20,17 @@ import kotlinx.serialization.json.put
  * The colours of one mode (light or dark) of the consent screens' theme, each
  * `#RRGGBB`. A colour that is null is not set at this level and falls through
  * to the next: the app's code, then the workspace's Appearance, then the
- * OpenConsentry default.
+ * OpenConsentry default. In JSON the keys are snake_case (`accent_foreground`,
+ * `secondary_text`).
  */
 @Serializable
 public data class ThemeColors @JvmOverloads constructor(
     val accent: String? = null,
-    val accentForeground: String? = null,
+    @SerialName("accent_foreground") val accentForeground: String? = null,
     val background: String? = null,
     val surface: String? = null,
     val text: String? = null,
-    val secondaryText: String? = null,
+    @SerialName("secondary_text") val secondaryText: String? = null,
     val border: String? = null,
     val error: String? = null,
 ) {
@@ -40,9 +42,10 @@ public data class ThemeColors @JvmOverloads constructor(
 /**
  * The workspace's appearance (panel: Settings → Appearance), as the server
  * sends it with every gate check and every document read: only the keys that
- * are set. The UI SDKs merge it per token under the values an app sets in
- * code. Reading it never fails: a value that is not a `#RRGGBB` colour, a
- * radius outside 0–24 or a font name over 100 characters is left out.
+ * are set, all snake_case (`accent_foreground`, `corner_radius`). The UI
+ * SDKs merge it per token under the values an app sets in code. Reading it
+ * never fails: a value that is not a `#RRGGBB` colour, a radius outside 0–24,
+ * a font name over 100 characters or a camelCase key is left out.
  */
 @Serializable(with = ConsentThemeSerializer::class)
 public data class ConsentTheme @JvmOverloads constructor(
@@ -60,7 +63,7 @@ public data class ConsentTheme @JvmOverloads constructor(
 
 private val hexColor = Regex("^#[0-9A-Fa-f]{6}$")
 
-private val colorKeys = listOf("accent", "accentForeground", "background", "surface", "text", "secondaryText", "border", "error")
+private val colorKeys = listOf("accent", "accent_foreground", "background", "surface", "text", "secondary_text", "border", "error")
 
 /** Lenient: anything malformed is left out, so a theme can never break a gate check. */
 internal object ConsentThemeSerializer : KSerializer<ConsentTheme> {
@@ -97,11 +100,11 @@ private fun colorsFrom(element: JsonElement?): ThemeColors {
         ?.takeIf { hexColor.matches(it) }?.uppercase()
     return ThemeColors(
         accent = c("accent"),
-        accentForeground = c("accentForeground"),
+        accentForeground = c("accent_foreground"),
         background = c("background"),
         surface = c("surface"),
         text = c("text"),
-        secondaryText = c("secondaryText"),
+        secondaryText = c("secondary_text"),
         border = c("border"),
         error = c("error"),
     )
