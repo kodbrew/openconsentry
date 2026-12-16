@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'accent.dart';
 import 'client.dart';
 import 'controller.dart';
 import 'labels.dart';
@@ -23,12 +24,15 @@ class ConsentGate extends StatefulWidget {
     this.onError,
     this.offerOptional = false,
     this.metadata,
-    this.accentColor = defaultAccentColor,
+    this.accentColor,
     required this.child,
   });
 
-  /// #1f4fd1
-  static const defaultAccentColor = Color(0xFF1F4FD1);
+  /// #1f4fd1, the default accent in light mode.
+  static const defaultAccentColor = defaultAccentLight;
+
+  /// #7d9fff, the default accent in dark mode.
+  static const defaultAccentColorDark = defaultAccentDark;
 
   /// The client, with a client token from your backend.
   final ConsentClient client;
@@ -59,8 +63,10 @@ class ConsentGate extends StatefulWidget {
   /// Stored with the decisions, for example `{'screen': 'signup'}`.
   final Map<String, Object?>? metadata;
 
-  /// Colour of buttons and ticked boxes (default #1f4fd1).
-  final Color accentColor;
+  /// Colour of buttons, links and ticked boxes. Default: #1f4fd1 in light mode
+  /// and the lighter tint #7d9fff in dark mode. A colour you pass is used as
+  /// given in both modes.
+  final Color? accentColor;
 
   /// Shown only after the server answers allow.
   final Widget child;
@@ -126,7 +132,7 @@ class _ConsentGateState extends State<ConsentGate> {
         builder: (_) => _Reader(
           doc: doc,
           labels: widget.labels,
-          color: widget.accentColor,
+          accent: widget.accentColor,
           onClose: _controller.close,
           onEnd: () => _controller.markRead(doc),
           onAccept: () => _controller.acceptInReader(doc),
@@ -154,7 +160,10 @@ class _ConsentGateState extends State<ConsentGate> {
   @override
   Widget build(BuildContext context) {
     final labels = widget.labels;
-    final color = widget.accentColor;
+    final style = AccentStyle.resolve(
+      custom: widget.accentColor,
+      brightness: Theme.of(context).brightness,
+    );
     return ListenableBuilder(
       listenable: _controller,
       builder: (context, _) => switch (_controller.state) {
@@ -181,7 +190,7 @@ class _ConsentGateState extends State<ConsentGate> {
                   const SizedBox(height: 12),
                   _FilledButton(
                     label: labels.retry,
-                    color: color,
+                    style: style,
                     onPressed: _controller.check,
                   ),
                 ],
@@ -192,7 +201,7 @@ class _ConsentGateState extends State<ConsentGate> {
         GateConsent() => _ConsentForm(
           controller: _controller,
           labels: labels,
-          color: color,
+          style: style,
         ),
       },
     );
@@ -207,12 +216,12 @@ class _ConsentForm extends StatelessWidget {
   const _ConsentForm({
     required this.controller,
     required this.labels,
-    required this.color,
+    required this.style,
   });
 
   final ConsentGateController controller;
   final ConsentLabels labels;
-  final Color color;
+  final AccentStyle style;
 
   @override
   Widget build(BuildContext context) {
@@ -238,7 +247,7 @@ class _ConsentForm extends StatelessWidget {
           const SizedBox(height: 20),
           _FilledButton(
             label: busy ? labels.submitting : labels.submit,
-            color: color,
+            style: style,
             disabled: !controller.ready || busy,
             onPressed: controller.submit,
           ),
@@ -298,7 +307,7 @@ class _ConsentForm extends StatelessWidget {
                   style: TextStyle(
                     fontSize: 15,
                     fontWeight: FontWeight.w600,
-                    color: color,
+                    color: style.fill,
                   ),
                 ),
               ),
@@ -322,18 +331,20 @@ class _ConsentForm extends StatelessWidget {
                         height: 22,
                         alignment: Alignment.center,
                         decoration: BoxDecoration(
-                          color: isAgreed ? color : null,
+                          color: isAgreed ? style.fill : null,
                           border: Border.all(
-                            color: isAgreed ? color : const Color(0xFF8E8E93),
+                            color: isAgreed
+                                ? style.fill
+                                : const Color(0xFF8E8E93),
                             width: 1.5,
                           ),
                           borderRadius: BorderRadius.circular(5),
                         ),
                         child: isAgreed
-                            ? const Text(
+                            ? Text(
                                 '✓',
                                 style: TextStyle(
-                                  color: Color(0xFFFFFFFF),
+                                  color: style.text,
                                   fontSize: 14,
                                   fontWeight: FontWeight.w700,
                                 ),
@@ -363,7 +374,7 @@ class _Reader extends StatefulWidget {
   const _Reader({
     required this.doc,
     required this.labels,
-    required this.color,
+    required this.accent,
     required this.onClose,
     required this.onEnd,
     required this.onAccept,
@@ -371,7 +382,7 @@ class _Reader extends StatefulWidget {
 
   final ConsentDocument doc;
   final ConsentLabels labels;
-  final Color color;
+  final Color? accent;
   final VoidCallback onClose;
   final VoidCallback onEnd;
   final VoidCallback onAccept;
@@ -393,6 +404,10 @@ class _ReaderState extends State<_Reader> {
   @override
   Widget build(BuildContext context) {
     final labels = widget.labels;
+    final style = AccentStyle.resolve(
+      custom: widget.accent,
+      brightness: Theme.of(context).brightness,
+    );
     return Material(
       child: SafeArea(
         child: Column(
@@ -422,7 +437,7 @@ class _ReaderState extends State<_Reader> {
                           style: TextStyle(
                             fontSize: 15,
                             fontWeight: FontWeight.w600,
-                            color: widget.color,
+                            color: style.fill,
                           ),
                         ),
                       ),
@@ -436,7 +451,7 @@ class _ReaderState extends State<_Reader> {
               padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
               child: _FilledButton(
                 label: _atEnd ? labels.acceptAndClose : labels.scrollToEnd,
-                color: widget.color,
+                style: style,
                 disabled: !_atEnd,
                 onPressed: widget.onAccept,
               ),
@@ -451,13 +466,13 @@ class _ReaderState extends State<_Reader> {
 class _FilledButton extends StatelessWidget {
   const _FilledButton({
     required this.label,
-    required this.color,
+    required this.style,
     this.disabled = false,
     required this.onPressed,
   });
 
   final String label;
-  final Color color;
+  final AccentStyle style;
   final bool disabled;
   final VoidCallback onPressed;
 
@@ -469,19 +484,19 @@ class _FilledButton extends StatelessWidget {
       behavior: HitTestBehavior.opaque,
       onTap: disabled ? null : onPressed,
       child: Opacity(
-        opacity: disabled ? 0.5 : 1,
+        opacity: disabled ? style.disabledOpacity : 1,
         child: Container(
           padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 20),
           alignment: Alignment.center,
           decoration: BoxDecoration(
-            color: color,
+            color: style.fill,
             borderRadius: BorderRadius.circular(10),
           ),
           child: Text(
             label,
             textAlign: TextAlign.center,
-            style: const TextStyle(
-              color: Color(0xFFFFFFFF),
+            style: TextStyle(
+              color: style.text,
               fontSize: 16,
               fontWeight: FontWeight.w600,
             ),
