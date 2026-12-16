@@ -46,17 +46,36 @@ class DocumentReaderTest {
     }
 
     @Test
-    fun aFailedFetchShowsNothingAndReportsTheError() = runTest {
+    fun aFailedFetchShowsTheErrorAndRetryAsksAgain() = runTest {
         val opened = mutableListOf<String>()
         val errors = mutableListOf<Throwable>()
-        val reader = DocumentReader(this, { _, _, _ -> throw IOException("offline") }, { opened += it })
+        val asked = mutableListOf<String>()
+        var fail = true
+        val reader = DocumentReader(this, { key, version, lang ->
+            asked += "$key/$version/$lang"
+            if (fail) throw IOException("offline")
+            doc(key)
+        }, { opened += it })
         reader.onError = { errors += it }
+        assertFalse(reader.isShown)
         reader.openDocument("terms", version = 2, language = "en")
+        assertTrue("the reader opens at once, loading", reader.isShown)
         advanceUntilIdle()
         assertNull(reader.document)
         assertFalse(reader.isLoading)
+        assertEquals("offline", reader.error?.message)
+        assertTrue(reader.isShown)
         assertEquals("offline", errors.single().message)
         assertTrue(opened.isEmpty())
+
+        fail = false
+        reader.retry()
+        assertNull(reader.error)
+        advanceUntilIdle()
+        assertEquals("terms", reader.document?.document)
+        assertEquals(listOf("terms/2/en", "terms/2/en"), asked)
+        reader.close()
+        assertFalse(reader.isShown)
     }
 
     @Test

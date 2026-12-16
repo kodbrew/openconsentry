@@ -31,8 +31,11 @@ class ReaderPageTest {
         assertEquals("&lt;b&gt;&quot;T&amp;C&quot;&lt;/b&gt; it's", esc("<b>\"T&C\"</b> it's"))
     }
 
+    private fun style(dark: Boolean = false, screenReader: Boolean = false, font: WebFont? = null) =
+        pageStyle(resolveColors(dark, emptyList()), dark, font, wide = false, screenReader = screenReader)
+
     @Test
-    fun pageEscapesTitleAndLanguage() {
+    fun pageEscapesTheLanguageAndKeepsTheBody() {
         val doc = ConsentDocument(
             document = "terms",
             versionId = "v-terms",
@@ -40,54 +43,57 @@ class ReaderPageTest {
             language = "en\"><script>",
             bodyHtml = "<p>text</p>",
         )
-        val html = readerPage(doc, dark = false)
-        assertTrue(html.contains("<h1>&lt;b&gt;&quot;T&amp;C&quot;&lt;/b&gt;</h1>"))
+        val html = readerPage(doc, style())
         assertTrue(html.contains("lang=\"en&quot;&gt;&lt;script&gt;\""))
-        assertTrue("the body is the server's sanitized HTML, as is", html.contains("<p>text</p>"))
-        assertTrue(html.contains("window.OpenConsentry.postMessage('end')"))
-        assertFalse(html.contains("<script>\"") || html.contains("<b>\"T"))
+        assertTrue("the body is the server's sanitized HTML, as is", html.contains("<main id=\"oc-text\"><p>text</p></main>"))
+        assertFalse("the title is in the native header, not in the page", html.contains("T&amp;C") || html.contains("<b>\"T"))
+        assertTrue(html.contains("B.postMessage('end')"))
+        assertTrue(html.contains("B.postMessage('p:'+p)"))
     }
 
     @Test
     fun pageWithoutBody() {
-        val html = readerPage(ConsentDocument(title = "Terms", language = "tr"), dark = false)
+        val html = readerPage(ConsentDocument(title = "Terms", language = "tr"), style())
         assertTrue(html.contains("<html lang=\"tr\">"))
-        assertTrue(html.contains("<h1>Terms</h1>\n<script>"))
+        assertTrue(html.contains("<main id=\"oc-text\"></main>"))
     }
 
     private val doc = ConsentDocument(title = "Terms", language = "en", bodyHtml = "<p>x</p>")
 
     @Test
-    fun pageColorsFollowTheDarkFlag() {
-        val light = readerPage(doc, dark = false)
-        assertTrue(light.contains("background:#ffffff;color:#1d1d1f"))
-        assertTrue(light.contains("a{color:#1f4fd1}"))
+    fun pageColorsAreTheResolvedTheme() {
+        val light = readerPage(doc, style())
+        assertTrue(light.contains("--oc-text:#18203A;--oc-surface:#FFFFFF;--oc-accent-text:#0E7A6D;--oc-divider:#CACDD5;--oc-subtle:#F3F4F5"))
         assertTrue(light.contains("color-scheme:light"))
 
-        val dark = readerPage(doc, dark = true)
-        assertTrue(dark.contains("background:#111111;color:#eeeeee"))
-        assertTrue(dark.contains("a{color:#7d9fff}"))
+        val dark = readerPage(doc, style(dark = true))
+        assertTrue(dark.contains("--oc-text:#E8EBF3;--oc-surface:#151A2E;--oc-accent-text:#3FB9A7;--oc-divider:#353C54;--oc-subtle:#202438"))
         assertTrue(dark.contains("color-scheme:dark"))
+
+        // A bright accent: links use the darker accentText, not the accent itself.
+        val amber = pageStyle(resolveColors(false, listOf(TokenInput(accent = 0xF59E0B))), false, null, false, false)
+        assertEquals("#875F23", amber.accentText)
     }
 
     @Test
     fun pageNeverFollowsTheActivityThemeOrSystem() {
         for (dark in listOf(false, true)) {
-            assertFalse(readerPage(doc, dark).contains("prefers-color-scheme"))
+            assertFalse(readerPage(doc, style(dark)).contains("prefers-color-scheme"))
         }
     }
 
     @Test
-    fun darkLinkColorMatchesTheAccent() {
-        assertEquals("#7d9fff", DarkReader.link)
-        assertEquals("#1f4fd1", LightReader.link)
-        assertEquals(0xFF111111.toInt(), readerBackground(true))
-        assertEquals(0xFFFFFFFF.toInt(), readerBackground(false))
+    fun theFontNameIsQuotedAndFallsBackToTheSystemFont() {
+        assertTrue(readerPage(doc, style()).contains("--oc-font:system-ui,Roboto,sans-serif}"))
+        val html = readerPage(doc, style(font = WebFont("IBM Plex \"Sans\"</style>", "@font-face{x}")))
+        assertTrue(html.contains("--oc-font:\"IBM Plex \\\"Sans\\\"\\3C /style>\",system-ui,Roboto,sans-serif}"))
+        assertTrue(html.contains("<style>@font-face{x}"))
+        assertFalse(html.contains("</style>\""))
     }
 
     @Test
-    fun headerComesBeforeTheScrollingPage() {
-        // The title and Close are native views above the WebView, so they need no scroll; the page itself starts with the h1.
-        assertTrue(readerPage(doc, dark = true).contains("<body><h1>Terms</h1>"))
+    fun theLastElementCountsAsTheEndOnlyWithAScreenReader() {
+        assertTrue(readerPage(doc, style(screenReader = true)).contains("if(true&&'IntersectionObserver' in window)"))
+        assertTrue(readerPage(doc, style(screenReader = false)).contains("if(false&&'IntersectionObserver' in window)"))
     }
 }

@@ -1,9 +1,11 @@
 package com.kodbrew.openconsentry.android
 
+import com.kodbrew.openconsentry.ConsentClient
 import com.kodbrew.openconsentry.ConsentDocument
 import com.kodbrew.openconsentry.DecisionInput
 import com.kodbrew.openconsentry.GateResult
 import com.kodbrew.openconsentry.OpenConsentryException
+import com.kodbrew.openconsentry.Presentation
 import com.kodbrew.openconsentry.Receipt
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -17,6 +19,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.IOException
@@ -52,6 +55,7 @@ private class Recorded(
     val gate: String,
     val language: String?,
     val metadata: JsonObject?,
+    val presentation: Presentation,
 )
 
 /** Answers checks with [check] and recordings with [record]. */
@@ -74,8 +78,9 @@ private class FakeApi(
         gate: String,
         language: String?,
         metadata: JsonObject?,
+        presentation: Presentation,
     ): Receipt {
-        recorded += Recorded(decisions, gate, language, metadata)
+        recorded += Recorded(decisions, gate, language, metadata, presentation)
         return record()
     }
 }
@@ -162,17 +167,18 @@ class ConsentGateModelTest {
     }
 
     @Test
-    fun boxUnlocksOnlyAfterReading() = runTest {
+    fun boxUnlocksOnceOpenedWhenScrollingIsNotRequired() = runTest {
         val m = model(FakeApi(check = { gate(GateResult.CONSENT_REQUIRED, listOf(terms)) }))
         m.check()
         val d = m.ui.documents.first()
+        assertFalse(m.ui.scrollRequired)
 
         m.toggle(d)
-        assertFalse("cannot tick before reading", d.versionId in m.ui.agreed)
+        assertFalse("cannot tick before opening", d.versionId in m.ui.agreed)
 
         m.open(d)
         assertEquals(d, m.ui.open)
-        m.markRead(d)
+        m.markOpened(d)
         m.close()
         assertNull(m.ui.open)
         m.toggle(d)
@@ -190,9 +196,129 @@ class ConsentGateModelTest {
         m.open(d)
         m.acceptInReader(d)
         assertNull(m.ui.open)
-        assertTrue(d.versionId in m.ui.read)
+        assertTrue(d.versionId in m.ui.opened)
         assertTrue(d.versionId in m.ui.agreed)
         assertTrue(m.ui.ready)
+    }
+
+    @Test
+    fun theGateSettingRequiresScrollingToTheEnd() = runTest {
+        val m = model(FakeApi(check = { gate(GateResult.CONSENT_REQUIRED, listOf(terms)).copy(requireScrollToEnd = true) }))
+        m.check()
+        val d = m.ui.documents.first()
+        assertTrue(m.ui.scrollRequired)
+        m.open(d)
+        m.markOpened(d)
+        assertFalse("opened is not enough", m.ui.unlocked(d))
+        m.toggle(d)
+        m.acceptInReader(d)
+        assertTrue("Accept is ignored before the end", m.ui.agreed.isEmpty())
+        assertEquals(d, m.ui.open)
+        m.markScrolled(d)
+        assertTrue(m.ui.unlocked(d))
+        m.acceptInReader(d)
+        assertTrue(m.ui.ready)
+        assertNull(m.ui.open)
+    }
+
+    @Test
+    fun theAppOverridesTheGateSettingBothWays() = runTest {
+        var required = true
+        val m = model(FakeApi(check = { gate(GateResult.CONSENT_REQUIRED, listOf(terms)).copy(requireScrollToEnd = required) }))
+        m.setScrollOverride(false)
+        m.check()
+        val d = m.ui.documents.first()
+        assertFalse(m.ui.scrollRequired)
+        m.markOpened(d)
+        assertTrue(m.ui.unlocked(d))
+
+        required = false
+        m.setScrollOverride(true)
+        m.check()
+        assertTrue(m.ui.scrollRequired)
+        assertFalse("the override survives a new check", m.ui.unlocked(d))
+        m.setScrollOverride(null)
+        assertFalse(m.ui.scrollRequired)
+    }
+
+    @Test
+    fun theRecordingSendsWhatWasOpenedAndScrolled() = runTest {
+        val api = FakeApi(
+            check = { gate(GateResult.CONSENT_REQUIRED, listOf(terms, privacy), listOf(news)).copy(requireScrollToEnd = true) },
+            record = { Receipt(gate = allow) },
+        )
+        val m = model(api)
+        m.check()
+        val (t, p, n) = m.ui.documents
+        m.markScrolled(t)
+        m.acceptInReader(t)
+        m.markScrolled(p)
+        m.acceptInReader(p)
+        m.markOpened(n) // opened, closed before the end, left unticked
+        m.submit()
+        assertEquals(
+            Presentation(
+                method = Presentation.EXPLICIT,
+                openedDocuments = listOf("terms", "privacy", "news"),
+                scrolledDocuments = listOf("terms", "privacy"),
+                scrollRequired = true,
+            ),
+            api.recorded.single().presentation,
+        )
+    }
+
+    @Test
+    fun withoutScrollingNothingIsListedAsScrolled() = runTest {
+        val api = FakeApi(check = { gate(GateResult.CONSENT_REQUIRED, listOf(terms)) }, record = { Receipt(gate = allow) })
+        val m = model(api)
+        m.check()
+        m.acceptInReader(m.ui.documents[0])
+        m.submit()
+        val p = api.recorded.single().presentation
+        assertEquals(listOf("terms"), p.openedDocuments)
+        assertEquals(emptyList<String>(), p.scrolledDocuments)
+        assertEquals(false, p.scrollRequired)
+    }
+
+    @Test
+    fun aNetworkFailureWhileSavingKeepsTheFormWithABanner() = runTest {
+        var fail = true
+        val api = FakeApi(
+            check = { gate(GateResult.CONSENT_REQUIRED, listOf(terms)) },
+            record = { if (fail) throw IOException("offline") else Receipt(gate = allow) },
+        )
+        val m = model(api)
+        m.check()
+        m.acceptInReader(m.ui.documents[0])
+        m.submit()
+        assertTrue(m.ui.saveError)
+        assertTrue("the form stays as it was", m.ui.ready)
+        assertEquals(1, api.checks)
+        assertTrue(errors.single() is IOException)
+        fail = false
+        m.submit()
+        assertEquals(GateState.Allowed, m.ui.state)
+        assertFalse(m.ui.saveError)
+    }
+
+    @Test
+    fun retryableFailures() {
+        assertTrue(retryable(IOException("offline")))
+        assertTrue(retryable(OpenConsentryException(503, "unavailable", "x")))
+        assertTrue(retryable(OpenConsentryException(429, "rate_limited", "x")))
+        assertFalse(retryable(OpenConsentryException(409, "version_mismatch", "x")))
+        assertFalse(retryable(OpenConsentryException(400, "invalid", "x")))
+    }
+
+    @Test
+    fun theServerThemeIsKeptWhileCheckingAgain() = runTest {
+        val theme = com.kodbrew.openconsentry.ConsentTheme(cornerRadius = 12.0)
+        val m = model(FakeApi(check = { n -> if (n == 1) gate(GateResult.CONSENT_REQUIRED, listOf(terms)).copy(theme = theme) else throw IOException("x") }))
+        m.check()
+        assertEquals(theme, m.ui.theme)
+        m.check()
+        assertEquals(GateState.Error, m.ui.state)
+        assertEquals(theme, m.ui.theme)
     }
 
     @Test
@@ -272,7 +398,7 @@ class ConsentGateModelTest {
         val m = model(api)
         m.check()
         m.acceptInReader(m.ui.documents[0])
-        m.markRead(m.ui.documents[1])
+        m.markOpened(m.ui.documents[1])
         m.toggle(m.ui.documents[1])
         m.submit()
         assertEquals(listOf("accept", "accept"), api.recorded.single().decisions.map { it.action })
@@ -573,11 +699,33 @@ class ConsentGateModelTest {
     @Test
     fun labels() {
         assertEquals("Continue", ConsentLabels.En.submit)
-        assertEquals("Devam et", ConsentLabels.Tr.submit)
+        assertEquals("Devam", ConsentLabels.Tr.submit)
+        assertEquals("Oku", ConsentLabels.Tr.read)
+        assertEquals("Okudum, kabul ediyorum.", ConsentLabels.Tr.agree)
+        assertEquals("Kabul etmek için metni açıp okuyun.", ConsentLabels.Tr.readFirst)
+        assertEquals("Open and read the text to accept it.", ConsentLabels.En.readFirst)
+        assertEquals("1 of 2 required accepted", ConsentLabels.En.progressText(1, 2))
+        assertEquals("All 2 required accepted", ConsentLabels.En.progressText(2, 2))
+        assertEquals("2 zorunlu metinden 1 tanesi kabul edildi", ConsentLabels.Tr.progressText(1, 2))
+        assertEquals("Version 4 · You accepted v3", versionLine(doc("t", "v").copy(version = 4, acceptedVersion = 3), ConsentLabels.En))
+        assertEquals("Sürüm 4", versionLine(doc("t", "v").copy(version = 4, acceptedVersion = 4), ConsentLabels.Tr))
+        assertEquals("SÜRÜM 4 · V3 ONAYLANMIŞTI", upper("Sürüm 4 · v3 onaylanmıştı", "tr"))
+        assertEquals("İSTEĞE BAĞLI", upper(ConsentLabels.Tr.optional, "tr"))
+        assertEquals("Türkçe", languageName("tr"))
+        assertEquals("English", languageName("en"))
         assertEquals("İsteğe bağlı", ConsentLabels.Tr.optional)
         assertEquals("Kabul ediyorum", ConsentLabels.Tr.acceptAndClose)
         val custom = ConsentLabels.En.copy(submit = "Next")
         assertEquals("Next", custom.submit)
         assertEquals("Before you continue", custom.title)
+    }
+
+    /** ConsentGate takes the client as built, so allowInsecureHttp passes through it unchanged. */
+    @Test
+    fun emulatorHostNeedsAllowInsecureHttp() {
+        assertThrows(IllegalArgumentException::class.java) { ConsentClient("http://10.0.2.2:8080") { "oc_ct_1" } }
+        ConsentClient("http://10.0.2.2:8080", allowInsecureHttp = true) { "oc_ct_1" }
+        ConsentClient("http://10.0.2.2:8080", "oc_ct_1", allowInsecureHttp = true)
+        ConsentClient("http://localhost:8080") { "oc_ct_1" }
     }
 }
