@@ -39,6 +39,12 @@ The app sends, for each document: the document key, the `version_id`, the `sha25
 
 **Idempotency keys** are per customer. The SDKs create one per call, and a retry reuses it, so a timeout followed by a retry never records twice, even if the retry comes from another network.
 
+## Scrolling to the end
+
+On a gate's page in the panel, **Require scrolling to the end before accepting** (off by default) makes the SDKs' reader unlock a document's checkbox only once the customer has scrolled to the end of its text. When it is off, opening the document is enough. Publishers and admins can change it, and each change is audited as `gate.scroll_setting_changed`.
+
+The gate check returns the setting as `require_scroll_to_end`, and an app can override it per screen. The server records what the app reports (which documents were opened and read to the end, and whether that was required); it does not enforce it. See [Theming the consent UI](../integrate/theming.md#scrolling-to-the-end).
+
 ## Withdrawal
 
 `POST /v1/consents/withdraw` records that the customer withdrew their acceptance of the version they last accepted. If they have no standing acceptance it refuses with `nothing_to_withdraw`. A withdrawn required document blocks its gates again, and a withdrawn optional one is not offered again until a new version.

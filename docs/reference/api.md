@@ -60,7 +60,9 @@ The response:
                  "public_url": "https://consent.example.com/doc/shop/terms" } ],
   "optional_pending": [],
   "documents": [ … every document of the gate with its status, without body_html … ],
-  "checked_at": "…"
+  "checked_at": "…",
+  "theme": { "light": { "accent": "#2563EB" }, "corner_radius": 12 },
+  "require_scroll_to_end": false
 }
 ```
 
@@ -72,8 +74,35 @@ The response:
 - `body_html` is sanitized when it is saved.
 - `category` is `consent`, `contract` or `notice` (see [documents](../system/documents.md#categories)). Only `contract` and `notice` documents may be accepted through [clickwrap](../integrate/clickwrap.md).
 - `public_url` is the document's [public page](../system/documents.md#public-links), or `null` while its public link is off or `OC_PUBLIC_URL` is not set.
+- `theme` is the workspace's [appearance](#theme) for the SDKs' consent screens.
+- `require_scroll_to_end` is the gate's setting: the reader unlocks a document's checkbox only once the customer reached the end of its text. An app may override it per screen.
 
-`GET /v1/gates` lists the gates and their documents.
+`GET /v1/gates` lists the gates and their documents, with `require_scroll_to_end` on each gate and the workspace's `theme`:
+
+```json
+{ "gates": [ { "gate": "signup", "name": "Sign-up", "require_scroll_to_end": true,
+               "documents": [ { "document": "terms", "required": true } ] } ],
+  "theme": {} }
+```
+
+`GET /v1/workspace` describes the key's workspace:
+
+```json
+{ "workspace": "shop", "name": "Shop", "default_language": "tr", "languages": ["tr", "en"],
+  "theme": { "light": { "accent": "#2563EB" }, "font_family": "Inter" } }
+```
+
+### Theme
+
+`theme` carries the values set under **Settings → Appearance** in the panel, and only those:
+
+| Key | |
+|---|---|
+| `light`, `dark` | The colour tokens set for that mode, each `#RRGGBB`: `accent`, `accentForeground`, `background`, `surface`, `text`, `secondaryText`, `border`, `error`. A mode with nothing set is left out. |
+| `corner_radius` | A number from 0 to 24 (dp, pt or px). |
+| `font_family` | A font family name the app must already have; it is never downloaded. |
+
+With nothing set it is `{}`. The SDKs merge it token by token: a value set in the app's code wins, then this, then the default. It comes with the gate check, the record receipt's `gate` and the client document; there is no separate request. See [Theming the consent UI](../integrate/theming.md).
 
 ## Recording decisions
 
@@ -114,6 +143,8 @@ The response:
 | `action_label` | The button's words, exactly as shown: at most 80 characters, no line breaks or surrounding spaces. Required for `clickwrap`. |
 | `surface` | Where the decision was made, such as `paywall`: at most 40 characters of `a-z`, `0-9`, `_` and `-`. Optional. |
 | `opened_documents` | The keys of the documents the customer opened before deciding. Each must be one of the request's documents. |
+| `scrolled_documents` | The keys of the documents whose end the customer reached in the reader. Each must also be in `opened_documents` (400 `invalid_request` otherwise). Optional: leave it out when your screen does not track scrolling; `[]` means none was read to the end. |
+| `scroll_required` | Whether the screen required reading to the end before accepting (the gate's `require_scroll_to_end`, or your app's override). Optional. The server records it; it does not enforce it. |
 
 With `method: "clickwrap"`:
 - every decision must be `accept` (400 `invalid_request` otherwise);
@@ -127,6 +158,8 @@ With `method: "clickwrap"`:
 
 The presentation is part of the request's idempotency fingerprint: the same key with a different presentation is 409 `idempotency_mismatch`.
 
+The SDKs' gate sends `{ "method": "explicit", "opened_documents": […], "scrolled_documents": […], "scroll_required": … }`.
+
 `POST /v1/consents/withdraw` with body `{ "customer", "document", "idempotency_key", … }` withdraws the customer's acceptance of the version they last accepted. The client-token route is `/v1/client/consents/withdraw`.
 
 ### Event
@@ -139,13 +172,15 @@ Each event has:
 - `import_system`, `import_ref`, `import_id`: imported events only. `import_ref` is the HMAC of the system and the source id that the chain holds; `import_id` is the source id itself and is empty once the customer is erased
 - `ip`, `user_agent`, `metadata`
 - `presentation_method`, `action_label`, `surface`, `document_opened`: only on events recorded with a [presentation](#presentation). `document_opened` says whether this event's document was among `opened_documents`
-- `presentation_text`: the same in one sentence, for example `Clickwrap: 'Satın al' on paywall. Kullanım Koşulları opened.`
+- `document_scrolled_to_end`: only when the request listed `scrolled_documents`; whether this event's document was among them
+- `scroll_required`: only when the request sent it
+- `presentation_text`: the same in one sentence, for example `Clickwrap: 'Satın al' on paywall. Kullanım Koşulları opened.` or `Explicit choice. Terms of use opened, read to the end (required).`
 - `occurred_at`, `recorded_at`
 - `prev_hash`, `hash`, `canonical`
 - `subject_hash`, `ip_hash`, `ua_hash`, `metadata_hash`
 - `network_erased_at`, `personal_erased_at`
 
-`hash` is the SHA-256 of `canonical`, the event's fixed-order JSON, which includes `prev_hash`. Each workspace and mode has one chain. The presentation fields are in `canonical` only on events that have them, so events recorded before they existed hash exactly as they did. `document_name`, `gate_name` and `presentation_text` are for display; they are not evidence.
+`hash` is the SHA-256 of `canonical`, the event's fixed-order JSON, which includes `prev_hash`. Each workspace and mode has one chain. The presentation fields are in `canonical` only on events that have them, after `prev_hash` in the order listed above (`document_scrolled_to_end` and `scroll_required` last, each only when sent), so events recorded before they existed hash exactly as they did. `document_name`, `gate_name` and `presentation_text` are for display; they are not evidence.
 
 ## Customers
 
@@ -188,13 +223,15 @@ The text comes in the requested language when the version has it, otherwise in t
   "language": "tr", "title": "…", "body_html": "<p>…</p>", "sha256": "…", "accepted_version": 2,
   "public_url": "https://consent.example.com/doc/shop/terms",
   "versions": [ { "version": 2, "effective_at": "…", "languages": ["tr", "en"] },
-                { "version": 1, "effective_at": "…", "languages": ["tr"] } ]
+                { "version": 1, "effective_at": "…", "languages": ["tr"] } ],
+  "theme": {}
 }
 ```
 
 - Only documents of the token's workspace that are not archived, and only versions that have taken effect. A scheduled version, a version that does not exist, an archived document and a document with nothing in effect are all 404.
 - `version` must be a version number (400 otherwise).
 - `status` and `accepted_version` are the token's customer's, measured against the version in effect. `required` is always `false`: it depends on a gate.
+- `theme` is the workspace's [appearance](#theme), as on a gate check, so a reader opened from a paywall link looks like the gate.
 
 ## Public links
 

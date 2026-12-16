@@ -72,6 +72,7 @@ export default defineConfig({
           { text: 'Any language (HTTP)', link: '/integrate/http' },
           { text: 'Your own consent screen', link: '/integrate/custom-ui' },
           { text: 'Clickwrap', link: '/integrate/clickwrap' },
+          { text: 'Theming the consent UI', link: '/integrate/theming' },
           { text: 'Common tasks', link: '/integrate/recipes' },
           { text: 'Testing', link: '/integrate/testing' },
         ],

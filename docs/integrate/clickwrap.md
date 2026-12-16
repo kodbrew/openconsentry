@@ -110,7 +110,8 @@ The same `presentation` works on `POST /v1/consents` from your backend. An expli
 Each document's event stores the presentation, and it goes into the event's hash:
 - `presentation_method`: `clickwrap` or `explicit`;
 - `action_label` and `surface`;
-- `document_opened`: whether the customer opened this event's document.
+- `document_opened`: whether the customer opened this event's document;
+- `document_scrolled_to_end` and `scroll_required`, when the app reported scrolling (see [scrolling to the end](./theming.md#scrolling-to-the-end)).
 
 The panel's evidence view and the customer export show it in plain words, for example:
 
