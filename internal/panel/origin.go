@@ -94,6 +94,11 @@ func (s *Server) sessionCookie(r *http.Request, value string, maxAge time.Durati
 }
 
 // panelOrigin is where links to the panel point: OC_PUBLIC_URL when set, else the origin of the request that asked.
+//
+// Building a link from the request's Host is safe only because every link made here goes back to the signed-in
+// admin's own browser and is never sent anywhere else. A link that is emailed or shown to someone else (a
+// self-service "forgot password" email, say) must use OC_PUBLIC_URL and refuse to work without it: otherwise a
+// forged Host header would point the victim's link at the attacker.
 func (s *Server) panelOrigin(r *http.Request) string {
 	if s.Cfg.PublicURL != "" {
 		return s.Cfg.PublicURL
