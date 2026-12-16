@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -210,12 +211,16 @@ private fun ConsentForm(
     ui.open?.let { doc ->
         Reader(
             doc = doc,
-            labels = labels,
+            closeLabel = labels.close,
             style = style,
             dark = dark,
             onClose = model::close,
-            onEnd = { model.markRead(doc) },
-            onAccept = { model.acceptInReader(doc) },
+            accept = ReaderAccept(
+                label = labels.acceptAndClose,
+                scrollLabel = labels.scrollToEnd,
+                onEnd = { model.markRead(doc) },
+                onAccept = { model.acceptInReader(doc) },
+            ),
         )
     }
 }
@@ -251,15 +256,20 @@ private fun DocumentCard(
                 )
             }
         }
-        Text(
-            if (isRead) labels.reread else labels.read,
-            fontSize = 15.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = style.fill,
-            modifier = Modifier
-                .clickable(role = Role.Button) { model.open(doc) }
-                .padding(vertical = 4.dp),
-        )
+        if (isRead) {
+            // Read before: a text link, still with a 48 dp target.
+            Box(
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .clickable(role = Role.Button) { model.open(doc) },
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                Text(labels.reread, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = style.fill)
+            }
+        } else {
+            // The first thing to do: a clear button, 48 dp tall.
+            OutlinedButton(labels.read, style, onClick = { model.open(doc) })
+        }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -295,14 +305,30 @@ internal fun FilledButton(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .alpha(if (enabled) 1f else style.disabledAlpha)
             .clip(RoundedCornerShape(10.dp))
-            .background(style.fill)
+            .background(if (enabled) style.fill else style.disabledFill)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .padding(vertical = 14.dp, horizontal = 20.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(label, color = style.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+        Text(label, color = if (enabled) style.text else style.disabledText, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+/** A small outlined button in the accent, at least 48 dp tall. */
+@Composable
+internal fun OutlinedButton(label: String, style: AccentStyle, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(8.dp)
+    Box(
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .clip(shape)
+            .border(BorderStroke(1.5.dp, style.fill), shape)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 16.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(label, color = style.fill, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
     }
 }
 

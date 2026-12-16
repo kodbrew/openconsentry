@@ -42,16 +42,27 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.kodbrew.openconsentry.ConsentDocument
 
-/** One document in a full-screen dialog; Accept unlocks once the text was scrolled to the end. */
+/** The gate reader's Accept button: it unlocks once the text was scrolled to the end. */
+internal class ReaderAccept(
+    val label: String,
+    val scrollLabel: String,
+    val onEnd: () -> Unit,
+    val onAccept: () -> Unit,
+)
+
+/**
+ * One document in a full-screen dialog. With [accept] (the gate), Accept
+ * unlocks once the text was scrolled to the end; without it (openDocument)
+ * the reader only shows the text.
+ */
 @Composable
 internal fun Reader(
     doc: ConsentDocument,
-    labels: ConsentLabels,
+    closeLabel: String,
     style: AccentStyle,
     dark: Boolean,
     onClose: () -> Unit,
-    onEnd: () -> Unit,
-    onAccept: () -> Unit,
+    accept: ReaderAccept? = null,
 ) {
     var atEnd by remember(doc.versionId) { mutableStateOf(false) }
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
@@ -73,7 +84,7 @@ internal fun Reader(
                         modifier = Modifier.weight(1f),
                     )
                     Text(
-                        labels.close,
+                        closeLabel,
                         fontSize = 15.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = style.fill,
@@ -87,17 +98,19 @@ internal fun Reader(
                     onEnd = {
                         if (!atEnd) {
                             atEnd = true
-                            onEnd()
+                            accept?.onEnd?.invoke()
                         }
                     },
                 )
-                FilledButton(
-                    label = if (atEnd) labels.acceptAndClose else labels.scrollToEnd,
-                    style = style,
-                    enabled = atEnd,
-                    modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 12.dp),
-                    onClick = onAccept,
-                )
+                if (accept != null) {
+                    FilledButton(
+                        label = if (atEnd) accept.label else accept.scrollLabel,
+                        style = style,
+                        enabled = atEnd,
+                        modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 12.dp),
+                        onClick = accept.onAccept,
+                    )
+                }
             }
         }
     }

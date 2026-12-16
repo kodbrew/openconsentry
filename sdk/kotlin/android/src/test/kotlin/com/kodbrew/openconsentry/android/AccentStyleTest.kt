@@ -57,9 +57,33 @@ class AccentStyleTest {
     }
 
     @Test
-    fun disabledButtonIsMoreOpaqueInDarkMode() {
-        assertEquals(0.5f, accentStyle(Color.Unspecified, dark = false).disabledAlpha)
-        assertEquals(0.75f, accentStyle(Color.Unspecified, dark = true).disabledAlpha)
+    fun disabledButtonIsNeutralWithReadableText() {
+        val customDark = Color(0xFF0F766E)
+        for (accent in listOf(Color.Unspecified, customDark)) {
+            val light = accentStyle(accent, dark = false)
+            assertEquals(Color(0xFFE5E5EA), light.disabledFill)
+            assertEquals(Color(0xFF636366), light.disabledText)
+            val dark = accentStyle(accent, dark = true)
+            assertEquals(Color(0xFF3A3A3C), dark.disabledFill)
+            assertEquals(Color(0xFFAEAEB2), dark.disabledText)
+        }
+        val light = accentStyle(Color.Unspecified, dark = false)
+        assertTrue(contrastRatio(light.disabledText, light.disabledFill) >= 3.0)
+        assertTrue(contrastRatio(light.disabledText, Color.White) >= 3.0)
+        val dark = accentStyle(Color.Unspecified, dark = true)
+        assertTrue(contrastRatio(dark.disabledText, dark.disabledFill) >= 3.0)
+        for (surface in darkSurfaces) assertTrue(contrastRatio(dark.disabledText, surface) >= 3.0)
+        assertEquals(4.77, contrastRatio(light.disabledText, light.disabledFill), 0.01)
+        assertEquals(5.13, contrastRatio(dark.disabledText, dark.disabledFill), 0.01)
+        // The disabled button looks nothing like an enabled one with a dark custom accent.
+        val teal = accentStyle(customDark, dark = true)
+        assertTrue(teal.fill != teal.disabledFill && teal.text != teal.disabledText)
+    }
+
+    @Test
+    fun footerTextIsReadable() {
+        assertTrue(contrastRatio(SecondaryTextLight, Color.White) >= 4.5)
+        for (surface in darkSurfaces) assertTrue(contrastRatio(SecondaryTextDark, surface) >= 4.5)
     }
 
     /** ConsentGate takes the client as built, so allowInsecureHttp passes through it unchanged. */
