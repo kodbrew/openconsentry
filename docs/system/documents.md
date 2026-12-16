@@ -2,6 +2,17 @@
 
 A **document** is a legal text that lives a long time: "Terms of use", "Privacy notice", "Marketing consent". It has a key that your code and gates refer to (`terms`), a display name, and a free-text kind label. The text itself lives in **versions**.
 
+## Categories
+
+Every document has a **category**, which decides how a customer may accept it:
+- **Consent**: explicit consent, such as marketing messages or *açık rıza* under KVKK. The customer must decide about it on its own. It can never be accepted with a purchase or sign-up button.
+- **Contract**: terms of use, a sales contract. It may be accepted with the button that completes the action ([clickwrap](../integrate/clickwrap.md)).
+- **Notice**: a privacy notice (*aydınlatma metni*). It is acknowledged, not consented to, and may also be shown through clickwrap.
+
+A new document is consent until someone chooses otherwise, and so is every document that existed before categories did. While any document's category has not been confirmed, the panel shows a reminder at the top of every page that links to those documents. Choosing a category, even keeping consent, confirms it.
+
+Only publishers and admins can set the category, and every change is written to the audit log (`document.category_changed`). The kind label stays free text; it does not change what the server allows.
+
 ## The life of a version
 
 <VersionLifecycle />
@@ -53,8 +64,24 @@ When a version is published, each language's text gets a SHA-256 fingerprint of 
 
 A document that is no longer used can be archived. It must first be removed from every gate, so a gate can't silently stop asking for it. Archived documents keep their versions and evidence, and can be restored.
 
+## Public links
+
+A document can have a public page that anyone can open without signing in: for a link in a footer, an app store listing, an e-mail or a printed receipt. It is off by default.
+
+- **Turning it on.** On the document's page in the panel, switch on **Public link**. The panel shows the address, `https://<your server>/doc/d_…`, with a copy button. The part after `/doc/` is random, so the address cannot be guessed from the document's key.
+- **What the page shows.** The version in effect, with the workspace's name as the publisher, the version number and its effective date, a switch between the languages that version has, and the history of versions that have taken effect. Each history entry has its own address (`?v=2`), which keeps showing that version after newer ones take effect. Scheduled versions are never shown. The page has no scripts, works in dark mode and on a phone, and prints as a clean black-on-white copy with the address and version at the top.
+- **New link.** **New link** replaces the address. The old one stops working at once. Use it when a link was shared where it should not have been.
+- **Turning it off.** The page disappears. Turning it on again later gives a new address.
+- **Not found looks the same.** A wrong address, a link that was turned off or replaced, an archived document and a document with nothing in effect all show the same "not found" page, so nobody can learn which documents exist.
+- **Not for search engines.** The pages tell search engines not to index them.
+
+Only publishers and admins can turn a link on or off or replace it, and each is written to the audit log. Every document the API returns has `public_url`, the address, or `null` while the link is off.
+
+The address uses `OC_PUBLIC_URL` when it is set. Set it if you hand out links: otherwise the address follows whatever origin the request came to, which for an app's API calls may not be the one you want customers to see ([configuration](../reference/configuration.md)). Caches may keep a page for up to five minutes, and a page pinned to a version (`?v=`) for up to a day, even after the link is turned off.
+
 ## In the API
 
 - `GET /v1/documents`: the documents in effect, without text (for a footer or a "legal" page).
 - `GET /v1/documents/{key}?language=tr`: the version in effect, with text.
 - `GET /v1/documents/{key}/versions/{n}`: any published version, for example to show a customer what they accepted back then.
+- `GET /v1/client/documents/{key}`: for a client token, the text and version history to show in the app's own reader.

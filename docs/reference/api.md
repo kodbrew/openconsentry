@@ -26,6 +26,7 @@ Live and test data are fully separate: customers, decisions and the evidence cha
 | 401 | `unauthorized` |
 | 403 | `forbidden` (origin not allowed, wrong token type) |
 | 404 | `not_found` |
+| 422 | `consent_requires_explicit` (clickwrap with a consent document; see [Presentation](#presentation)) |
 | 409 | `version_mismatch` (the shown version is no longer in effect), `idempotency_mismatch`, `gate_misconfigured`, `document_unpublished`, `document_archived`, `nothing_to_withdraw`, `import_conflict`, `import_in_progress`, `import_erased` |
 | 5xx | server error |
 
@@ -52,10 +53,11 @@ The response:
   "customer": "user-42",
   "mode": "live",
   "language": "tr",
-  "pending": [ { "document": "terms", "document_id": "…", "name": "Kullanım Koşulları", "kind": "terms", "required": true,
-                 "status": "outdated", "version_id": "…", "version": 2, "accepted_version": 1,
+  "pending": [ { "document": "terms", "document_id": "…", "name": "Kullanım Koşulları", "kind": "terms",
+                 "category": "contract", "required": true, "status": "outdated", "version_id": "…", "version": 2, "accepted_version": 1,
                  "effective_at": "…", "published_at": "…", "backdated": false,
-                 "language": "tr", "title": "…", "body_html": "<p>…</p>", "sha256": "…" } ],
+                 "language": "tr", "title": "…", "body_html": "<p>…</p>", "sha256": "…",
+                 "public_url": "https://consent.example.com/doc/d_…" } ],
   "optional_pending": [],
   "documents": [ … every document of the gate with its status, without body_html … ],
   "checked_at": "…"
@@ -68,6 +70,8 @@ The response:
 - `optional_pending` lists optional documents the customer has not answered for this version. They never block.
 - A gate with no documents, or whose required document has no version in effect, returns 409 `gate_misconfigured`. It never returns allow.
 - `body_html` is sanitized when it is saved.
+- `category` is `consent`, `contract` or `notice` (see [documents](../system/documents.md#categories)). Only `contract` and `notice` documents may be accepted through [clickwrap](../integrate/clickwrap.md).
+- `public_url` is the document's [public page](../system/documents.md#public-links), or `null` while its public link is off.
 
 `GET /v1/gates` lists the gates and their documents.
 
@@ -84,7 +88,8 @@ The response:
   "idempotency_key": "9f1c…",
   "ip": "203.0.113.9",
   "user_agent": "Mozilla/5.0 …",
-  "metadata": { "screen": "signup" }
+  "metadata": { "screen": "signup" },
+  "presentation": { "method": "explicit", "surface": "signup", "links_shown": true, "opened_documents": ["terms"] }
 }
 ```
 
@@ -99,6 +104,31 @@ The response:
   - the same key with a different body returns 409 `idempotency_mismatch`.
 - The response is 201 (or 200 for a replay): `{ "events": [Event], "replayed": false, "gate": GateResult }`. `gate` is present when a gate was given.
 
+### Presentation
+
+`presentation` is optional. It says how the decision was asked for, and is stored with each event as evidence. Without it nothing new is stored, and the events are exactly as before.
+
+| Field | |
+|---|---|
+| `method` | Required. `explicit`: the customer decided about the documents themselves, for example with a checkbox. `clickwrap`: they accepted them by pressing the button that completes an action, such as "Buy" ([clickwrap](../integrate/clickwrap.md)). |
+| `action_label` | The button's words, exactly as shown: at most 80 characters, no line breaks or surrounding spaces. Required for `clickwrap`. |
+| `surface` | Where the decision was made, such as `paywall`: at most 40 characters of `a-z`, `0-9`, `_` and `-`. Optional. |
+| `links_shown` | `true` when every document of the request was shown as a link the customer could open. Defaults to `false`. |
+| `opened_documents` | The keys of the documents the customer opened before deciding. Each must be one of the request's documents. |
+
+With `method: "clickwrap"`:
+- every decision must be `accept` (400 `invalid_request` otherwise);
+- every document must have the category `contract` or `notice`. Otherwise the answer is 422 `consent_requires_explicit`, and nothing is recorded:
+
+  ```json
+  { "error": { "code": "consent_requires_explicit",
+               "message": "marketing cannot be accepted with clickwrap: consent needs its own explicit decision",
+               "details": { "documents": ["marketing"] } } }
+  ```
+- `links_shown: false` is accepted. The evidence then says the links were not shown.
+
+The presentation is part of the request's idempotency fingerprint: the same key with a different presentation is 409 `idempotency_mismatch`.
+
 `POST /v1/consents/withdraw` with body `{ "customer", "document", "idempotency_key", … }` withdraws the customer's acceptance of the version they last accepted. The client-token route is `/v1/client/consents/withdraw`.
 
 ### Event
@@ -110,12 +140,14 @@ Each event has:
 - `gate`, `gate_name`, `source` (`api`, `client` or `import`)
 - `import_system`, `import_ref`, `import_id`: imported events only. `import_ref` is the HMAC of the system and the source id that the chain holds; `import_id` is the source id itself and is empty once the customer is erased
 - `ip`, `user_agent`, `metadata`
+- `presentation_method`, `action_label`, `surface`, `links_shown`, `document_opened`: only on events recorded with a [presentation](#presentation). `document_opened` says whether this event's document was among `opened_documents`
+- `presentation_text`: the same in one sentence, for example `Clickwrap: 'Satın al' on paywall. Links shown. Kullanım Koşulları opened.`
 - `occurred_at`, `recorded_at`
 - `prev_hash`, `hash`, `canonical`
 - `subject_hash`, `ip_hash`, `ua_hash`, `metadata_hash`
 - `network_erased_at`, `personal_erased_at`
 
-`hash` is the SHA-256 of `canonical`, the event's fixed-order JSON, which includes `prev_hash`. Each workspace and mode has one chain. `document_name` and `gate_name` are display names read at query time; they are not evidence.
+`hash` is the SHA-256 of `canonical`, the event's fixed-order JSON, which includes `prev_hash`. Each workspace and mode has one chain. The presentation fields are in `canonical` only on events that have them, so events recorded before they existed hash exactly as they did. `document_name`, `gate_name` and `presentation_text` are for display; they are not evidence.
 
 ## Customers
 
@@ -144,8 +176,37 @@ Each event has:
 | `GET /v1/documents?language=tr` | Documents in effect, without text |
 | `GET /v1/documents/{key}?language=tr` | The version in effect, with `body_html` |
 | `GET /v1/documents/{key}/versions/{n}?language=tr` | A specific published version |
+| `GET /v1/client/documents/{key}?version=&language=` | For a client token: a document to show in the app's own reader |
 
-The text comes in the requested language when the version has it, otherwise in the workspace default.
+The text comes in the requested language when the version has it, otherwise in the workspace default. Every document response has `category` and `public_url`.
+
+`GET /v1/client/documents/{key}` returns the version in effect, or with `version=n` that version, as a [gate check's](#gates) document, plus every version that has taken effect, newest first:
+
+```json
+{
+  "document": "terms", "document_id": "…", "name": "Kullanım Koşulları", "kind": "terms", "category": "contract",
+  "required": false, "status": "accepted", "version_id": "…", "version": 2,
+  "effective_at": "…", "published_at": "…", "backdated": false,
+  "language": "tr", "title": "…", "body_html": "<p>…</p>", "sha256": "…", "accepted_version": 2,
+  "public_url": "https://consent.example.com/doc/d_…",
+  "versions": [ { "version": 2, "effective_at": "…", "languages": ["tr", "en"] },
+                { "version": 1, "effective_at": "…", "languages": ["tr"] } ]
+}
+```
+
+- Only documents of the token's workspace that are not archived, and only versions that have taken effect. A scheduled version, a version that does not exist, an archived document and a document with nothing in effect are all 404.
+- `version` must be a version number (400 otherwise).
+- `status` and `accepted_version` are the token's customer's, measured against the version in effect. `required` is always `false`: it depends on a gate.
+
+## Public links
+
+A document whose public link is on can be read by anyone at `public_url`, `<base>/doc/d_…`, without a key. The page is plain HTML with no scripts. It takes the query parameters `v` (a version number) and `lang` (a language code), and answers `GET` and `HEAD`.
+
+- Without `v` it shows the version in effect. A `v` that has not taken effect, or does not exist, is 404.
+- An unknown or turned-off link, an archived document and a document with nothing in effect all get the same 404 page.
+- Headers: a strict `Content-Security-Policy` (only the page's own stylesheet and fonts), `X-Robots-Tag: noindex`, `Referrer-Policy: no-referrer`, and a strong `ETag`. The current version is cached for 5 minutes (`public, max-age=300`); a page pinned with `v` for a day (`public, max-age=86400, immutable`).
+
+The base of `public_url` is `OC_PUBLIC_URL` when it is set, otherwise the origin of the request that returned the document. Set [`OC_PUBLIC_URL`](configuration.md) for links that are the same however the server is reached: a request from an app comes to the address the app uses for the API, which may not be the one you want customers to see.
 
 ## Client tokens
 
