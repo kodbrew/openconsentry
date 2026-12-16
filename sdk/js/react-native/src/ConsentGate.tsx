@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { ActivityIndicator, Linking, Modal, Pressable, SafeAreaView, ScrollView, StyleSheet, Text, View, type ViewStyle } from 'react-native'
 import { WebView } from 'react-native-webview'
 import { isAllowed, type BrowserClient, type ConsentDocument, type DecisionInput, type GateResult, type Receipt } from '@openconsentry/react/client'
@@ -80,7 +80,18 @@ export interface ConsentGateProps {
   style?: ViewStyle
 }
 
-type State = { kind: 'loading' } | { kind: 'allowed' } | { kind: 'error' } | { kind: 'consent'; res: GateResult }
+/** What a state was produced for; a state is shown only while it matches the props. */
+interface Key {
+  client: BrowserClient
+  gate: string
+  language?: string
+  offerOptional: boolean
+}
+
+type State = { kind: 'loading' } | { kind: 'allowed'; key: Key } | { kind: 'error'; key: Key } | { kind: 'consent'; res: GateResult; key: Key }
+
+const sameKey = (a: Key, b: Key) =>
+  a.client === b.client && a.gate === b.gate && a.language === b.language && a.offerOptional === b.offerOptional
 
 /**
  * Shows the gate's pending documents and renders its children only after the
@@ -104,24 +115,39 @@ export function ConsentGate({
   style,
 }: ConsentGateProps) {
   const labels = { ...labelsEn, ...custom }
-  const [state, setState] = useState<State>({ kind: 'loading' })
+  const [stored, setState] = useState<State>({ kind: 'loading' })
+  // After the client, gate, language or offerOptional changes, the old state
+  // (an allow for another customer, say) is never rendered, not even for the
+  // one frame before the new check starts: it counts as loading.
+  const key: Key = { client, gate, language, offerOptional: !!offerOptional }
+  const state: State = stored.kind === 'loading' || sameKey(stored.key, key) ? stored : { kind: 'loading' }
+  // Answers that arrive after the client or gate changed, after a newer
+  // check, or after unmount are dropped: each check and submit remembers the
+  // run it started in and the client and gate it asked about.
+  const run = useRef(0)
+  const live = useRef({ client, gate })
+  live.current = { client, gate }
+  const isStale = (mine: number) => mine !== run.current || live.current.client !== client || live.current.gate !== gate
 
   const check = useCallback(async () => {
+    const mine = ++run.current
     setState({ kind: 'loading' })
     try {
       const res = await client.checkGate(gate, { language })
+      if (isStale(mine)) return
       if (isAllowed(res) && offerOptional && res.optional_pending.length > 0) {
-        setState({ kind: 'consent', res })
+        setState({ kind: 'consent', res, key })
       } else if (isAllowed(res)) {
-        setState({ kind: 'allowed' })
+        setState({ kind: 'allowed', key })
         onAllow?.(res)
       } else if (res.decision === 'consent_required') {
-        setState({ kind: 'consent', res })
+        setState({ kind: 'consent', res, key })
       } else {
-        setState({ kind: 'error' })
+        setState({ kind: 'error', key })
       }
     } catch (e) {
-      setState({ kind: 'error' })
+      if (isStale(mine)) return
+      setState({ kind: 'error', key })
       onError?.(e)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -129,6 +155,9 @@ export function ConsentGate({
 
   useEffect(() => {
     void check()
+    return () => {
+      run.current++
+    }
   }, [check])
 
   if (state.kind === 'allowed') return <>{children}</>
@@ -148,17 +177,23 @@ export function ConsentGate({
       color={accentColor}
       style={style}
       onSubmit={async (decisions) => {
+        const mine = run.current
+        const shown = state.res
         try {
-          const receipt = await client.record({ gate, language: state.res.language, decisions, metadata })
-          if (receipt.gate && isAllowed(receipt.gate)) {
-            setState({ kind: 'allowed' })
+          const receipt = await client.record({ gate, language: shown.language, decisions, metadata })
+          if (isStale(mine)) return
+          if (receipt.gate && (receipt.gate.gate !== gate || receipt.gate.customer !== shown.customer)) {
+            await check() // the receipt is for another gate or customer: ask again
+          } else if (receipt.gate && isAllowed(receipt.gate)) {
+            setState({ kind: 'allowed', key })
             onAllow?.(receipt.gate, receipt)
           } else if (receipt.gate?.decision === 'consent_required') {
-            setState({ kind: 'consent', res: receipt.gate }) // a newer version appeared meanwhile
+            setState({ kind: 'consent', res: receipt.gate, key }) // a newer version appeared meanwhile
           } else {
             await check()
           }
         } catch (e) {
+          if (isStale(mine)) return
           onError?.(e)
           await check()
         }
