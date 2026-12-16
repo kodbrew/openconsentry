@@ -140,6 +140,21 @@ final class ClientTests: XCTestCase {
         XCTAssertEqual(StubProtocol.requests.count, 1, "a 4xx is not retried")
     }
 
+    func testNeverFollowsARedirect() async {
+        StubProtocol.set { seen in
+            seen.request.url?.host == "elsewhere.example.com" ? .respond(200, Fixtures.allow) : .redirect(302, "https://elsewhere.example.com/")
+        }
+        do {
+            _ = try await client().checkGate("signup")
+            XCTFail("expected an error")
+        } catch let e as ConsentError {
+            XCTAssertEqual(e.status, 302)
+        } catch {
+            XCTFail("unexpected \(error)")
+        }
+        XCTAssertEqual(StubProtocol.requests.map { $0.request.url?.host }, ["consent.example.com"], "the token never goes to the redirect target")
+    }
+
     func testErrorWithoutJSONBody() async {
         StubProtocol.set { _ in .respond(500, "<html>oops</html>") }
         do {

@@ -121,7 +121,7 @@ public final class ConsentClient: Sendable {
                 req.setValue("application/json", forHTTPHeaderField: "Content-Type")
                 req.httpBody = body
             }
-            let (bytes, res) = try await session.bytes(for: req)
+            let (bytes, res) = try await session.bytes(for: req, delegate: NoRedirects.shared)
             guard let http = res as? HTTPURLResponse else { throw URLError(.badServerResponse) }
             return (http.statusCode, try await readLimited(bytes, expected: res.expectedContentLength))
         }
@@ -137,6 +137,18 @@ public final class ConsentClient: Sendable {
                 details: e?.details)
         }
         return data
+    }
+}
+
+/// Refuses every redirect, like the Kotlin client: it would carry the token
+/// to another URL. The 3xx answer is returned instead and fails as a
+/// ``ConsentError``.
+private final class NoRedirects: NSObject, URLSessionTaskDelegate, Sendable {
+    static let shared = NoRedirects()
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest) async -> URLRequest? {
+        nil
     }
 }
 

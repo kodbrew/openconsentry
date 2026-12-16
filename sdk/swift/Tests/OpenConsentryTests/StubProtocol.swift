@@ -9,6 +9,8 @@ final class StubProtocol: URLProtocol, @unchecked Sendable {
         case hang
         /// Answers after a delay, off the loading thread.
         case delayed(TimeInterval, Int, String)
+        /// Redirects to a URL with the given 3xx status.
+        case redirect(Int, String)
     }
 
     struct Seen {
@@ -59,6 +61,14 @@ final class StubProtocol: URLProtocol, @unchecked Sendable {
             client?.urlProtocolDidFinishLoading(self)
         case .fail(let e):
             client?.urlProtocol(self, didFailWithError: e)
+        case .redirect(let status, let location):
+            let res = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: "HTTP/1.1",
+                                      headerFields: ["Location": location])!
+            client?.urlProtocol(self, wasRedirectedTo: URLRequest(url: URL(string: location)!), redirectResponse: res)
+            // Reached only when the redirect is refused: the 3xx is the answer.
+            client?.urlProtocol(self, didReceive: res, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: Data())
+            client?.urlProtocolDidFinishLoading(self)
         case .hang:
             break
         case .delayed(let seconds, let status, let body):
