@@ -19,6 +19,7 @@
 <p align="center">
   <a href="https://github.com/kodbrew/openconsentry/actions/workflows/ci.yml"><img src="https://github.com/kodbrew/openconsentry/actions/workflows/ci.yml/badge.svg?branch=master" alt="CI"></a>
   <a href="https://scorecard.dev/viewer/?uri=github.com/kodbrew/openconsentry"><img src="https://api.scorecard.dev/projects/github.com/kodbrew/openconsentry/badge" alt="OpenSSF Scorecard"></a>
+  <a href="https://pkg.go.dev/github.com/kodbrew/openconsentry/sdk/go"><img src="https://pkg.go.dev/badge/github.com/kodbrew/openconsentry/sdk/go.svg" alt="Go Reference"></a>
 </p>
 
 ---
