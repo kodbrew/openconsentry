@@ -17,6 +17,13 @@ final client = ConsentClient.withTokenProvider(
   },
 );
 
+// Optional: the consent UI's look. Unset values come from the workspace's
+// appearance in the panel, then from the defaults.
+const consentTheme = OpenConsentryTheme(
+  light: OpenConsentryColors(accent: Color(0xFF2563EB)),
+  dark: OpenConsentryColors(accent: Color(0xFF608FF5)),
+);
+
 void main() => runApp(const ExampleApp());
 
 class ExampleApp extends StatelessWidget {
@@ -24,18 +31,21 @@ class ExampleApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => MaterialApp(
+    theme: ThemeData(extensions: const [consentTheme]),
+    darkTheme: ThemeData(
+      brightness: Brightness.dark,
+      extensions: const [consentTheme],
+    ),
     home: Scaffold(
-      body: SafeArea(
-        child: ConsentGate(
-          client: client,
-          gate: 'signup',
-          language: 'en',
-          labels: ConsentLabels.en,
-          metadata: const {'screen': 'signup'},
-          onAllow: (res, receipt) => debugPrint('allowed: ${res.gate}'),
-          onError: (error) => debugPrint('consent error: $error'),
-          child: const Center(child: Text('Sign-up form')),
-        ),
+      body: ConsentGate(
+        client: client,
+        gate: 'signup',
+        language: 'en',
+        labels: ConsentLabels.en,
+        metadata: const {'screen': 'signup'},
+        onAllow: (res, receipt) => debugPrint('allowed: ${res.gate}'),
+        onError: (error) => debugPrint('consent error: $error'),
+        child: const Center(child: Text('Sign-up form')),
       ),
     ),
   );

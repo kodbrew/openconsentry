@@ -7,6 +7,8 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:openconsentry_flutter/openconsentry_flutter.dart';
 import 'package:openconsentry_flutter/src/reader.dart';
+import 'package:openconsentry_flutter/src/theme.dart';
+import 'package:openconsentry_flutter/src/ui.dart';
 
 import 'fixtures.dart';
 
@@ -37,7 +39,7 @@ void main() {
   setUp(() {
     server = Server();
     // A web view needs a device; this stand-in reaches the end on a tap.
-    readerViewBuilder = (context, html, onEnd) => Center(
+    readerViewBuilder = (context, html, onEnd, onProgress) => Center(
       child: TextButton(onPressed: onEnd, child: const Text('reach end')),
     );
   });
@@ -45,16 +47,27 @@ void main() {
   Future<void> pumpGate(
     WidgetTester tester, {
     ConsentLabels labels = ConsentLabels.en,
+    bool? requireScrollToEnd,
+    OpenConsentryTheme? theme,
+    ThemeData? appTheme,
+    Size? size,
     List<Object>? errors,
     List<Receipt?>? receipts,
   }) async {
+    if (size != null) {
+      tester.view.physicalSize = size * tester.view.devicePixelRatio;
+      addTearDown(tester.view.resetPhysicalSize);
+    }
     await tester.pumpWidget(
       MaterialApp(
+        theme: appTheme,
         home: Scaffold(
           body: ConsentGate(
             client: server.client(),
             gate: 'signup',
             labels: labels,
+            requireScrollToEnd: requireScrollToEnd,
+            theme: theme,
             onError: (e) => errors?.add(e),
             onAllow: (_, r) => receipts?.add(r),
             child: const Text('protected'),
@@ -73,11 +86,17 @@ void main() {
 
   testWidgets('loading, read, accept, continue, allowed', (tester) async {
     final receipts = <Receipt?>[];
-    server.checks.add(gate('consent_required', pending: [doc('terms')]));
+    server.checks.add(
+      gate(
+        'consent_required',
+        pending: [doc('terms')],
+        extra: {'require_scroll_to_end': true},
+      ),
+    );
     server.records.add(receipt(gate: gate('allow')));
     await pumpGate(tester, receipts: receipts);
 
-    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    expect(find.text('Loading documents…'), findsOneWidget);
     expect(find.text('protected'), findsNothing);
     await settle(tester);
 
@@ -105,13 +124,14 @@ void main() {
 
     expect(find.text('reach end'), findsNothing, reason: 'reader closed');
     expect(find.text('Read again'), findsOneWidget);
+    expect(find.text('Read'), findsOneWidget, reason: 'the ✓ Read mark');
     final reread = find
-        .ancestor(of: find.text('Read again'), matching: find.byType(Container))
+        .ancestor(of: find.text('Read again'), matching: find.byType(Pressable))
         .first;
-    expect(tester.getSize(reread).height, greaterThanOrEqualTo(44));
-    expect(tester.widget<Container>(reread).decoration, isNull);
+    expect(tester.getSize(reread).height, greaterThanOrEqualTo(48));
     expect(find.text('I have read and accept this.'), findsOneWidget);
-    expect(find.text('✓'), findsOneWidget);
+    expect(tester.widget<CheckBox>(find.byType(CheckBox)).checked, isTrue);
+    expect(find.text('All 1 required accepted'), findsOneWidget);
 
     await tester.tap(find.text('Continue'));
     await settle(tester);
@@ -139,32 +159,41 @@ void main() {
     await pumpGate(tester, labels: ConsentLabels.tr);
     await settle(tester);
 
-    expect(find.text('İsteğe bağlı'), findsOneWidget);
+    expect(find.text('İSTEĞE BAĞLI'), findsOneWidget);
+    expect(
+      find.text('1 zorunlu metinden 0 tanesi kabul edildi'),
+      findsOneWidget,
+    );
 
     // Read the optional one too, tick it, then untick it.
+    await tester.ensureVisible(find.text('Oku').last);
+    await tester.pump();
     await tester.tap(find.text('Oku').last);
     await settle(tester);
     await tester.tap(find.text('reach end'));
     await tester.pump();
     await tester.tap(find.text('Kapat'));
     await settle(tester);
-    final optionalBox = find.text('Okudum, kabul ediyorum.');
-    expect(optionalBox, findsOneWidget);
+    final optionalBox = find.text('Okudum, kabul ediyorum.').last;
+    await tester.ensureVisible(optionalBox);
+    await tester.pump();
     await tester.tap(optionalBox);
     await tester.pump();
-    expect(find.text('✓'), findsOneWidget);
+    bool ticked() =>
+        tester.widgetList<CheckBox>(find.byType(CheckBox)).last.checked;
+    expect(ticked(), isTrue);
     await tester.tap(optionalBox);
     await tester.pump();
-    expect(find.text('✓'), findsNothing);
+    expect(ticked(), isFalse);
 
+    await tester.ensureVisible(find.text('Oku'));
+    await tester.pump();
     await tester.tap(find.text('Oku'));
     await settle(tester);
-    await tester.tap(find.text('reach end'));
-    await tester.pump();
     await tester.tap(find.text('Kabul ediyorum'));
     await settle(tester);
 
-    await tester.tap(find.text('Devam et'));
+    await tester.tap(find.text('Devam'));
     await settle(tester);
     expect(find.text('protected'), findsOneWidget);
     final decisions = server.recorded.single['decisions'] as List<dynamic>;
@@ -181,12 +210,8 @@ void main() {
     await pumpGate(tester, errors: errors);
     await settle(tester);
 
-    expect(
-      find.text(
-        'We could not load the documents. Check your connection and try again.',
-      ),
-      findsOneWidget,
-    );
+    expect(find.text('We could not load the documents.'), findsOneWidget);
+    expect(find.text('Check your connection and try again.'), findsOneWidget);
     expect(find.text('protected'), findsNothing);
     expect(errors.single, isA<ConsentError>());
 
@@ -206,7 +231,7 @@ void main() {
     tester,
   ) async {
     final pages = <String>[];
-    readerViewBuilder = (context, html, onEnd) {
+    readerViewBuilder = (context, html, onEnd, onProgress) {
       pages.add(html);
       return const SizedBox();
     };
@@ -229,22 +254,55 @@ void main() {
     await tester.tap(find.text('Read'));
     await settle(tester);
     expect(pages.last, contains('color-scheme:dark'));
-    expect(pages.last, contains('background:#111'));
+    expect(pages.last, contains('--oc-surface:#151A2E'));
     expect(pages.last, isNot(contains('prefers-color-scheme')));
   });
 
-  test('reader page colours', () {
+  test('reader page colours come from the theme', () {
     final d = ConsentDocument.fromJson(doc('terms'));
-    expect(
-      readerPage(d),
-      contains('<meta name="color-scheme" content="light">'),
+    final light = readerPage(d);
+    expect(light, contains('color-scheme:light'));
+    expect(light, contains('--oc-surface:#FFFFFF'));
+    expect(light, contains('--oc-text:#18203A'));
+    expect(light, contains('--oc-accent-text:#0E7A6D'));
+    final dark = readerPage(
+      d,
+      theme: resolveTheme(null, null, Brightness.dark, warn: false),
+      textScale: 1.5,
     );
-    expect(readerPage(d), contains('background:#fff'));
-    expect(
-      readerPage(d, dark: true),
-      contains('<meta name="color-scheme" content="dark">'),
+    expect(dark, contains('color-scheme:dark'));
+    expect(dark, contains('--oc-surface:#151A2E'));
+    expect(dark, contains('--oc-accent-text:#3FB9A7'));
+    expect(dark, contains('calc(16px * 1.500)'));
+  });
+
+  test('reader page font: a safe family name only', () {
+    final d = ConsentDocument.fromJson(doc('terms'));
+    String page(String family) => readerPage(
+      d,
+      theme: resolveTheme(
+        OpenConsentryTheme(fontFamily: family),
+        null,
+        Brightness.light,
+        warn: false,
+      ),
     );
-    expect(readerPage(d, dark: true), contains('a{color:#8fb0ff}'));
+    expect(
+      page('Inter'),
+      contains('font:400 1rem/1.625 "Inter", -apple-system'),
+    );
+    expect(page('x";}body{'), contains('font:400 1rem/1.625 -apple-system'));
+  });
+
+  test('reader messages: progress and end', () {
+    var ends = 0;
+    final seen = <double>[];
+    handleReaderMessage('p:40', () => ends++, seen.add);
+    handleReaderMessage('p:x', () => ends++, seen.add);
+    handleReaderMessage('end', () => ends++, seen.add);
+    handleReaderMessage('p:100', () => ends++, seen.add);
+    expect(seen, [0.4, 1.0]);
+    expect(ends, 1);
   });
 
   test('reader navigation', () {
@@ -268,10 +326,356 @@ void main() {
       'language': 'tr"',
     });
     final page = readerPage(d);
-    expect(page, contains('<h1>&lt;b&gt;&quot;T&amp;C&quot;&lt;/b&gt;</h1>'));
+    expect(page, isNot(contains('T&C')), reason: 'the title is in the header');
     expect(page, contains('lang="tr&quot;"'));
-    expect(page, contains('<p>text</p>'));
-    expect(page, contains("window.OpenConsentry.postMessage('end')"));
+    expect(page, contains('<main><p>text</p></main>'));
+    expect(page, contains('<div id="oc-end" aria-hidden="true"></div>'));
+    expect(page, contains('h=window.OpenConsentry'));
+    expect(page, contains("h.postMessage('end')"));
+  });
+
+  group('reading to the end', () {
+    Future<void> openTerms(WidgetTester tester) async {
+      await settle(tester);
+      await tester.tap(find.text('Read'));
+      await settle(tester);
+    }
+
+    testWidgets('off: opening unlocks the box and Accept is ready at once', (
+      tester,
+    ) async {
+      server.checks.add(gate('consent_required', pending: [doc('terms')]));
+      server.records.add(receipt(gate: gate('allow')));
+      await pumpGate(tester);
+      await openTerms(tester);
+      expect(find.text('Scroll to the end to accept'), findsNothing);
+      await tester.tap(find.text('Accept'));
+      await settle(tester);
+      expect(tester.widget<CheckBox>(find.byType(CheckBox)).checked, isTrue);
+      await tester.tap(find.text('Continue'));
+      await settle(tester);
+      expect(server.recorded.single['presentation'], {
+        'method': 'explicit',
+        'opened_documents': ['terms'],
+        'scrolled_documents': <String>[],
+        'scroll_required': false,
+      });
+    });
+
+    testWidgets('off: closing the reader unlocks the box too', (tester) async {
+      server.checks.add(gate('consent_required', pending: [doc('terms')]));
+      await pumpGate(tester);
+      await openTerms(tester);
+      await tester.tap(find.text('Close'));
+      await settle(tester);
+      expect(find.text('Open and read the text to accept it.'), findsNothing);
+      await tester.tap(find.text('I have read and accept this.'));
+      await tester.pump();
+      expect(tester.widget<CheckBox>(find.byType(CheckBox)).checked, isTrue);
+    });
+
+    testWidgets('the screen option overrides the gate setting', (tester) async {
+      server.checks.add(gate('consent_required', pending: [doc('terms')]));
+      server.records.add(receipt(gate: gate('allow')));
+      await pumpGate(tester, requireScrollToEnd: true);
+      await openTerms(tester);
+      expect(find.text('Scroll to the end to accept'), findsOneWidget);
+      await tester.tap(find.text('Close'));
+      await settle(tester);
+      expect(
+        find.text('Open and read the text to accept it.'),
+        findsOneWidget,
+        reason: 'opened but not read to the end',
+      );
+      await tester.tap(find.text('Read'));
+      await settle(tester);
+      await tester.tap(find.text('reach end'));
+      await tester.pump();
+      await tester.tap(find.text('Accept'));
+      await settle(tester);
+      await tester.tap(find.text('Continue'));
+      await settle(tester);
+      expect(server.recorded.single['presentation'], {
+        'method': 'explicit',
+        'opened_documents': ['terms'],
+        'scrolled_documents': ['terms'],
+        'scroll_required': true,
+      });
+    });
+
+    testWidgets('false wins over a gate that requires it', (tester) async {
+      server.checks.add(
+        gate(
+          'consent_required',
+          pending: [doc('terms')],
+          extra: {'require_scroll_to_end': true},
+        ),
+      );
+      await pumpGate(tester, requireScrollToEnd: false);
+      await openTerms(tester);
+      expect(find.text('Accept'), findsOneWidget);
+    });
+
+    testWidgets('the progress bar follows the page', (tester) async {
+      late ValueChanged<double> progress;
+      readerViewBuilder = (context, html, onEnd, onProgress) {
+        progress = onProgress;
+        return const SizedBox();
+      };
+      server.checks.add(gate('consent_required', pending: [doc('terms')]));
+      await pumpGate(tester, requireScrollToEnd: true);
+      await openTerms(tester);
+      double bar() => tester
+          .widget<FractionallySizedBox>(
+            find.ancestor(
+              of: find.byWidgetPredicate(
+                (w) => w is ColoredBox && w.color == const Color(0xFF0E7A6D),
+              ),
+              matching: find.byType(FractionallySizedBox),
+            ),
+          )
+          .widthFactor!;
+      expect(bar(), 0);
+      progress(0.4);
+      await tester.pump();
+      expect(bar(), 0.4);
+    });
+  });
+
+  testWidgets('a failed save shows the banner and Continue retries', (
+    tester,
+  ) async {
+    server.checks.add(gate('consent_required', pending: [doc('terms')]));
+    server.records
+      ..add(http.Response('', 503))
+      ..add(http.Response('', 503))
+      ..add(receipt(gate: gate('allow')));
+    await pumpGate(tester);
+    await settle(tester);
+    await tester.tap(find.text('Read'));
+    await settle(tester);
+    await tester.tap(find.text('Accept'));
+    await settle(tester);
+    await tester.tap(find.text('Continue'));
+    await settle(tester);
+    expect(
+      find.text('Your answers were not saved. Try again.'),
+      findsOneWidget,
+    );
+    expect(find.text('All 1 required accepted'), findsNothing);
+    await tester.tap(find.text('Continue'));
+    await settle(tester);
+    expect(find.text('protected'), findsOneWidget);
+    expect(
+      server.recorded.map((b) => b['idempotency_key']).toSet(),
+      hasLength(1),
+    );
+  });
+
+  testWidgets('the empty form offers Continue', (tester) async {
+    server.checks.add(gate('allow', optional: [doc('news', required: false)]));
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ConsentGate(
+          client: server.client(),
+          gate: 'signup',
+          offerOptional: true,
+          child: const Text('protected'),
+        ),
+      ),
+    );
+    await settle(tester);
+    expect(find.text('Optional'.toUpperCase()), findsOneWidget);
+    expect(find.text('Continue'), findsOneWidget, reason: 'nothing required');
+  });
+
+  group('look', () {
+    BoxDecoration deco(WidgetTester tester, String text) =>
+        tester
+                .widget<DecoratedBox>(
+                  find
+                      .ancestor(
+                        of: find.text(text),
+                        matching: find.byType(DecoratedBox),
+                      )
+                      .first,
+                )
+                .decoration
+            as BoxDecoration;
+
+    testWidgets('a disabled Continue is neutral grey with a 1 px outline', (
+      tester,
+    ) async {
+      for (final accent in [null, const Color(0xFF2563EB)]) {
+        for (final dark in [false, true]) {
+          server.checks.add(gate('consent_required', pending: [doc('terms')]));
+          await pumpGate(
+            tester,
+            appTheme: dark ? ThemeData.dark() : ThemeData.light(),
+            theme: accent == null ? null : OpenConsentryTheme.accent(accent),
+          );
+          await settle(tester);
+          final t = resolveTheme(
+            null,
+            null,
+            dark ? Brightness.dark : Brightness.light,
+            warn: false,
+          );
+          final d = deco(tester, 'Continue');
+          expect(d.color, t.disabledFill);
+          expect((d.border! as Border).top.color, t.border);
+          expect((d.border! as Border).top.width, 1);
+          expect(
+            tester.widget<Text>(find.text('Continue')).style!.color,
+            t.secondaryText,
+          );
+        }
+      }
+    });
+
+    testWidgets('every control is at least 48 high', (tester) async {
+      server.checks.add(
+        gate(
+          'consent_required',
+          pending: [doc('terms')],
+          optional: [doc('news', required: false)],
+        ),
+      );
+      await pumpGate(tester);
+      await settle(tester);
+      for (final p in tester.widgetList<Pressable>(find.byType(Pressable))) {
+        final size = tester.getSize(find.byWidget(p));
+        expect(size.height, greaterThanOrEqualTo(48));
+      }
+    });
+
+    testWidgets('code accent wins over the server; the server over defaults', (
+      tester,
+    ) async {
+      server.checks
+        ..add(
+          gate(
+            'consent_required',
+            pending: [doc('terms')],
+            extra: {
+              'theme': {
+                'light': {'accent': '#7C3AED', 'surface': '#FAFAF7'},
+                'corner_radius': 14,
+              },
+            },
+          ),
+        )
+        ..add(
+          gate(
+            'consent_required',
+            pending: [doc('terms')],
+            extra: {
+              'theme': {
+                'light': {'accent': '#7C3AED'},
+              },
+            },
+          ),
+        );
+      await pumpGate(tester);
+      await settle(tester);
+      await tester.tap(find.text('Read'));
+      await settle(tester);
+      await tester.tap(find.text('Accept'));
+      await settle(tester);
+      Container box() => tester.widget<Container>(
+        find
+            .descendant(
+              of: find.byType(CheckBox),
+              matching: find.byType(Container),
+            )
+            .first,
+      );
+      var d = box().decoration! as BoxDecoration;
+      expect(d.color, const Color(0xFF7C3AED), reason: 'server accent');
+      expect(d.borderRadius, BorderRadius.circular(6), reason: 'r 14 → 6');
+      final card = deco(tester, 'Title of terms');
+      expect(card.color, const Color(0xFFFAFAF7));
+      expect(card.borderRadius, BorderRadius.circular(14));
+
+      await pumpGate(
+        tester,
+        theme: OpenConsentryTheme.accent(const Color(0xFF2563EB)),
+      );
+      await settle(tester);
+      await tester.tap(find.text('Read'));
+      await settle(tester);
+      await tester.tap(find.text('Accept'));
+      await settle(tester);
+      d = box().decoration! as BoxDecoration;
+      expect(d.color, const Color(0xFF2563EB), reason: 'code accent');
+    });
+
+    testWidgets('the ThemeExtension on the app theme is used', (tester) async {
+      server.checks.add(gate('consent_required', pending: [doc('terms')]));
+      await pumpGate(
+        tester,
+        appTheme: ThemeData(
+          extensions: [OpenConsentryTheme.accent(const Color(0xFF2563EB))],
+        ),
+      );
+      await settle(tester);
+      await tester.tap(find.text('Read'));
+      await settle(tester);
+      final d = deco(tester, 'Accept');
+      expect(d.color, const Color(0xFF2563EB));
+    });
+
+    testWidgets('wide screens get a 560 modal on the scrim', (tester) async {
+      server.checks.add(gate('consent_required', pending: [doc('terms')]));
+      await pumpGate(tester, size: const Size(1024, 768));
+      await settle(tester);
+      final panel = find.byType(ModalPanel);
+      expect(panel, findsOneWidget);
+      final card = tester.getSize(
+        find
+            .ancestor(
+              of: find.text('Before you continue'),
+              matching: find.byType(ClipRRect),
+            )
+            .first,
+      );
+      expect(card.width, 560);
+      await tester.tap(find.text('Read'));
+      await settle(tester);
+      final reader = tester.getSize(
+        find
+            .ancestor(of: find.text('Close'), matching: find.byType(ClipRRect))
+            .first,
+      );
+      expect(reader.width, 760);
+    });
+
+    testWidgets('phones get the full screen', (tester) async {
+      server.checks.add(gate('consent_required', pending: [doc('terms')]));
+      await pumpGate(tester, size: const Size(390, 844));
+      await settle(tester);
+      expect(find.byType(ModalPanel), findsNothing);
+    });
+
+    testWidgets('a failing custom theme warns in debug builds', (tester) async {
+      final seen = <String>[];
+      ThemeWarnings.sink = seen.add;
+      addTearDown(() => ThemeWarnings.sink = null);
+      server.checks.add(gate('consent_required', pending: [doc('terms')]));
+      await pumpGate(
+        tester,
+        theme: const OpenConsentryTheme(
+          light: OpenConsentryColors(
+            accent: Color(0xFFF59E0B),
+            accentForeground: Color(0xFFFFFFFF),
+          ),
+        ),
+      );
+      await settle(tester);
+      expect(seen.toSet(), {
+        '[OpenConsentry] theme: accent_foreground on accent 2.15:1 < 4.5:1',
+      });
+    });
   });
 
   group('when the client or gate changes', () {

@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 
 import 'client.dart';
@@ -26,13 +28,14 @@ final class GateConsent extends GateState {
 }
 
 /// The state machine behind `ConsentGate`: loading, allowed, error, or the
-/// consent form with its read and ticked boxes.
+/// consent form with its opened, read-to-the-end and ticked documents.
 class ConsentGateController extends ChangeNotifier {
   ConsentGateController({
     required this.client,
     required this.gate,
     this.language,
     this.offerOptional = false,
+    this.requireScrollToEnd,
     this.metadata,
     this.onAllow,
     this.onError,
@@ -42,22 +45,35 @@ class ConsentGateController extends ChangeNotifier {
   String gate;
   String? language;
   bool offerOptional;
+
+  /// The screen's choice; null follows the gate's `require_scroll_to_end`.
+  bool? requireScrollToEnd;
   Map<String, Object?>? metadata;
   void Function(GateResult res, Receipt? receipt)? onAllow;
   void Function(Object error)? onError;
 
   GateState _state = const GateLoading();
-  final Set<String> _read = {};
+  final Set<String> _opened = {};
+  final Set<String> _scrolled = {};
   final Set<String> _agreed = {};
   ConsentDocument? _open;
   bool _busy = false;
+  bool _saveError = false;
+  WorkspaceTheme? _serverTheme;
   int _generation = 0;
   bool _disposed = false;
 
+  /// The idempotency key of a recording that failed, reused while the
+  /// decisions stay the same.
+  ({String decisions, String key})? _retryKey;
+
   GateState get state => _state;
 
-  /// Version ids whose text was read to the end.
-  Set<String> get read => Set.unmodifiable(_read);
+  /// Version ids whose text was on screen in the reader.
+  Set<String> get opened => Set.unmodifiable(_opened);
+
+  /// Version ids whose reader reached the end of the text.
+  Set<String> get scrolled => Set.unmodifiable(_scrolled);
 
   /// Version ids whose box is ticked.
   Set<String> get agreed => Set.unmodifiable(_agreed);
@@ -67,6 +83,13 @@ class ConsentGateController extends ChangeNotifier {
 
   bool get busy => _busy;
 
+  /// The last recording failed; the form stays and Continue retries.
+  bool get saveError => _saveError;
+
+  /// The workspace's appearance from the last answer, kept while a new check
+  /// loads.
+  WorkspaceTheme? get serverTheme => _serverTheme;
+
   /// Asks the server and moves to allowed, consent or error. A newer check
   /// drops the answer of an older one.
   Future<void> check() async {
@@ -75,6 +98,7 @@ class ConsentGateController extends ChangeNotifier {
     try {
       final res = await client.checkGate(gate, language: language);
       if (mine != _generation || _disposed) return;
+      _serverTheme = res.theme;
       if (isAllowed(res) && offerOptional && res.optionalPending.isNotEmpty) {
         _setState(GateConsent(res));
       } else if (isAllowed(res)) {
@@ -109,6 +133,32 @@ class ConsentGateController extends ChangeNotifier {
     _ => false,
   };
 
+  /// Required documents and how many of them are ticked.
+  ({int accepted, int required}) get requiredProgress => switch (_state) {
+    GateConsent(:final result) => (
+      accepted: result.pending
+          .where((d) => _agreed.contains(d.versionId))
+          .length,
+      required: result.pending.length,
+    ),
+    _ => (accepted: 0, required: 0),
+  };
+
+  /// Whether a box unlocks only once its text was read to the end: the
+  /// screen's [requireScrollToEnd], else the gate's setting.
+  bool get scrollRequired =>
+      requireScrollToEnd ??
+      switch (_state) {
+        GateConsent(:final result) => result.requireScrollToEnd,
+        _ => false,
+      };
+
+  /// A box can be ticked once its text was opened, or read to the end when
+  /// that is required.
+  bool isUnlocked(ConsentDocument doc) => scrollRequired
+      ? _scrolled.contains(doc.versionId)
+      : _opened.contains(doc.versionId);
+
   void open(ConsentDocument doc) {
     _open = doc;
     _notify();
@@ -120,32 +170,59 @@ class ConsentGateController extends ChangeNotifier {
     _notify();
   }
 
-  /// The reader reached the end of the text: the box unlocks.
-  void markRead(ConsentDocument doc) {
-    if (_read.add(doc.versionId)) _notify();
+  /// The reader shows the text of [doc].
+  void didOpen(ConsentDocument doc) {
+    if (_opened.add(doc.versionId)) _notify();
   }
 
-  /// Accept in the reader: ticks the box and closes the reader.
+  /// The reader reached the end of the text (or a screen reader its last
+  /// element).
+  void reachedEnd(ConsentDocument doc) {
+    final a = _opened.add(doc.versionId);
+    final b = _scrolled.add(doc.versionId);
+    if (a || b) _notify();
+  }
+
+  /// Accept in the reader: ticks the box and closes the reader. Ignored while
+  /// the box is locked.
   void acceptInReader(ConsentDocument doc) {
-    _read.add(doc.versionId);
+    if (!isUnlocked(doc)) return;
     _agreed.add(doc.versionId);
     _open = null;
     _notify();
   }
 
-  /// Ticks or unticks a box. A box can change only after its text was read.
+  /// Ticks or unticks a box. A box can change only once it is unlocked.
   void toggle(ConsentDocument doc) {
-    if (!_read.contains(doc.versionId)) return;
+    if (!isUnlocked(doc)) return;
     if (!_agreed.remove(doc.versionId)) _agreed.add(doc.versionId);
     _notify();
   }
 
+  /// What this screen showed, sent with the decisions: the documents opened
+  /// and read to the end, and whether reading to the end was required.
+  Presentation get presentation {
+    final docs = documents;
+    List<String> keys(bool Function(ConsentDocument) test) =>
+        docs.where(test).map((d) => d.document).toSet().toList();
+    return Presentation(
+      method: PresentationMethod.explicit,
+      openedDocuments: keys((d) => _opened.contains(d.versionId)),
+      scrolledDocuments: keys(
+        (d) => _scrolled.contains(d.versionId) && _opened.contains(d.versionId),
+      ),
+      scrollRequired: scrollRequired,
+    );
+  }
+
   /// Records every shown document: ticked ones as accepted, unticked
-  /// (optional) ones as declined.
+  /// (optional) ones as declined. When it fails, the form stays with a save
+  /// error and Continue tries again with the same idempotency key.
   Future<void> submit() async {
     final state = _state;
     if (!ready || _busy || state is! GateConsent) return;
     _busy = true;
+    _saveError = false;
     _notify();
     final decisions = [
       for (final d in documents)
@@ -158,6 +235,12 @@ class ConsentGateController extends ChangeNotifier {
               : DecisionAction.decline,
         ),
     ];
+    final signature = jsonEncode([for (final d in decisions) d.toJson()]);
+    final retry = _retryKey;
+    final idempotencyKey = retry != null && retry.decisions == signature
+        ? retry.key
+        : newIdempotencyKey();
+    _retryKey = (decisions: signature, key: idempotencyKey);
     // The gate or client may change while the answer is on its way; an
     // answer for the old one must not open the new one.
     final mine = _generation;
@@ -173,9 +256,12 @@ class ConsentGateController extends ChangeNotifier {
         gate: gate,
         language: state.result.language,
         decisions: decisions,
+        idempotencyKey: idempotencyKey,
         metadata: metadata,
+        presentation: presentation,
       );
       if (stale()) return;
+      _retryKey = null;
       final g = receipt.gate;
       if (g != null &&
           (g.gate != gate || g.customer != state.result.customer)) {
@@ -191,20 +277,45 @@ class ConsentGateController extends ChangeNotifier {
     } catch (e) {
       if (stale()) return;
       onError?.call(e);
-      await check();
+      // The server refused these decisions (a version changed, say): show the
+      // gate as it is now.
+      if (e is ConsentError &&
+          e.status >= 400 &&
+          e.status < 500 &&
+          e.status != 408 &&
+          e.status != 429) {
+        _retryKey = null;
+        await check();
+      }
+      if (_state is GateConsent) _saveError = true;
     } finally {
       _busy = false;
       _notify();
     }
   }
 
-  /// The form's read and ticked boxes live only while the form is shown.
+  /// The empty form's Continue: an allowed gate opens, anything else is
+  /// asked again.
+  Future<void> finishEmpty() async {
+    final state = _state;
+    if (state is GateConsent && isAllowed(state.result)) {
+      _setState(const GateAllowed());
+      onAllow?.call(state.result, null);
+    } else {
+      await check();
+    }
+  }
+
+  /// The form's opened, read and ticked boxes live only while the form is
+  /// shown.
   void _setState(GateState next) {
     if (next is! GateConsent) {
-      _read.clear();
+      _opened.clear();
+      _scrolled.clear();
       _agreed.clear();
       _open = null;
     }
+    _saveError = false;
     _state = next;
     _notify();
   }

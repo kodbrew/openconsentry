@@ -25,7 +25,7 @@ void main() {
       );
     };
     // A web view needs a device; this stand-in keeps the page it got.
-    readerViewBuilder = (context, html, onEnd) {
+    readerViewBuilder = (context, html, onEnd, onProgress) {
       pages.add(html);
       return const Center(child: Text('document text'));
     };
@@ -49,6 +49,7 @@ void main() {
     String? language,
     ConsentLabels labels = ConsentLabels.en,
     ThemeData? theme,
+    OpenConsentryTheme? ocTheme,
     Color? accent,
     List<Object>? errors,
   }) => tester.pumpWidget(
@@ -64,6 +65,8 @@ void main() {
               version: version,
               language: language,
               labels: labels,
+              theme: ocTheme,
+              // ignore: deprecated_member_use, deprecated_member_use_from_same_package
               accentColor: accent,
             ).catchError((Object e) => errors?.add(e)),
             child: const Text('open'),
@@ -96,6 +99,13 @@ void main() {
       'language': 'tr',
     });
     expect(client.openedDocuments, isEmpty, reason: 'not fetched yet');
+    await tester.pump();
+    expect(find.text('Loading…'), findsOneWidget, reason: 'shown at once');
+    expect(
+      find.text('Close'),
+      findsOneWidget,
+      reason: 'closable while loading',
+    );
 
     pending.complete(
       http.Response(
@@ -105,6 +115,7 @@ void main() {
     );
     await settle(tester);
     expect(find.text('Full privacy'), findsOneWidget);
+    expect(find.text('VERSION 2 · ENGLISH'), findsOneWidget);
     expect(find.text('document text'), findsOneWidget);
     expect(find.text('Close'), findsOneWidget);
     expect(find.text('Accept'), findsNothing);
@@ -117,26 +128,55 @@ void main() {
     expect(find.text('open'), findsOneWidget);
   });
 
-  testWidgets('the close label and accent come from the caller', (
-    tester,
-  ) async {
+  testWidgets('labels and theme come from the caller', (tester) async {
     await pumpApp(
       tester,
       makeClient(),
       labels: ConsentLabels.tr,
-      accent: const Color(0xFF008060),
+      ocTheme: OpenConsentryTheme.accent(const Color(0xFF2563EB)),
     );
     await tester.tap(find.text('open'));
     await settle(tester);
-    expect(
-      tester.widget<Text>(find.text('Kapat')).style!.color,
-      const Color(0xFF008060),
-    );
+    expect(find.text('Kapat'), findsOneWidget);
+    expect(find.text('SÜRÜM 2 · İNGİLİZCE'), findsOneWidget);
+    expect(pages.last, contains('--oc-accent-text:#2563EB'));
   });
 
-  testWidgets('a failed fetch shows no reader and reports the error', (
+  testWidgets('the deprecated accentColor still sets the accent', (
     tester,
   ) async {
+    await pumpApp(tester, makeClient(), accent: const Color(0xFF2563EB));
+    await tester.tap(find.text('open'));
+    await settle(tester);
+    expect(pages.last, contains('--oc-accent-text:#2563EB'));
+  });
+
+  testWidgets('the workspace theme of the document applies; code wins', (
+    tester,
+  ) async {
+    answer = (req) => http.Response(
+      js({
+        ...doc('terms', category: 'contract'),
+        'theme': {
+          'light': {'accent': '#7C3AED', 'surface': '#FAFAF7'},
+        },
+      }),
+      200,
+    );
+    await pumpApp(
+      tester,
+      makeClient(),
+      ocTheme: const OpenConsentryTheme(
+        light: OpenConsentryColors(surface: Color(0xFFFFFFFF)),
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await settle(tester);
+    expect(pages.last, contains('--oc-accent-text:#7C3AED'), reason: 'server');
+    expect(pages.last, contains('--oc-surface:#FFFFFF'), reason: 'code wins');
+  });
+
+  testWidgets('a failed fetch shows the error with Try again', (tester) async {
     final client = makeClient();
     final errors = <Object>[];
     answer = (_) => http.Response('', 404);
@@ -145,8 +185,27 @@ void main() {
     await tester.tap(find.text('open'));
     await settle(tester);
     expect(errors.single, isA<ConsentError>());
-    expect(find.text('Close'), findsNothing);
+    expect(find.text('We could not load this document.'), findsOneWidget);
+    expect(find.text('Close'), findsOneWidget);
     expect(client.openedDocuments, isEmpty);
+
+    answer = (req) => http.Response(js(doc('terms')), 200);
+    await tester.tap(find.text('Try again'));
+    await settle(tester);
+    expect(find.text('document text'), findsOneWidget);
+    expect(client.openedDocuments, {'terms'});
+    expect(errors, hasLength(1), reason: 'the future completed once');
+  });
+
+  testWidgets('a document without text says so', (tester) async {
+    final client = makeClient();
+    answer = (req) =>
+        http.Response(js({...doc('terms'), 'body_html': ' '}), 200);
+    await pumpApp(tester, client);
+    await tester.tap(find.text('open'));
+    await settle(tester);
+    expect(find.text('This document has no text yet.'), findsOneWidget);
+    expect(pages, isEmpty);
   });
 
   group('the reader follows the app theme, not the platform', () {
@@ -163,7 +222,7 @@ void main() {
       addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
       final page = await openIn(tester, ThemeData.dark());
       expect(page, contains('color-scheme:dark'));
-      expect(page, contains('background:#111'));
+      expect(page, contains('--oc-surface:#151A2E'));
       expect(page, isNot(contains('prefers-color-scheme')));
     });
 
@@ -172,7 +231,7 @@ void main() {
       addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
       final page = await openIn(tester, ThemeData.light());
       expect(page, contains('color-scheme:light'));
-      expect(page, contains('background:#fff'));
+      expect(page, contains('--oc-surface:#FFFFFF'));
       expect(page, isNot(contains('prefers-color-scheme')));
     });
   });

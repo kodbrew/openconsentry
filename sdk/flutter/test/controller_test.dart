@@ -33,6 +33,15 @@ class Server {
   );
 }
 
+/// Opens [d] in the reader, reaches the end and accepts.
+void readAndAccept(ConsentGateController c, ConsentDocument d) {
+  c
+    ..open(d)
+    ..didOpen(d)
+    ..reachedEnd(d)
+    ..acceptInReader(d);
+}
+
 void main() {
   late Server server;
   final terms = doc('terms');
@@ -41,12 +50,14 @@ void main() {
 
   ConsentGateController make({
     bool offerOptional = false,
+    bool? requireScrollToEnd,
     List<Object>? errors,
     List<(GateResult, Receipt?)>? allows,
   }) => ConsentGateController(
     client: server.client(),
     gate: 'signup',
     offerOptional: offerOptional,
+    requireScrollToEnd: requireScrollToEnd,
     metadata: {'screen': 'signup'},
     onAllow: (r, rc) => allows?.add((r, rc)),
     onError: (e) => errors?.add(e),
@@ -104,7 +115,7 @@ void main() {
 
     c.open(d);
     expect(c.openDocument, d);
-    c.markRead(d);
+    c.didOpen(d);
     c.close();
     expect(c.openDocument, isNull);
     c.toggle(d);
@@ -133,7 +144,7 @@ void main() {
       await c.submit();
       expect(server.recorded, isEmpty, reason: 'not ready');
 
-      c.acceptInReader(c.documents.first);
+      readAndAccept(c, c.documents.first);
       await c.submit();
       final body = server.recorded.single;
       expect(body['gate'], 'signup');
@@ -165,7 +176,7 @@ void main() {
     server.records.add(receipt(gate: gate('consent_required', pending: [v2])));
     final c = make();
     await c.check();
-    c.acceptInReader(c.documents.single);
+    readAndAccept(c, c.documents.single);
     await c.submit();
     expect(c.state, isA<GateConsent>());
     expect(c.documents.single.versionId, 'terms-v2');
@@ -179,7 +190,7 @@ void main() {
     server.records.add(receipt());
     final c = make();
     await c.check();
-    c.acceptInReader(c.documents.single);
+    readAndAccept(c, c.documents.single);
     await c.submit();
     expect(c.state, isA<GateAllowed>());
   });
@@ -192,11 +203,168 @@ void main() {
     server.records.add(http.Response('', 409));
     final c = make(errors: errors);
     await c.check();
-    c.acceptInReader(c.documents.single);
+    readAndAccept(c, c.documents.single);
     await c.submit();
     expect(errors.single, isA<ConsentError>());
     expect(c.state, isA<GateConsent>());
     expect(c.agreed, isEmpty, reason: 'the check reset the form');
+    expect(c.saveError, isTrue, reason: 'the form says the answers were lost');
+  });
+
+  test('a transport error keeps the form; the retry reuses the key', () async {
+    server.checks.add(gate('consent_required', pending: [terms]));
+    server.records
+      ..add(http.Response('', 503))
+      ..add(http.Response('', 503))
+      ..add(receipt(gate: gate('allow')));
+    final c = make();
+    await c.check();
+    readAndAccept(c, c.documents.single);
+    await c.submit();
+    expect(c.state, isA<GateConsent>());
+    expect(c.saveError, isTrue);
+    expect(c.agreed, {c.documents.single.versionId}, reason: 'form kept');
+    // The client retries a 503 once itself: two requests, one key.
+    expect(server.recorded, hasLength(2));
+    await c.submit();
+    expect(c.state, isA<GateAllowed>());
+    expect(c.saveError, isFalse);
+    final keys = server.recorded.map((b) => b['idempotency_key']).toSet();
+    expect(keys, hasLength(1), reason: 'the retry never records twice');
+  });
+
+  group('the scroll rule', () {
+    test('the gate setting decides when the screen does not', () async {
+      server.checks
+        ..add({
+          ...gate('consent_required', pending: [terms]),
+          'require_scroll_to_end': true,
+        })
+        ..add(gate('consent_required', pending: [terms]));
+      final c = make();
+      await c.check();
+      final d = c.documents.single;
+      expect(c.scrollRequired, isTrue);
+      c.didOpen(d);
+      expect(c.isUnlocked(d), isFalse, reason: 'opened is not enough');
+      c.acceptInReader(d);
+      expect(c.agreed, isEmpty, reason: 'accept is ignored while locked');
+      c.reachedEnd(d);
+      expect(c.isUnlocked(d), isTrue);
+
+      await c.check();
+      expect(c.scrollRequired, isFalse, reason: 'missing is false');
+      c.didOpen(c.documents.single);
+      expect(c.isUnlocked(c.documents.single), isTrue);
+    });
+
+    test('the screen overrides the gate either way', () async {
+      server.checks.add({
+        ...gate('consent_required', pending: [terms]),
+        'require_scroll_to_end': true,
+      });
+      final off = make(requireScrollToEnd: false);
+      await off.check();
+      expect(off.scrollRequired, isFalse);
+      off.didOpen(off.documents.single);
+      expect(off.isUnlocked(off.documents.single), isTrue);
+
+      server.checks.add(gate('consent_required', pending: [terms]));
+      final on = make(requireScrollToEnd: true);
+      await on.check();
+      expect(on.scrollRequired, isTrue);
+      on.didOpen(on.documents.single);
+      expect(on.isUnlocked(on.documents.single), isFalse);
+    });
+  });
+
+  test('the explicit presentation is sent with the decisions', () async {
+    server.checks.add({
+      ...gate('consent_required', pending: [terms], optional: [news]),
+      'require_scroll_to_end': false,
+    });
+    server.records.add(receipt(gate: gate('allow')));
+    final c = make();
+    await c.check();
+    final t = c.documents.first;
+    final n = c.documents.last;
+    c
+      ..open(t)
+      ..didOpen(t)
+      ..acceptInReader(t)
+      ..open(n)
+      ..didOpen(n)
+      ..reachedEnd(n)
+      ..close();
+    await c.submit();
+    expect(server.recorded.single['presentation'], {
+      'method': 'explicit',
+      'opened_documents': ['terms', 'news'],
+      'scrolled_documents': ['news'],
+      'scroll_required': false,
+    });
+  });
+
+  test('nothing opened still sends every field, empty lists included', () {
+    final p = const Presentation(
+      method: PresentationMethod.explicit,
+      scrolledDocuments: [],
+      scrollRequired: true,
+    ).toJson();
+    expect(p, {
+      'method': 'explicit',
+      'opened_documents': <String>[],
+      'scrolled_documents': <String>[],
+      'scroll_required': true,
+    });
+  });
+
+  test('progress counts the ticked required documents', () async {
+    server.checks.add(
+      gate(
+        'consent_required',
+        pending: [terms, doc('privacy')],
+        optional: [news],
+      ),
+    );
+    final c = make();
+    await c.check();
+    expect(c.requiredProgress, (accepted: 0, required: 2));
+    readAndAccept(c, c.documents.first);
+    readAndAccept(c, c.documents.last);
+    expect(c.requiredProgress, (accepted: 1, required: 2));
+  });
+
+  test('the server theme is kept from the check', () async {
+    server.checks.add({
+      ...gate('consent_required', pending: [terms]),
+      'theme': {
+        'light': {'accent': '#2563EB'},
+        'corner_radius': 12,
+      },
+    });
+    final c = make();
+    await c.check();
+    expect(c.serverTheme?.light.accent, '#2563EB');
+    expect(c.serverTheme?.cornerRadius, 12);
+  });
+
+  test('the empty form continues to allowed', () async {
+    final allows = <(GateResult, Receipt?)>[];
+    server.checks.add(gate('allow', optional: []));
+    final c = ConsentGateController(
+      client: server.client(),
+      gate: 'signup',
+      onAllow: (r, rc) => allows.add((r, rc)),
+    );
+    await c.check();
+    expect(c.state, isA<GateAllowed>());
+    server.checks.add(gate('consent_required'));
+    await c.check();
+    expect(c.documents, isEmpty);
+    server.checks.add(gate('allow'));
+    await c.finishEmpty();
+    expect(c.state, isA<GateAllowed>());
   });
 
   group('a late submit answer', () {
@@ -211,7 +379,7 @@ void main() {
       server.records.add(answer.future);
       c = make(allows: allows);
       await c.check();
-      c.acceptInReader(c.documents.single);
+      readAndAccept(c, c.documents.single);
     }
 
     Future<void> flush() async {
