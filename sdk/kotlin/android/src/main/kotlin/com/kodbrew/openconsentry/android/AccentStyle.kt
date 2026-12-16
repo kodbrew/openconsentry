@@ -33,10 +33,6 @@ internal val DisabledTextLight: Color = Color(0xFF636366)
 internal val DisabledFillDark: Color = Color(0xFF3A3A3C)
 internal val DisabledTextDark: Color = Color(0xFFAEAEB2)
 
-/** Secondary text, such as the clickwrap footer: 5.07:1 on white, 8.5:1 on #111111. */
-internal val SecondaryTextLight: Color = Color(0xFF6E6E73)
-internal val SecondaryTextDark: Color = Color(0xFFAEAEB2)
-
 private val White = Color(0xFFFFFFFF)
 private val NearBlack = Color(0xFF111111)
 

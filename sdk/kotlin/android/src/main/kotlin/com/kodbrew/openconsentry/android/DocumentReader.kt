@@ -11,7 +11,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
-import com.kodbrew.openconsentry.ClickwrapSession
 import com.kodbrew.openconsentry.ConsentClient
 import com.kodbrew.openconsentry.ConsentDocument
 import kotlinx.coroutines.CancellationException
@@ -31,14 +30,15 @@ import kotlinx.coroutines.launch
  * TextButton(onClick = { reader.openDocument("terms") }) { Text("Terms of use") }
  * ```
  *
- * A document shown in the reader counts as opened for
- * [ConsentClient.recordClickwrap] (in [ConsentClient.clickwrap]).
+ * A document shown in the reader counts as opened: it is added to
+ * [ConsentClient.openedDocuments], which [ConsentClient.recordClickwrap]
+ * sends.
  */
 @Stable
 public class DocumentReader internal constructor(
     private val scope: CoroutineScope,
     private val fetch: suspend (key: String, version: Int?, language: String?) -> ConsentDocument,
-    private val session: ClickwrapSession,
+    private val markOpened: (key: String) -> Unit,
 ) {
     internal var language: String? = null
     internal var onError: ((Throwable) -> Unit)? = null
@@ -54,8 +54,8 @@ public class DocumentReader internal constructor(
 
     /**
      * Fetches the document [key] and shows it in the reader. Without
-     * [language], the reader's language (the footer passes the gate's). A
-     * failure goes to the reader's onError and shows nothing.
+     * [language], the reader's. A failure goes to the reader's onError and
+     * shows nothing.
      */
     public fun openDocument(key: String, version: Int? = null, language: String? = null) {
         job?.cancel()
@@ -89,7 +89,7 @@ public class DocumentReader internal constructor(
 
     /** Called once the reader is on screen with [doc]: only then it counts as opened. */
     internal fun presented(doc: ConsentDocument) {
-        session.markOpened(doc.document)
+        markOpened(doc.document)
     }
 }
 
@@ -107,7 +107,7 @@ public fun rememberDocumentReader(
 ): DocumentReader {
     val scope = rememberCoroutineScope()
     val reader = remember(client, scope) {
-        DocumentReader(scope, { key, version, lang -> client.getDocument(key, version, lang) }, client.clickwrap)
+        DocumentReader(scope, { key, version, lang -> client.getDocument(key, version, lang) }, client::markDocumentOpened)
     }
     val latestOnError by rememberUpdatedState(onError)
     reader.language = language
@@ -124,7 +124,7 @@ public fun rememberDocumentReader(
 @Composable
 public fun DocumentReaderSheet(
     reader: DocumentReader,
-    labels: ClickwrapLabels = ClickwrapLabels.En,
+    labels: ConsentLabels = ConsentLabels.En,
     accentColor: Color = Color.Unspecified,
 ) {
     val doc = reader.document ?: return

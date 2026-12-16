@@ -80,12 +80,6 @@ class AccentStyleTest {
         assertTrue(teal.fill != teal.disabledFill && teal.text != teal.disabledText)
     }
 
-    @Test
-    fun footerTextIsReadable() {
-        assertTrue(contrastRatio(SecondaryTextLight, Color.White) >= 4.5)
-        for (surface in darkSurfaces) assertTrue(contrastRatio(SecondaryTextDark, surface) >= 4.5)
-    }
-
     /** ConsentGate takes the client as built, so allowInsecureHttp passes through it unchanged. */
     @Test
     fun emulatorHostNeedsAllowInsecureHttp() {
