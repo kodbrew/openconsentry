@@ -10,4 +10,4 @@ Closes #
 - [ ] Documentation and SDK READMEs updated if behavior or an API changed
 - [ ] No secrets or personal data in code, logs or screenshots
 - [ ] Linked to an issue (needed for new features or behavior changes)
-- [ ] Commits are signed off (`git commit -s`)
+- [ ] I have agreed to the [CLA](https://github.com/kodbrew/openconsentry/blob/master/CLA.md) (the CLA check tells you how)
