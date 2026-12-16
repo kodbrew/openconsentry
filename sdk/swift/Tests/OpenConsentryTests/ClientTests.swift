@@ -54,6 +54,36 @@ final class ClientTests: XCTestCase {
         XCTAssertTrue(d.backdated)
     }
 
+    func testGateCarriesTheWorkspaceThemeAndTheScrollSetting() throws {
+        let json = Fixtures.gate("consent_required", extra: ##""theme":{"light":{"accent":"#2563EB","secondary_text":"#596178"},"dark":{"accent":"#F59E0B"},"corner_radius":12,"font_family":"Inter"},"require_scroll_to_end":true"##)
+        let res = try JSONDecoder().decode(GateResult.self, from: Data(json.utf8))
+        XCTAssertTrue(res.requireScrollToEnd)
+        XCTAssertEqual(res.theme?.light.accent, "#2563EB")
+        XCTAssertEqual(res.theme?.light.secondaryText, "#596178")
+        XCTAssertEqual(res.theme?.dark.accent, "#F59E0B")
+        XCTAssertEqual(res.theme?.cornerRadius, 12)
+        XCTAssertEqual(res.theme?.fontFamily, "Inter")
+
+        let empty = try JSONDecoder().decode(GateResult.self, from: Data(Fixtures.gate("allow", extra: #""theme":{}"#).utf8))
+        XCTAssertEqual(empty.theme, WorkspaceTheme())
+        XCTAssertFalse(empty.requireScrollToEnd)
+
+        let old = try JSONDecoder().decode(GateResult.self, from: Data(Fixtures.allow.utf8))
+        XCTAssertNil(old.theme, "an older server sends none")
+        XCTAssertFalse(old.requireScrollToEnd)
+    }
+
+    func testPresentationEncodesScrollFieldsOnlyWhenSet() throws {
+        let plain = try JSONSerialization.jsonObject(with: JSONEncoder().encode(Presentation(method: .clickwrap))) as? [String: Any]
+        XCTAssertNil(plain?["scrolled_documents"])
+        XCTAssertNil(plain?["scroll_required"])
+        let full = Presentation(method: .explicit, openedDocuments: ["terms"], scrolledDocuments: ["terms"], scrollRequired: true)
+        let json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(full)) as? [String: Any]
+        XCTAssertEqual(json?["scrolled_documents"] as? [String], ["terms"])
+        XCTAssertEqual(json?["scroll_required"] as? Bool, true)
+        XCTAssertEqual(try JSONDecoder().decode(Presentation.self, from: JSONEncoder().encode(full)), full)
+    }
+
     func testUnknownDecisionIsNotAllowed() async throws {
         StubProtocol.set { _ in .respond(200, Fixtures.gate("maybe")) }
         let res = try await client().checkGate("signup")

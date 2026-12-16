@@ -110,12 +110,13 @@ enum Fixtures {
         """
     }
 
+    /// `extra` adds fields, for example `"require_scroll_to_end":true`.
     static func gate(_ decision: String, pending: [String] = [], optional: [String] = [], gate: String = "signup",
-                     language: String = "en") -> String {
+                     language: String = "en", extra: String = "") -> String {
         """
         {"decision":"\(decision)","gate":"\(gate)","customer":"user-42","mode":"test","language":"\(language)",
          "pending":[\(pending.joined(separator: ","))],"optional_pending":[\(optional.joined(separator: ","))],
-         "documents":[],"checked_at":"2026-01-02T00:00:00Z"}
+         "documents":[],"checked_at":"2026-01-02T00:00:00Z"\(extra.isEmpty ? "" : "," + extra)}
         """
     }
 

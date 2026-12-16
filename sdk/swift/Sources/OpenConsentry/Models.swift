@@ -83,6 +83,8 @@ public struct ConsentDocument: Codable, Hashable, Sendable {
     public var publicUrl: String?
     /// The versions in effect, newest first; present only on ``ConsentClient/getDocument(_:version:language:)``.
     public var versions: [DocumentVersion]?
+    /// The workspace's appearance; present only on ``ConsentClient/getDocument(_:version:language:)``.
+    public var theme: WorkspaceTheme?
 
     enum CodingKeys: String, CodingKey {
         case document
@@ -97,7 +99,7 @@ public struct ConsentDocument: Codable, Hashable, Sendable {
         case sha256
         case acceptedVersion = "accepted_version"
         case publicUrl = "public_url"
-        case versions
+        case versions, theme
     }
 }
 
@@ -123,6 +125,7 @@ extension ConsentDocument {
         acceptedVersion = try c.decodeIfPresent(Int.self, forKey: .acceptedVersion)
         publicUrl = try c.decodeIfPresent(String.self, forKey: .publicUrl)
         versions = try c.decodeIfPresent([DocumentVersion].self, forKey: .versions)
+        theme = try? c.decodeIfPresent(WorkspaceTheme.self, forKey: .theme)
     }
 }
 
@@ -166,12 +169,34 @@ public struct GateResult: Codable, Hashable, Sendable {
     public var documents: [ConsentDocument]
     /// RFC 3339.
     public var checkedAt: String
+    /// The workspace's appearance (only the values set in the panel), or nil from an older server.
+    public var theme: WorkspaceTheme?
+    /// The gate's setting: a document's box unlocks only once its text was scrolled to the end.
+    /// False when the server sends none.
+    public var requireScrollToEnd: Bool
 
     enum CodingKeys: String, CodingKey {
         case decision, gate, customer, mode, language, pending
         case optionalPending = "optional_pending"
         case documents
         case checkedAt = "checked_at"
+        case theme
+        case requireScrollToEnd = "require_scroll_to_end"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        decision = try c.decode(Decision.self, forKey: .decision)
+        gate = try c.decode(String.self, forKey: .gate)
+        customer = try c.decode(String.self, forKey: .customer)
+        mode = try c.decode(String.self, forKey: .mode)
+        language = try c.decode(String.self, forKey: .language)
+        pending = try c.decode([ConsentDocument].self, forKey: .pending)
+        optionalPending = try c.decode([ConsentDocument].self, forKey: .optionalPending)
+        documents = try c.decode([ConsentDocument].self, forKey: .documents)
+        checkedAt = try c.decode(String.self, forKey: .checkedAt)
+        theme = try? c.decodeIfPresent(WorkspaceTheme.self, forKey: .theme)
+        requireScrollToEnd = (try? c.decodeIfPresent(Bool.self, forKey: .requireScrollToEnd)) ?? false
     }
 }
 
@@ -201,8 +226,8 @@ public struct DecisionInput: Codable, Hashable, Sendable {
     }
 }
 
-/// How the decisions were asked for. Sent with a recording; leave it out for
-/// an explicit form such as the consent gate.
+/// How the decisions were asked for, sent with a recording. The consent gate
+/// sends an explicit one with the documents opened and read to the end;
 /// ``ConsentClient/recordClickwrap(gate:actionLabel:surface:language:idempotencyKey:metadata:)``
 /// fills it in for a purchase button.
 public struct Presentation: Codable, Hashable, Sendable {
@@ -220,12 +245,20 @@ public struct Presentation: Codable, Hashable, Sendable {
     public var surface: String?
     /// Keys of the documents the person opened. Always sent, empty when none.
     public var openedDocuments: [String]
+    /// Keys of this recording's documents whose reader reached the end; a subset of
+    /// ``openedDocuments``. Nil: not sent.
+    public var scrolledDocuments: [String]?
+    /// Whether this screen required reading to the end before a box unlocked. Nil: not sent.
+    public var scrollRequired: Bool?
 
-    public init(method: Method, actionLabel: String? = nil, surface: String? = nil, openedDocuments: [String] = []) {
+    public init(method: Method, actionLabel: String? = nil, surface: String? = nil, openedDocuments: [String] = [],
+                scrolledDocuments: [String]? = nil, scrollRequired: Bool? = nil) {
         self.method = method
         self.actionLabel = actionLabel
         self.surface = surface
         self.openedDocuments = openedDocuments
+        self.scrolledDocuments = scrolledDocuments
+        self.scrollRequired = scrollRequired
     }
 
     enum CodingKeys: String, CodingKey {
@@ -233,6 +266,8 @@ public struct Presentation: Codable, Hashable, Sendable {
         case actionLabel = "action_label"
         case surface
         case openedDocuments = "opened_documents"
+        case scrolledDocuments = "scrolled_documents"
+        case scrollRequired = "scroll_required"
     }
 
     public init(from decoder: Decoder) throws {
@@ -241,6 +276,8 @@ public struct Presentation: Codable, Hashable, Sendable {
         actionLabel = try c.decodeIfPresent(String.self, forKey: .actionLabel)
         surface = try c.decodeIfPresent(String.self, forKey: .surface)
         openedDocuments = try c.decodeIfPresent([String].self, forKey: .openedDocuments) ?? []
+        scrolledDocuments = try c.decodeIfPresent([String].self, forKey: .scrolledDocuments)
+        scrollRequired = try c.decodeIfPresent(Bool.self, forKey: .scrollRequired)
     }
 }
 
