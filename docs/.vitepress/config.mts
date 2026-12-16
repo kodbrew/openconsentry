@@ -81,6 +81,7 @@ export default defineConfig({
           { text: 'Node.js', link: '/sdk/node' },
           { text: 'React', link: '/sdk/react' },
           { text: 'React Native', link: '/sdk/react-native' },
+          { text: 'Flutter', link: '/sdk/flutter' },
           { text: 'Go', link: '/sdk/go' },
         ],
       },
