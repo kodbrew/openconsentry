@@ -164,7 +164,7 @@ export function GatePreview({
     setOpen(startOpen)
     // Reset only when the documents or the starting state change.
   }, [key])
-  const edge = th.derived.accentNeedsEdge ? ' edge' : ''
+  const edge = th.derived.accent_needs_edge ? ' edge' : ''
   const up = (s: string) => s.toLocaleUpperCase(lang)
   const unlocked = (s: DocState) => (requireScroll ? s.reachedEnd : s.opened)
   const set = (i: number, patch: Partial<DocState>) => setState((st) => st.map((s, j) => (j === i ? { ...s, ...patch } : s)))

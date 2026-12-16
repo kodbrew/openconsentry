@@ -15,14 +15,15 @@ import (
 
 // ThemeColors are the colour tokens of one mode (light or dark) of the SDKs'
 // consent screens, each "#RRGGBB". An empty value is unset: the SDK uses its
-// default. The JSON names are the token names the SDKs use.
+// default. The JSON names are snake_case like every other API field; each
+// SDK maps them to its own names (accentForeground in TypeScript, and so on).
 type ThemeColors struct {
 	Accent           string `json:"accent,omitempty"`
-	AccentForeground string `json:"accentForeground,omitempty"`
+	AccentForeground string `json:"accent_foreground,omitempty"`
 	Background       string `json:"background,omitempty"`
 	Surface          string `json:"surface,omitempty"`
 	Text             string `json:"text,omitempty"`
-	SecondaryText    string `json:"secondaryText,omitempty"`
+	SecondaryText    string `json:"secondary_text,omitempty"`
 	Border           string `json:"border,omitempty"`
 	Error            string `json:"error,omitempty"`
 }
@@ -36,8 +37,8 @@ func (c *ThemeColors) fields() []struct {
 		name string
 		v    *string
 	}{
-		{"accent", &c.Accent}, {"accentForeground", &c.AccentForeground}, {"background", &c.Background},
-		{"surface", &c.Surface}, {"text", &c.Text}, {"secondaryText", &c.SecondaryText}, {"border", &c.Border},
+		{"accent", &c.Accent}, {"accent_foreground", &c.AccentForeground}, {"background", &c.Background},
+		{"surface", &c.Surface}, {"text", &c.Text}, {"secondary_text", &c.SecondaryText}, {"border", &c.Border},
 		{"error", &c.Error},
 	}
 }

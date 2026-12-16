@@ -3,6 +3,7 @@ package server_test
 import (
 	"context"
 	"encoding/json"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -43,6 +44,7 @@ func TestAppearance(t *testing.T) {
 		"short hex":         map[string]any{"light": map[string]any{"accent": "#FFF"}},
 		"named colour":      map[string]any{"dark": map[string]any{"text": "white"}},
 		"unknown token":     map[string]any{"light": map[string]any{"accentColor": "#2563EB"}},
+		"camelCase token":   map[string]any{"light": map[string]any{"accentForeground": "#FFFFFF"}},
 		"unknown key":       map[string]any{"sepia": map[string]any{}},
 		"radius too large":  map[string]any{"corner_radius": 25},
 		"negative radius":   map[string]any{"corner_radius": -1},
@@ -306,5 +308,56 @@ func TestScrollEvidence(t *testing.T) {
 	}
 	if b, _ := json.Marshal(exp); !strings.Contains(string(b), `"document_scrolled_to_end":true`) {
 		t.Fatalf("export lacks the scroll fields")
+	}
+}
+
+// TestThemeKeysSnakeCase pins the wire format of "theme": every key is
+// snake_case, like every other API field. The SDKs map the keys to their own
+// names; a camelCase key here would break every one of them.
+func TestThemeKeysSnakeCase(t *testing.T) {
+	s := newShop(t, nil)
+	terms := s.doc("terms", "Kullanım Koşulları", "contract")
+	s.publish(terms, trTerms, nil)
+	s.gate("signup", terms)
+	all := map[string]any{"accent": "#2563EB", "accent_foreground": "#FFFFFF", "background": "#F5F6F8",
+		"surface": "#FFFFFF", "text": "#18203A", "secondary_text": "#596178", "border": "#7A8297", "error": "#B4233C"}
+	s.admin.must("PUT", "/api/w/shop/appearance", map[string]any{
+		"light": all, "dark": all, "corner_radius": 12, "font_family": "Inter",
+	}, nil)
+
+	snake := regexp.MustCompile(`^[a-z]+(_[a-z]+)*$`)
+	var walk func(path string, v any, n *int)
+	walk = func(path string, v any, n *int) {
+		m, ok := v.(map[string]any)
+		if !ok {
+			return
+		}
+		for k, x := range m {
+			*n++
+			if !snake.MatchString(k) {
+				t.Errorf("%s: key %q is not snake_case", path, k)
+			}
+			walk(path+"."+k, x, n)
+		}
+	}
+	origin := map[string]string{"Origin": "https://shop.example.com"}
+	ct := s.clientToken("c1")
+	for _, c := range []struct{ method, path string }{
+		{"POST", "/v1/client/gates/signup/check"},
+		{"GET", "/v1/client/documents/terms"},
+	} {
+		var body any
+		if c.method == "POST" {
+			body = map[string]any{}
+		}
+		st, res := apiCall(t, s.e.srv.URL, ct, c.method, c.path, body, origin)
+		if st != 200 {
+			t.Fatalf("%s %s: %d %v", c.method, c.path, st, res)
+		}
+		n := 0
+		walk(c.path+" theme", res["theme"], &n)
+		if want := 2 + 2*len(all) + 2; n != want { // light, dark, their tokens, corner_radius, font_family
+			t.Errorf("%s: %d theme keys, want %d: %s", c.path, n, want, themeOf(t, res))
+		}
 	}
 }

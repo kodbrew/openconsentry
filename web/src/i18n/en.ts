@@ -725,16 +725,16 @@ export const en = {
   'appearance.contrastLine': '{fg} on {bg}: {ratio}:1, needs {min}:1',
   'appearance.contrastNote': 'You can still save. The SDKs show these colours as they are and print a warning in debug builds.',
   'appearance.token.accent': 'Accent',
-  'appearance.token.accentForeground': 'Text on accent',
+  'appearance.token.accent_foreground': 'Text on accent',
   'appearance.token.background': 'Background',
   'appearance.token.surface': 'Surface',
   'appearance.token.text': 'Text',
-  'appearance.token.secondaryText': 'Secondary text',
+  'appearance.token.secondary_text': 'Secondary text',
   'appearance.token.border': 'Control border',
   'appearance.token.error': 'Error',
-  'appearance.token.disabledFill': 'disabled button',
-  'appearance.token.subtleFill': 'subtle fill',
-  'appearance.token.errorSurface': 'error banner',
+  'appearance.token.disabled_fill': 'disabled button',
+  'appearance.token.subtle_fill': 'subtle fill',
+  'appearance.token.error_surface': 'error banner',
 } as const
 
 export type MessageKey = keyof typeof en

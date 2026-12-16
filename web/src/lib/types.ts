@@ -33,11 +33,11 @@ export interface Workspace {
 /** The colour tokens of one mode, each "#RRGGBB"; a missing key uses the SDK default. */
 export interface ThemeColors {
   accent?: string
-  accentForeground?: string
+  accent_foreground?: string
   background?: string
   surface?: string
   text?: string
-  secondaryText?: string
+  secondary_text?: string
   border?: string
   error?: string
 }

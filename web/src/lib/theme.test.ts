@@ -8,7 +8,7 @@ const vectors = raw as unknown as {
   input: Record<string, string>
   tokens: Record<string, string>
   derived: Record<string, unknown>
-  failedChecks: string[]
+  failed_checks: string[]
 }[]
 
 describe('resolveTheme', () => {
@@ -20,9 +20,14 @@ describe('resolveTheme', () => {
       const th = resolveTheme(v.mode, v.input)
       expect(th.tokens).toEqual(v.tokens)
       expect(th.derived).toEqual(v.derived)
-      expect(th.failedChecks).toEqual(v.failedChecks)
+      expect(th.failedChecks).toEqual(v.failed_checks)
     })
   }
+  it('uses snake_case token names, as on the wire', () => {
+    for (const v of vectors) {
+      for (const k of [...Object.keys(v.input), ...Object.keys(v.tokens), ...Object.keys(v.derived)]) expect(k).toMatch(/^[a-z]+(_[a-z]+)*$/)
+    }
+  })
   it('passes every check with the defaults', () => {
     for (const mode of ['light', 'dark'] as const) expect(resolveTheme(mode).report.every((c) => c.ok)).toBe(true)
   })

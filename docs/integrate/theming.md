@@ -25,19 +25,21 @@ The **Preview** on the right draws the ready-made gate with your values, in ligh
 | Token | Light default | Dark default | Used for |
 | --- | --- | --- | --- |
 | `accent` | `#0E7A6D` | `#3FB9A7` | primary button, ticked box, links, focus ring, reading progress |
-| `accentForeground` | `#FFFFFF` | `#0E1222` | label and tick on `accent` |
+| `accent_foreground` | `#FFFFFF` | `#0E1222` | label and tick on `accent` |
 | `background` | `#F5F6F8` | `#0E1222` | page or dialog ground |
 | `surface` | `#FFFFFF` | `#151A2E` | cards, footer bar, reader |
 | `text` | `#18203A` | `#E8EBF3` | titles, body, checkbox labels |
-| `secondaryText` | `#596178` | `#9AA2B7` | intro, hint, version line, badge, progress, disabled label |
+| `secondary_text` | `#596178` | `#9AA2B7` | intro, hint, version line, badge, progress, disabled label |
 | `border` | `#7A8297` | `#66708C` | outlines of controls (checkbox, Read button, disabled Continue) |
 | `error` | `#B4233C` | `#F0758A` | error text, icon and banner |
-| `cornerRadius` | 8 | 8 | cards and buttons; dialogs get `r + 4`, checkboxes and badges `clamp(r / 2, 2, 6)` |
-| `fontFamily` | system font | system font | every text style |
+| `corner_radius` | 8 | 8 | cards and buttons; dialogs get `r + 4`, checkboxes and badges `clamp(r / 2, 2, 6)` |
+| `font_family` | system font | system font | every text style |
 
-Colours are `#RRGGBB`. `cornerRadius` is a number from 0 to 24, in dp, pt or px (the platform's unit). `fontFamily` is a font family name of at most 100 characters (letters, digits, spaces, dots, dashes and underscores).
+Colours are `#RRGGBB`. `corner_radius` is a number from 0 to 24, in dp, pt or px (the platform's unit). `font_family` is a font family name of at most 100 characters (letters, digits, spaces, dots, dashes and underscores).
 
-When you set `accent` without `accentForeground`, the foreground is chosen for you: white or Night (`#0E1222`), whichever contrasts more with the accent, or black if neither reaches 4.5:1.
+These are the names in the panel, in the API and in `sdk/theme-vectors.json`: every key is snake_case. In code, each SDK uses its platform's names for the same tokens (`accentForeground`, `secondaryText`, `cornerRadius`, `fontFamily` in TypeScript, Kotlin, Swift and Dart); see your platform's page.
+
+When you set `accent` without `accent_foreground`, the foreground is chosen for you: white or Night (`#0E1222`), whichever contrasts more with the accent, or black if neither reaches 4.5:1.
 
 ### Derived colours
 
@@ -45,13 +47,13 @@ These are computed from the tokens, never set directly. `mix(a, b, t)` mixes two
 
 | Derived | Rule |
 | --- | --- |
-| `accentPressed` | `mix(accent, shade, 0.15)`, where `shade` is black when the foreground is lighter than the accent, otherwise white |
-| `accentText` (links, "Read again") | `firstMix(accent, text, [surface, background], 4.5)` |
-| `accentLine` (focus ring, progress, edge of accent fills) | `firstMix(accent, text, [surface, background], 3)`. When it differs from `accent`, filled buttons and ticked boxes get a 1 px `accentLine` edge |
-| `disabledFill` | `mix(surface, text, 0.08)` |
-| `subtleFill` (badge, locked checkbox, skeleton, table header) | `mix(surface, text, 0.05)` |
+| `accent_pressed` | `mix(accent, shade, 0.15)`, where `shade` is black when the foreground is lighter than the accent, otherwise white |
+| `accent_text` (links, "Read again") | `firstMix(accent, text, [surface, background], 4.5)` |
+| `accent_line` (focus ring, progress, edge of accent fills) | `firstMix(accent, text, [surface, background], 3)`. When it differs from `accent`, filled buttons and ticked boxes get a 1 px `accent_line` edge |
+| `disabled_fill` | `mix(surface, text, 0.08)` |
+| `subtle_fill` (badge, locked checkbox, skeleton, table header) | `mix(surface, text, 0.05)` |
 | `divider` (card outlines, separators) | `mix(surface, border, 0.4)` |
-| `errorSurface` | `mix(surface, error, 0.08)` |
+| `error_surface` | `mix(surface, error, 0.08)` |
 | `scrim` (behind dialogs) | `text` at 40 % when the background is light, otherwise black at 60 % |
 
 So a bright brand colour still works: the button keeps your colour with a dark label, links turn into a darker shade of it, and the focus ring and edges stay readable. The repository's `sdk/theme-vectors.json` lists input themes and the exact colours every SDK derives from them; each SDK's tests and the panel's check against it.
@@ -88,14 +90,14 @@ The client's colours are never changed; only the derived colours adapt. Each the
 
 | Check | Minimum |
 | --- | --- |
-| `accentForeground` on `accent` | 4.5:1 |
+| `accent_foreground` on `accent` | 4.5:1 |
 | `text` on `surface` and on `background` | 4.5:1 |
-| `secondaryText` on `surface`, `background`, `disabledFill` and `subtleFill` | 4.5:1 |
+| `secondary_text` on `surface`, `background`, `disabled_fill` and `subtle_fill` | 4.5:1 |
 | `border` on `surface` and on `background` | 3:1 |
-| `error` on `surface` and on `errorSurface` | 4.5:1 |
+| `error` on `surface` and on `error_surface` | 4.5:1 |
 
 - In the panel, a failed check shows as a warning under the colours. It never stops you from saving.
-- In debug builds, each SDK logs one warning per failed check when the theme resolves, for example `[OpenConsentry] theme: accentForeground on accent is 2.15:1, needs 4.5:1`. Release builds stay silent and draw what was given.
+- In debug builds, each SDK logs one warning per failed check when the theme resolves, for example `[OpenConsentry] theme: accent_foreground on accent is 2.15:1, needs 4.5:1`. Release builds stay silent and draw what was given.
 - Every SDK exports the check (`OpenConsentryTheme.validate()`), so you can assert it in your own tests.
 
 ## Scrolling to the end

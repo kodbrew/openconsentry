@@ -98,7 +98,7 @@ The response:
 
 | Key | |
 |---|---|
-| `light`, `dark` | The colour tokens set for that mode, each `#RRGGBB`: `accent`, `accentForeground`, `background`, `surface`, `text`, `secondaryText`, `border`, `error`. A mode with nothing set is left out. |
+| `light`, `dark` | The colour tokens set for that mode, each `#RRGGBB`: `accent`, `accent_foreground`, `background`, `surface`, `text`, `secondary_text`, `border`, `error`. A mode with nothing set is left out. |
 | `corner_radius` | A number from 0 to 24 (dp, pt or px). |
 | `font_family` | A font family name the app must already have; it is never downloaded. |
 

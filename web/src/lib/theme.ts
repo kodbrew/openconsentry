@@ -8,27 +8,27 @@ export type ThemeMode = 'light' | 'dark'
 
 export type Tokens = Required<ThemeColors>
 
-export const tokenNames = ['accent', 'accentForeground', 'background', 'surface', 'text', 'secondaryText', 'border', 'error'] as const
+export const tokenNames = ['accent', 'accent_foreground', 'background', 'surface', 'text', 'secondary_text', 'border', 'error'] as const
 export type TokenName = (typeof tokenNames)[number]
 
 export const OC_THEME: { light: Tokens; dark: Tokens; cornerRadius: number; fontFamily: string | null } = {
   light: {
     accent: '#0E7A6D', // Seal
-    accentForeground: '#FFFFFF',
+    accent_foreground: '#FFFFFF',
     background: '#F5F6F8', // Paper
     surface: '#FFFFFF', // Sheet
     text: '#18203A', // Ink
-    secondaryText: '#596178',
+    secondary_text: '#596178',
     border: '#7A8297',
     error: '#B4233C', // Rose
   },
   dark: {
     accent: '#3FB9A7', // Seal Light
-    accentForeground: '#0E1222', // Night
+    accent_foreground: '#0E1222', // Night
     background: '#0E1222', // Night
     surface: '#151A2E',
     text: '#E8EBF3', // Mist
-    secondaryText: '#9AA2B7',
+    secondary_text: '#9AA2B7',
     border: '#66708C',
     error: '#F0758A',
   },
@@ -85,18 +85,18 @@ function autoForeground(accent: string): string {
 }
 
 export interface Derived {
-  accentPressed: string
-  accentText: string
-  accentLine: string
-  disabledFill: string
-  disabledText: string
-  disabledOutline: string
-  subtleFill: string
+  accent_pressed: string
+  accent_text: string
+  accent_line: string
+  disabled_fill: string
+  disabled_text: string
+  disabled_outline: string
+  subtle_fill: string
   divider: string
-  errorSurface: string
+  error_surface: string
   scrim: { color: string; alpha: number }
-  /** The accent fill is under 3:1 on its ground: draw a 1 px accentLine edge. */
-  accentNeedsEdge: boolean
+  /** The accent fill is under 3:1 on its ground: draw a 1 px accent_line edge. */
+  accent_needs_edge: boolean
 }
 
 export interface Check {
@@ -111,7 +111,7 @@ export interface ResolvedTheme {
   tokens: Tokens
   derived: Derived
   report: Check[]
-  /** One line per failed check, e.g. "accentForeground on accent 2.15:1 < 4.5:1". */
+  /** One line per failed check, e.g. "accent_foreground on accent 2.15:1 < 4.5:1". */
   failedChecks: string[]
   radius: number
   fontFamily: string | null
@@ -121,17 +121,17 @@ export interface ResolvedTheme {
 export type ThemeInput = ThemeColors & { cornerRadius?: number; fontFamily?: string | null }
 
 const checks: [string, string, number][] = [
-  ['accentForeground', 'accent', 4.5],
+  ['accent_foreground', 'accent', 4.5],
   ['text', 'surface', 4.5],
   ['text', 'background', 4.5],
-  ['secondaryText', 'surface', 4.5],
-  ['secondaryText', 'background', 4.5],
-  ['secondaryText', 'disabledFill', 4.5],
-  ['secondaryText', 'subtleFill', 4.5],
+  ['secondary_text', 'surface', 4.5],
+  ['secondary_text', 'background', 4.5],
+  ['secondary_text', 'disabled_fill', 4.5],
+  ['secondary_text', 'subtle_fill', 4.5],
   ['border', 'surface', 3],
   ['border', 'background', 3],
   ['error', 'surface', 4.5],
-  ['error', 'errorSurface', 4.5],
+  ['error', 'error_surface', 4.5],
 ]
 
 /** Resolves one mode: the defaults overlaid with the given tokens, then the derived colours and the contrast checks. */
@@ -141,21 +141,21 @@ export function resolveTheme(mode: ThemeMode, custom: ThemeInput = {}): Resolved
     const v = custom[k]
     if (v) t[k] = v.toUpperCase()
   }
-  if (custom.accent && !custom.accentForeground) t.accentForeground = autoForeground(t.accent)
-  const shade = luminance(t.accentForeground) > luminance(t.accent) ? '#000000' : '#FFFFFF'
-  const accentLine = firstMix(t.accent, t.text, [t.surface, t.background], 3)
+  if (custom.accent && !custom.accent_foreground) t.accent_foreground = autoForeground(t.accent)
+  const shade = luminance(t.accent_foreground) > luminance(t.accent) ? '#000000' : '#FFFFFF'
+  const accent_line = firstMix(t.accent, t.text, [t.surface, t.background], 3)
   const d: Derived = {
-    accentPressed: mix(t.accent, shade, 0.15),
-    accentText: firstMix(t.accent, t.text, [t.surface, t.background], 4.5),
-    accentLine,
-    disabledFill: mix(t.surface, t.text, 0.08),
-    disabledText: t.secondaryText,
-    disabledOutline: t.border,
-    subtleFill: mix(t.surface, t.text, 0.05),
+    accent_pressed: mix(t.accent, shade, 0.15),
+    accent_text: firstMix(t.accent, t.text, [t.surface, t.background], 4.5),
+    accent_line,
+    disabled_fill: mix(t.surface, t.text, 0.08),
+    disabled_text: t.secondary_text,
+    disabled_outline: t.border,
+    subtle_fill: mix(t.surface, t.text, 0.05),
     divider: mix(t.surface, t.border, 0.4),
-    errorSurface: mix(t.surface, t.error, 0.08),
+    error_surface: mix(t.surface, t.error, 0.08),
     scrim: luminance(t.background) > 0.5 ? { color: t.text, alpha: 0.4 } : { color: '#000000', alpha: 0.6 },
-    accentNeedsEdge: accentLine !== t.accent,
+    accent_needs_edge: accent_line !== t.accent,
   }
   const all: Record<string, string> = { ...t, ...(d as unknown as Record<string, string>) }
   const report = checks.map(([fg, bg, min]) => {
@@ -185,20 +185,20 @@ export function themeVars(th: ResolvedTheme): Record<string, string> {
   const system = "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, system-ui, sans-serif"
   return {
     '--oc-accent': t.accent,
-    '--oc-accent-fg': t.accentForeground,
+    '--oc-accent-fg': t.accent_foreground,
     '--oc-background': t.background,
     '--oc-surface': t.surface,
     '--oc-text': t.text,
-    '--oc-secondary': t.secondaryText,
+    '--oc-secondary': t.secondary_text,
     '--oc-border': t.border,
     '--oc-error': t.error,
-    '--oc-accent-pressed': d.accentPressed,
-    '--oc-accent-text': d.accentText,
-    '--oc-accent-line': d.accentLine,
-    '--oc-disabled': d.disabledFill,
-    '--oc-subtle': d.subtleFill,
+    '--oc-accent-pressed': d.accent_pressed,
+    '--oc-accent-text': d.accent_text,
+    '--oc-accent-line': d.accent_line,
+    '--oc-disabled': d.disabled_fill,
+    '--oc-subtle': d.subtle_fill,
     '--oc-divider': d.divider,
-    '--oc-error-surface': d.errorSurface,
+    '--oc-error-surface': d.error_surface,
     '--oc-scrim': `rgba(${r},${g},${b},${d.scrim.alpha})`,
     '--oc-r': `${th.radius}px`,
     '--oc-rs': `${Math.max(2, Math.min(6, th.radius / 2))}px`,
