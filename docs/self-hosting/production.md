@@ -8,7 +8,21 @@ Gates fail closed. If OpenConsentry or its database is down, the steps it protec
 
 ## The image
 
-The repository has no published image yet, so build it:
+Each release is published to GitHub Container Registry for `linux/amd64` and `linux/arm64`, signed with cosign. Pin a version; there is no `latest` tag:
+
+```sh
+docker pull ghcr.io/kodbrew/openconsentry:0.1.0
+```
+
+Check that the image was built by this repository's release workflow before you run it. This needs cosign v3 or later; v2 cannot read the signature format and reports "no signatures found".
+
+```sh
+cosign verify ghcr.io/kodbrew/openconsentry:0.1.0 \
+  --certificate-identity-regexp '^https://github.com/kodbrew/openconsentry/.github/workflows/release-image.yml@refs/tags/v' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
+
+To build it yourself instead:
 
 ```sh
 git clone https://github.com/kodbrew/openconsentry
@@ -16,7 +30,7 @@ cd openconsentry
 docker build -t openconsentry:0.1.0 --build-arg VERSION=0.1.0 .
 ```
 
-Or `make image`. The image is a static binary on `distroless/static`, runs as a non-root user, listens on 8080 and has no shell. Its built-in health check probes `/readyz`. Push it to your own registry if you run more than one host.
+Or `make image`. The image is a static binary on `distroless/static`, runs as a non-root user, listens on 8080 and has no shell. Its built-in health check probes `/readyz`. If you build it yourself, push it to your own registry when you run more than one host.
 
 ## Layout
 
@@ -91,7 +105,7 @@ services:
     networks: [internal]
 
   openconsentry:
-    image: openconsentry:0.1.0
+    image: ghcr.io/kodbrew/openconsentry:0.1.0
     restart: unless-stopped
     depends_on:
       postgres: { condition: service_healthy }

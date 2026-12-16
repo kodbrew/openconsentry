@@ -30,7 +30,7 @@ git push origin v0.2.0
 
 There is no `latest` tag: deployments pin a version. Like the npm workflow it is switched off until the repository variable `IMAGE_PUBLISH_ENABLED` is `true`.
 
-Anyone can check that an image was built by this repository's workflow:
+Anyone can check that an image was built by this repository's workflow. The release workflow signs with cosign v3, so verifying needs cosign v3 or later; v2 reports "no signatures found".
 
 ```sh
 cosign verify ghcr.io/kodbrew/openconsentry:0.2.0 \
