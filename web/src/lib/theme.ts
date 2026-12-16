@@ -134,7 +134,10 @@ const checks: [string, string, number][] = [
   ['error', 'error_surface', 4.5],
 ]
 
-/** Resolves one mode: the defaults overlaid with the given tokens, then the derived colours and the contrast checks. */
+/**
+ * Resolves one mode: the defaults overlaid with the given tokens (one level, or levels merged with `mergeLevels`),
+ * then the derived colours and the contrast checks. An accent without a foreground gets the auto foreground.
+ */
 export function resolveTheme(mode: ThemeMode, custom: ThemeInput = {}): ResolvedTheme {
   const t: Tokens = { ...OC_THEME[mode] }
   for (const k of tokenNames) {
@@ -170,6 +173,27 @@ export function resolveTheme(mode: ThemeMode, custom: ThemeInput = {}): Resolved
     radius: custom.cornerRadius ?? OC_THEME.cornerRadius,
     fontFamily: custom.fontFamily || OC_THEME.fontFamily,
   }
+}
+
+/**
+ * Merges the colour levels of one mode, highest first (code, then the server): the first level that sets a
+ * token wins. `accent` and `accent_foreground` are one pair: `accent_foreground` is taken only from the level
+ * that gave the accent or a higher one; a lower level's foreground is dropped, and `resolveTheme` computes one
+ * for the accent in effect. The panel's preview has the server level only; the vector tests pass both.
+ */
+export function mergeLevels(...levels: (ThemeColors | null | undefined)[]): ThemeColors {
+  const out: ThemeColors = {}
+  let accentSet = false
+  for (const level of levels) {
+    if (!level) continue
+    for (const k of tokenNames) {
+      if (!level[k] || out[k]) continue
+      if (k === 'accent_foreground' && accentSet) continue
+      out[k] = level[k]
+    }
+    if (level.accent) accentSet = true
+  }
+  return out
 }
 
 /** The input for one mode from a workspace appearance (the server's `theme`). */
