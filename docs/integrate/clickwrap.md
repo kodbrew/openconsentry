@@ -38,47 +38,65 @@ Your app draws the sentence itself, right next to the button and before the cust
 
 Use the button's exact words in the sentence, and send the same words as `action_label`. Link every document, and remember which ones the customer opened in this session.
 
-A paywall in React, with the browser client from [`@openconsentry/react`](web.md):
+A paywall in React, with the browser client from [`@openconsentry/react`](web.md#purchase-buttons-clickwrap). `res` is the gate check (`client.checkGate('checkout')`), and a `<DocumentReader client={client} />` is mounted once in the app:
 
 ```tsx
-function Paywall({ terms, privacy }: { terms: DocumentView; privacy: DocumentView }) {
+import { clickwrapDocuments, ConsentRequiresExplicitError, type ConsentDocument, type GateResult } from '@openconsentry/react'
+
+function Paywall({ res }: { res: GateResult }) {
   const buy = 'Satın al'
+  const docs = clickwrapDocuments(res) // the pending contracts and notices
   return (
     <div>
       <button onClick={() => void purchase()}>{buy}</button>
-      <p className="legal">
-        “{buy}” düğmesine dokunarak şu metinleri kabul etmiş olursunuz:{' '}
-        <DocLink doc={terms} />, <DocLink doc={privacy} />.
-      </p>
+      {docs.length > 0 && (
+        <p className="legal">
+          “{buy}” düğmesine dokunarak şu metinleri kabul etmiş olursunuz:{' '}
+          {docs.map((d, i) => (
+            <span key={d.document}>
+              {i > 0 && ', '}
+              <DocLink doc={d} />
+            </span>
+          ))}
+          .
+        </p>
+      )}
     </div>
   )
 
   async function purchase() {
-    await client.recordClickwrap('checkout', { actionLabel: buy, surface: 'paywall' })
+    try {
+      await client.recordClickwrap(res, { actionLabel: buy, surface: 'paywall' })
+    } catch (e) {
+      if (e instanceof ConsentRequiresExplicitError) return showConsentGate(e.documents)
+      throw e
+    }
     // … then complete the purchase
   }
 }
 
-function DocLink({ doc }: { doc: DocumentView }) {
+function DocLink({ doc }: { doc: ConsentDocument }) {
   return (
     <a
-      href={client.documentUrl(doc.document) ?? '#'}
+      href={doc.public_url ?? '#'}
       onClick={(e) => {
         e.preventDefault()
-        void client.openDocument(doc.document)
+        // The exact text being accepted: the pending version, in its language.
+        void client.openDocument(doc.document, { version: doc.version, language: doc.language })
       }}
     >
-      {doc.name}
+      {doc.title}
     </a>
   )
 }
 ```
 
-- `openDocument(key)` shows the document in the SDK's own reader and notes that the customer opened it.
-- `documentUrl(key)` is the document's `public_url`, or `null` while its public link is off or the server has no `OC_PUBLIC_URL`; open the document in your app's reader then. Here it is the link's address, so the link still works in a new tab.
-- `recordClickwrap(gate, …)` records the gate's pending contracts and notices, with the documents opened in this session. If the gate also has pending consent documents, it throws instead of recording: ask for those separately, for example with `<ConsentGate>`.
+- `clickwrapDocuments(res)` is the gate's pending contracts and notices; `explicitDocuments(res)` the pending documents that need explicit consent.
+- `openDocument(key, { version, language })` shows the document in the SDK's reader and notes that the customer opened it.
+- `public_url` (also `await client.documentUrl(key)`) is the document's public page, or `null` while its public link is off or the server has no `OC_PUBLIC_URL`; open the document in the SDK's reader then. Here it is the link's address, so the link still works in a new tab.
+- `recordClickwrap(res, …)` records the gate's pending contracts and notices, with the documents opened in this session. If the gate also has pending consent documents, it throws `ConsentRequiresExplicitError` instead of recording: ask for those separately, for example with `<ConsentGate>`.
 
-These SDK calls come with the SDK releases that add clickwrap (`@openconsentry/react` 0.2.0 and the mobile SDKs' first releases). Without an SDK, record the acceptance yourself when the button is pressed, with the versions and fingerprints from the gate check:
+These SDK calls come with the SDK releases that add clickwrap (`@openconsentry/react` and `@openconsentry/react-native` 0.2.0, and the mobile SDKs' first releases). The [React](web.md#purchase-buttons-clickwrap) and [React Native](mobile.md#purchase-buttons-clickwrap) guides have the details. Without an SDK, record the acceptance yourself when the button is pressed, with the versions and fingerprints from the gate check:
 
 ```http
 POST /v1/client/consents

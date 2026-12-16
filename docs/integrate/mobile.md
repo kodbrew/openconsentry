@@ -58,7 +58,7 @@ export function SignupScreen() {
 }
 ```
 
-`createClient` is `createBrowserClient` from `@openconsentry/react`, re-exported. When `token` is a function, an expired token is replaced once and the call retried.
+`createClient` is `createBrowserClient` from `@openconsentry/react`, re-exported. When `token` is a function, an expired token is replaced once and the call retried. An error your function throws is passed on; it is retried once only when it is a network error or a timeout.
 
 ### How it behaves
 
@@ -96,6 +96,96 @@ const res = await oc.checkGate('signup', { customer: user.id }).catch(() => null
 if (!isAllowed(res)) return reply.code(409).send({ error: 'consent_required' })
 ```
 
+## Open a single document
+
+To show one document anywhere in the app, for example the terms from a settings screen, mount a `<DocumentReader>` once and call `client.openDocument`:
+
+```tsx
+import { DocumentReader, labelsTr } from '@openconsentry/react-native'
+
+// Once, next to your navigator:
+<DocumentReader client={client} labels={labelsTr} accentColor="#1f4fd1" />
+
+// Anywhere:
+<Pressable onPress={() => client.openDocument('terms').catch(showError)}>
+  <Text>Kullanım koşulları</Text>
+</Pressable>
+```
+
+`openDocument(key, { version?, language? })` fetches the document with `getDocument` and shows it in the gate's full-screen reader: the title, **Close** (`labels.close`) and the text, with no accept button. It rejects when the fetch fails (nothing is shown then) or when no `<DocumentReader>` for this client is mounted, and resolves when the reader closes. Once the reader is on screen, the key is added to `client.openedDocuments`, which [clickwrap](#purchase-buttons-clickwrap) reports.
+
+Without the reader, `getDocument` returns the document as the customer would read it: `body_html`, `category`, `public_url`, and `versions` (every version in effect, newest first, with its languages):
+
+```ts
+const terms = await client.getDocument('terms', { language: 'en' })
+const url = await client.documentUrl('terms') // the public web page, or null
+```
+
+`documentUrl` is `null` while the document's public link is off or the server has no `OC_PUBLIC_URL`.
+
+## Purchase buttons (clickwrap)
+
+Each document has a `category`: `consent`, `contract` or `notice` (constants in `DocumentCategory`). Contracts (terms of use, a sales contract) and notices (a privacy notice) may be accepted by tapping a purchase button with the documents named next to it. Consent (for example marketing, KVKK explicit consent) never may: ask for it with `ConsentGate`. A document without a category counts as consent. The [clickwrap guide](./clickwrap) explains when to use it and what the evidence shows.
+
+Your app draws the sentence next to the button, from the gate's pending contracts and notices, with each name as a link:
+
+```tsx
+import { clickwrapDocuments, ConsentRequiresExplicitError, type GateResult } from '@openconsentry/react-native'
+import { Pressable, Text, View } from 'react-native'
+
+function Paywall({ res }: { res: GateResult }) {
+  // res is client.checkGate('paywall'); these are the documents the button accepts.
+  const docs = clickwrapDocuments(res)
+
+  async function subscribe() {
+    try {
+      await client.recordClickwrap(res, { actionLabel: 'Subscribe', surface: 'paywall' })
+    } catch (e) {
+      // e.documents need explicit consent: show them with ConsentGate, then check again.
+      if (e instanceof ConsentRequiresExplicitError) return askForConsent(e.documents)
+      throw e
+    }
+    await startPurchase()
+  }
+
+  return (
+    <View>
+      <Pressable accessibilityRole="button" onPress={() => void subscribe()}>
+        <Text>Subscribe</Text>
+      </Pressable>
+      {docs.length > 0 && (
+        <Text style={{ fontSize: 13 }}>
+          By tapping Subscribe you agree to{' '}
+          {docs.map((d, i) => (
+            <Text key={d.document}>
+              {i > 0 && (i === docs.length - 1 ? ' and ' : ', ')}
+              <Text
+                accessibilityRole="link"
+                style={{ textDecorationLine: 'underline' }}
+                // The exact text being accepted: the pending version, in its language.
+                onPress={() => void client.openDocument(d.document, { version: d.version, language: d.language })}
+              >
+                {d.title}
+              </Text>
+            </Text>
+          ))}
+          .
+        </Text>
+      )}
+    </View>
+  )
+}
+```
+
+To open the public page in the browser instead, use `Linking.openURL(d.public_url)` when it is not `null`; only the SDK's reader counts the document as opened.
+
+`recordClickwrap(res, { actionLabel, surface, language?, idempotencyKey?, metadata? })`:
+- accepts the gate's pending contracts and notices (`clickwrapDocuments(res)`) and sends a `presentation`: `method: 'clickwrap'`, the button's `action_label` (at most 80 characters, exactly as shown), the `surface` (at most 40 characters of `a-z`, `0-9`, `_` and `-`) and `opened_documents`;
+- with nothing to accept, sends nothing and returns an empty receipt;
+- throws `ConsentRequiresExplicitError` (with `documents`, the keys) before sending anything when the gate also has pending consent documents (`explicitDocuments(res)`). The server's `422 consent_requires_explicit` is thrown as the same error.
+
+`opened_documents` comes from `client.openedDocuments`: the documents opened with `openDocument` on this client object, in the order first opened. Only keys among the accepted documents are sent. If you show documents in your own reader, call `client.markDocumentOpened(key)` once one is on screen; `client.resetOpenedDocuments()` forgets them, for example when another person signs in.
+
 ## Without the component
 
-`createClient` also gives you `checkGate`, `record`, `withdraw` and `status`, so you can build your own screens. See [Your own consent screen](./custom-ui). Note that the HTML in `body_html` is sanitized by the server, but a React Native `Text` cannot render it; use a `WebView` as the package does.
+`createClient` also gives you `checkGate`, `record`, `withdraw`, `status`, `getDocument` and `documentUrl`, so you can build your own screens. See [Your own consent screen](./custom-ui). Note that the HTML in `body_html` is sanitized by the server, but a React Native `Text` cannot render it; use a `WebView` as the package does.
