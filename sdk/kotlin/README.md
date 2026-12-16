@@ -86,6 +86,8 @@ oc.record(new RecordInput(userId, decisions, "checkout"));
 
 Fields use Kotlin names (`versionId`, `bodyHtml`); on the wire they are the API's JSON names (`version_id`, `body_html`). Times are RFC 3339 strings in UTC, as the server sends them.
 
+A gate check also carries `theme` (the workspace's Appearance for the consent screens, only the values set in the panel, as a `ConsentTheme`) and `requireScrollToEnd` (the gate's scroll setting); `getDocument` carries `theme` too. A malformed theme value is left out and never fails the call. `Presentation` takes `scrolledDocuments` and `scrollRequired` for a consent screen that tracks scrolling; see [Theming](https://kodbrew.github.io/openconsentry/integrate/theming).
+
 ## In an app
 
 Never put a secret key in an app. Your backend issues a client token for the signed-in user with `createClientToken`; the app fetches it and uses `ConsentClient`. Give a function that fetches a token: when a token expires (401), the client fetches a new one once and retries.
