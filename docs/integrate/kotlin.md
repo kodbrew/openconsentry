@@ -151,7 +151,7 @@ terms.versions?.forEach { println("v${it.version} from ${it.effectiveAt}: ${it.l
 val url: String? = client.documentUrl("terms")
 ```
 
-On Android, `openDocument` in the Android SDK (`openconsentry-android`) shows the document in the SDK's reader and remembers that the customer opened it.
+On Android, the Android SDK (`openconsentry-android`) shows the document in its reader: get a `DocumentReader` with `rememberDocumentReader(client)`, put `DocumentReaderSheet(reader)` on the screen and call `reader.openDocument("terms")`. The reader also remembers that the customer opened it.
 
 ## Purchase buttons (clickwrap)
 
@@ -163,8 +163,8 @@ Your app draws the sentence next to the button, from the gate's pending contract
 val res = client.checkGate("paywall", language = "en")
 val docs = clickwrapDocuments(res) // the pending contracts and notices
 // "By tapping Subscribe you agree to Terms of use and Privacy notice."
-// Each name opens the document: in the Android reader with openDocument,
-// or on the web with client.documentUrl(doc.document).
+// Each name opens the document: on Android with reader.openDocument(doc.document),
+// or in a browser at client.documentUrl(doc.document).
 
 // When the button is tapped:
 try {
