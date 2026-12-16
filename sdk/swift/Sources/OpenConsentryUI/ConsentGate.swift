@@ -62,7 +62,7 @@ public struct ConsentGate<Content: View, Loading: View>: View {
 
     public var body: some View {
         Group {
-            switch model.state {
+            switch model.displayState(for: key) {
             case .allowed:
                 content
             case .loading:
@@ -81,7 +81,7 @@ public struct ConsentGate<Content: View, Loading: View>: View {
                 ConsentForm(model: model, labels: labels, color: accentColor) { configure() }
             }
         }
-        .task(id: Key(client: ObjectIdentifier(client), gate: gate, language: language, offerOptional: offerOptional)) {
+        .task(id: key) {
             configure()
             await model.check()
         }
@@ -98,11 +98,9 @@ public struct ConsentGate<Content: View, Loading: View>: View {
         model.onError = onError
     }
 
-    private struct Key: Hashable {
-        let client: ObjectIdentifier
-        let gate: String
-        let language: String?
-        let offerOptional: Bool
+    /// What the gate shows a state for; a state made for other values is not shown.
+    private var key: ConsentGateModel.Key {
+        ConsentGateModel.Key(client: ObjectIdentifier(client), gate: gate, language: language, offerOptional: offerOptional)
     }
 }
 

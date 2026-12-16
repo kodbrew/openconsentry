@@ -322,4 +322,40 @@ final class ConsentGateModelTests: XCTestCase {
         XCTAssertNotEqual(m.state, .allowed)
         XCTAssertTrue(allowed.isEmpty)
     }
+
+    func testAllowForAnotherClientIsNeverShown() async throws {
+        serve(check: { .respond(200, Fixtures.allow) })
+        let m = model()
+        await m.check()
+        XCTAssertEqual(m.displayState(for: m.key), .allowed)
+
+        // The view now has another client (another signed-in customer); its
+        // body runs before the task that hands the client to the model.
+        let other = try ConsentClient(baseURL: URL(string: "https://consent.example.com")!, token: "oc_ct_other",
+                                      session: StubProtocol.session())
+        let viewKey = ConsentGateModel.Key(client: ObjectIdentifier(other), gate: m.gate, language: m.language,
+                                           offerOptional: m.offerOptional)
+        XCTAssertEqual(m.displayState(for: viewKey), .loading)
+        for changed in [
+            ConsentGateModel.Key(client: ObjectIdentifier(m.client), gate: "checkout", language: m.language, offerOptional: false),
+            ConsentGateModel.Key(client: ObjectIdentifier(m.client), gate: m.gate, language: "tr", offerOptional: false),
+            ConsentGateModel.Key(client: ObjectIdentifier(m.client), gate: m.gate, language: m.language, offerOptional: true),
+        ] {
+            XCTAssertEqual(m.displayState(for: changed), .loading)
+        }
+    }
+
+    func testReturningToAGateChecksAgain() async {
+        serve(check: { .respond(200, Fixtures.allow) })
+        let m = model()
+        await m.check()
+        let signup = m.key
+        m.gate = "checkout"
+        await m.check()
+        XCTAssertEqual(m.displayState(for: signup), .loading, "no cached allow for the earlier gate")
+        m.gate = "signup"
+        await m.check()
+        XCTAssertEqual(m.displayState(for: signup), .allowed)
+        XCTAssertEqual(StubProtocol.requests.count, 3)
+    }
 }
