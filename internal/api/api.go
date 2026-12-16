@@ -217,6 +217,7 @@ type publicDocument struct {
 	DocumentID  uuid.UUID  `json:"document_id"`
 	Name        string     `json:"name"`
 	Kind        string     `json:"kind"`
+	Category    string     `json:"category"`
 	VersionID   uuid.UUID  `json:"version_id"`
 	Version     int        `json:"version"`
 	EffectiveAt *time.Time `json:"effective_at"`
@@ -237,7 +238,7 @@ func (s *Server) publicDoc(ctx context.Context, sc consent.Scope, d store.Docume
 		return publicDocument{}, err
 	}
 	c, _ := store.PickContent(cs, consent.NormalizeLanguage(sc.Workspace, lang), sc.Workspace.DefaultLanguage)
-	p := publicDocument{Document: d.Key, DocumentID: d.ID, Name: d.Name, Kind: d.Kind, VersionID: v.ID, Version: v.Number,
+	p := publicDocument{Document: d.Key, DocumentID: d.ID, Name: d.Name, Kind: d.Kind, Category: d.Category, VersionID: v.ID, Version: v.Number,
 		EffectiveAt: v.EffectiveAt, PublishedAt: v.PublishedAt, Backdated: v.Backdated, Language: c.Language, Languages: v.Languages, Title: c.Title, SHA256: c.SHA256}
 	if body {
 		p.BodyHTML = c.BodyHTML

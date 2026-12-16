@@ -24,7 +24,7 @@ import { del, get, patch, post } from '@/lib/api'
 import { useWsApi } from '@/lib/ws'
 import { can, useWorkspace } from '@/lib/session'
 import { languageName } from '@/lib/languages'
-import type { Content, Document, DocumentDetail, Role, Version } from '@/lib/types'
+import type { Category, Content, Document, DocumentDetail, Role, Version } from '@/lib/types'
 import { useI18n } from '@/i18n'
 import { cn } from '@/lib/utils'
 import { PageHeader } from '@/components/shell'
@@ -42,6 +42,7 @@ import { LanguageTabs } from '@/components/doc/language-tabs'
 import { PublishDialog } from '@/components/doc/publish-dialog'
 import { CustomerPreview } from '@/components/doc/preview'
 import { Compare } from '@/components/doc/compare'
+import { CategoryBadge, CategorySelect } from '@/components/doc/category'
 import { MachineNotice, TranslateMenu, TranslateOptions, TranslateProgress, useMachineTranslation, useTranslateFlow } from '@/components/doc/translate'
 
 type UrlTab = 'edit' | 'read' | 'preview' | 'compare'
@@ -151,6 +152,7 @@ function DocumentWorkspace({ detail: d }: { detail: DocumentDetail }) {
         description={
           <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
             <Mono>{d.document.key}</Mono>
+            <CategoryBadge category={d.document.category} confirmed={!!d.document.category_confirmed_at} />
             {statusLine.map((s) => (
               <span key={s}>· {s}</span>
             ))}
@@ -926,21 +928,36 @@ function DocumentActions({ doc, role }: { doc: Document; role: Role }) {
             ))}
         </MenuContent>
       </Menu>
-      <EditDetails doc={doc} open={editing} onOpenChange={setEditing} onSaved={refresh} />
+      <EditDetails doc={doc} role={role} open={editing} onOpenChange={setEditing} onSaved={refresh} />
     </>
   )
 }
 
-function EditDetails({ doc, open, onOpenChange, onSaved }: { doc: Document; open: boolean; onOpenChange: (o: boolean) => void; onSaved: () => void }) {
+function EditDetails({
+  doc,
+  role,
+  open,
+  onOpenChange,
+  onSaved,
+}: {
+  doc: Document
+  role: Role
+  open: boolean
+  onOpenChange: (o: boolean) => void
+  onSaved: () => void
+}) {
   const { t } = useI18n()
   const api = useWsApi()
   const [name, setName] = useState(doc.name)
   const [kind, setKind] = useState(doc.kind)
   const [description, setDescription] = useState(doc.description)
+  const [category, setCategory] = useState<Category>(doc.category)
   const [err, setErr] = useState<unknown>(null)
+  // The category decides whether the document may be accepted with clickwrap, so only a publisher sets it.
+  const canCategorise = can(role, 'publisher')
   const save = async () => {
     try {
-      await patch(api.path(`/documents/${doc.id}`), { key: doc.key, name, kind, description })
+      await patch(api.path(`/documents/${doc.id}`), { key: doc.key, name, kind, description, ...(canCategorise ? { category } : {}) })
       onSaved()
       onOpenChange(false)
     } catch (e) {
@@ -966,6 +983,12 @@ function EditDetails({ doc, open, onOpenChange, onSaved }: { doc: Document; open
         <Field label={t('documents.name')}>{(id) => <Input id={id} value={name} onChange={(e) => setName(e.target.value)} />}</Field>
         <Field label={t('documents.key')} hint={t('doc.keyFixed')}>
           {(id) => <Input id={id} value={doc.key} disabled className="font-mono" />}
+        </Field>
+        <Field
+          label={t('category.label')}
+          hint={!canCategorise ? t('category.publisherOnly') : doc.category_confirmed_at ? t('category.hint') : t('category.confirmHint')}
+        >
+          {(id) => <CategorySelect id={id} value={category} onChange={setCategory} disabled={!canCategorise} />}
         </Field>
         <Field label={t('documents.kind')}>{(id) => <Input id={id} value={kind} onChange={(e) => setKind(e.target.value)} />}</Field>
         <Field label={t('documents.descriptionLabel')}>

@@ -647,6 +647,23 @@ export const en = {
   'admin.aiTranslationProviders': 'Available here: {providers}.',
   'admin.aiTranslationTurnedOn': 'AI translation is on for {name}',
   'admin.aiTranslationTurnedOff': 'AI translation is off for {name}',
+  // Document categories
+  'category.label': 'Category',
+  'category.hint': 'Decides how customers may accept this document.',
+  'category.confirmHint': 'Nobody has chosen a category for this document yet, so it counts as consent. Saving confirms the one you pick.',
+  'category.publisherOnly': 'Only publishers and admins can set the category.',
+  'category.consent': 'Consent',
+  'category.consentHint': 'Explicit consent or marketing permission. Always asked on its own, never with a purchase button.',
+  'category.contract': 'Contract',
+  'category.contractHint': 'Terms of use or a sales contract. Can be accepted with the button that completes an action (clickwrap).',
+  'category.notice': 'Notice',
+  'category.noticeHint': 'A privacy notice: read and acknowledged, not consented to. Can be shown with a clickwrap button.',
+  'category.unconfirmed': 'No category yet',
+  'category.banner': 'Mark your contracts and notices. Until you do, every document counts as consent and cannot be accepted with a purchase button.',
+  'category.bannerAction': 'Review documents ({n})',
+  'category.filterUnconfirmed': 'Documents without a category',
+  'category.allConfirmed': 'Every document has a category',
+  'category.allConfirmedHint': 'Contracts and notices can now be accepted with clickwrap where your app uses it.',
 } as const
 
 export type MessageKey = keyof typeof en

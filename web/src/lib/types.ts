@@ -64,6 +64,9 @@ export interface Content {
   sha256?: string
 }
 
+/** consent: explicit consent, never clickwrap. contract and notice: may be accepted with clickwrap. */
+export type Category = 'consent' | 'contract' | 'notice'
+
 export interface Document {
   id: string
   workspace_id: string
@@ -71,6 +74,9 @@ export interface Document {
   name: string
   kind: string
   description: string
+  category: Category
+  /** When an administrator last saved the category; null while it is the default it was given. */
+  category_confirmed_at: string | null
   created_at: string
   archived_at: string | null
 }
@@ -254,6 +260,7 @@ export interface DocumentView {
   document_id: string
   name: string
   kind: string
+  category: Category
   required: boolean
   status: 'accepted' | 'missing' | 'outdated' | 'declined' | 'withdrawn'
   version_id: string

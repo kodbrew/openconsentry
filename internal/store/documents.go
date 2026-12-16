@@ -25,21 +25,49 @@ func ValidKey(k string) bool { return keyRe.MatchString(k) }
 
 // Document is a legal text with versions.
 type Document struct {
-	ID          uuid.UUID  `json:"id"`
-	WorkspaceID uuid.UUID  `json:"workspace_id"`
-	Key         string     `json:"key"`
-	Name        string     `json:"name"`
-	Kind        string     `json:"kind"`
-	Description string     `json:"description"`
-	CreatedAt   time.Time  `json:"created_at"`
-	ArchivedAt  *time.Time `json:"archived_at"`
+	ID          uuid.UUID `json:"id"`
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	Key         string    `json:"key"`
+	Name        string    `json:"name"`
+	Kind        string    `json:"kind"`
+	Description string    `json:"description"`
+	// Category is consent, contract or notice; see the Category constants.
+	Category string `json:"category"`
+	// CategoryConfirmedAt is when an administrator last saved the category;
+	// nil while the document still has the default it was migrated with.
+	CategoryConfirmedAt *time.Time `json:"category_confirmed_at"`
+	CreatedAt           time.Time  `json:"created_at"`
+	ArchivedAt          *time.Time `json:"archived_at"`
 }
 
-const docCols = `id, workspace_id, key, name, kind, description, created_at, archived_at`
+// Document categories.
+const (
+	// CategoryConsent is explicit consent (KVKK açık rıza, marketing). It is
+	// never accepted through clickwrap.
+	CategoryConsent = "consent"
+	// CategoryContract is a contract such as terms of use or a sales contract.
+	// It may be accepted through clickwrap.
+	CategoryContract = "contract"
+	// CategoryNotice is a notice such as a privacy notice: acknowledged, not
+	// consented to. It may be shown through clickwrap.
+	CategoryNotice = "notice"
+)
+
+// ValidCategory reports whether c is a known document category.
+func ValidCategory(c string) bool {
+	return c == CategoryConsent || c == CategoryContract || c == CategoryNotice
+}
+
+const docCols = `id, workspace_id, key, name, kind, description, category, category_confirmed_at, created_at, archived_at`
+
+func docDest(d *Document) []any {
+	return []any{&d.ID, &d.WorkspaceID, &d.Key, &d.Name, &d.Kind, &d.Description, &d.Category, &d.CategoryConfirmedAt,
+		&d.CreatedAt, &d.ArchivedAt}
+}
 
 func scanDoc(r pgx.Row) (Document, error) {
 	var d Document
-	err := r.Scan(&d.ID, &d.WorkspaceID, &d.Key, &d.Name, &d.Kind, &d.Description, &d.CreatedAt, &d.ArchivedAt)
+	err := r.Scan(docDest(&d)...)
 	return d, err
 }
 
@@ -99,6 +127,9 @@ type DocumentInput struct {
 	Name        string `json:"name"`
 	Kind        string `json:"kind"`
 	Description string `json:"description"`
+	// Category, when given, sets the category and confirms it. Absent keeps
+	// the current one (consent for a new document), unconfirmed if it was.
+	Category *string `json:"category,omitempty"`
 }
 
 func (in *DocumentInput) normalize() error {
@@ -115,6 +146,9 @@ func (in *DocumentInput) normalize() error {
 	if len(in.Kind) > 60 || len(in.Description) > 1000 {
 		return apperr.Invalid("kind or description is too long")
 	}
+	if in.Category != nil && !ValidCategory(*in.Category) {
+		return apperr.Invalid("category must be consent, contract or notice")
+	}
 	return nil
 }
 
@@ -123,8 +157,9 @@ func (s *Store) CreateDocument(ctx context.Context, q Q, ws Workspace, in Docume
 	if err := in.normalize(); err != nil {
 		return Document{}, err
 	}
-	d, err := scanDoc(q.QueryRow(ctx, `INSERT INTO documents (workspace_id, key, name, kind, description)
-		VALUES ($1, $2, $3, $4, $5) RETURNING `+docCols, ws.ID, in.Key, in.Name, in.Kind, in.Description))
+	d, err := scanDoc(q.QueryRow(ctx, `INSERT INTO documents (workspace_id, key, name, kind, description, category, category_confirmed_at)
+		VALUES ($1, $2, $3, $4, $5, coalesce($6::text, 'consent'), CASE WHEN $6::text IS NULL THEN NULL ELSE now() END) RETURNING `+docCols,
+		ws.ID, in.Key, in.Name, in.Kind, in.Description, in.Category))
 	if isUnique(err) {
 		return d, apperr.Conflict("key_taken", "a document with this key already exists")
 	}
@@ -141,7 +176,8 @@ func (s *Store) CreateDocument(ctx context.Context, q Q, ws Workspace, in Docume
 	return d, err
 }
 
-// UpdateDocument changes name, kind and description. The key is immutable.
+// UpdateDocument changes name, kind and description, and the category when
+// given (which also confirms it). The key is immutable.
 func (s *Store) UpdateDocument(ctx context.Context, q Q, workspaceID, id uuid.UUID, in DocumentInput) (Document, error) {
 	cur, err := s.DocumentByID(ctx, q, workspaceID, id)
 	if err != nil {
@@ -151,8 +187,10 @@ func (s *Store) UpdateDocument(ctx context.Context, q Q, workspaceID, id uuid.UU
 	if err := in.normalize(); err != nil {
 		return cur, err
 	}
-	d, err := scanDoc(q.QueryRow(ctx, `UPDATE documents SET name = $3, kind = $4, description = $5
-		WHERE workspace_id = $1 AND id = $2 RETURNING `+docCols, workspaceID, id, in.Name, in.Kind, in.Description))
+	d, err := scanDoc(q.QueryRow(ctx, `UPDATE documents SET name = $3, kind = $4, description = $5,
+		category = coalesce($6::text, category),
+		category_confirmed_at = CASE WHEN $6::text IS NULL THEN category_confirmed_at ELSE now() END
+		WHERE workspace_id = $1 AND id = $2 RETURNING `+docCols, workspaceID, id, in.Name, in.Kind, in.Description, in.Category))
 	return d, notFound(err, "document")
 }
 
@@ -178,6 +216,13 @@ func (s *Store) SetDocumentArchived(ctx context.Context, q Q, workspaceID, id uu
 // DocumentByID loads a document of a workspace.
 func (s *Store) DocumentByID(ctx context.Context, q Q, workspaceID, id uuid.UUID) (Document, error) {
 	d, err := scanDoc(q.QueryRow(ctx, `SELECT `+docCols+` FROM documents WHERE workspace_id = $1 AND id = $2`, workspaceID, id))
+	return d, notFound(err, "document")
+}
+
+// LockDocumentRow loads a document of a workspace and locks its row until the
+// transaction ends, archived or not.
+func (s *Store) LockDocumentRow(ctx context.Context, q Q, workspaceID, id uuid.UUID) (Document, error) {
+	d, err := scanDoc(q.QueryRow(ctx, `SELECT `+docCols+` FROM documents WHERE workspace_id = $1 AND id = $2 FOR UPDATE`, workspaceID, id))
 	return d, notFound(err, "document")
 }
 
@@ -207,7 +252,7 @@ func (s *Store) ListDocuments(ctx context.Context, q Q, workspaceID uuid.UUID, i
 	}
 	docs, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (DocumentSummary, error) {
 		var d DocumentSummary
-		err := r.Scan(&d.ID, &d.WorkspaceID, &d.Key, &d.Name, &d.Kind, &d.Description, &d.CreatedAt, &d.ArchivedAt, &d.GateCount)
+		err := r.Scan(append(docDest(&d.Document), &d.GateCount)...)
 		return d, err
 	})
 	if err != nil {

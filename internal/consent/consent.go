@@ -50,10 +50,13 @@ const (
 
 // DocumentView is a document version as shown to an end user.
 type DocumentView struct {
-	Document    string    `json:"document"`
-	DocumentID  uuid.UUID `json:"document_id"`
-	Name        string    `json:"name"`
-	Kind        string    `json:"kind"`
+	Document   string    `json:"document"`
+	DocumentID uuid.UUID `json:"document_id"`
+	Name       string    `json:"name"`
+	Kind       string    `json:"kind"`
+	// Category is consent, contract or notice: whether the document may be
+	// accepted through clickwrap.
+	Category    string    `json:"category"`
 	Required    bool      `json:"required"`
 	Status      string    `json:"status"`
 	VersionID   uuid.UUID `json:"version_id"`
@@ -123,7 +126,8 @@ func (s *Service) resolveAt(ctx context.Context, q store.Q, ws store.Workspace, 
 
 func view(r resolvedDoc, required bool, status string, withBody bool) DocumentView {
 	v := DocumentView{
-		Document: r.doc.Key, DocumentID: r.doc.ID, Name: r.doc.Name, Kind: r.doc.Kind, Required: required, Status: status,
+		Document: r.doc.Key, DocumentID: r.doc.ID, Name: r.doc.Name, Kind: r.doc.Kind, Category: r.doc.Category,
+		Required: required, Status: status,
 		VersionID: r.version.ID, Version: r.version.Number, EffectiveAt: *r.version.EffectiveAt,
 		PublishedAt: *r.version.PublishedAt, Backdated: r.version.Backdated,
 		Language: r.content.Language, Title: r.content.Title, SHA256: r.content.SHA256,

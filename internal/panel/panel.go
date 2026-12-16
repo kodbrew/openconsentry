@@ -315,6 +315,31 @@ func (s *Server) recheckActor(r *http.Request, tx pgx.Tx) error {
 	return nil
 }
 
+// needRoleTx checks, under the same share locks as recheckActor, that the
+// caller has at least role in the current workspace: for a step of a request
+// that needs more than the route's own minimum.
+func (s *Server) needRoleTx(r *http.Request, tx pgx.Tx, role, what string) error {
+	u := currentUser(r)
+	super, ok, err := s.Store.LockActor(r.Context(), tx, u.ID, u.AuthEpoch)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return apperr.Unauthorized("sign in required")
+	}
+	if super {
+		return nil
+	}
+	have, err := s.Store.LockMemberRole(r.Context(), tx, currentWS(r).ID, u.ID)
+	if err != nil {
+		return err
+	}
+	if !store.RoleAtLeast(have, role) {
+		return apperr.Forbidden("%s needs the %s role", what, role)
+	}
+	return nil
+}
+
 // ---- auth ----
 
 func (s *Server) authConfig(w http.ResponseWriter, r *http.Request) error {

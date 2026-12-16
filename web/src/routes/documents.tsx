@@ -1,12 +1,12 @@
 import { useState, type FormEvent } from 'react'
-import { Link, useNavigate } from '@tanstack/react-router'
+import { Link, useNavigate, useSearch } from '@tanstack/react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Archive, FileText, Plus } from 'lucide-react'
+import { Archive, FileText, Plus, X } from 'lucide-react'
 import { get, post } from '@/lib/api'
 import { useWsApi } from '@/lib/ws'
 import { cn } from '@/lib/utils'
 import { can, useWorkspace } from '@/lib/session'
-import type { Document, DocumentSummary } from '@/lib/types'
+import type { Category, Document, DocumentSummary } from '@/lib/types'
 import { useI18n } from '@/i18n'
 import { PageHeader } from '@/components/shell'
 import { VersionBadge } from '@/components/status'
@@ -15,20 +15,25 @@ import { Button } from '@/components/ui/button'
 import { Dialog } from '@/components/ui/dialog'
 import { Field, Input, Textarea } from '@/components/ui/field'
 import { Badge, Empty, ErrorNote, Mono, Panel, Segmented } from '@/components/ui/misc'
+import { CategoryBadge, CategorySelect } from '@/components/doc/category'
 
 export function DocumentsPage() {
   const { t, date } = useI18n()
   const { role, base, ws } = useWorkspace()
   const api = useWsApi()
   const navigate = useNavigate()
+  const search = useSearch({ strict: false }) as { category?: string }
   const [archived, setArchived] = useState<'active' | 'archived'>('active')
   const [creating, setCreating] = useState(false)
+  // The banner about categories links here, filtered to the documents nobody has categorised yet.
+  const unconfirmedOnly = search.category === 'unconfirmed' && archived === 'active'
   const q = useQuery({
     queryKey: ['documents', api.slug, archived],
     queryFn: () => get<{ documents: DocumentSummary[] }>(api.path('/documents' + (archived === 'archived' ? '?archived=1' : ''))),
     // Switching between active and archived keeps the old rows until the new ones arrive.
     placeholderData: (prev, prevQuery) => (prevQuery?.queryKey[1] === api.slug ? prev : undefined),
   })
+  const rows = q.data?.documents.filter((d) => !unconfirmedOnly || !d.category_confirmed_at) ?? []
 
   return (
     <div className="space-y-6">
@@ -44,14 +49,29 @@ export function DocumentsPage() {
           )
         }
       />
-      <Segmented
-        value={archived}
-        onChange={setArchived}
-        options={[
-          { value: 'active', label: t('documents.active') },
-          { value: 'archived', label: t('documents.archived') },
-        ]}
-      />
+      <div className="flex flex-wrap items-center gap-3">
+        <Segmented
+          value={archived}
+          onChange={setArchived}
+          options={[
+            { value: 'active', label: t('documents.active') },
+            { value: 'archived', label: t('documents.archived') },
+          ]}
+        />
+        {unconfirmedOnly && (
+          <span className="inline-flex items-center gap-1.5 rounded-md border border-amber/30 bg-amber-wash py-1 pr-1 pl-2.5 text-[13px] text-amber">
+            {t('category.filterUnconfirmed')}
+            <button
+              type="button"
+              className="rounded p-0.5 hover:bg-amber/10"
+              aria-label={t('common.clearFilters')}
+              onClick={() => navigate({ to: `${base}/documents`, search: {}, replace: true })}
+            >
+              <X className="size-3.5" />
+            </button>
+          </span>
+        )}
+      </div>
       <Panel className={cn('transition-opacity', q.isPlaceholderData && 'opacity-60')}>
         {q.isError ? (
           <div className="p-4">
@@ -67,7 +87,11 @@ export function DocumentsPage() {
               { label: t('documents.gates'), className: 'text-right', bar: 'w-4' },
             ]}
           />
-        ) : q.data.documents.length === 0 ? (
+        ) : rows.length === 0 && unconfirmedOnly ? (
+          <Empty icon={<FileText />} title={t('category.allConfirmed')}>
+            {t('category.allConfirmedHint')}
+          </Empty>
+        ) : rows.length === 0 ? (
           archived === 'archived' ? (
             <Empty icon={<Archive />} title={t('documents.noArchived')}>
               {t('documents.noArchivedHint')}
@@ -99,15 +123,16 @@ export function DocumentsPage() {
               </tr>
             </thead>
             <tbody>
-              {q.data.documents.map((d) => (
+              {rows.map((d) => (
                 <Tr key={d.id} onClick={() => navigate({ to: `${base}/documents/${d.id}` })}>
                   <Td>
                     <Link to="/w/$ws/documents/$id" params={{ ws: ws.slug, id: d.id }} className="font-medium hover:underline" onClick={(e) => e.stopPropagation()}>
                       {d.name}
                     </Link>
-                    <div className="mt-0.5 flex items-center gap-2 text-[12.5px] text-muted">
+                    <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[12.5px] text-muted">
                       <Mono className="text-muted">{d.key}</Mono>
                       {d.kind && <span>{d.kind}</span>}
+                      <CategoryBadge category={d.category} confirmed={!!d.category_confirmed_at} />
                     </div>
                   </Td>
                   <Td>
@@ -144,10 +169,13 @@ export function DocumentsPage() {
 
 function CreateDocumentDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
   const { t } = useI18n()
-  const { base } = useWorkspace()
+  const { base, role } = useWorkspace()
   const api = useWsApi()
   const qc = useQueryClient()
   const navigate = useNavigate()
+  // Only a publisher decides the category; an editor's documents start as consent, unconfirmed.
+  const canCategorise = can(role, 'publisher')
+  const [category, setCategory] = useState<Category>('consent')
   const [name, setName] = useState('')
   const [key, setKey] = useState('')
   const [keyTouched, setKeyTouched] = useState(false)
@@ -171,7 +199,7 @@ function CreateDocumentDialog({ open, onOpenChange }: { open: boolean; onOpenCha
     setBusy(true)
     setErr(null)
     try {
-      const d = await post<Document>(api.path('/documents'), { name, key, kind, description })
+      const d = await post<Document>(api.path('/documents'), { name, key, kind, description, ...(canCategorise ? { category } : {}) })
       await qc.invalidateQueries({ queryKey: ['documents', api.slug] })
       onOpenChange(false)
       navigate({ to: `${base}/documents/${d.id}`, search: { tab: 'edit' } })
@@ -228,6 +256,9 @@ function CreateDocumentDialog({ open, onOpenChange }: { open: boolean; onOpenCha
               }}
             />
           )}
+        </Field>
+        <Field label={t('category.label')} hint={canCategorise ? t('category.hint') : t('category.publisherOnly')}>
+          {(id) => <CategorySelect id={id} value={category} onChange={setCategory} disabled={!canCategorise} />}
         </Field>
         <Field label={t('documents.kind')} hint={t('documents.kindHint')}>
           {(id) => <Input id={id} value={kind} onChange={(e) => setKind(e.target.value)} />}

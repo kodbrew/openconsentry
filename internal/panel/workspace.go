@@ -104,11 +104,22 @@ func (s *Server) createDocument(w http.ResponseWriter, r *http.Request) error {
 	}
 	var d store.Document
 	err := s.tx(r, func(tx pgx.Tx) error {
+		if in.Category != nil {
+			if err := s.needRoleTx(r, tx, "publisher", "setting a document's category"); err != nil {
+				return err
+			}
+		}
 		var err error
 		if d, err = s.Store.CreateDocument(r.Context(), tx, currentWS(r), in, userID(r)); err != nil {
 			return err
 		}
-		return s.audit(r, tx, "document.created", d.Key, nil)
+		if err := s.audit(r, tx, "document.created", d.Key, map[string]any{"category": d.Category}); err != nil {
+			return err
+		}
+		if in.Category != nil {
+			return s.audit(r, tx, "document.category_changed", d.Key, map[string]any{"from": nil, "to": d.Category})
+		}
+		return nil
 	})
 	if err != nil {
 		return err
@@ -205,11 +216,32 @@ func (s *Server) updateDocument(w http.ResponseWriter, r *http.Request) error {
 	}
 	var d store.Document
 	err = s.tx(r, func(tx pgx.Tx) error {
-		var err error
+		cur, err := s.Store.LockDocumentRow(r.Context(), tx, currentWS(r).ID, id)
+		if err != nil {
+			return err
+		}
+		// Saving the category it already has, once confirmed, changes nothing;
+		// anything else decides whether the document may be accepted with
+		// clickwrap, so it needs the role that publishes.
+		if in.Category != nil && *in.Category == cur.Category && cur.CategoryConfirmedAt != nil {
+			in.Category = nil
+		}
+		if in.Category != nil {
+			if err := s.needRoleTx(r, tx, "publisher", "changing a document's category"); err != nil {
+				return err
+			}
+		}
 		if d, err = s.Store.UpdateDocument(r.Context(), tx, currentWS(r).ID, id, in); err != nil {
 			return err
 		}
-		return s.audit(r, tx, "document.updated", d.Key, map[string]any{"name": d.Name, "kind": d.Kind})
+		if err := s.audit(r, tx, "document.updated", d.Key, map[string]any{"name": d.Name, "kind": d.Kind}); err != nil {
+			return err
+		}
+		if in.Category != nil {
+			return s.audit(r, tx, "document.category_changed", d.Key, map[string]any{"from": cur.Category, "to": d.Category,
+				"was_confirmed": cur.CategoryConfirmedAt != nil})
+		}
+		return nil
 	})
 	if err != nil {
 		return err
