@@ -304,6 +304,56 @@ final class ClientTests: XCTestCase {
         XCTAssertTrue(retryable(URLError(.notConnectedToInternet)))
         XCTAssertFalse(retryable(URLError(.cancelled)))
         XCTAssertFalse(retryable(CancellationError()))
+        XCTAssertFalse(retryable(ProviderFailure()))
+        XCTAssertFalse(retryable(DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "x"))))
+    }
+
+    func testTokenProviderErrorThatIsNotATransportErrorIsNotRetried() async {
+        let calls = Counter()
+        StubProtocol.set { _ in .respond(200, Fixtures.allow) }
+        let c = try! ConsentClient(baseURL: base, tokenProvider: {
+            _ = await calls.next()
+            throw ProviderFailure()
+        }, session: StubProtocol.session())
+        do {
+            _ = try await c.checkGate("signup")
+            XCTFail("expected an error")
+        } catch {
+            XCTAssertTrue(error is ProviderFailure, "\(error)")
+        }
+        let n = await calls.value
+        XCTAssertEqual(n, 1)
+        XCTAssertTrue(StubProtocol.requests.isEmpty)
+    }
+
+    func testTokenProviderTransportErrorIsRetriedOnce() async throws {
+        let calls = Counter()
+        StubProtocol.set { _ in .respond(200, Fixtures.allow) }
+        let c = try! ConsentClient(baseURL: base, tokenProvider: {
+            if await calls.next() == 1 { throw URLError(.networkConnectionLost) }
+            return "t2"
+        }, session: StubProtocol.session())
+        let res = try await c.checkGate("signup")
+        XCTAssertTrue(isAllowed(res))
+        let n = await calls.value
+        XCTAssertEqual(n, 2)
+        XCTAssertEqual(StubProtocol.requests.map { $0.request.value(forHTTPHeaderField: "Authorization") }, ["Bearer t2"])
+    }
+
+    func testTokenProviderTransportErrorTwiceFailsWithoutAThirdTry() async {
+        let calls = Counter()
+        let c = try! ConsentClient(baseURL: base, tokenProvider: {
+            _ = await calls.next()
+            throw URLError(.timedOut)
+        }, session: StubProtocol.session())
+        do {
+            _ = try await c.checkGate("signup")
+            XCTFail("expected an error")
+        } catch {
+            XCTAssertEqual((error as? URLError)?.code, .timedOut)
+        }
+        let n = await calls.value
+        XCTAssertEqual(n, 2)
     }
 
     func testPlainHttpIsRefusedExceptLoopbackOrOptIn() throws {
@@ -347,6 +397,8 @@ final class ClientTests: XCTestCase {
         XCTAssertEqual(back, v)
     }
 }
+
+struct ProviderFailure: Error {}
 
 actor Counter {
     var value = 0

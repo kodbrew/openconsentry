@@ -191,13 +191,16 @@ func checkBaseURL(_ url: URL, allowInsecureHttp: Bool) throws {
     }
 }
 
-/// Server errors worth one more try: 502, 503 and 504, a network error or a
-/// timeout. Other answers, and a cancelled task, are final.
+/// Errors worth one more try: 502, 503 and 504, and transport errors (a
+/// network error or a timeout, which surface as `URLError`), like the Kotlin
+/// client's IOException. Other answers, a cancelled task, and anything else
+/// thrown, such as an error from the token provider or a decoding error, are
+/// final.
 func retryable(_ error: Error) -> Bool {
     if let e = error as? ConsentError { return e.status == 502 || e.status == 503 || e.status == 504 }
     if error is CancellationError || Task.isCancelled { return false }
-    if let e = error as? URLError, e.code == .cancelled { return false }
-    return true // network error or timeout
+    guard let e = error as? URLError else { return false }
+    return e.code != .cancelled
 }
 
 /// A fixed token, or a provider whose last token is kept until the server refuses it.
