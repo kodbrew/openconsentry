@@ -58,34 +58,59 @@ fun SignupScreen(client: ConsentClient) {
 
 | Light | Dark | Custom accent |
 |---|---|---|
-| ![The gate in a light theme: two required documents and one optional, each with a Read button](/screenshots/android-gate-light.webp) | ![The same gate in a dark theme](/screenshots/android-gate-dark.webp) | ![The gate with a teal accent colour](/screenshots/android-gate-accent.webp) |
+| ![The gate in a light theme: two required documents, one read and accepted, and an optional one with a Read button](/screenshots/android-gate-light.webp) | ![The same gate in a dark theme](/screenshots/android-gate-dark.webp) | ![The gate with a blue accent colour](/screenshots/android-gate-accent.webp) |
 
 | Reader, light | Reader, dark |
 |---|---|
-| ![The reader with the terms text and a Scroll to the end to accept button](/screenshots/android-reader-light.webp) | ![The reader in a dark theme](/screenshots/android-reader-dark.webp) |
+| ![The reader with the terms text, a reading progress bar and a Scroll to the end to accept button](/screenshots/android-reader-light.webp) | ![The reader in a dark theme, at the end, with Accept](/screenshots/android-reader-dark.webp) |
 
-- Each pending document is a card with a **Read** button. The reader opens the text full screen; at the end, **Accept** ticks the box. A box can only be ticked after reading.
+- Each pending document is a card with a **Read** button. The reader opens the text (full screen on a phone, a dialog from 600 dp) with a reading progress bar; **Accept** ticks the box and closes it.
+- A box unlocks once its document was opened, or once its text was scrolled to the end when the gate requires that (see [Scrolling to the end](#scrolling-to-the-end)). Until then it shows a lock and the hint "Open and read the text to accept it."; a read document shows "✓ Read".
 - Optional documents are unticked boxes that never block; an unticked one is recorded as declined.
-- **Continue** is enabled once every required box is ticked, and saves the decisions. Until then it is grey, whatever the accent.
+- The footer says how many required documents are accepted ("1 of 2 required accepted"). **Continue** is enabled once every required box is ticked, and saves the decisions. Until then it is grey with an outline, whatever the accent.
 - Web, mail and phone links in a text open in another app. Every other link is blocked.
 - If a newer version took effect meanwhile, the gate shows it instead of passing.
 - The state lives in a ViewModel of the screen, so rotation keeps the form. A new `client`, `gate`, `language` or `offerOptional` starts a new check.
+- Every control is at least 48 dp tall and shows a 2 dp focus ring for a keyboard, switch or D-pad. Text sizes follow the system's.
 
-## Colours and dark mode
+## Theming
 
-The gate follows your `MaterialTheme`. It decides light or dark from the luminance of `MaterialTheme.colorScheme.surface`, not from the system setting, so a light Compose theme gets a light gate and a light reader even inside a dark Activity theme.
+The gate and the reader use ten tokens: eight colours per mode, `cornerRadius` and a font. Set any of them in the panel (**Settings → Appearance**, for every app of the workspace) or in code. Per token, the value in code wins over the panel's, which wins over the default. See [Theming the consent UI](./theming) for the tokens, their defaults and the derived colours.
 
-`accentColor` sets the colour of buttons, links and ticked boxes:
+In code, an `OpenConsentryTheme` goes to every gate and reader below it, or to one gate as `theme`:
 
 ```kotlin
-ConsentGate(client = client, gate = "signup", accentColor = Color(0xFF0F766E)) {
-    SignupForm()
+import com.kodbrew.openconsentry.android.OpenConsentryColors
+import com.kodbrew.openconsentry.android.OpenConsentryTheme
+
+val brand = OpenConsentryTheme(
+    light = OpenConsentryColors(accent = Color(0xFF2563EB)),
+    dark = OpenConsentryColors(accent = Color(0xFF4C7EED), surface = Color(0xFF10162A)),
+    cornerRadius = 12.dp,
+)
+
+OpenConsentryTheme(brand) {
+    ConsentGate(client = client, gate = "signup") { SignupForm() }
 }
 ```
 
-Without it, the accent is `#1f4fd1` in a light theme and the lighter `#7d9fff` in a dark one. A colour you pass is used as given in both. The text on buttons is white or near-black, whichever has more contrast with the accent.
+- Light or dark follows `isSystemInDarkTheme()`; `OpenConsentryTheme(darkTheme = true)` (or `false`) fixes it. The gate does not use your `MaterialTheme`'s colours.
+- Set only `accent` and the text on it is picked for you: white or Night (`#0E1222`), whichever contrasts more. A bright accent keeps its fill; links and the focus ring turn into a darker shade of it.
+- `fontFamily = FontFamily(Font(R.font.inter))` uses a font of your app. `fontFamilyName = "Inter"` (or the panel's font name) is looked up as a font resource (`R.font.inter`; `"IBM Plex Sans"` finds `R.font.ibm_plex_sans`) or a system font. The SDK never downloads fonts: a name it cannot find falls back to the system font.
+- Your colours are never changed. In a debuggable build, each failed contrast check logs one warning with the tag `OpenConsentry`, for example `[OpenConsentry] theme: accent_foreground on accent is 2.15:1, needs 4.5:1`, and so does a font it cannot find. Release builds stay silent. `brand.validate()` returns the failed checks, for an assertion in your tests.
+- The earlier `accentColor` parameter still works, as a deprecated alias of `accent` in both modes.
 
-A disabled button never uses the accent: it is `#e5e5ea` with `#636366` text in a light theme and `#3a3a3c` with `#aeaeb2` text in a dark one, so it cannot pass for an enabled button, even with a dark custom accent.
+## Scrolling to the end
+
+By default a box unlocks as soon as its document was opened, and the reader's **Accept** works at once. When the gate's **Require scrolling to the end before accepting** is on in the panel, the reader says **Scroll to the end to accept** until the end of the text was reached, and only then **Accept**. With TalkBack on, reaching the last element counts as the end.
+
+Your app decides in the end; `requireScrollToEnd` overrides the gate's setting for one screen:
+
+```kotlin
+ConsentGate(client = client, gate = "signup", requireScrollToEnd = true) { SignupForm() }
+```
+
+The gate records what happened with the decisions: `presentation` with `method` `explicit`, `opened_documents`, `scrolled_documents` (the documents read to the end) and `scroll_required` (the rule on this screen). The server stores it in the evidence; it does not enforce scrolling.
 
 ## Options
 
@@ -94,13 +119,15 @@ A disabled button never uses the accent: it is `#e5e5ea` with `#636366` text in 
 | `client`, `gate` | Required |
 | `language` | Language of the texts; the workspace default when null |
 | `labels` | `ConsentLabels.En` (default), `ConsentLabels.Tr`, or your own, for example `ConsentLabels.En.copy(submit = "Next")` |
-| `accentColor` | See above |
+| `theme` | Colours, corner radius and font, see [Theming](#theming). Default: `LocalOpenConsentryTheme.current` |
+| `requireScrollToEnd` | `true` or `false` overrides the gate's scroll setting for this screen; `null` (default) follows it |
+| `accentColor` | Deprecated: the accent in both modes; use `theme` |
 | `offerOptional` | Also offer optional documents when the gate already allows |
 | `metadata` | A `JsonObject` stored with the decisions, for example `buildJsonObject { put("screen", "signup") }` |
 | `onAllow(res, receipt)` | Called once the gate allows; `receipt` is set when decisions were just recorded |
 | `onError(e)` | Called when the check or the save fails |
-| `loading` | What to show while checking (default: a spinner) |
-| `modifier` | Applied to the form, the error message and the default spinner |
+| `loading` | What to show while checking (default: the gate's title with placeholder cards) |
+| `modifier` | Applied to the gate's frame. The gate draws edge to edge and pads itself for the system bars; in a `Scaffold`, use `Modifier.padding(innerPadding).consumeWindowInsets(innerPadding)` |
 
 ## Open a single document
 
@@ -113,7 +140,7 @@ DocumentReaderSheet(reader, labels = ConsentLabels.En) // once on the screen
 TextButton(onClick = { reader.openDocument("terms") }) { Text("Terms of use") }
 ```
 
-`openDocument(key, version?, language?)` shows the current version unless you pass one. A document shown this way is added to `client.openedDocuments`, which clickwrap below sends. For a link to the document's public web page instead, `client.documentUrl("terms")` returns it, or null when its public link is off or the server has no OC_PUBLIC_URL.
+`openDocument(key, version?, language?)` shows the current version unless you pass one. The reader opens at once with a loading state; if the fetch fails it shows an error with **Try again**. From here it has only **Close**: no progress bar and no Accept. A document shown this way is added to `client.openedDocuments`, which clickwrap below sends. For a link to the document's public web page instead, `client.documentUrl("terms")` returns it, or null when its public link is off or the server has no OC_PUBLIC_URL.
 
 ## Purchase buttons (clickwrap)
 
@@ -190,7 +217,7 @@ and reference it with `android:networkSecurityConfig="@xml/network_security_conf
 
 - Each request times out after 5 seconds (`timeoutMillis` on `ConsentClient`). A dropped connection, a timeout or a 502/503/504 is retried once with the same idempotency key; a 4xx never is.
 - When the check fails, the gate shows an error with **Try again** and calls `onError`. The content stays hidden.
-- When saving fails, the gate calls `onError` and checks again, so it shows the documents now in effect, or the error with **Try again**.
+- When saving fails for a network or server error (a timeout, 429 or 5xx), the gate calls `onError` and keeps the form as it was, with the banner "Your answers were not saved. Try again." above **Continue**, which tries again. When the server refuses the decisions (for example `version_mismatch`), it calls `onError` and checks again, so it shows the documents now in effect.
 - `onError` gets an `OpenConsentryException` (with `status` and `code`, for example `version_mismatch`) for an error answer, or an `IOException` for a network failure or timeout. An exception thrown by your token function is passed on too.
 
 ## Check on the server too

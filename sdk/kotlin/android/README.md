@@ -1,6 +1,6 @@
 # OpenConsentry for Android
 
-A consent gate for Jetpack Compose apps, using [OpenConsentry](https://github.com/kodbrew/openconsentry#readme). It shows the documents a person still has to accept, each in a full-screen reader, and shows its content only after the server answers `allow`.
+A consent gate for Jetpack Compose apps, using [OpenConsentry](https://github.com/kodbrew/openconsentry#readme). It shows the documents a person still has to accept, each in a reader (full screen on a phone, a dialog from 600 dp), and shows its content only after the server answers `allow`.
 
 ```kotlin
 // build.gradle.kts
@@ -47,23 +47,25 @@ A cleartext request also needs the app to allow it: a debug-only `network_securi
 
 ## How the gate behaves
 
-- **Reading unlocks the box.** Each document is a card with a **Read** button. The reader shows the text in a WebView; at the end, **Accept** ticks the box. The box can be ticked only after reading.
+- **Reading unlocks the box.** Each document is a card with a **Read** button. The reader shows the text in a WebView with a reading progress bar; **Accept** ticks the box and closes it. The box unlocks once the document was opened, or once its text was scrolled to the end when the gate requires that (see [Scrolling to the end](#scrolling-to-the-end)). A locked box shows a lock and a hint, a read document a "✓ Read" mark, and the footer says how many required documents are accepted, so no state depends on colour alone.
 - **Optional documents never block.** They are unticked boxes; an unticked one is recorded as declined.
 - **Continue needs every required box.** It is enabled once all required boxes are ticked, and then saves the decisions.
 - **Links open outside the app.** Web, mail and phone links in a text open in another app. The reader never navigates; every other link is blocked.
-- **Errors keep the gate closed.** They show a message with **Try again**, and the content stays hidden.
+- **Errors keep the gate closed.** A failed check shows a message with **Try again**, and the content stays hidden. A save that fails for a network or server error keeps the form as it was, with a banner above **Continue**, which tries again.
 - **New versions are caught.** If a newer version took effect meanwhile, the gate shows it instead of passing.
 - **Rotation keeps the form.** The state lives in a ViewModel of the screen. A new `client`, `gate`, `language` or `offerOptional` starts a new check, and an answer still on its way for the old one is dropped.
 
 Parameters:
 - **`labels`**: `ConsentLabels.En` (default), `ConsentLabels.Tr`, or your own, for example `ConsentLabels.En.copy(submit = "Next")`.
 - **`language`**: language of the texts (default: the workspace's).
-- **`accentColor`**: colour of buttons, links and ticked boxes. Default `#1f4fd1` in a light theme and the lighter tint `#7d9fff` in a dark one (at least 4.5:1 against dark surfaces: 7.44:1 on `#111111`, 7.33:1 on `#141218`, 5.49:1 on `#2c2c2e`). Light or dark is decided from the luminance of `MaterialTheme.colorScheme.surface`. A colour you pass is used as given in both. Text on the accent is white or near-black, whichever has more contrast (at least 4.5:1 on both default accents).
-- **`loading`**: what to show while checking (default: a spinner).
+- **`theme`**: colours, corner radius and font, see [Theming](#theming). Default: `LocalOpenConsentryTheme.current`.
+- **`requireScrollToEnd`**: `true` or `false` overrides the gate's setting for this screen; `null` (default) follows it.
+- **`accentColor`** (deprecated): the accent in both modes; use `theme`.
+- **`loading`**: what to show while checking (default: the gate's title with placeholder cards).
 - **`onAllow`** and **`onError`**: callbacks. `onAllow` gets the gate's answer and, when decisions were just recorded, the receipt.
 - **`metadata`**: a `JsonObject` stored with the decisions, for example `buildJsonObject { put("screen", "signup") }`.
 - **`offerOptional`**: also offer optional documents when the gate already allows.
-- **`modifier`**: applied to the form, the error message and the default spinner.
+- **`modifier`**: applied to the gate's frame (form, loading and error). The gate draws edge to edge and pads itself for the system bars; inside a padded layout such as a `Scaffold`, pass the padding with `Modifier.padding(innerPadding).consumeWindowInsets(innerPadding)`.
 
 ```kotlin
 ConsentGate(
@@ -78,9 +80,40 @@ ConsentGate(
 }
 ```
 
+## Theming
+
+The gate and the reader use ten tokens: eight colours per mode (`accent`, `accentForeground`, `background`, `surface`, `text`, `secondaryText`, `border`, `error`), `cornerRadius` and a font. Per token, a value set in code wins over the workspace's **Appearance** in the panel (sent by the server with every gate check), which wins over the OpenConsentry default (Seal `#0E7A6D` on Paper; Seal Light `#3FB9A7` on Night in dark mode). Every other colour (pressed, links, focus ring, dividers, disabled) is derived by the same rules on every platform, so a bright brand colour stays readable: links and the focus ring turn into a darker shade of it.
+
+```kotlin
+val theme = OpenConsentryTheme(
+    light = OpenConsentryColors(accent = Color(0xFF2563EB)),
+    dark = OpenConsentryColors(accent = Color(0xFF4C7EED)),
+    cornerRadius = 12.dp,
+    fontFamilyName = "Inter", // R.font.inter, if the app has it
+)
+
+OpenConsentryTheme(theme) { // or ConsentGate(..., theme = theme)
+    ConsentGate(client = client, gate = "signup") { SignupForm() }
+}
+```
+
+- **Light or dark** follows `isSystemInDarkTheme()`; `OpenConsentryTheme(darkTheme = true / false)` fixes it. The SDK draws with its own tokens, not with your `MaterialTheme`.
+- **Accent only:** when you set `accent` without `accentForeground`, the text on it is white or Night (`#0E1222`), whichever contrasts more.
+- **Font:** `fontFamily` takes a `FontFamily` of your app. `fontFamilyName`, and the panel's font name, are looked up as a font resource (`"IBM Plex Sans"` finds `R.font.ibm_plex_sans`) or a system font; the SDK never downloads fonts. A name it cannot find falls back to the system font with one warning in debug builds. A single-file font resource is also used in the reader's page.
+- **Contrast:** your colours are never changed. In a debuggable app, each failed check logs one warning (`Log.w`, tag `OpenConsentry`), for example `[OpenConsentry] theme: accent_foreground on accent is 2.15:1, needs 4.5:1`; release builds stay silent. `theme.validate()` returns the failed checks, to assert in your own tests.
+- `accentColor` still works as a deprecated alias of the accent in both modes.
+
+See [Theming the consent UI](https://kodbrew.github.io/openconsentry/integrate/theming) for the tokens, the derived colours and the panel.
+
+## Scrolling to the end
+
+By default a document's box unlocks as soon as the document was opened, and the reader's **Accept** works at once. A gate can ask for more in the panel (**Require scrolling to the end before accepting**): the reader then says "Scroll to the end to accept" until the end of the text was reached. `requireScrollToEnd = true / false` on `ConsentGate` overrides the gate's setting for that screen. With TalkBack on, reaching the last element of the text counts as the end.
+
+The gate sends what happened with the decisions: `presentation` with `method: "explicit"`, `opened_documents`, `scrolled_documents` and `scroll_required`. The server records it; it does not enforce scrolling.
+
 ## The reader
 
-The text is HTML that the server sanitized when it was saved. The reader adds a title, styles and a small script that reports when the end was reached, then shows it in an `android.webkit.WebView`. The page colours (and the WebView's background) follow the Compose theme, not the Activity theme or `prefers-color-scheme`: a light `MaterialTheme` gets a light reader even inside a dark-only Activity theme. The title and **Close** are Compose views above the WebView, so they show on the first frame without a scroll:
+The text is HTML that the server sanitized when it was saved. The reader adds styles (the theme's colours as CSS variables) and a small script that reports the reading progress and the end, then shows it in an `android.webkit.WebView`. The page has no `prefers-color-scheme` rule, so neither the Activity theme nor the system can change its colours. The title, the version and language and **Close** are Compose views above the WebView, so they show on the first frame without a scroll; the text size follows the system's:
 - JavaScript is on only for that script, which calls one bridge method; network loads (so images from the web too), file and content access, DOM storage, geolocation and new windows are off.
 - Only the page itself (`about:blank`) and its anchors load in the reader.
 - `http`, `https`, `mailto` and `tel` links open outside the app through an `ACTION_VIEW` intent; anything else (`data:`, `file:`, `content:`, `intent:`, app links) is blocked. WebView runs `javascript:` links without asking the app, so those rely on the server removing them when it sanitizes the text.
@@ -93,7 +126,7 @@ DocumentReaderSheet(reader) // once on the screen: the gate's reader, with only 
 TextButton(onClick = { reader.openDocument("terms") }) { Text("Terms of use") }
 ```
 
-`openDocument(key, version?, language?)` fetches the document with `getDocument` and shows it. A document shown there is added to `client.openedDocuments`, which `recordClickwrap` sends.
+`openDocument(key, version?, language?)` opens the reader at once with a loading state, fetches the document with `getDocument` and shows it; a failure shows an error with **Try again** (`reader.retry()`). From a link like this the reader has only **Close**: no progress bar and no Accept. A document shown there is added to `client.openedDocuments`, which `recordClickwrap` sends. `DocumentReaderSheet` takes `theme` like the gate.
 
 ## Purchase buttons (clickwrap)
 
