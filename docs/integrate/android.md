@@ -113,7 +113,7 @@ DocumentReaderSheet(reader, labels = ConsentLabels.En) // once on the screen
 TextButton(onClick = { reader.openDocument("terms") }) { Text("Terms of use") }
 ```
 
-`openDocument(key, version?, language?)` shows the current version unless you pass one. A document shown this way is added to `client.openedDocuments`, which clickwrap below sends. For a link to the document's public web page instead, `client.documentUrl("terms")` returns it, or null when its public link is off.
+`openDocument(key, version?, language?)` shows the current version unless you pass one. A document shown this way is added to `client.openedDocuments`, which clickwrap below sends. For a link to the document's public web page instead, `client.documentUrl("terms")` returns it, or null when its public link is off or the server has no OC_PUBLIC_URL.
 
 ## Purchase buttons (clickwrap)
 
