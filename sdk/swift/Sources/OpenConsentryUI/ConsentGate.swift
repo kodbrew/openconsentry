@@ -2,19 +2,25 @@ import OpenConsentry
 import SwiftUI
 
 /// Shows the gate's pending documents and shows its content only after the
-/// server answers allow. Each document opens in a reader; its box unlocks once
-/// the text was scrolled to the end. Optional documents are unticked boxes that
-/// never block; an unticked one is recorded as declined. Errors keep the gate
-/// closed.
+/// server answers allow. Each document has a Read button that opens the
+/// reader; its box unlocks once the text was opened, or read to the end when
+/// that is required. Optional documents are unticked boxes that never block;
+/// an unticked one is recorded as declined. Errors keep the gate closed.
+///
+/// The look comes from ``OpenConsentryTheme`` (``SwiftUI/View/openConsentryTheme(_:)``), then the
+/// workspace's appearance from the panel, then the OpenConsentry defaults; light or dark follows the
+/// view's colour scheme.
 public struct ConsentGate<Content: View, Loading: View>: View {
     private let client: ConsentClient
     private let gate: String
     private let language: String?
     private let labels: ConsentLabels
     private let offerOptional: Bool
+    private let requireScrollToEnd: Bool?
     private let metadata: [String: JSONValue]?
     private let accentColor: Color?
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.openConsentryTheme) private var codeTheme
     private let onAllow: ((GateResult, Receipt?) -> Void)?
     private let onError: ((Error) -> Void)?
     private let loading: Loading
@@ -28,9 +34,9 @@ public struct ConsentGate<Content: View, Loading: View>: View {
     ///   - language: Language of the texts (default: the workspace's).
     ///   - labels: ``ConsentLabels/en`` (default), ``ConsentLabels/tr``, or your own.
     ///   - offerOptional: Also offer optional documents when the gate already allows. They never block.
+    ///   - requireScrollToEnd: True: a box unlocks only once its text was scrolled to the end. False: once it
+    ///     was opened. Nil (default): the gate's setting in the panel.
     ///   - metadata: Stored with the decisions, for example `["screen": "signup"]`.
-    ///   - accentColor: Colour of buttons and ticked boxes. Default: #1f4fd1 in light mode and the lighter
-    ///     tint #7d9fff in dark mode. A colour you pass is used as given in both modes.
     ///   - onAllow: Called once the gate allows, with the receipt when decisions were just recorded.
     ///   - onError: Called when the check or the recording fails. The gate stays closed.
     ///   - loading: Shown while checking.
@@ -41,24 +47,54 @@ public struct ConsentGate<Content: View, Loading: View>: View {
         language: String? = nil,
         labels: ConsentLabels = .en,
         offerOptional: Bool = false,
+        requireScrollToEnd: Bool? = nil,
         metadata: [String: JSONValue]? = nil,
-        accentColor: Color? = nil,
         onAllow: ((GateResult, Receipt?) -> Void)? = nil,
         onError: ((Error) -> Void)? = nil,
         @ViewBuilder loading: () -> Loading,
         @ViewBuilder content: () -> Content
     ) {
+        self.init(client: client, gate: gate, language: language, labels: labels, offerOptional: offerOptional,
+                  requireScrollToEnd: requireScrollToEnd, metadata: metadata, accent: nil, onAllow: onAllow,
+                  onError: onError, loading: loading(), content: content())
+    }
+
+    /// The same, with `accentColor`: use ``SwiftUI/View/openConsentryTheme(_:)`` instead.
+    @available(*, deprecated, message: "Use .openConsentryTheme(OpenConsentryTheme(accent:)) instead.")
+    public init(
+        client: ConsentClient,
+        gate: String,
+        language: String? = nil,
+        labels: ConsentLabels = .en,
+        offerOptional: Bool = false,
+        requireScrollToEnd: Bool? = nil,
+        metadata: [String: JSONValue]? = nil,
+        accentColor: Color?,
+        onAllow: ((GateResult, Receipt?) -> Void)? = nil,
+        onError: ((Error) -> Void)? = nil,
+        @ViewBuilder loading: () -> Loading,
+        @ViewBuilder content: () -> Content
+    ) {
+        self.init(client: client, gate: gate, language: language, labels: labels, offerOptional: offerOptional,
+                  requireScrollToEnd: requireScrollToEnd, metadata: metadata, accent: accentColor, onAllow: onAllow,
+                  onError: onError, loading: loading(), content: content())
+    }
+
+    init(client: ConsentClient, gate: String, language: String?, labels: ConsentLabels, offerOptional: Bool,
+         requireScrollToEnd: Bool?, metadata: [String: JSONValue]?, accent: Color?,
+         onAllow: ((GateResult, Receipt?) -> Void)?, onError: ((Error) -> Void)?, loading: Loading, content: Content) {
         self.client = client
         self.gate = gate
         self.language = language
         self.labels = labels
         self.offerOptional = offerOptional
+        self.requireScrollToEnd = requireScrollToEnd
         self.metadata = metadata
-        self.accentColor = accentColor
+        self.accentColor = accent
         self.onAllow = onAllow
         self.onError = onError
-        self.loading = loading()
-        self.content = content()
+        self.loading = loading
+        self.content = content
         _model = StateObject(wrappedValue: ConsentGateModel(client: client, gate: gate, language: language))
     }
 
@@ -70,23 +106,33 @@ public struct ConsentGate<Content: View, Loading: View>: View {
             case .loading:
                 loading
             case .error:
-                VStack(spacing: 12) {
-                    Text(labels.error).multilineTextAlignment(.center)
-                    FilledButton(label: labels.retry, style: style) {
+                GatePage(labels: labels, header: false) {
+                    StateView(kind: .error, title: labels.errorTitle, message: labels.errorMessage,
+                              actionLabel: labels.retry, actionIcon: "arrow.clockwise") {
                         configure()
                         Task { await model.check() }
                     }
                 }
-                .padding(24)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
             case .consent:
-                ConsentForm(model: model, labels: labels, style: style) { configure() }
+                ConsentForm(model: model, labels: labels, configure: configure)
             }
         }
+        .environment(\.ocResolved, theme)
         .task(id: key) {
             configure()
             await model.check()
         }
+        .onChange(of: requireScrollToEnd) { model.requireScrollToEnd = $0 }
+    }
+
+    /// Code (with the deprecated accentColor on top) > the workspace's appearance > the defaults.
+    private var theme: ResolvedTheme {
+        var code = codeTheme
+        if let accentColor {
+            code.light.accent = accentColor
+            code.dark.accent = accentColor
+        }
+        return ResolvedTheme.resolve(code: code, server: model.serverTheme, dark: colorScheme == .dark)
     }
 
     /// Hands the latest parameters to the model before it acts.
@@ -95,240 +141,460 @@ public struct ConsentGate<Content: View, Loading: View>: View {
         model.gate = gate
         model.language = language
         model.offerOptional = offerOptional
+        model.requireScrollToEnd = requireScrollToEnd
         model.metadata = metadata
         model.onAllow = onAllow
         model.onError = onError
     }
-
-    /// What the gate shows a state for; a state made for other values is not shown.
-    private var style: AccentStyle { AccentStyle.resolve(custom: accentColor, dark: colorScheme == .dark) }
 
     private var key: ConsentGateModel.Key {
         ConsentGateModel.Key(client: ObjectIdentifier(client), gate: gate, language: language, offerOptional: offerOptional)
     }
 }
 
-extension ConsentGate where Loading == ConsentGateDefaults.Spinner {
-    /// A gate with the default spinner while checking.
+extension ConsentGate where Loading == ConsentGateDefaults.LoadingView {
+    /// A gate that shows its own loading layout while checking: the title, skeleton cards and a spinner.
     public init(
         client: ConsentClient,
         gate: String,
         language: String? = nil,
         labels: ConsentLabels = .en,
         offerOptional: Bool = false,
+        requireScrollToEnd: Bool? = nil,
         metadata: [String: JSONValue]? = nil,
-        accentColor: Color? = nil,
         onAllow: ((GateResult, Receipt?) -> Void)? = nil,
         onError: ((Error) -> Void)? = nil,
         @ViewBuilder content: () -> Content
     ) {
         self.init(client: client, gate: gate, language: language, labels: labels, offerOptional: offerOptional,
-                  metadata: metadata, accentColor: accentColor, onAllow: onAllow, onError: onError,
-                  loading: { ConsentGateDefaults.Spinner(label: labels.loading) }, content: content)
+                  requireScrollToEnd: requireScrollToEnd, metadata: metadata, accent: nil, onAllow: onAllow,
+                  onError: onError, loading: ConsentGateDefaults.LoadingView(labels: labels), content: content())
+    }
+
+    /// The same, with `accentColor`: use ``SwiftUI/View/openConsentryTheme(_:)`` instead.
+    @available(*, deprecated, message: "Use .openConsentryTheme(OpenConsentryTheme(accent:)) instead.")
+    public init(
+        client: ConsentClient,
+        gate: String,
+        language: String? = nil,
+        labels: ConsentLabels = .en,
+        offerOptional: Bool = false,
+        requireScrollToEnd: Bool? = nil,
+        metadata: [String: JSONValue]? = nil,
+        accentColor: Color?,
+        onAllow: ((GateResult, Receipt?) -> Void)? = nil,
+        onError: ((Error) -> Void)? = nil,
+        @ViewBuilder content: () -> Content
+    ) {
+        self.init(client: client, gate: gate, language: language, labels: labels, offerOptional: offerOptional,
+                  requireScrollToEnd: requireScrollToEnd, metadata: metadata, accent: accentColor, onAllow: onAllow,
+                  onError: onError, loading: ConsentGateDefaults.LoadingView(labels: labels), content: content())
     }
 }
 
 /// Defaults of ``ConsentGate``.
 public enum ConsentGateDefaults {
-    /// #1f4fd1, the default accent in light mode.
-    public static let accentColor = Color(red: 0x1f / 255, green: 0x4f / 255, blue: 0xd1 / 255)
+    /// #0E7A6D (Seal), the default accent in light mode.
+    @available(*, deprecated, message: "The accent is part of OpenConsentryTheme now.")
+    public static let accentColor = Color(.sRGB, red: 0x0E / 255, green: 0x7A / 255, blue: 0x6D / 255, opacity: 1)
 
-    /// #7d9fff, the default accent in dark mode: 5.49:1 against #2c2c2e, the lightest dark surface, 7.44:1 against #111111.
-    public static let accentColorDark = Color(red: 0x7d / 255, green: 0x9f / 255, blue: 0xff / 255)
+    /// #3FB9A7 (Seal Light), the default accent in dark mode.
+    @available(*, deprecated, message: "The accent is part of OpenConsentryTheme now.")
+    public static let accentColorDark = Color(.sRGB, red: 0x3F / 255, green: 0xB9 / 255, blue: 0xA7 / 255, opacity: 1)
 
-    /// The default loading view: a spinner.
-    public struct Spinner: View {
-        let label: String
+    /// The default loading view: the gate's title and intro, two skeleton cards (after 150 ms) and a
+    /// spinner with "Loading documents…".
+    public struct LoadingView: View {
+        let labels: ConsentLabels
+        @State private var showSkeleton: Bool
+
+        init(labels: ConsentLabels, skeletonAtOnce: Bool = false) {
+            self.labels = labels
+            _showSkeleton = State(initialValue: skeletonAtOnce)
+        }
+
+        @Environment(\.ocResolved) private var theme
 
         public var body: some View {
-            ProgressView()
-                .accessibilityLabel(label)
-                .padding(24)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            GatePage(labels: labels, header: true, footer: { wide in
+                GateFooter(wide: wide) {
+                    StatusLine(icon: .spinner, text: labels.loading)
+                } button: {
+                    PrimaryButton(label: labels.submit, disabled: true, fullWidth: !wide, minWidth: wide ? 180 : 0) {}
+                }
+            }) {
+                VStack(spacing: 12) {
+                    if showSkeleton {
+                        ForEach([0.62, 0.48], id: \.self) { w in SkeletonCard(titleWidth: w) }
+                    }
+                }
+                .accessibilityHidden(true)
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel(labels.loading)
+            .task {
+                try? await Task.sleep(nanoseconds: 150_000_000)
+                showSkeleton = true
+            }
         }
     }
 }
 
-private struct ConsentForm: View {
-    @ObservedObject var model: ConsentGateModel
-    let labels: ConsentLabels
-    let style: AccentStyle
-    let configure: () -> Void
+/// A loading placeholder for one document card.
+struct SkeletonCard: View {
+    let titleWidth: CGFloat
+    @Environment(\.ocResolved) private var theme
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                Text(labels.title)
-                    .font(.title2.weight(.semibold))
-                    .accessibilityAddTraits(.isHeader)
-                Text(labels.intro)
-                ForEach(model.documents, id: \.versionId) { doc in
-                    card(doc)
+        VStack(alignment: .leading, spacing: 0) {
+            GeometryReader { g in SkeletonBlock(width: g.size.width * titleWidth, height: 18) }.frame(height: 18)
+            SkeletonBlock(width: 82, height: 12).padding(.top, 10)
+            RoundedRectangle(cornerRadius: theme.cornerRadius).fill(theme.subtleFill.color)
+                .frame(height: 48).padding(.top, 16)
+            GeometryReader { g in SkeletonBlock(width: g.size.width * 0.7, height: 20) }.frame(height: 20).padding(.top, 16)
+        }
+        .padding(16)
+        .background(RoundedRectangle(cornerRadius: theme.cornerRadius).fill(theme.surface))
+        .overlay(RoundedRectangle(cornerRadius: theme.cornerRadius).strokeBorder(theme.divider.color, lineWidth: 1))
+    }
+}
+
+// MARK: - Page layout
+
+/// The gate's page: full screen on phones; on 600 pt and wider a 560 pt modal on the scrim. With a
+/// header it shows the title and intro above the content; the footer is pinned.
+struct GatePage<Main: View, Footer: View>: View {
+    let labels: ConsentLabels
+    let header: Bool
+    let footer: ((Bool) -> Footer)?
+    let main: Main
+    @Environment(\.ocResolved) private var theme
+    @Environment(\.ocStaticLayout) private var staticLayout
+
+    init(labels: ConsentLabels, header: Bool, footer: ((Bool) -> Footer)?, @ViewBuilder main: () -> Main) {
+        self.labels = labels
+        self.header = header
+        self.footer = footer
+        self.main = main()
+    }
+
+    var body: some View {
+        GeometryReader { g in
+            if isWide(g.size.width) {
+                ZStack {
+                    theme.background.ignoresSafeArea()
+                    theme.scrim.color.opacity(theme.scrimAlpha).ignoresSafeArea()
+                    panel(wide: true)
+                        .frame(width: min(560, g.size.width - 48), height: max(320, g.size.height * 0.9))
+                        .background(theme.background)
+                        .clipShape(RoundedRectangle(cornerRadius: theme.modalRadius))
+                        .overlay(RoundedRectangle(cornerRadius: theme.modalRadius).strokeBorder(theme.divider.color, lineWidth: 1))
+                        .background(
+                            RoundedRectangle(cornerRadius: theme.modalRadius)
+                                .fill(theme.background)
+                                .shadow(color: Color(red: 14 / 255, green: 18 / 255, blue: 34 / 255).opacity(0.45), radius: 30, y: 24)
+                        )
+                        .accessibilityAddTraits(.isModal)
                 }
-                FilledButton(label: model.busy ? labels.submitting : labels.submit, style: style,
-                             disabled: !model.ready || model.busy) {
+                .frame(width: g.size.width, height: g.size.height)
+            } else {
+                panel(wide: false)
+                    .background(theme.background.ignoresSafeArea())
+            }
+        }
+    }
+
+    @ViewBuilder private func panel(wide: Bool) -> some View {
+        let pad: CGFloat = wide ? 28 : 20
+        if header {
+            Scroller(isStatic: staticLayout) {
+                VStack(alignment: .leading, spacing: 0) {
+                    OCText(labels.title, .gateTitle, color: theme.text)
+                        .accessibilityAddTraits(.isHeader)
+                    OCText(labels.intro, .intro, color: theme.secondaryText)
+                        .padding(.top, 6)
+                    main.padding(.top, 20)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, pad)
+                .padding(.top, wide ? 28 : 24)
+                .padding(.bottom, 20)
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if let footer {
+                    footer(wide)
+                        .padding(.horizontal, pad)
+                        .padding(.vertical, wide ? 16 : 12)
+                        .frame(maxWidth: .infinity)
+                        .background(theme.surface.ignoresSafeArea(edges: .bottom))
+                        .overlay(alignment: .top) { Rectangle().fill(theme.divider.color).frame(height: 1) }
+                }
+            }
+        } else {
+            main
+        }
+    }
+}
+
+extension GatePage where Footer == EmptyView {
+    init(labels: ConsentLabels, header: Bool, @ViewBuilder main: () -> Main) {
+        self.init(labels: labels, header: header, footer: nil, main: main)
+    }
+}
+
+/// A vertical ScrollView, or (for snapshot tests, where ImageRenderer draws no scroll view) a clipped stack.
+struct Scroller<C: View>: View {
+    let isStatic: Bool
+    @ViewBuilder let content: C
+
+    var body: some View {
+        if isStatic {
+            GeometryReader { _ in content }.clipped()
+        } else {
+            ScrollView { content }
+        }
+    }
+}
+
+private struct StaticLayoutKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    /// Snapshot tests lay pages out without scroll views.
+    var ocStaticLayout: Bool {
+        get { self[StaticLayoutKey.self] }
+        set { self[StaticLayoutKey.self] = newValue }
+    }
+}
+
+/// The footer: on phones the status line above a full-width button, on wide screens side by side.
+struct GateFooter<Status: View, Action: View>: View {
+    let wide: Bool
+    @ViewBuilder let status: Status
+    @ViewBuilder let button: Action
+
+    var body: some View {
+        if wide {
+            HStack(spacing: 16) {
+                status
+                Spacer(minLength: 0)
+                button
+            }
+        } else {
+            VStack(alignment: .leading, spacing: 10) {
+                status
+                button
+            }
+        }
+    }
+}
+
+/// The progress line: an icon (dashed circle, ticked circle or spinner) and a text.
+struct StatusLine: View {
+    enum Icon { case pending, done, spinner }
+    let icon: Icon
+    let text: String
+    @Environment(\.ocResolved) private var theme
+
+    var body: some View {
+        HStack(spacing: 10) {
+            switch icon {
+            case .spinner:
+                Spinner(color: theme.secondaryText)
+            case .pending:
+                OCIcon("circle.dashed", size: 16, color: theme.secondaryText)
+            case .done:
+                OCIcon("checkmark.circle", size: 16, color: theme.secondaryText)
+            }
+            OCText(text, .hint, color: theme.secondaryText)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+// MARK: - The form
+
+struct ConsentForm: View {
+    @ObservedObject var model: ConsentGateModel
+    let labels: ConsentLabels
+    let configure: () -> Void
+    @Environment(\.ocResolved) private var theme
+
+    var body: some View {
+        let docs = model.documents
+        Group {
+            if docs.isEmpty {
+                GatePage(labels: labels, header: false) {
+                    StateView(kind: .done, title: labels.emptyTitle, message: labels.emptyMessage,
+                              actionLabel: labels.submit) {
+                        configure()
+                        Task { await model.finishEmpty() }
+                    }
+                }
+            } else {
+                GatePage(labels: labels, header: true, footer: { wide in footer(wide: wide) }) {
+                    VStack(spacing: 12) {
+                        ForEach(docs, id: \.versionId) { doc in
+                            DocumentCard(doc: doc, labels: labels, unlocked: model.isUnlocked(doc),
+                                         agreed: model.agreed.contains(doc.versionId),
+                                         onRead: { model.open(doc) }, onToggle: { model.toggle(doc) })
+                        }
+                    }
+                    .disabled(model.busy)
+                }
+            }
+        }
+        .readerCover(item: Binding(
+            get: { model.openDocument.map { ReaderItem(id: $0.versionId) } },
+            set: { if $0 == nil { model.close() } }
+        )) { _ in
+            if let doc = model.openDocument {
+                ReaderFrame {
+                    Reader(content: .loaded(doc), labels: labels,
+                           gate: ReaderGateOptions(scrollRequired: model.scrollRequired,
+                                                   onShown: { model.didOpen(doc) },
+                                                   onEnd: { model.reachedEnd(doc) },
+                                                   onAccept: { model.acceptInReader(doc) }),
+                           onClose: { model.close() })
+                }
+                .environment(\.ocResolved, theme)
+                .id(doc.versionId)
+            }
+        }
+    }
+
+    @ViewBuilder private func footer(wide: Bool) -> some View {
+        let p = model.requiredProgress
+        VStack(alignment: .leading, spacing: 10) {
+            if model.saveError {
+                SaveErrorBanner(text: labels.saveError)
+            }
+            GateFooter(wide: wide) {
+                if !model.saveError && p.required > 0 {
+                    StatusLine(icon: p.accepted >= p.required ? .done : .pending,
+                               text: labels.progressLine(accepted: p.accepted, required: p.required))
+                }
+            } button: {
+                PrimaryButton(label: model.busy ? labels.submitting : labels.submit, disabled: !model.ready,
+                              busy: model.busy, fullWidth: !wide, minWidth: wide ? 180 : 0) {
                     configure()
                     Task { await model.submit() }
                 }
-                .padding(.top, 8)
-            }
-            .padding(20)
-        }
-        .sheet(isPresented: Binding(get: { model.openDocument != nil }, set: { if !$0 { model.close() } })) {
-            if let doc = model.openDocument {
-                Reader(doc: doc, closeLabel: labels.close, acceptLabel: labels.acceptAndClose,
-                       scrollToEndLabel: labels.scrollToEnd, style: style,
-                       onClose: { model.close() },
-                       onEnd: { model.markRead(doc) },
-                       onAccept: { model.acceptInReader(doc) })
-                    .id(doc.versionId)
             }
         }
-    }
-
-    private func card(_ doc: ConsentDocument) -> some View {
-        let isRead = model.read.contains(doc.versionId)
-        let isAgreed = model.agreed.contains(doc.versionId)
-        return VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Text(doc.title).font(.headline)
-                if !doc.required {
-                    Text(labels.optional)
-                        .font(.caption)
-                        .foregroundColor(style.secondaryText)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 1)
-                        .overlay(RoundedRectangle(cornerRadius: 4).stroke(Color.secondary.opacity(0.5), lineWidth: 0.5))
-                }
-            }
-            ReadButton(label: isRead ? labels.reread : labels.read, outlined: !isRead, style: style) { model.open(doc) }
-            Button { model.toggle(doc) } label: {
-                HStack(spacing: 10) {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 5)
-                            .fill(isAgreed ? style.fill : Color.clear)
-                        RoundedRectangle(cornerRadius: 5)
-                            .stroke(isAgreed ? style.fill : Color.gray, lineWidth: 1.5)
-                        if isAgreed {
-                            Text("✓").font(.system(size: 14, weight: .bold)).foregroundColor(style.text)
-                        }
-                    }
-                    .frame(width: 22, height: 22)
-                    // Only the box looks disabled until the text was read; the hint stays readable.
-                    .opacity(isRead ? 1 : 0.5)
-                    Text(isRead ? labels.agree : labels.readFirst)
-                        .multilineTextAlignment(.leading)
-                        .foregroundColor(isRead ? .primary : style.secondaryText)
-                }
-            }
-            .buttonStyle(SolidButtonStyle())
-            .disabled(!isRead)
-            .padding(.vertical, 4)
-            .accessibilityAddTraits(isAgreed ? .isSelected : [])
-        }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.gray.opacity(0.5), lineWidth: 0.5))
     }
 }
 
-/// The gate's reader. Without `onAccept` it is read-only: the title and
-/// Close, with no Accept button (``ConsentDocumentReader``).
-struct Reader: View {
+/// "Your answers were not saved. Try again." above Continue, announced as an alert.
+private struct SaveErrorBanner: View {
+    let text: String
+    @Environment(\.ocResolved) private var theme
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            OCIcon("exclamationmark.circle", size: 18, color: theme.error, weight: .medium)
+            OCText(text, .hint, color: theme.error)
+            Spacer(minLength: 0)
+        }
+        .padding(12)
+        .background(RoundedRectangle(cornerRadius: theme.cornerRadius).fill(theme.errorSurface.color))
+        .overlay(RoundedRectangle(cornerRadius: theme.cornerRadius).strokeBorder(theme.error, lineWidth: 1))
+        .accessibilityElement(children: .combine)
+        .onAppear { announce(text) }
+    }
+}
+
+/// One document: title, version line, Optional badge, the Read button (or "Read again" and "✓ Read"),
+/// and the checkbox row with the lock and hint while locked.
+struct DocumentCard: View {
     let doc: ConsentDocument
-    let closeLabel: String
-    var acceptLabel = ""
-    var scrollToEndLabel = ""
-    let style: AccentStyle
-    let onClose: () -> Void
-    var onEnd: () -> Void = {}
-    var onAccept: (() -> Void)?
-    @State private var atEnd = false
+    let labels: ConsentLabels
+    let unlocked: Bool
+    let agreed: Bool
+    let onRead: () -> Void
+    let onToggle: () -> Void
+    @Environment(\.ocResolved) private var theme
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 12) {
-                Text(doc.title).font(.headline).lineLimit(2)
-                Spacer()
-                Button(action: onClose) {
-                    Text(closeLabel).fontWeight(.semibold).foregroundColor(style.fill)
-                        .frame(minHeight: 44)
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .top, spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    OCText(doc.title, .docTitle, color: theme.text)
+                        .accessibilityAddTraits(.isHeader)
+                    OCText(labels.versionLine(doc.version, accepted: doc.acceptedVersion), .label, color: theme.secondaryText)
+                }
+                Spacer(minLength: 0)
+                if !doc.required {
+                    OCText(labels.upper(labels.optional), .label, color: theme.secondaryText)
+                        .padding(.horizontal, 7)
+                        .frame(minHeight: 22)
+                        .background(RoundedRectangle(cornerRadius: theme.smallRadius).fill(theme.subtleFill.color))
+                        .overlay(RoundedRectangle(cornerRadius: theme.smallRadius).strokeBorder(theme.divider.color, lineWidth: 1))
+                        .accessibilityLabel(labels.optional)
+                }
+            }
+            if unlocked {
+                HStack(spacing: 12) {
+                    Button(action: onRead) {
+                        HStack(spacing: 8) {
+                            OCIcon("doc.text", size: 17, color: theme.accentText.color)
+                            OCText(labels.reread, .link, color: theme.accentText.color, underline: true)
+                        }
+                        .frame(minHeight: 48)
                         .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-            }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 14)
-            ReaderWebView(html: readerPage(doc)) {
-                if !atEnd {
-                    atEnd = true
-                    onEnd()
-                }
-            }
-            if let onAccept {
-                FilledButton(label: atEnd ? acceptLabel : scrollToEndLabel, style: style, disabled: !atEnd, action: onAccept)
-                    .padding(.horizontal, 20)
-                    .padding(.bottom, 12)
-                    .padding(.top, 8)
-            }
-        }
-        #if os(macOS)
-        .frame(minWidth: 480, minHeight: 560)
-        #endif
-    }
-}
-
-struct FilledButton: View {
-    let label: String
-    let style: AccentStyle
-    var disabled = false
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            Text(label)
-                .font(.body.weight(.semibold))
-                .foregroundColor(disabled ? style.disabledText : style.text)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 14)
-                .padding(.horizontal, 20)
-                .background(RoundedRectangle(cornerRadius: 10).fill(disabled ? style.disabledFill : style.fill))
-        }
-        .buttonStyle(SolidButtonStyle())
-        .disabled(disabled)
-    }
-}
-
-/// Draws the label as given. The plain style would also fade a disabled
-/// button, which would wash out the grey disabled colours.
-struct SolidButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label.opacity(configuration.isPressed ? 0.8 : 1)
-    }
-}
-
-/// A card's Read action: an outlined button before the text was opened, a
-/// text link after. Both are at least 44 points tall.
-struct ReadButton: View {
-    let label: String
-    let outlined: Bool
-    let style: AccentStyle
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            Text(label)
-                .font(.subheadline.weight(.semibold))
-                .foregroundColor(style.fill)
-                .padding(.horizontal, outlined ? 14 : 0)
-                .frame(minHeight: 44)
-                .background {
-                    if outlined {
-                        RoundedRectangle(cornerRadius: 8).strokeBorder(style.fill, lineWidth: 1.5)
                     }
+                    .buttonStyle(PlainPressStyle())
+                    .ocFocusRing(radius: 4)
+                    Spacer(minLength: 0)
+                    HStack(spacing: 6) {
+                        OCIcon("checkmark", size: 13, color: theme.secondaryText, weight: .medium)
+                        OCText(labels.readDone, .hint, color: theme.secondaryText)
+                    }
+                    .accessibilityElement(children: .combine)
                 }
+                .padding(.top, 4)
+            } else {
+                ReadButton(label: labels.read, action: onRead)
+                    .padding(.top, 12)
+                    .padding(.bottom, 8)
+            }
+            Rectangle().fill(theme.divider.color).frame(height: 1).padding(.top, 4)
+            Button(action: onToggle) {
+                HStack(spacing: 12) {
+                    CheckBox(checked: agreed, locked: !unlocked)
+                    OCText(labels.agree, .checkbox, color: unlocked ? theme.text : theme.secondaryText)
+                        .multilineTextAlignment(.leading)
+                    Spacer(minLength: 0)
+                }
+                .frame(minHeight: 48)
+                .padding(.vertical, 4)
                 .contentShape(Rectangle())
+            }
+            .buttonStyle(PlainPressStyle())
+            .disabled(!unlocked)
+            .ocFocusRing(radius: theme.smallRadius, gap: 3)
+            .accessibilityLabel(labels.agree)
+            .ocToggleTrait(agreed)
+            .accessibilityHint(unlocked ? "" : labels.readFirst)
+            if !unlocked {
+                HStack(alignment: .top, spacing: 8) {
+                    OCIcon("info.circle", size: 16, color: theme.secondaryText)
+                        .padding(.top, 2)
+                    OCText(labels.readFirst, .hint, color: theme.secondaryText)
+                }
+                .padding(.leading, 36)
+                .padding(.bottom, 8)
+                .accessibilityHidden(true)
+            }
         }
-        .buttonStyle(.plain)
+        .padding(.horizontal, 16)
+        .padding(.top, 16)
+        .padding(.bottom, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: theme.cornerRadius).fill(theme.surface))
+        .overlay(RoundedRectangle(cornerRadius: theme.cornerRadius).strokeBorder(theme.divider.color, lineWidth: 1))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(doc.title)
     }
 }

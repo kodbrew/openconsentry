@@ -95,7 +95,7 @@ final class ConsentGateModelTests: XCTestCase {
 
         m.open(doc)
         XCTAssertEqual(m.openDocument, doc)
-        m.markRead(doc)
+        m.didOpen(doc)
         m.close()
         XCTAssertNil(m.openDocument)
         m.toggle(doc)
@@ -111,9 +111,10 @@ final class ConsentGateModelTests: XCTestCase {
         await m.check()
         let doc = try XCTUnwrap(m.documents.first)
         m.open(doc)
+        m.didOpen(doc)
         m.acceptInReader(doc)
         XCTAssertNil(m.openDocument)
-        XCTAssertTrue(m.read.contains(doc.versionId))
+        XCTAssertTrue(m.opened.contains(doc.versionId))
         XCTAssertTrue(m.agreed.contains(doc.versionId))
         XCTAssertTrue(m.ready)
     }
@@ -131,7 +132,7 @@ final class ConsentGateModelTests: XCTestCase {
         serve(check: { .respond(200, gate) }, record: { .respond(201, Fixtures.receipt(gate: Fixtures.allow)) })
         let m = model(metadata: ["screen": "signup"])
         await m.check()
-        m.acceptInReader(m.documents[0])
+        m.readAndAccept(m.documents[0])
         await m.submit()
 
         let r = try XCTUnwrap(StubProtocol.requests.last)
@@ -155,8 +156,8 @@ final class ConsentGateModelTests: XCTestCase {
               record: { .respond(201, Fixtures.receipt(gate: Fixtures.allow)) })
         let m = model()
         await m.check()
-        m.acceptInReader(m.documents[0])
-        m.markRead(m.documents[1])
+        m.readAndAccept(m.documents[0])
+        m.didOpen(m.documents[1])
         m.toggle(m.documents[1])
         await m.submit()
         let decisions = try XCTUnwrap(StubProtocol.requests.last?.json?["decisions"] as? [[String: String]])
@@ -169,7 +170,7 @@ final class ConsentGateModelTests: XCTestCase {
               record: { .respond(201, Fixtures.receipt(gate: newer)) })
         let m = model()
         await m.check()
-        m.acceptInReader(m.documents[0])
+        m.readAndAccept(m.documents[0])
         await m.submit()
         XCTAssertEqual(consentState(m)?.pending.map(\.versionId), ["v-terms-3"])
         XCTAssertFalse(m.ready)
@@ -184,23 +185,54 @@ final class ConsentGateModelTests: XCTestCase {
         }, record: { .respond(201, Fixtures.receipt()) })
         let m = model()
         await m.check()
-        m.acceptInReader(m.documents[0])
+        m.readAndAccept(m.documents[0])
         await m.submit()
         XCTAssertEqual(checks, 2)
         XCTAssertEqual(m.state, .allowed)
     }
 
-    func testRecordErrorReportsAndChecksAgain() async throws {
+    func testRecordRefusedReportsChecksAgainAndShowsTheSaveError() async throws {
         serve(check: { .respond(200, Fixtures.gate("consent_required", pending: [self.terms])) },
               record: { .respond(409, #"{"error":{"code":"version_mismatch","message":"gone"}}"#) })
         let m = model()
         await m.check()
-        m.acceptInReader(m.documents[0])
+        m.readAndAccept(m.documents[0])
         await m.submit()
         XCTAssertEqual((errors.first as? ConsentError)?.code, "version_mismatch")
         XCTAssertNotNil(consentState(m), "shown again after the new check")
         XCTAssertTrue(m.agreed.isEmpty, "the form starts over")
+        XCTAssertTrue(m.saveError)
         XCTAssertFalse(m.busy)
+    }
+
+    func testSaveErrorKeepsTheFormAndRetriesWithTheSameKey() async throws {
+        var records = 0
+        serve(check: { .respond(200, Fixtures.gate("consent_required", pending: [self.terms])) },
+              record: {
+                  records += 1
+                  return records <= 2 ? .respond(503, "") : .respond(201, Fixtures.receipt(gate: Fixtures.allow))
+              })
+        let m = model()
+        await m.check()
+        m.readAndAccept(m.documents[0])
+        await m.submit()
+        XCTAssertEqual(records, 2, "one automatic retry")
+        XCTAssertTrue(m.saveError)
+        XCTAssertTrue(m.agreed.contains(self.versionId(terms)), "the answers stay")
+        XCTAssertTrue(m.ready, "Continue stays enabled for the retry")
+        XCTAssertEqual(errors.count, 1)
+
+        await m.submit()
+        XCTAssertEqual(m.state, .allowed)
+        XCTAssertFalse(m.saveError)
+        let keys = StubProtocol.requests.filter { $0.request.url!.path.hasSuffix("/consents") }
+            .compactMap { $0.json?["idempotency_key"] as? String }
+        XCTAssertEqual(keys.count, 3)
+        XCTAssertEqual(Set(keys).count, 1, "the retry reuses the idempotency key")
+    }
+
+    func versionId(_ doc: String) -> String {
+        (try? JSONDecoder().decode(ConsentDocument.self, from: Data(doc.utf8)))?.versionId ?? ""
     }
 
     func testCheckErrorKeepsGateClosedAndRetryWorks() async {
@@ -238,7 +270,23 @@ final class ConsentGateModelTests: XCTestCase {
 
     func testLabels() {
         XCTAssertEqual(ConsentLabels.en.submit, "Continue")
-        XCTAssertEqual(ConsentLabels.tr.submit, "Devam et")
+        XCTAssertEqual(ConsentLabels.tr.submit, "Devam")
+        XCTAssertEqual(ConsentLabels.tr.read, "Oku")
+        XCTAssertEqual(ConsentLabels.tr.agree, "Okudum, kabul ediyorum.")
+        XCTAssertEqual(ConsentLabels.tr.readFirst, "Kabul etmek için metni açıp okuyun.")
+        XCTAssertEqual(ConsentLabels.en.read, "Read")
+        XCTAssertEqual(ConsentLabels.en.agree, "I have read and accept this.")
+        XCTAssertEqual(ConsentLabels.en.readFirst, "Open and read the text to accept it.")
+        XCTAssertEqual(ConsentLabels.en.progressLine(accepted: 1, required: 2), "1 of 2 required accepted")
+        XCTAssertEqual(ConsentLabels.en.progressLine(accepted: 2, required: 2), "All 2 required accepted")
+        XCTAssertEqual(ConsentLabels.tr.progressLine(accepted: 1, required: 2), "2 zorunlu metinden 1 tanesi kabul edildi")
+        XCTAssertEqual(ConsentLabels.en.versionLine(4, accepted: 3), "VERSION 4 · YOU ACCEPTED V3")
+        XCTAssertEqual(ConsentLabels.en.versionLine(3, accepted: nil), "VERSION 3")
+        XCTAssertEqual(ConsentLabels.en.versionLine(3, accepted: 3), "VERSION 3")
+        XCTAssertEqual(ConsentLabels.tr.upper(ConsentLabels.tr.optional), "İSTEĞE BAĞLI", "Turkish upper-casing")
+        XCTAssertEqual(ConsentLabels.tr.versionLine(4, accepted: 3), "SÜRÜM 4 · V3 ONAYLANMIŞTI")
+        XCTAssertEqual(ConsentLabels.en.readerLine(3, language: "en"), "VERSION 3 · ENGLISH")
+        XCTAssertEqual(ConsentLabels.tr.readerLine(3, language: "tr"), "SÜRÜM 3 · TÜRKÇE")
         XCTAssertEqual(ConsentLabels.tr.optional, "İsteğe bağlı")
         var custom = ConsentLabels.en
         custom.submit = "Next"
@@ -259,15 +307,136 @@ final class ConsentGateModelTests: XCTestCase {
         XCTAssertEqual(readerNavigation(nil), .block)
     }
 
-    func testReaderPageEscapesTitleAndLanguage() throws {
+    func testReaderPageEscapesTheLanguageAndCarriesTheTheme() throws {
         var doc = try JSONDecoder().decode(ConsentDocument.self, from: Data(terms.utf8))
-        doc.title = "<b>\"T&C\"</b>"
+        doc.title = "<b>T&C</b>"
         doc.language = "en\"><script>"
-        let html = readerPage(doc)
-        XCTAssertTrue(html.contains("<h1>&lt;b&gt;&quot;T&amp;C&quot;&lt;/b&gt;</h1>"))
+        let theme = ResolvedTheme.resolve(code: OpenConsentryTheme(), server: nil, dark: true, warn: false)
+        let html = readerPage(doc, theme: theme, textScale: 1.25)
+        XCTAssertFalse(html.contains("<b>T&C</b>"), "the title is in the native header, not the page")
         XCTAssertTrue(html.contains(#"lang="en&quot;&gt;&lt;script&gt;""#))
-        XCTAssertTrue(html.contains("<p>text</p>"))
-        XCTAssertTrue(html.contains("messageHandlers.openconsentry.postMessage('end')"))
+        XCTAssertTrue(html.contains("<main><p>text</p></main>"))
+        XCTAssertTrue(html.contains("messageHandlers.openconsentry"))
+        XCTAssertTrue(html.contains("postMessage('end')"))
+        XCTAssertTrue(html.contains("--oc-text:#E8EBF3"))
+        XCTAssertTrue(html.contains("--oc-surface:#151A2E"))
+        XCTAssertTrue(html.contains("--oc-accent-text:#3FB9A7"))
+        XCTAssertTrue(html.contains("--oc-divider:#353C54"))
+        XCTAssertTrue(html.contains("color-scheme:dark"))
+        XCTAssertTrue(html.contains("calc(16px * 1.250)"))
+        XCTAssertTrue(html.contains(#"id="oc-end""#), "the end marker after the last element")
+    }
+
+    // MARK: Scrolling rule and presentation
+
+    func testWithoutScrollRequiredOpeningUnlocks() async throws {
+        serve(check: { .respond(200, Fixtures.gate("consent_required", pending: [self.terms])) })
+        let m = model()
+        await m.check()
+        let doc = try XCTUnwrap(m.documents.first)
+        XCTAssertFalse(m.scrollRequired, "default off")
+        XCTAssertFalse(m.isUnlocked(doc))
+        m.didOpen(doc)
+        XCTAssertTrue(m.isUnlocked(doc))
+        m.open(doc)
+        m.acceptInReader(doc)
+        XCTAssertTrue(m.agreed.contains(doc.versionId))
+    }
+
+    func testTheGatesScrollSettingLocksUntilTheEnd() async throws {
+        serve(check: { .respond(200, Fixtures.gate("consent_required", pending: [self.terms],
+                                                   extra: #""require_scroll_to_end":true"#)) })
+        let m = model()
+        await m.check()
+        let doc = try XCTUnwrap(m.documents.first)
+        XCTAssertTrue(m.scrollRequired)
+        m.open(doc)
+        m.didOpen(doc)
+        XCTAssertFalse(m.isUnlocked(doc), "opened is not enough")
+        m.acceptInReader(doc)
+        XCTAssertFalse(m.agreed.contains(doc.versionId), "Accept is ignored before the end")
+        XCTAssertNotNil(m.openDocument)
+        m.reachedEnd(doc)
+        XCTAssertTrue(m.isUnlocked(doc))
+        m.acceptInReader(doc)
+        XCTAssertTrue(m.agreed.contains(doc.versionId))
+        XCTAssertNil(m.openDocument)
+    }
+
+    func testTheScreensOptionOverridesTheGate() async throws {
+        serve(check: { .respond(200, Fixtures.gate("consent_required", pending: [self.terms],
+                                                   extra: #""require_scroll_to_end":true"#)) })
+        let m = model()
+        m.requireScrollToEnd = false
+        await m.check()
+        let doc = try XCTUnwrap(m.documents.first)
+        XCTAssertFalse(m.scrollRequired)
+        m.didOpen(doc)
+        XCTAssertTrue(m.isUnlocked(doc))
+
+        serve(check: { .respond(200, Fixtures.gate("consent_required", pending: [self.terms])) })
+        let n = model()
+        n.requireScrollToEnd = true
+        await n.check()
+        XCTAssertTrue(n.scrollRequired, "on even though the gate says off")
+        n.didOpen(try XCTUnwrap(n.documents.first))
+        XCTAssertFalse(n.isUnlocked(try XCTUnwrap(n.documents.first)))
+    }
+
+    func testTheGateSendsAnExplicitPresentation() async throws {
+        let gate = Fixtures.gate("consent_required", pending: [terms, privacy], optional: [news],
+                                 extra: #""require_scroll_to_end":true"#)
+        serve(check: { .respond(200, gate) }, record: { .respond(201, Fixtures.receipt(gate: Fixtures.allow)) })
+        let m = model()
+        await m.check()
+        let docs = m.documents
+        m.reachedEnd(docs[0])
+        m.acceptInReader(docs[0])
+        m.reachedEnd(docs[1])
+        m.toggle(docs[1])
+        m.didOpen(docs[2]) // opened but not read to the end
+        await m.submit()
+        let body = try XCTUnwrap(StubProtocol.requests.last?.json)
+        let p = try XCTUnwrap(body["presentation"] as? [String: Any])
+        XCTAssertEqual(p["method"] as? String, "explicit")
+        XCTAssertEqual(p["opened_documents"] as? [String], ["terms", "privacy", "news"])
+        XCTAssertEqual(p["scrolled_documents"] as? [String], ["terms", "privacy"])
+        XCTAssertEqual(p["scroll_required"] as? Bool, true)
+        XCTAssertNil(p["action_label"])
+        XCTAssertNil(p["surface"])
+    }
+
+    func testPresentationWithNothingOpenedIsStillSent() async throws {
+        serve(check: { .respond(200, Fixtures.gate("allow", optional: [self.news])) },
+              record: { .respond(201, Fixtures.receipt(gate: Fixtures.allow)) })
+        let m = model(offerOptional: true)
+        await m.check()
+        await m.submit()
+        let p = try XCTUnwrap(StubProtocol.requests.last?.json?["presentation"] as? [String: Any])
+        XCTAssertEqual(p["opened_documents"] as? [String], [])
+        XCTAssertEqual(p["scrolled_documents"] as? [String], [])
+        XCTAssertEqual(p["scroll_required"] as? Bool, false)
+    }
+
+    func testTheWorkspaceThemeIsKeptFromTheCheck() async throws {
+        serve(check: { .respond(200, Fixtures.gate("consent_required", pending: [self.terms],
+                                                   extra: ##""theme":{"light":{"accent":"#2563EB"},"dark":{},"corner_radius":12}"##)) })
+        let m = model()
+        await m.check()
+        XCTAssertEqual(m.serverTheme?.light.accent, "#2563EB")
+        XCTAssertEqual(m.serverTheme?.cornerRadius, 12)
+    }
+
+    func testRequiredProgress() async throws {
+        serve(check: { .respond(200, Fixtures.gate("consent_required", pending: [self.terms, self.privacy], optional: [self.news])) })
+        let m = model()
+        await m.check()
+        XCTAssertEqual(m.requiredProgress.accepted, 0)
+        XCTAssertEqual(m.requiredProgress.required, 2)
+        m.readAndAccept(m.documents[0])
+        m.didOpen(m.documents[2])
+        m.toggle(m.documents[2])
+        XCTAssertEqual(m.requiredProgress.accepted, 1, "optional ones do not count")
     }
 
     /// Shows the consent form and starts a submit whose answer (an allow
@@ -277,7 +446,7 @@ final class ConsentGateModelTests: XCTestCase {
               record: { .delayed(0.3, 201, Fixtures.receipt(gate: Fixtures.allow)) })
         await m.check()
         let res = try XCTUnwrap(consentState(m))
-        m.acceptInReader(res.pending[0])
+        m.readAndAccept(res.pending[0])
         XCTAssertTrue(m.ready)
         let submit = Task { await m.submit() }
         for _ in 0..<100 where !StubProtocol.requests.contains(where: { $0.request.url!.path.hasSuffix("/consents") }) {
@@ -317,7 +486,7 @@ final class ConsentGateModelTests: XCTestCase {
               record: { .respond(201, Fixtures.receipt(gate: Fixtures.allow.replacingOccurrences(of: "user-42", with: "user-7"))) })
         let m = model()
         await m.check()
-        m.acceptInReader(try XCTUnwrap(consentState(m)).pending[0])
+        m.readAndAccept(try XCTUnwrap(consentState(m)).pending[0])
         await m.submit()
         XCTAssertNotEqual(m.state, .allowed)
         XCTAssertTrue(allowed.isEmpty)
@@ -357,5 +526,14 @@ final class ConsentGateModelTests: XCTestCase {
         await m.check()
         XCTAssertEqual(m.displayState(for: signup), .allowed)
         XCTAssertEqual(StubProtocol.requests.count, 3)
+    }
+}
+
+extension ConsentGateModel {
+    /// Opens the document in the reader and accepts it there.
+    func readAndAccept(_ doc: ConsentDocument) {
+        open(doc)
+        reachedEnd(doc)
+        acceptInReader(doc)
     }
 }

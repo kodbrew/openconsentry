@@ -3,10 +3,11 @@ import SwiftUI
 
 /// Opens one document of the workspace in the gate's reader, read-only: the
 /// title, the text and Close. Attach it to a view with
-/// ``SwiftUI/View/documentReaderSheet(_:labels:accentColor:)``, then call
-/// ``openDocument(_:version:language:)``.
+/// ``SwiftUI/View/documentReaderSheet(_:labels:)``, then call
+/// ``openDocument(_:version:language:)``. The reader appears at once with a
+/// loading state; when the fetch fails it shows the error and Try again.
 ///
-/// Once the reader is on screen, the document's key is added to
+/// Once the text is on screen, the document's key is added to
 /// ``OpenConsentry/ConsentClient/openedDocuments``, which
 /// ``OpenConsentry/ConsentClient/recordClickwrap(gate:actionLabel:surface:language:idempotencyKey:metadata:)``
 /// sends as `opened_documents`.
@@ -19,21 +20,31 @@ import SwiftUI
 /// ```
 @MainActor
 public final class ConsentDocumentReader: ObservableObject {
+    enum Phase: Equatable {
+        case closed
+        case loading
+        case failed
+        case shown
+    }
+
     /// The client the documents are read with.
     public var client: ConsentClient
-    /// The document on screen, or nil while the reader is closed.
+    /// The document on screen, or nil while the reader is closed, loading or failed.
     @Published public private(set) var document: ConsentDocument?
+    @Published private(set) var phase: Phase = .closed
 
     private var openedKey: String?
+    private var request: (key: String, version: Int?, language: String?)?
     private var generation = 0
 
     public init(client: ConsentClient) {
         self.client = client
     }
 
-    /// Fetches the document (``OpenConsentry/ConsentClient/getDocument(_:version:language:)``) and
-    /// shows it. When the fetch fails, nothing is shown and the error is thrown. A later call, or
-    /// ``close()``, drops the answer of an earlier one.
+    /// Shows the reader and fetches the document
+    /// (``OpenConsentry/ConsentClient/getDocument(_:version:language:)``). When the fetch fails, the
+    /// reader shows the error with Try again, and the error is thrown. A later call, or ``close()``,
+    /// drops the answer of an earlier one.
     ///
     /// - Parameters:
     ///   - key: The document's key, for example `"terms"`.
@@ -42,20 +53,39 @@ public final class ConsentDocumentReader: ObservableObject {
     public func openDocument(_ key: String, version: Int? = nil, language: String? = nil) async throws {
         generation += 1
         let mine = generation
-        let doc = try await client.getDocument(key, version: version, language: language)
-        guard mine == generation, !Task.isCancelled else { return }
-        openedKey = key
-        document = doc
+        request = (key, version, language)
+        openedKey = nil
+        document = nil
+        phase = .loading
+        do {
+            let doc = try await client.getDocument(key, version: version, language: language)
+            guard mine == generation, !Task.isCancelled else { return }
+            openedKey = key
+            document = doc
+            phase = .shown
+        } catch {
+            guard mine == generation, !Task.isCancelled else { throw error }
+            phase = .failed
+            throw error
+        }
     }
 
     /// Closes the reader.
     public func close() {
         generation += 1
         openedKey = nil
+        request = nil
         document = nil
+        phase = .closed
     }
 
-    /// The sheet calls this once the reader for `doc` is on screen.
+    /// Try again after a failed fetch.
+    func retry() {
+        guard let r = request else { return }
+        Task { try? await openDocument(r.key, version: r.version, language: r.language) }
+    }
+
+    /// The sheet calls this once the text of `doc` is on screen.
     func didPresent(_ doc: ConsentDocument) {
         guard let key = openedKey, doc == document else { return }
         client.markDocumentOpened(key)
@@ -63,15 +93,20 @@ public final class ConsentDocumentReader: ObservableObject {
 }
 
 extension View {
-    /// Presents the document a ``ConsentDocumentReader`` opens in a sheet, with the
-    /// gate's reader and look.
+    /// Presents the document a ``ConsentDocumentReader`` opens, with the gate's reader and look: full
+    /// screen on phones, a 760 pt modal on wider screens.
     ///
     /// - Parameters:
     ///   - reader: The reader whose ``ConsentDocumentReader/openDocument(_:version:language:)`` you call.
-    ///   - labels: ``ConsentLabels/en`` (default), ``ConsentLabels/tr``, or your own; the reader uses `close`.
-    ///   - accentColor: As on ``ConsentGate``: default #1f4fd1 in light mode and #7d9fff in dark mode.
+    ///   - labels: ``ConsentLabels/en`` (default), ``ConsentLabels/tr``, or your own.
+    public func documentReaderSheet(_ reader: ConsentDocumentReader, labels: ConsentLabels = .en) -> some View {
+        modifier(DocumentReaderSheet(reader: reader, labels: labels, accentColor: nil))
+    }
+
+    /// The same, with `accentColor`: use ``SwiftUI/View/openConsentryTheme(_:)`` instead.
+    @available(*, deprecated, message: "Use .openConsentryTheme(OpenConsentryTheme(accent:)) instead.")
     public func documentReaderSheet(_ reader: ConsentDocumentReader, labels: ConsentLabels = .en,
-                                    accentColor: Color? = nil) -> some View {
+                                    accentColor: Color?) -> some View {
         modifier(DocumentReaderSheet(reader: reader, labels: labels, accentColor: accentColor))
     }
 }
@@ -81,16 +116,40 @@ private struct DocumentReaderSheet: ViewModifier {
     let labels: ConsentLabels
     let accentColor: Color?
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.openConsentryTheme) private var codeTheme
+
+    private var theme: ResolvedTheme {
+        var code = codeTheme
+        if let accentColor {
+            code.light.accent = accentColor
+            code.dark.accent = accentColor
+        }
+        return ResolvedTheme.resolve(code: code, server: reader.document?.theme, dark: colorScheme == .dark)
+    }
 
     func body(content: Content) -> some View {
-        content.sheet(isPresented: Binding(get: { reader.document != nil }, set: { if !$0 { reader.close() } })) {
-            if let doc = reader.document {
-                Reader(doc: doc, closeLabel: labels.close,
-                       style: AccentStyle.resolve(custom: accentColor, dark: colorScheme == .dark),
-                       onClose: { reader.close() })
-                    .id(doc.versionId)
-                    .onAppear { reader.didPresent(doc) }
+        content.readerCover(item: Binding(
+            get: { reader.phase == .closed ? nil : ReaderItem(id: "reader") },
+            set: { if $0 == nil { reader.close() } }
+        )) { _ in
+            ReaderFrame {
+                Reader(content: readerContent, labels: labels, onClose: { reader.close() }, onRetry: { reader.retry() })
+                    .onChange(of: reader.document) { doc in
+                        if let doc { reader.didPresent(doc) }
+                    }
+                    .onAppear {
+                        if let doc = reader.document { reader.didPresent(doc) }
+                    }
             }
+            .environment(\.ocResolved, theme)
+        }
+    }
+
+    private var readerContent: ReaderContent {
+        switch reader.phase {
+        case .shown: return reader.document.map { .loaded($0) } ?? .loading(nil)
+        case .failed: return .failed
+        case .loading, .closed: return .loading(nil)
         }
     }
 }

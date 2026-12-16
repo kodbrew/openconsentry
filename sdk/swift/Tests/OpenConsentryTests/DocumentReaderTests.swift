@@ -41,7 +41,24 @@ final class DocumentReaderTests: XCTestCase {
             XCTFail("unexpected \(error)")
         }
         XCTAssertNil(reader.document)
+        XCTAssertEqual(reader.phase, .failed, "the reader shows the error with Try again")
         XCTAssertTrue(c.openedDocuments.isEmpty)
+        reader.close()
+        XCTAssertEqual(reader.phase, .closed)
+    }
+
+    func testShowsLoadingAtOnceThenTheDocumentWithItsTheme() async throws {
+        let withTheme = Fixtures.document.replacingOccurrences(
+            of: ##""sha256":"abc","##, with: ##""sha256":"abc","theme":{"light":{"accent":"#2563EB"},"dark":{}},"##)
+        StubProtocol.set { _ in .delayed(0.2, 200, withTheme) }
+        let reader = ConsentDocumentReader(client: client())
+        let pending = Task { try await reader.openDocument("terms") }
+        try await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertEqual(reader.phase, .loading)
+        XCTAssertNil(reader.document)
+        try await pending.value
+        XCTAssertEqual(reader.phase, .shown)
+        XCTAssertEqual(reader.document?.theme?.light.accent, "#2563EB")
     }
 
     func testCloseDropsAnAnswerStillOnItsWay() async throws {

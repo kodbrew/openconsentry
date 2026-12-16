@@ -2,7 +2,7 @@ import Foundation
 import OpenConsentry
 
 /// The state machine behind ``ConsentGate``: loading, allowed, error, or the
-/// consent form with its read and ticked boxes.
+/// consent form with its opened, read-to-the-end and ticked documents.
 @MainActor
 final class ConsentGateModel: ObservableObject {
     enum State: Equatable {
@@ -23,13 +23,19 @@ final class ConsentGateModel: ObservableObject {
     @Published private(set) var state: State = .loading
     /// What ``state`` was produced for (nil while loading).
     private(set) var stateKey: Key?
-    /// Version ids whose text was read to the end.
-    @Published private(set) var read: Set<String> = []
+    /// Version ids whose text was on screen in the reader.
+    @Published private(set) var opened: Set<String> = []
+    /// Version ids whose reader reached the end of the text.
+    @Published private(set) var scrolled: Set<String> = []
     /// Version ids whose box is ticked.
     @Published private(set) var agreed: Set<String> = []
     /// The document open in the reader.
     @Published private(set) var openDocument: ConsentDocument?
     @Published private(set) var busy = false
+    /// The last recording failed; the form stays and Continue retries.
+    @Published private(set) var saveError = false
+    /// The workspace's appearance from the last answer, kept while a new check loads.
+    @Published private(set) var serverTheme: WorkspaceTheme?
 
     var client: ConsentClient
     var gate: String
@@ -38,8 +44,12 @@ final class ConsentGateModel: ObservableObject {
     var metadata: [String: JSONValue]?
     var onAllow: ((GateResult, Receipt?) -> Void)?
     var onError: ((Error) -> Void)?
+    /// The screen's choice; nil follows the gate's `require_scroll_to_end`.
+    var requireScrollToEnd: Bool?
 
     private var generation = 0
+    /// The idempotency key of a recording that failed, reused while the decisions stay the same.
+    private var retryKey: (decisions: [DecisionInput], key: String)?
 
     var key: Key {
         Key(client: ObjectIdentifier(client), gate: gate, language: language, offerOptional: offerOptional)
@@ -81,6 +91,7 @@ final class ConsentGateModel: ObservableObject {
         do {
             let res = try await client.checkGate(gate, language: language)
             guard mine == generation, !Task.isCancelled else { return }
+            serverTheme = res.theme
             if isAllowed(res) && offerOptional && !res.optionalPending.isEmpty {
                 setState(.consent(res), for: asked)
             } else if isAllowed(res) {
@@ -110,23 +121,48 @@ final class ConsentGateModel: ObservableObject {
         return res.pending.allSatisfy { agreed.contains($0.versionId) }
     }
 
+    /// Required documents and how many of them are ticked.
+    var requiredProgress: (accepted: Int, required: Int) {
+        guard case .consent(let res) = state else { return (0, 0) }
+        return (res.pending.filter { agreed.contains($0.versionId) }.count, res.pending.count)
+    }
+
+    /// Whether a box unlocks only once its text was read to the end: the screen's
+    /// `requireScrollToEnd`, else the gate's setting.
+    var scrollRequired: Bool {
+        if let requireScrollToEnd { return requireScrollToEnd }
+        if case .consent(let res) = state { return res.requireScrollToEnd }
+        return false
+    }
+
+    /// A box can be ticked once its text was opened, or read to the end when that is required.
+    func isUnlocked(_ doc: ConsentDocument) -> Bool {
+        scrollRequired ? scrolled.contains(doc.versionId) : opened.contains(doc.versionId)
+    }
+
     func open(_ doc: ConsentDocument) { openDocument = doc }
 
     func close() { openDocument = nil }
 
-    /// The reader reached the end of the text: the box unlocks.
-    func markRead(_ doc: ConsentDocument) { read.insert(doc.versionId) }
+    /// The reader shows the text of `doc`.
+    func didOpen(_ doc: ConsentDocument) { opened.insert(doc.versionId) }
 
-    /// Accept in the reader: ticks the box and closes the reader.
+    /// The reader reached the end of the text (or a screen reader its last element).
+    func reachedEnd(_ doc: ConsentDocument) {
+        opened.insert(doc.versionId)
+        scrolled.insert(doc.versionId)
+    }
+
+    /// Accept in the reader: ticks the box and closes the reader. Ignored while the box is locked.
     func acceptInReader(_ doc: ConsentDocument) {
-        read.insert(doc.versionId)
+        guard isUnlocked(doc) else { return }
         agreed.insert(doc.versionId)
         openDocument = nil
     }
 
-    /// Ticks or unticks a box. A box can change only after its text was read.
+    /// Ticks or unticks a box. A box can change only once it is unlocked.
     func toggle(_ doc: ConsentDocument) {
-        guard read.contains(doc.versionId) else { return }
+        guard isUnlocked(doc) else { return }
         if agreed.contains(doc.versionId) {
             agreed.remove(doc.versionId)
         } else {
@@ -134,16 +170,30 @@ final class ConsentGateModel: ObservableObject {
         }
     }
 
+    /// What this screen showed, sent with the decisions: the documents opened and read to the end, and
+    /// whether reading to the end was required.
+    var presentation: Presentation {
+        let docs = documents
+        let openedKeys = docs.filter { opened.contains($0.versionId) }.map(\.document)
+        let scrolledKeys = docs.filter { scrolled.contains($0.versionId) && opened.contains($0.versionId) }.map(\.document)
+        return Presentation(method: .explicit, openedDocuments: unique(openedKeys), scrolledDocuments: unique(scrolledKeys),
+                            scrollRequired: scrollRequired)
+    }
+
     /// Records every shown document: ticked ones as accepted, unticked
-    /// (optional) ones as declined.
+    /// (optional) ones as declined. When it fails, the form stays with a save
+    /// error and Continue tries again.
     func submit() async {
         guard ready, !busy, case .consent(let res) = state else { return }
         busy = true
+        saveError = false
         defer { busy = false }
         let decisions = documents.map {
             DecisionInput(document: $0.document, versionId: $0.versionId, sha256: $0.sha256,
                           action: agreed.contains($0.versionId) ? .accept : .decline)
         }
+        let idempotencyKey = retryKey?.decisions == decisions ? retryKey!.key : UUID().uuidString.lowercased()
+        retryKey = (decisions, idempotencyKey)
         // The gate or client may change while the answer is on its way; an
         // answer for the old one must not open the new one.
         let mine = generation
@@ -154,8 +204,11 @@ final class ConsentGateModel: ObservableObject {
             mine != generation || client !== self.client || gate != self.gate || Task.isCancelled
         }
         do {
-            let receipt = try await client.record(gate: gate, language: res.language, decisions: decisions, metadata: metadata)
+            let receipt = try await client.record(gate: gate, language: res.language, decisions: decisions,
+                                                  idempotencyKey: idempotencyKey, metadata: metadata,
+                                                  presentation: presentation)
             guard !stale() else { return }
+            retryKey = nil
             if let g = receipt.gate, g.gate != gate || g.customer != res.customer {
                 await check() // the receipt is for another gate or customer: ask again
             } else if let g = receipt.gate, isAllowed(g) {
@@ -169,6 +222,21 @@ final class ConsentGateModel: ObservableObject {
         } catch {
             guard !stale() else { return }
             onError?(error)
+            // The server refused these decisions (a version changed, say): show the gate as it is now.
+            if let e = error as? ConsentError, (400..<500).contains(e.status), e.status != 408, e.status != 429 {
+                retryKey = nil
+                await check()
+            }
+            if case .consent = state { saveError = true }
+        }
+    }
+
+    /// The empty form's Continue: an allowed gate opens, anything else is asked again.
+    func finishEmpty() async {
+        if case .consent(let res) = state, isAllowed(res) {
+            setState(.allowed, for: key)
+            onAllow?(res, nil)
+        } else {
             await check()
         }
     }
@@ -176,11 +244,18 @@ final class ConsentGateModel: ObservableObject {
     /// The form's read and ticked boxes live only while the form is shown.
     private func setState(_ new: State, for key: Key? = nil) {
         if case .consent = new {} else {
-            read = []
+            opened = []
+            scrolled = []
             agreed = []
             openDocument = nil
         }
+        saveError = false
         stateKey = key
         state = new
     }
+}
+
+private func unique(_ keys: [String]) -> [String] {
+    var seen = Set<String>()
+    return keys.filter { seen.insert($0).inserted }
 }
