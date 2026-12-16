@@ -57,6 +57,7 @@ final class ConsentDocument {
     this.acceptedVersion,
     this.publicUrl,
     this.versions,
+    this.theme,
   });
 
   final String document;
@@ -98,6 +99,9 @@ final class ConsentDocument {
   /// [ConsentClient.getDocument].
   final List<DocumentVersion>? versions;
 
+  /// The workspace's appearance. Present only on [ConsentClient.getDocument].
+  final WorkspaceTheme? theme;
+
   factory ConsentDocument.fromJson(Map<String, dynamic> json) =>
       ConsentDocument(
         document: json['document'] as String,
@@ -125,6 +129,7 @@ final class ConsentDocument {
                   (e) => DocumentVersion.fromJson(e as Map<String, dynamic>),
                 ),
               ),
+        theme: WorkspaceTheme.tryParse(json['theme']),
       );
 }
 
@@ -166,6 +171,8 @@ final class GateResult {
     required this.optionalPending,
     required this.documents,
     required this.checkedAt,
+    this.theme,
+    this.requireScrollToEnd = false,
   });
 
   final Decision decision;
@@ -182,6 +189,14 @@ final class GateResult {
   /// RFC 3339.
   final String checkedAt;
 
+  /// The workspace's appearance (only the values set in the panel), or null
+  /// from an older server.
+  final WorkspaceTheme? theme;
+
+  /// The gate's setting: a document's box unlocks only once its text was
+  /// scrolled to the end. False when the server sends none.
+  final bool requireScrollToEnd;
+
   factory GateResult.fromJson(Map<String, dynamic> json) => GateResult(
     decision: Decision(json['decision'] as String),
     gate: json['gate'] as String,
@@ -192,6 +207,123 @@ final class GateResult {
     optionalPending: _docs(json['optional_pending']),
     documents: _docs(json['documents']),
     checkedAt: json['checked_at'] as String,
+    theme: WorkspaceTheme.tryParse(json['theme']),
+    requireScrollToEnd: json['require_scroll_to_end'] == true,
+  );
+}
+
+/// The workspace's appearance as the server sends it with a gate check and a
+/// document (`theme`): only the values set in the panel. The UI merges it per
+/// value: what the app sets in code wins, then this, then the OpenConsentry
+/// defaults.
+final class WorkspaceTheme {
+  const WorkspaceTheme({
+    this.light = const WorkspaceColors(),
+    this.dark = const WorkspaceColors(),
+    this.cornerRadius,
+    this.fontFamily,
+  });
+
+  final WorkspaceColors light;
+  final WorkspaceColors dark;
+
+  /// Corner radius of cards and buttons, 0 to 24.
+  final double? cornerRadius;
+
+  /// A font family name; the UI uses it only when the app has that font.
+  final String? fontFamily;
+
+  /// Reads `theme`. A malformed part is dropped rather than failing the
+  /// answer: the look must never keep a gate from working.
+  static WorkspaceTheme? tryParse(Object? json) {
+    if (json is! Map) return null;
+    final r = json['corner_radius'];
+    final f = json['font_family'];
+    return WorkspaceTheme(
+      light: WorkspaceColors.fromJson(json['light']),
+      dark: WorkspaceColors.fromJson(json['dark']),
+      cornerRadius: r is num ? r.toDouble() : null,
+      fontFamily: f is String ? f : null,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is WorkspaceTheme &&
+      other.light == light &&
+      other.dark == dark &&
+      other.cornerRadius == cornerRadius &&
+      other.fontFamily == fontFamily;
+
+  @override
+  int get hashCode => Object.hash(light, dark, cornerRadius, fontFamily);
+}
+
+/// The colours of one mode as `#RRGGBB`; null where the panel left one unset.
+final class WorkspaceColors {
+  const WorkspaceColors({
+    this.accent,
+    this.accentForeground,
+    this.background,
+    this.surface,
+    this.text,
+    this.secondaryText,
+    this.border,
+    this.error,
+  });
+
+  final String? accent;
+  final String? accentForeground;
+  final String? background;
+  final String? surface;
+  final String? text;
+  final String? secondaryText;
+  final String? border;
+  final String? error;
+
+  /// Reads the server's snake_case keys (`accent_foreground`,
+  /// `secondary_text`); a value that is not a string is dropped.
+  factory WorkspaceColors.fromJson(Object? json) {
+    if (json is! Map) return const WorkspaceColors();
+    String? s(String key) {
+      final v = json[key];
+      return v is String ? v : null;
+    }
+
+    return WorkspaceColors(
+      accent: s('accent'),
+      accentForeground: s('accent_foreground'),
+      background: s('background'),
+      surface: s('surface'),
+      text: s('text'),
+      secondaryText: s('secondary_text'),
+      border: s('border'),
+      error: s('error'),
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is WorkspaceColors &&
+      other.accent == accent &&
+      other.accentForeground == accentForeground &&
+      other.background == background &&
+      other.surface == surface &&
+      other.text == text &&
+      other.secondaryText == secondaryText &&
+      other.border == border &&
+      other.error == error;
+
+  @override
+  int get hashCode => Object.hash(
+    accent,
+    accentForeground,
+    background,
+    surface,
+    text,
+    secondaryText,
+    border,
+    error,
   );
 }
 
@@ -236,8 +368,8 @@ enum PresentationMethod {
   clickwrap,
 }
 
-/// How the decisions were asked for, sent with a recording. Without one the
-/// server treats it as an explicit form such as the consent gate.
+/// How the decisions were asked for, sent with a recording. The consent gate
+/// sends an explicit one with the documents opened and read to the end;
 /// [ConsentClient.recordClickwrap] fills it in for a purchase button.
 final class Presentation {
   const Presentation({
@@ -245,6 +377,8 @@ final class Presentation {
     this.actionLabel,
     this.surface,
     this.openedDocuments = const [],
+    this.scrolledDocuments,
+    this.scrollRequired,
   });
 
   final PresentationMethod method;
@@ -260,12 +394,22 @@ final class Presentation {
   /// be among the recorded decisions' documents.
   final List<String> openedDocuments;
 
+  /// Keys of this recording's documents whose reader reached the end; a
+  /// subset of [openedDocuments]. Null: not sent.
+  final List<String>? scrolledDocuments;
+
+  /// Whether this screen required reading to the end before a box unlocked.
+  /// Null: not sent.
+  final bool? scrollRequired;
+
   /// `opened_documents` is always sent, `[]` included.
   Map<String, dynamic> toJson() => {
     'method': method.name,
     'action_label': ?actionLabel,
     'surface': ?surface,
     'opened_documents': openedDocuments,
+    'scrolled_documents': ?scrolledDocuments,
+    'scroll_required': ?scrollRequired,
   };
 }
 

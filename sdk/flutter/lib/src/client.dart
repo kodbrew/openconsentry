@@ -133,7 +133,7 @@ final class ConsentClient {
 
   /// Records decisions. Without an idempotency key a random one is used, so
   /// the retry never records twice. [presentation] says how they were asked
-  /// for; leave it null for an explicit form such as the gate.
+  /// for (the gate sends an explicit one); null sends none.
   Future<Receipt> record({
     String? gate,
     String? language,
@@ -146,7 +146,7 @@ final class ConsentClient {
       'gate': ?gate,
       'language': ?language,
       'decisions': [for (final d in decisions) d.toJson()],
-      'idempotency_key': idempotencyKey ?? _newKey(),
+      'idempotency_key': idempotencyKey ?? newIdempotencyKey(),
       'metadata': ?metadata,
       'presentation': ?presentation?.toJson(),
     }),
@@ -249,7 +249,7 @@ final class ConsentClient {
   }) async => Receipt.fromJson(
     await _object('POST', '/v1/client/consents/withdraw', {
       'document': document,
-      'idempotency_key': idempotencyKey ?? _newKey(),
+      'idempotency_key': idempotencyKey ?? newIdempotencyKey(),
       'metadata': ?metadata,
     }),
   );
@@ -413,7 +413,7 @@ final _random = Random.secure();
 
 /// A random idempotency key (a version 4 UUID). It only needs to be unique,
 /// not secret.
-String _newKey() {
+String newIdempotencyKey() {
   final b = List<int>.generate(16, (_) => _random.nextInt(256));
   b[6] = (b[6] & 0x0f) | 0x40;
   b[8] = (b[8] & 0x3f) | 0x80;

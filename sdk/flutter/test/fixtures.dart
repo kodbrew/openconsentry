@@ -29,6 +29,7 @@ Map<String, dynamic> gate(
   String decision, {
   List<Map<String, dynamic>> pending = const [],
   List<Map<String, dynamic>> optional = const [],
+  Map<String, dynamic> extra = const {},
 }) => {
   'decision': decision,
   'gate': 'signup',
@@ -39,6 +40,7 @@ Map<String, dynamic> gate(
   'optional_pending': optional,
   'documents': [...pending, ...optional],
   'checked_at': '2026-01-02T00:00:00Z',
+  ...extra,
 };
 
 Map<String, dynamic> receipt({Map<String, dynamic>? gate}) => {
