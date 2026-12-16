@@ -1,6 +1,6 @@
 # OpenConsentry for Flutter
 
-A consent gate for Flutter apps, using [OpenConsentry](https://github.com/kodbrew/openconsentry#readme). It shows the documents a person still has to accept, each in a full-screen reader, and shows its child only after the server answers `allow`.
+A consent gate for Flutter apps, using [OpenConsentry](https://github.com/kodbrew/openconsentry#readme). It shows the documents a person still has to accept, each in a reader, and shows its child only after the server answers `allow`.
 
 The package has three parts:
 - **`ConsentClient`**: the client for client tokens.
@@ -90,21 +90,24 @@ The gate opens the reader as a full-screen route, so it needs a `Navigator` abov
 
 ## How the gate behaves
 
-- **Reading unlocks the box.** Each document is a card with a **Read** button. The reader shows the text in a web view; at the end, **Accept** ticks the box. The box can be ticked only after reading.
-- **Optional documents never block.** They are unticked boxes; an unticked one is recorded as declined.
-- **Continue needs every required box.** It is enabled once all required boxes are ticked, and then saves the decisions.
-- **Links open outside the app.** Links in a text open in the system browser.
+- **Opening unlocks the box.** Each document is a card with a **Read** button. The reader shows the text in a web view, full screen on phones and as a 760 wide modal on wider screens; **Accept** ticks the box. Until a document was opened, its box shows a lock and a hint; afterwards the card shows **Read again** and a "✓ Read" mark.
+- **Reading to the end, when required.** With the gate's **Require scrolling to the end** setting in the panel, or `requireScrollToEnd: true`, a box unlocks only once the reader reached the end of the text ("Scroll to the end to accept" until then). With TalkBack or VoiceOver, reaching the last element counts as the end.
+- **Optional documents never block.** They carry an **Optional** badge and are unticked boxes; an unticked one is recorded as declined.
+- **Continue needs every required box.** The footer says how many are accepted ("1 of 2 required accepted"); **Continue** is grey with an outline until all are ticked, and then saves the decisions with what was opened and read to the end. If saving fails, a banner says so and **Continue** tries again.
+- **Links open outside the app.** Web, mail and phone links in a text open in the system browser or app; every other link is blocked.
 - **Errors keep the gate closed.** They show a message with **Try again**, and the child stays hidden.
 - **New versions are caught.** If a newer version took effect meanwhile, the gate shows it instead of passing.
 
 Parameters:
 - **`language`**: language of the texts (default: the workspace's).
 - **`labels`**: `ConsentLabels.en` (default), `ConsentLabels.tr`, or your own. Start from one and change what you need: `ConsentLabels.en.copyWith(submit: 'Next')`.
-- **`accentColor`**: colour of buttons, links and ticked boxes. Default `#1f4fd1` in light mode and the lighter tint `#7d9fff` in dark mode, picked from the app's `Theme` brightness (at least 4.5:1 against dark surfaces: 7.38:1 on `#121212`, 5.49:1 on `#2c2c2e`). A colour you pass is used as given in both modes. Text on the accent is white or near-black, whichever has more contrast (at least 4.5:1 on both default accents). A disabled button is grey whatever the accent: `#e5e5ea` with a `#636366` label in light mode (4.77:1), `#3a3a3c` with `#aeaeb2` in dark mode (5.13:1). The reader follows the same `Theme` brightness.
-- **`loading`**: what to show while checking (default: a spinner).
+- **`theme`**: the look; see [Theming](#theming).
+- **`requireScrollToEnd`**: `true` or `false` decides for this screen; `null` (default) follows the gate's setting.
+- **`loading`**: what to show while checking (default: the title with placeholder cards).
 - **`onAllow`** and **`onError`**: callbacks. `onAllow` gets the receipt when decisions were just recorded.
 - **`metadata`**: stored with the decisions, for example `{'screen': 'signup'}`.
 - **`offerOptional`**: also offer optional documents when the gate already allows.
+- **`accentColor`**: deprecated; use `theme: OpenConsentryTheme.accent(color)`.
 
 ```dart
 ConsentGate(
@@ -114,10 +117,42 @@ ConsentGate(
   metadata: const {'screen': 'signup'},
   onAllow: (res, receipt) => debugPrint('allowed ${res.gate}'),
   onError: (error) => debugPrint('consent error $error'),
-  loading: const Center(child: CircularProgressIndicator()),
   child: const SignupForm(),
 )
 ```
+
+## Theming
+
+The gate and the reader follow the brightness of the app's `Theme`. Set their look with the `OpenConsentryTheme` extension on your themes, or pass one to a gate (its values win, and it works without a `MaterialApp` theme):
+
+```dart
+const ocTheme = OpenConsentryTheme(
+  light: OpenConsentryColors(accent: Color(0xFF2563EB)),
+  dark: OpenConsentryColors(accent: Color(0xFF608FF5)),
+  cornerRadius: 12,
+);
+
+MaterialApp(
+  theme: ThemeData(extensions: const [ocTheme]),
+  darkTheme: ThemeData(brightness: Brightness.dark, extensions: const [ocTheme]),
+  home: const SignupScreen(),
+);
+
+// Or for one gate:
+ConsentGate(
+  client: client,
+  gate: 'signup',
+  theme: OpenConsentryTheme.accent(const Color(0xFF2563EB)),
+  child: const SignupForm(),
+);
+```
+
+- Per mode: `accent`, `accentForeground`, `background`, `surface`, `text`, `secondaryText`, `border`, `error`; shared: `cornerRadius` (0 to 24, default 8) and `fontFamily` (a font your app declares; never downloaded).
+- Each value you leave unset falls through to the workspace's appearance set in the panel, then to the OpenConsentry defaults (accent `#0E7A6D` in light mode, `#3FB9A7` in dark mode). `accent` and `accentForeground` are a pair: set `accent` alone in code and the panel's `accent_foreground` is ignored; the label on your accent is computed (white or dark).
+- Shades derived from your colours (pressed, links, focus ring, the label on the accent when you set none) adapt to stay readable.
+- In debug builds a failed contrast check or a missing font prints one warning, for example `[OpenConsentry] theme: accent_foreground on accent 2.15:1 < 4.5:1`; release builds stay silent. `theme.validate(Brightness.light)` returns the failed checks for your own tests.
+
+See [Theming the consent UI](https://kodbrew.github.io/openconsentry/integrate/theming) for the tokens and the panel setting.
 
 ## The client alone
 
@@ -159,7 +194,7 @@ Requests time out after 5 s and are retried once on network errors, timeouts and
 
 ## Open a single document
 
-`openDocument` shows one document in the gate's reader, as a full-screen modal: the title, **Close** and the text, with no accept button. Use it for links to your terms or privacy notice anywhere in the app:
+`openDocument` shows one document in the gate's reader (full screen on phones, a 760 wide modal on wider screens): the title, **Close** and the text, with no accept button. Use it for links to your terms or privacy notice anywhere in the app:
 
 ```dart
 TextButton(
@@ -173,7 +208,7 @@ TextButton(
 )
 ```
 
-It fetches the document with `getDocument` first; when that fails, the returned future completes with the error and no reader opens. Pass `version` and `language` to show a particular text. The colours follow the app's `Theme` brightness and `accentColor`, as in the gate. Once the reader is on screen, the key is added to `client.openedDocuments` (see below). The future completes when the reader is closed.
+The reader opens at once with a loading state and fetches the document with `getDocument`; when that fails, it shows the error with **Try again** and the returned future completes with the error. Pass `version` and `language` to show a particular text, and `theme` for its look. Once the text is on screen, the key is added to `client.openedDocuments` (see below). Otherwise the future completes when the reader is closed.
 
 Without the reader, `getDocument` returns the document as the customer would see it: the text (`bodyHtml`), its `category`, its `publicUrl` and the versions in effect.
 
