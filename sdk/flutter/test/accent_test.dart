@@ -68,6 +68,47 @@ void main() {
     );
   });
 
+  test('disabled buttons are grey with a readable label in both modes', () {
+    const custom = Color(0xFF008060);
+    final light = [
+      AccentStyle.resolve(brightness: Brightness.light),
+      AccentStyle.resolve(custom: custom, brightness: Brightness.light),
+    ];
+    final dark = [
+      AccentStyle.resolve(brightness: Brightness.dark),
+      AccentStyle.resolve(custom: custom, brightness: Brightness.dark),
+    ];
+    for (final s in light) {
+      expect(s.disabledFill, const Color(0xFFE5E5EA));
+      expect(s.disabledText, const Color(0xFF636366));
+      expect(
+        contrastRatio(s.disabledText, s.disabledFill),
+        closeTo(4.77, 0.01),
+      );
+      expect(
+        contrastRatio(s.disabledText, const Color(0xFFFFFFFF)),
+        greaterThanOrEqualTo(3),
+      );
+    }
+    for (final s in dark) {
+      expect(s.disabledFill, const Color(0xFF3A3A3C));
+      expect(s.disabledText, const Color(0xFFAEAEB2));
+      expect(
+        contrastRatio(s.disabledText, s.disabledFill),
+        closeTo(5.13, 0.01),
+      );
+      for (final bg in const [Color(0xFF111111), Color(0xFF000000)]) {
+        expect(contrastRatio(s.disabledText, bg), greaterThanOrEqualTo(3));
+      }
+    }
+    for (final s in [...light, ...dark]) {
+      expect(
+        contrastRatio(s.disabledText, s.disabledFill),
+        greaterThanOrEqualTo(3),
+      );
+    }
+  });
+
   Future<void> pumpForm(
     WidgetTester tester,
     ThemeData theme, {
@@ -99,23 +140,62 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
   }
 
-  Color? buttonFill(WidgetTester tester) {
-    final box = tester.widget<Container>(
-      find
-          .ancestor(of: find.text('Continue'), matching: find.byType(Container))
-          .first,
-    );
-    return (box.decoration as BoxDecoration).color;
-  }
+  BoxDecoration box(WidgetTester tester, String text) =>
+      tester
+              .widget<Container>(
+                find
+                    .ancestor(
+                      of: find.text(text),
+                      matching: find.byType(Container),
+                    )
+                    .first,
+              )
+              .decoration!
+          as BoxDecoration;
+
+  Color? readBorder(WidgetTester tester) =>
+      (box(tester, 'Read').border! as Border).top.color;
 
   testWidgets('the gate picks the accent from the theme brightness', (
     tester,
   ) async {
     await pumpForm(tester, ThemeData.light());
-    expect(buttonFill(tester), const Color(0xFF1F4FD1));
+    expect(readBorder(tester), const Color(0xFF1F4FD1));
     await pumpForm(tester, ThemeData.dark());
-    expect(buttonFill(tester), const Color(0xFF7D9FFF));
+    expect(readBorder(tester), const Color(0xFF7D9FFF));
     await pumpForm(tester, ThemeData.dark(), accent: const Color(0xFF008060));
-    expect(buttonFill(tester), const Color(0xFF008060));
+    expect(readBorder(tester), const Color(0xFF008060));
+  });
+
+  testWidgets('a disabled Continue is grey for every accent', (tester) async {
+    for (final accent in [null, const Color(0xFF008060)]) {
+      await pumpForm(tester, ThemeData.light(), accent: accent);
+      expect(box(tester, 'Continue').color, const Color(0xFFE5E5EA));
+      expect(
+        tester.widget<Text>(find.text('Continue')).style!.color,
+        const Color(0xFF636366),
+      );
+      await pumpForm(tester, ThemeData.dark(), accent: accent);
+      expect(box(tester, 'Continue').color, const Color(0xFF3A3A3C));
+      expect(
+        tester.widget<Text>(find.text('Continue')).style!.color,
+        const Color(0xFFAEAEB2),
+      );
+    }
+    expect(
+      find.ancestor(of: find.text('Continue'), matching: find.byType(Opacity)),
+      findsNothing,
+    );
+  });
+
+  testWidgets('Read is an outlined button at least 44 tall', (tester) async {
+    await pumpForm(tester, ThemeData.light());
+    final read = find
+        .ancestor(of: find.text('Read'), matching: find.byType(Container))
+        .first;
+    final b = box(tester, 'Read');
+    expect((b.border! as Border).top.width, 1.5);
+    expect(b.borderRadius, BorderRadius.circular(8));
+    expect(tester.getSize(read).height, greaterThanOrEqualTo(44));
   });
 }

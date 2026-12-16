@@ -38,15 +38,24 @@ String _esc(String t) => t.replaceAllMapped(
   (m) => const {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[m[0]]!,
 );
 
+const _lightCss =
+    ':root{color-scheme:light}body{background:#fff;color:#1d1d1f}a{color:#1f4fd1}td,th{border-color:#ddd}';
+const _darkCss =
+    ':root{color-scheme:dark}body{background:#111;color:#eee}a{color:#8fb0ff}td,th{border-color:#444}';
+
 /// The text is sanitized by the server when it is saved; the reader only adds
 /// styling and a script that reports when the end has been reached.
-String readerPage(ConsentDocument d) =>
+///
+/// [dark] picks the colours. The reader passes the app `Theme`'s brightness,
+/// like the gate, not the platform's colour scheme.
+String readerPage(ConsentDocument d, {bool dark = false}) =>
     '''<!doctype html><html lang="${_esc(d.language)}"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="${dark ? 'dark' : 'light'}">
 <style>
-body{font:16px/1.6 -apple-system,system-ui,Roboto,sans-serif;color:#1d1d1f;margin:0;padding:16px 20px 40px;-webkit-text-size-adjust:100%}
-h1,h2,h3{line-height:1.3}a{color:#1f4fd1}table{border-collapse:collapse}td,th{border:1px solid #ddd;padding:4px 8px}
-@media (prefers-color-scheme:dark){body{background:#111;color:#eee}a{color:#8fb0ff}td,th{border-color:#444}}
+body{font:16px/1.6 -apple-system,system-ui,Roboto,sans-serif;margin:0;padding:16px 20px 40px;-webkit-text-size-adjust:100%}
+h1,h2,h3{line-height:1.3}table{border-collapse:collapse}td,th{border:1px solid;padding:4px 8px}
+${dark ? _darkCss : _lightCss}
 </style></head><body><h1>${_esc(d.title)}</h1>${d.bodyHtml ?? ''}
 <script>(function(){var sent=false;function check(){if(sent)return;var e=document.scrollingElement||document.documentElement;
 if(e.scrollTop+window.innerHeight>=e.scrollHeight-24){sent=true;window.$readerChannel.postMessage('end');}}
@@ -99,6 +108,13 @@ class _ReaderWebViewState extends State<ReaderWebView> {
         NavigationDelegate(onNavigationRequest: (req) => _decide(req.url)),
       )
       ..loadHtmlString(widget.html);
+  }
+
+  @override
+  void didUpdateWidget(ReaderWebView old) {
+    super.didUpdateWidget(old);
+    // The page changes with the app's brightness.
+    if (old.html != widget.html) _controller.loadHtmlString(widget.html);
   }
 
   NavigationDecision _decide(String url) {

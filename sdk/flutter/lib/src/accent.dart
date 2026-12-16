@@ -32,29 +32,47 @@ double contrastRatio(Color a, Color b) {
   return (math.max(la, lb) + 0.05) / (math.min(la, lb) + 0.05);
 }
 
-/// The fill of buttons, links and ticked boxes, and the text colour on that fill.
+/// Fill of a disabled button in light mode: #e5e5ea.
+const disabledFillLight = Color(0xFFE5E5EA);
+
+/// Label of a disabled button in light mode: #636366 (4.77:1 on its fill).
+const disabledTextLight = Color(0xFF636366);
+
+/// Fill of a disabled button in dark mode: #3a3a3c.
+const disabledFillDark = Color(0xFF3A3A3C);
+
+/// Label of a disabled button in dark mode: #aeaeb2 (5.13:1 on its fill).
+const disabledTextDark = Color(0xFFAEAEB2);
+
+/// The fill of buttons, links and ticked boxes, the text colour on that fill,
+/// and the colours of a disabled button.
 class AccentStyle {
-  const AccentStyle(this.fill, this.text, [this.disabledOpacity = 0.5]);
+  const AccentStyle(
+    this.fill,
+    this.text, [
+    this.disabledFill = disabledFillLight,
+    this.disabledText = disabledTextLight,
+  ]);
 
   final Color fill;
   final Color text;
 
-  /// Opacity of a disabled button: 0.5 in light mode, 0.75 in dark mode, where
-  /// the default accent's text keeps 4.5:1 or more (4.52:1 on black).
-  final double disabledOpacity;
+  /// A disabled button is grey, the same for every accent: #e5e5ea with
+  /// #636366 in light mode, #3a3a3c with #aeaeb2 in dark mode.
+  final Color disabledFill;
+  final Color disabledText;
 
   /// [custom] stays as given in both modes; only its text colour is picked
   /// (white or near-black, whichever has more contrast). Without it, light
   /// mode uses #1f4fd1 and dark mode the lighter tint #7d9fff.
   factory AccentStyle.resolve({Color? custom, required Brightness brightness}) {
-    final fill =
-        custom ??
-        (brightness == Brightness.dark
-            ? defaultAccentDark
-            : defaultAccentLight);
+    final dark = brightness == Brightness.dark;
+    final fill = custom ?? (dark ? defaultAccentDark : defaultAccentLight);
     final text = contrastRatio(fill, _white) >= contrastRatio(fill, _nearBlack)
         ? _white
         : _nearBlack;
-    return AccentStyle(fill, text, brightness == Brightness.dark ? 0.75 : 0.5);
+    return dark
+        ? AccentStyle(fill, text, disabledFillDark, disabledTextDark)
+        : AccentStyle(fill, text);
   }
 }

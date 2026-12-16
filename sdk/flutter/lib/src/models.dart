@@ -20,6 +20,21 @@ final class Decision {
   String toString() => value;
 }
 
+/// The category of a document: whether it may be accepted with a purchase
+/// button ([ConsentClient.recordClickwrap]). Only contracts and notices may.
+abstract final class DocumentCategory {
+  /// Explicit consent, for example marketing. Never accepted with a purchase
+  /// button.
+  static const consent = 'consent';
+
+  /// A contract, such as terms of use. May be accepted with a purchase button.
+  static const contract = 'contract';
+
+  /// A notice, such as a privacy notice. Acknowledged, and may be shown with a
+  /// purchase button.
+  static const notice = 'notice';
+}
+
 /// A document version as shown to the person.
 final class ConsentDocument {
   const ConsentDocument({
@@ -27,6 +42,7 @@ final class ConsentDocument {
     required this.documentId,
     required this.name,
     required this.kind,
+    this.category = DocumentCategory.consent,
     required this.required,
     required this.status,
     required this.versionId,
@@ -39,12 +55,18 @@ final class ConsentDocument {
     this.bodyHtml,
     required this.sha256,
     this.acceptedVersion,
+    this.publicUrl,
+    this.versions,
   });
 
   final String document;
   final String documentId;
   final String name;
   final String kind;
+
+  /// [DocumentCategory.consent], [DocumentCategory.contract] or
+  /// [DocumentCategory.notice]. A document without one counts as consent.
+  final String category;
   final bool required;
 
   /// One of `missing`, `outdated`, `accepted`, `declined` or `withdrawn`.
@@ -69,12 +91,20 @@ final class ConsentDocument {
   final String sha256;
   final int? acceptedVersion;
 
+  /// The document's public web page, or null when its public link is off.
+  final String? publicUrl;
+
+  /// The versions in effect, newest first. Present only on
+  /// [ConsentClient.getDocument].
+  final List<DocumentVersion>? versions;
+
   factory ConsentDocument.fromJson(Map<String, dynamic> json) =>
       ConsentDocument(
         document: json['document'] as String,
         documentId: json['document_id'] as String,
         name: json['name'] as String,
         kind: json['kind'] as String,
+        category: json['category'] as String? ?? DocumentCategory.consent,
         required: json['required'] as bool,
         status: json['status'] as String,
         versionId: json['version_id'] as String,
@@ -87,6 +117,40 @@ final class ConsentDocument {
         bodyHtml: json['body_html'] as String?,
         sha256: json['sha256'] as String,
         acceptedVersion: (json['accepted_version'] as num?)?.toInt(),
+        publicUrl: json['public_url'] as String?,
+        versions: json['versions'] == null
+            ? null
+            : List.unmodifiable(
+                (json['versions'] as List<dynamic>).map(
+                  (e) => DocumentVersion.fromJson(e as Map<String, dynamic>),
+                ),
+              ),
+      );
+}
+
+/// One version of a document that is in effect, and its languages.
+final class DocumentVersion {
+  const DocumentVersion({
+    required this.version,
+    required this.effectiveAt,
+    required this.languages,
+  });
+
+  final int version;
+
+  /// When the version took effect, RFC 3339.
+  final String? effectiveAt;
+
+  /// Language codes of the version's texts.
+  final List<String> languages;
+
+  factory DocumentVersion.fromJson(Map<String, dynamic> json) =>
+      DocumentVersion(
+        version: (json['version'] as num).toInt(),
+        effectiveAt: json['effective_at'] as String?,
+        languages: List.unmodifiable(
+          (json['languages'] as List<dynamic>? ?? const []).cast<String>(),
+        ),
       );
 }
 
@@ -163,6 +227,48 @@ final class DecisionInput {
   };
 }
 
+/// How the decisions were asked for.
+enum PresentationMethod {
+  /// A form where each document is accepted on its own, such as the gate.
+  explicit,
+
+  /// A purchase button with the documents linked next to it.
+  clickwrap,
+}
+
+/// How the decisions were asked for, sent with a recording. Without one the
+/// server treats it as an explicit form such as the consent gate.
+/// [ConsentClient.recordClickwrap] fills it in for a purchase button.
+final class Presentation {
+  const Presentation({
+    required this.method,
+    this.actionLabel,
+    this.surface,
+    this.openedDocuments = const [],
+  });
+
+  final PresentationMethod method;
+
+  /// The button's text, for example `Buy`. At most 80 characters.
+  final String? actionLabel;
+
+  /// Where the button is, for example `paywall`. At most 40 characters of
+  /// a-z, 0-9, `_` and `-`.
+  final String? surface;
+
+  /// Keys of the documents the person opened in the SDK's reader; each must
+  /// be among the recorded decisions' documents.
+  final List<String> openedDocuments;
+
+  /// `opened_documents` is always sent, `[]` included.
+  Map<String, dynamic> toJson() => {
+    'method': method.name,
+    'action_label': ?actionLabel,
+    'surface': ?surface,
+    'opened_documents': openedDocuments,
+  };
+}
+
 /// One event of a [Receipt].
 final class ReceiptEvent {
   const ReceiptEvent({
@@ -218,3 +324,23 @@ final class Receipt {
 ///
 /// Fail closed: treat any error, timeout or other answer as "not allowed".
 bool isAllowed(GateResult? res) => res?.decision == Decision.allow;
+
+bool _clickwrapCategory(ConsentDocument d) =>
+    d.category == DocumentCategory.contract ||
+    d.category == DocumentCategory.notice;
+
+/// The gate's pending documents that a purchase button may accept: its
+/// required, pending contracts and notices. Link these next to the button and
+/// [ConsentClient.recordClickwrap] accepts them.
+List<ConsentDocument> clickwrapDocuments(GateResult? res) => [
+  for (final d in res?.pending ?? const <ConsentDocument>[])
+    if (_clickwrapCategory(d)) d,
+];
+
+/// The gate's required, pending documents that need explicit consent and so
+/// can never be accepted with a purchase button. Show them with `ConsentGate`
+/// first.
+List<ConsentDocument> explicitDocuments(GateResult? res) => [
+  for (final d in res?.pending ?? const <ConsentDocument>[])
+    if (!_clickwrapCategory(d)) d,
+];

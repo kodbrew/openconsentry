@@ -27,6 +27,21 @@ final class ConsentError implements Exception {
   String toString() => 'ConsentError($status $code): $message';
 }
 
+/// Thrown by [ConsentClient.recordClickwrap] when the gate also has pending
+/// documents that need explicit consent ([documents] are their keys). Nothing
+/// was sent. Ask for those with `ConsentGate`, then check the gate again.
+final class ConsentRequiresExplicitException implements Exception {
+  const ConsentRequiresExplicitException(this.documents);
+
+  /// Keys of the documents that need explicit consent.
+  final List<String> documents;
+
+  @override
+  String toString() =>
+      'ConsentRequiresExplicitException: ${documents.join(', ')} need '
+      'explicit consent and cannot be accepted with a purchase button';
+}
+
 /// Client for apps. It uses a short-lived client token your server issues
 /// with the secret key (`POST /v1/client-tokens`); it can act for that one
 /// customer only.
@@ -41,7 +56,8 @@ final class ConsentClient {
   /// A client with a fixed client token.
   ///
   /// [baseUrl] is for example `https://consent.example.com`. [timeout] is per
-  /// attempt (default 5 s); a failed attempt is retried once.
+  /// attempt (default 5 s); an attempt that fails on the network, times out
+  /// or gets 502/503/504 is retried once.
   ConsentClient({
     required String baseUrl,
     required String token,
@@ -52,6 +68,10 @@ final class ConsentClient {
 
   /// A client that fetches a fresh client token from your server. When the
   /// server answers 401, the token is replaced once and the call retried.
+  ///
+  /// An error thrown by [tokenProvider] is passed on as it is. It is retried
+  /// once only when it is a network error (`http.ClientException`) or a
+  /// [TimeoutException], like the request itself.
   ConsentClient.withTokenProvider({
     required String baseUrl,
     required Future<String> Function() tokenProvider,
@@ -84,6 +104,21 @@ final class ConsentClient {
   final Duration _timeout;
   final http.Client _http;
   String? _cached;
+  final _opened = <String>{};
+
+  /// Keys of the documents opened in the SDK's reader (`openDocument`) during
+  /// this session, in the order first opened. [recordClickwrap] sends those
+  /// it accepts as `opened_documents`.
+  Set<String> get openedDocuments => Set.unmodifiable(_opened);
+
+  /// Notes that the person opened [key] in a reader. `openDocument` calls it
+  /// once the reader is on screen; call it yourself only from your own
+  /// reader.
+  void markDocumentOpened(String key) => _opened.add(key);
+
+  /// Forgets the opened documents, for example when another person signs in
+  /// on the same client.
+  void resetOpenedDocuments() => _opened.clear();
 
   /// Checks a gate for the token's customer. [language] picks the text's
   /// language (default: the workspace's).
@@ -97,13 +132,15 @@ final class ConsentClient {
       );
 
   /// Records decisions. Without an idempotency key a random one is used, so
-  /// the retry never records twice.
+  /// the retry never records twice. [presentation] says how they were asked
+  /// for; leave it null for an explicit form such as the gate.
   Future<Receipt> record({
     String? gate,
     String? language,
     required List<DecisionInput> decisions,
     String? idempotencyKey,
     Map<String, Object?>? metadata,
+    Presentation? presentation,
   }) async => Receipt.fromJson(
     await _object('POST', '/v1/client/consents', {
       'gate': ?gate,
@@ -111,8 +148,98 @@ final class ConsentClient {
       'decisions': [for (final d in decisions) d.toJson()],
       'idempotency_key': idempotencyKey ?? _newKey(),
       'metadata': ?metadata,
+      'presentation': ?presentation?.toJson(),
     }),
   );
+
+  /// Records acceptance of the gate's pending contracts and notices by a tap
+  /// on a purchase button ("clickwrap"). Call it when the person taps the
+  /// button, with the gate result whose documents were linked next to it.
+  ///
+  /// It sends the keys of those the person opened with `openDocument`
+  /// ([openedDocuments]) as `opened_documents`. With nothing to accept it
+  /// sends nothing and returns an empty receipt.
+  ///
+  /// [actionLabel] is the button's text, for example `Buy` (at most 80
+  /// characters). [surface] is where the button is, for example `paywall` (at
+  /// most 40 characters of a-z, 0-9, `_` and `-`). [language] defaults to the
+  /// gate check's.
+  ///
+  /// Throws [ConsentRequiresExplicitException] when the gate also has pending
+  /// documents that need explicit consent. Nothing is sent then; show those
+  /// with `ConsentGate` first.
+  Future<Receipt> recordClickwrap(
+    GateResult gate, {
+    required String actionLabel,
+    required String surface,
+    String? language,
+    String? idempotencyKey,
+    Map<String, Object?>? metadata,
+  }) async {
+    final explicit = explicitDocuments(gate);
+    if (explicit.isNotEmpty) {
+      throw ConsentRequiresExplicitException(
+        List.unmodifiable([for (final d in explicit) d.document]),
+      );
+    }
+    final docs = clickwrapDocuments(gate);
+    if (docs.isEmpty) return const Receipt(events: [], replayed: false);
+    return record(
+      gate: gate.gate.isEmpty ? null : gate.gate,
+      language: language ?? (gate.language.isEmpty ? null : gate.language),
+      decisions: [
+        for (final d in docs)
+          DecisionInput(
+            document: d.document,
+            versionId: d.versionId,
+            sha256: d.sha256,
+            action: DecisionAction.accept,
+          ),
+      ],
+      idempotencyKey: idempotencyKey,
+      metadata: metadata,
+      presentation: Presentation(
+        method: PresentationMethod.clickwrap,
+        actionLabel: actionLabel,
+        surface: surface,
+        // The server accepts only keys among the recorded documents.
+        openedDocuments: [
+          for (final d in docs)
+            if (_opened.contains(d.document)) d.document,
+        ],
+      ),
+    );
+  }
+
+  /// One document of the workspace with its text, as the person would read
+  /// it, and the versions in effect (`GET /v1/client/documents/{key}`).
+  ///
+  /// [key] is the document's key, for example `terms`. Without [version], the
+  /// current one; a version not in effect answers 404 `not_found`. [language]
+  /// picks the text's language (default: the workspace's).
+  Future<ConsentDocument> getDocument(
+    String key, {
+    int? version,
+    String? language,
+  }) async {
+    final query = [
+      if (version != null) 'version=$version',
+      if (language != null && language.isNotEmpty)
+        'language=${Uri.encodeComponent(language)}',
+    ].join('&');
+    return ConsentDocument.fromJson(
+      await _object(
+        'GET',
+        '/v1/client/documents/${Uri.encodeComponent(key)}'
+            '${query.isEmpty ? '' : '?$query'}',
+        null,
+      ),
+    );
+  }
+
+  /// The document's public web page, or null when its public link is off.
+  Future<String?> documentUrl(String key) async =>
+      (await getDocument(key)).publicUrl;
 
   /// Withdraws the customer's acceptance of the version they last accepted.
   Future<Receipt> withdraw({
@@ -273,13 +400,14 @@ Map<String, dynamic>? _errorBody(String text) {
 }
 
 /// Server errors worth one more try: 502, 503 and 504, a network error or a
-/// timeout. Other answers are final.
-bool _retryable(Object e) {
-  if (e is ConsentError) {
-    return e.status == 502 || e.status == 503 || e.status == 504;
-  }
-  return true; // network error or timeout
-}
+/// timeout. Other answers are final, and so are other errors, for example one
+/// your token provider throws.
+bool _retryable(Object e) => switch (e) {
+  ConsentError(:final status) =>
+    status == 502 || status == 503 || status == 504,
+  http.ClientException() || TimeoutException() => true,
+  _ => false,
+};
 
 final _random = Random.secure();
 

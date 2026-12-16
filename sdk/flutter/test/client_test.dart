@@ -341,6 +341,59 @@ void main() {
     expect(rec.requests, hasLength(1));
   });
 
+  test('a provider error that is not a network error is not retried', () async {
+    var calls = 0;
+    final c = ConsentClient.withTokenProvider(
+      baseUrl: 'https://consent.example.com',
+      tokenProvider: () async {
+        calls++;
+        throw StateError('signed out');
+      },
+      httpClient: rec.client((_, _) => ok(gate('allow'))),
+    );
+    await expectLater(c.checkGate('signup'), throwsA(isA<StateError>()));
+    expect(calls, 1);
+    expect(rec.requests, isEmpty);
+  });
+
+  test('a provider network error is retried once', () async {
+    var calls = 0;
+    final c = ConsentClient.withTokenProvider(
+      baseUrl: 'https://consent.example.com',
+      tokenProvider: () async {
+        if (++calls == 1) throw http.ClientException('connection reset');
+        return 'tok-$calls';
+      },
+      httpClient: rec.client((_, _) => ok(gate('allow'))),
+    );
+    expect(isAllowed(await c.checkGate('signup')), isTrue);
+    expect(calls, 2);
+    expect(rec.requests.single.headers['Authorization'], 'Bearer tok-2');
+  });
+
+  test('a provider network error twice is final', () async {
+    var calls = 0;
+    final c = ConsentClient.withTokenProvider(
+      baseUrl: 'https://consent.example.com',
+      tokenProvider: () async {
+        calls++;
+        throw http.ClientException('offline');
+      },
+      httpClient: rec.client((_, _) => ok(gate('allow'))),
+    );
+    await expectLater(
+      c.checkGate('signup'),
+      throwsA(isA<http.ClientException>()),
+    );
+    expect(calls, 2);
+  });
+
+  test('a body that does not decode is not retried', () async {
+    final c = fixed((_, _) => http.Response('not json', 200));
+    await expectLater(c.checkGate('signup'), throwsA(isA<FormatException>()));
+    expect(rec.requests, hasLength(1));
+  });
+
   group('base URL', () {
     ConsentClient make(String url, {bool insecure = false}) =>
         ConsentClient(baseUrl: url, token: 't', allowInsecureHttp: insecure);

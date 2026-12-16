@@ -4,11 +4,13 @@ Map<String, dynamic> doc(
   String key, {
   String version = 'v1',
   bool required = true,
+  String? category,
 }) => {
   'document': key,
   'document_id': 'd-$key',
   'name': key,
   'kind': 'terms',
+  'category': ?category,
   'required': required,
   'status': 'outdated',
   'version_id': '$key-$version',

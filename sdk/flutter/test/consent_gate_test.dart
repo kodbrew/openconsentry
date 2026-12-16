@@ -105,6 +105,11 @@ void main() {
 
     expect(find.text('reach end'), findsNothing, reason: 'reader closed');
     expect(find.text('Read again'), findsOneWidget);
+    final reread = find
+        .ancestor(of: find.text('Read again'), matching: find.byType(Container))
+        .first;
+    expect(tester.getSize(reread).height, greaterThanOrEqualTo(44));
+    expect(tester.widget<Container>(reread).decoration, isNull);
     expect(find.text('I have read and accept this.'), findsOneWidget);
     expect(find.text('✓'), findsOneWidget);
 
@@ -195,6 +200,51 @@ void main() {
     await pumpGate(tester);
     await settle(tester);
     expect(find.text('protected'), findsOneWidget);
+  });
+
+  testWidgets('the reader follows the app theme, not the platform', (
+    tester,
+  ) async {
+    final pages = <String>[];
+    readerViewBuilder = (context, html, onEnd) {
+      pages.add(html);
+      return const SizedBox();
+    };
+    tester.platformDispatcher.platformBrightnessTestValue = Brightness.light;
+    addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
+    server.checks.add(gate('consent_required', pending: [doc('terms')]));
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData.dark(),
+        home: Scaffold(
+          body: ConsentGate(
+            client: server.client(),
+            gate: 'signup',
+            child: const Text('protected'),
+          ),
+        ),
+      ),
+    );
+    await settle(tester);
+    await tester.tap(find.text('Read'));
+    await settle(tester);
+    expect(pages.last, contains('color-scheme:dark'));
+    expect(pages.last, contains('background:#111'));
+    expect(pages.last, isNot(contains('prefers-color-scheme')));
+  });
+
+  test('reader page colours', () {
+    final d = ConsentDocument.fromJson(doc('terms'));
+    expect(
+      readerPage(d),
+      contains('<meta name="color-scheme" content="light">'),
+    );
+    expect(readerPage(d), contains('background:#fff'));
+    expect(
+      readerPage(d, dark: true),
+      contains('<meta name="color-scheme" content="dark">'),
+    );
+    expect(readerPage(d, dark: true), contains('a{color:#8fb0ff}'));
   });
 
   test('reader navigation', () {

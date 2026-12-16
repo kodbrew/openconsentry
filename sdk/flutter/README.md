@@ -2,9 +2,10 @@
 
 A consent gate for Flutter apps, using [OpenConsentry](https://github.com/kodbrew/openconsentry#readme). It shows the documents a person still has to accept, each in a full-screen reader, and shows its child only after the server answers `allow`.
 
-The package has two parts:
+The package has three parts:
 - **`ConsentClient`**: the client for client tokens.
 - **`ConsentGate`**: the widget.
+- **`openDocument`**: shows one document in the same reader, for example from links next to a purchase button.
 
 Requires Flutter 3.47+ (Dart 3.13+). Runs on Android and iOS; the reader uses [`webview_flutter`](https://pub.dev/packages/webview_flutter), and links open with [`url_launcher`](https://pub.dev/packages/url_launcher).
 
@@ -89,7 +90,7 @@ The gate opens the reader as a full-screen route, so it needs a `Navigator` abov
 
 ## How the gate behaves
 
-- **Reading unlocks the box.** Each document is a card with **Read**. The reader shows the text in a web view; at the end, **Accept** ticks the box. The box can be ticked only after reading.
+- **Reading unlocks the box.** Each document is a card with a **Read** button. The reader shows the text in a web view; at the end, **Accept** ticks the box. The box can be ticked only after reading.
 - **Optional documents never block.** They are unticked boxes; an unticked one is recorded as declined.
 - **Continue needs every required box.** It is enabled once all required boxes are ticked, and then saves the decisions.
 - **Links open outside the app.** Links in a text open in the system browser.
@@ -99,7 +100,7 @@ The gate opens the reader as a full-screen route, so it needs a `Navigator` abov
 Parameters:
 - **`language`**: language of the texts (default: the workspace's).
 - **`labels`**: `ConsentLabels.en` (default), `ConsentLabels.tr`, or your own. Start from one and change what you need: `ConsentLabels.en.copyWith(submit: 'Next')`.
-- **`accentColor`**: colour of buttons, links and ticked boxes. Default `#1f4fd1` in light mode and the lighter tint `#7d9fff` in dark mode, picked from the app's `Theme` brightness (at least 4.5:1 against dark surfaces: 7.38:1 on `#121212`, 5.49:1 on `#2c2c2e`). A colour you pass is used as given in both modes. Text on the accent is white or near-black, whichever has more contrast (at least 4.5:1 on both default accents).
+- **`accentColor`**: colour of buttons, links and ticked boxes. Default `#1f4fd1` in light mode and the lighter tint `#7d9fff` in dark mode, picked from the app's `Theme` brightness (at least 4.5:1 against dark surfaces: 7.38:1 on `#121212`, 5.49:1 on `#2c2c2e`). A colour you pass is used as given in both modes. Text on the accent is white or near-black, whichever has more contrast (at least 4.5:1 on both default accents). A disabled button is grey whatever the accent: `#e5e5ea` with a `#636366` label in light mode (4.77:1), `#3a3a3c` with `#aeaeb2` in dark mode (5.13:1). The reader follows the same `Theme` brightness.
 - **`loading`**: what to show while checking (default: a spinner).
 - **`onAllow`** and **`onError`**: callbacks. `onAllow` gets the receipt when decisions were just recorded.
 - **`metadata`**: stored with the decisions, for example `{'screen': 'signup'}`.
@@ -125,6 +126,8 @@ ConsentGate(
 - `record(gate: ..., language: ..., decisions: ..., idempotencyKey: ..., metadata: ...)`
 - `withdraw(document: ..., idempotencyKey: ..., metadata: ...)`
 - `status()`
+- `getDocument(key, version: ..., language: ...)` and `documentUrl(key)`
+- `recordClickwrap(gate, actionLabel: ..., surface: ...)`
 
 ```dart
 final res = await client.checkGate('signup', language: 'en');
@@ -152,7 +155,131 @@ Errors:
 - A server error throws `ConsentError` with `status`, `code` (for example `version_mismatch`), `message` and `details`.
 - A network error, or an answer larger than 16 MiB, throws the `http` package's `ClientException` (or the platform's error); a timeout throws `TimeoutException`.
 
-Requests time out after 5 s and are retried once on network errors and 502/503/504. An expired token is replaced once. Pass your own `http.Client` with `httpClient:`, for example in tests.
+Requests time out after 5 s and are retried once on network errors, timeouts and 502/503/504. An expired token is replaced once. An error your token provider throws is retried once only when it is a network error or a timeout. Pass your own `http.Client` with `httpClient:`, for example in tests.
+
+## Open a single document
+
+`openDocument` shows one document in the gate's reader, as a full-screen modal: the title, **Close** and the text, with no accept button. Use it for links to your terms or privacy notice anywhere in the app:
+
+```dart
+TextButton(
+  onPressed: () => openDocument(
+    context,
+    client,
+    'terms',
+    labels: ConsentLabels.tr, // the Close button's text is labels.close
+  ).catchError(showError),
+  child: const Text('Kullanım koşulları'),
+)
+```
+
+It fetches the document with `getDocument` first; when that fails, the returned future completes with the error and no reader opens. Pass `version` and `language` to show a particular text. The colours follow the app's `Theme` brightness and `accentColor`, as in the gate. Once the reader is on screen, the key is added to `client.openedDocuments` (see below). The future completes when the reader is closed.
+
+Without the reader, `getDocument` returns the document as the customer would see it: the text (`bodyHtml`), its `category`, its `publicUrl` and the versions in effect.
+
+```dart
+final terms = await client.getDocument('terms', language: 'en');
+for (final v in terms.versions ?? const <DocumentVersion>[]) {
+  debugPrint('v${v.version} from ${v.effectiveAt}: ${v.languages}');
+}
+
+// The document's public web page, or null when its public link is off in the panel.
+final url = await client.documentUrl('terms');
+```
+
+## Purchase buttons (clickwrap)
+
+A document has a `category`: `consent`, `contract` or `notice` (constants in `DocumentCategory`). Contracts (terms of use, a sales contract) and notices (a privacy notice) may be accepted by tapping a purchase button, with the documents named next to it. Consent (for example KVKK explicit consent, marketing) never may: it needs its own unticked box, so ask for it with `ConsentGate` first. A document without a category counts as consent.
+
+Your app draws the sentence next to the button, from the gate's pending contracts and notices (`clickwrapDocuments`), with each name as a link that opens the document:
+
+```dart
+class Paywall extends StatefulWidget {
+  const Paywall({super.key, required this.res});
+
+  /// From client.checkGate('paywall').
+  final GateResult res;
+
+  @override
+  State<Paywall> createState() => _PaywallState();
+}
+
+class _PaywallState extends State<Paywall> {
+  // The pending contracts and notices: the documents the button accepts.
+  late final _docs = clickwrapDocuments(widget.res);
+  late final _taps = [
+    for (final d in _docs) TapGestureRecognizer()..onTap = () => _open(d),
+  ];
+
+  @override
+  void dispose() {
+    for (final t in _taps) {
+      t.dispose();
+    }
+    super.dispose();
+  }
+
+  // Opens the exact text being accepted. For a web page instead, open
+  // await client.documentUrl(d.document) with url_launcher.
+  void _open(ConsentDocument d) => openDocument(
+    context,
+    client,
+    d.document,
+    version: d.version,
+    language: d.language,
+  ).catchError(showError);
+
+  Future<void> _subscribe() async {
+    try {
+      await client.recordClickwrap(
+        widget.res,
+        actionLabel: 'Subscribe',
+        surface: 'paywall',
+      );
+    } on ConsentRequiresExplicitException catch (e) {
+      // e.documents need explicit consent: show them with ConsentGate, then
+      // check the gate again.
+      return showConsentGate(e.documents);
+    }
+    await startPurchase();
+  }
+
+  @override
+  Widget build(BuildContext context) => Column(
+    children: [
+      FilledButton(onPressed: _subscribe, child: const Text('Subscribe')),
+      if (_docs.isNotEmpty)
+        // "By tapping Subscribe you agree to Terms of use and Privacy notice."
+        Text.rich(
+          TextSpan(
+            style: const TextStyle(fontSize: 13),
+            children: [
+              const TextSpan(text: 'By tapping Subscribe you agree to '),
+              for (final (i, d) in _docs.indexed) ...[
+                if (i > 0)
+                  TextSpan(text: i == _docs.length - 1 ? ' and ' : ', '),
+                TextSpan(
+                  text: d.title,
+                  style: const TextStyle(decoration: TextDecoration.underline),
+                  recognizer: _taps[i],
+                ),
+              ],
+              const TextSpan(text: '.'),
+            ],
+          ),
+        ),
+    ],
+  );
+}
+```
+
+`recordClickwrap` accepts the gate's pending contracts and notices and sends a `presentation`: `method` `clickwrap`, the button's `action_label` (at most 80 characters), the `surface` (at most 40 characters of `a-z`, `0-9`, `_` and `-`) and `opened_documents`. With nothing to accept it sends nothing and returns an empty receipt. It throws `ConsentRequiresExplicitException` before sending anything when the gate also has pending consent documents (`explicitDocuments(res)`); its `documents` are their keys.
+
+`opened_documents` comes from `client.openedDocuments`: the documents opened with `openDocument` in this session on this client object, in the order first opened. Only keys among the accepted documents are sent. If you show documents in your own reader, call `client.markDocumentOpened(key)` once one is on screen; `client.resetOpenedDocuments()` forgets them.
+
+`record` takes the same object for your own flows: `record(..., presentation: Presentation(method: PresentationMethod.clickwrap, actionLabel: 'Buy', surface: 'paywall', openedDocuments: [...]))`. Without `presentation`, nothing about it is sent.
+
+The [clickwrap guide](https://kodbrew.github.io/openconsentry/integrate/clickwrap) covers when to use it and what the evidence shows. It comes with the server release that adds clickwrap.
 
 ## License
 

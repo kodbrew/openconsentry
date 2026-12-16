@@ -5,7 +5,7 @@ import 'client.dart';
 import 'controller.dart';
 import 'labels.dart';
 import 'models.dart';
-import 'reader.dart';
+import 'reader_screen.dart';
 
 /// Shows the gate's pending documents and shows [child] only after the server
 /// answers allow. Each document opens in a reader; its box unlocks once the
@@ -129,13 +129,15 @@ class _ConsentGateState extends State<ConsentGate> {
     if (doc != null && open == null) {
       final route = MaterialPageRoute<void>(
         fullscreenDialog: true,
-        builder: (_) => _Reader(
+        builder: (_) => ReaderScreen(
           doc: doc,
-          labels: widget.labels,
+          closeLabel: widget.labels.close,
           accent: widget.accentColor,
           onClose: _controller.close,
           onEnd: () => _controller.markRead(doc),
           onAccept: () => _controller.acceptInReader(doc),
+          acceptLabel: widget.labels.acceptAndClose,
+          scrollToEndLabel: widget.labels.scrollToEnd,
         ),
       );
       _reader = route;
@@ -188,7 +190,7 @@ class _ConsentGateState extends State<ConsentGate> {
                 children: [
                   Text(labels.error, textAlign: TextAlign.center, style: _body),
                   const SizedBox(height: 12),
-                  _FilledButton(
+                  AccentButton(
                     label: labels.retry,
                     style: style,
                     onPressed: _controller.check,
@@ -209,7 +211,6 @@ class _ConsentGateState extends State<ConsentGate> {
 }
 
 const _body = TextStyle(fontSize: 15, height: 21 / 15);
-const _docTitle = TextStyle(fontSize: 17, fontWeight: FontWeight.w600);
 const _border = Color(0xFFC7C7CC);
 
 class _ConsentForm extends StatelessWidget {
@@ -245,7 +246,7 @@ class _ConsentForm extends StatelessWidget {
             _card(d),
           ],
           const SizedBox(height: 20),
-          _FilledButton(
+          AccentButton(
             label: busy ? labels.submitting : labels.submit,
             style: style,
             disabled: !controller.ready || busy,
@@ -255,6 +256,41 @@ class _ConsentForm extends StatelessWidget {
       ),
     );
   }
+
+  /// Before reading, an outlined button; after, a text link. Both are at
+  /// least 44 tall to tap.
+  Widget _readButton(ConsentDocument d, bool isRead) => Semantics(
+    button: true,
+    child: GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () => controller.open(d),
+      child: Container(
+        constraints: const BoxConstraints(minHeight: 44),
+        padding: isRead ? null : const EdgeInsets.symmetric(horizontal: 14),
+        decoration: isRead
+            ? null
+            : BoxDecoration(
+                border: Border.all(color: style.fill, width: 1.5),
+                borderRadius: BorderRadius.circular(8),
+              ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Flexible(
+              child: Text(
+                isRead ? labels.reread : labels.read,
+                style: TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w600,
+                  color: style.fill,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
 
   Widget _card(ConsentDocument d) {
     final isRead = controller.read.contains(d.versionId);
@@ -271,7 +307,7 @@ class _ConsentForm extends StatelessWidget {
         children: [
           Row(
             children: [
-              Flexible(child: Text(d.title, style: _docTitle)),
+              Flexible(child: Text(d.title, style: docTitleStyle)),
               if (!d.required) ...[
                 const SizedBox(width: 8),
                 Container(
@@ -295,24 +331,7 @@ class _ConsentForm extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 8),
-          Semantics(
-            button: true,
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: () => controller.open(d),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 4),
-                child: Text(
-                  isRead ? labels.reread : labels.read,
-                  style: TextStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.w600,
-                    color: style.fill,
-                  ),
-                ),
-              ),
-            ),
-          ),
+          _readButton(d, isRead),
           const SizedBox(height: 8),
           Semantics(
             checked: isAgreed,
@@ -368,141 +387,4 @@ class _ConsentForm extends StatelessWidget {
       ),
     );
   }
-}
-
-class _Reader extends StatefulWidget {
-  const _Reader({
-    required this.doc,
-    required this.labels,
-    required this.accent,
-    required this.onClose,
-    required this.onEnd,
-    required this.onAccept,
-  });
-
-  final ConsentDocument doc;
-  final ConsentLabels labels;
-  final Color? accent;
-  final VoidCallback onClose;
-  final VoidCallback onEnd;
-  final VoidCallback onAccept;
-
-  @override
-  State<_Reader> createState() => _ReaderState();
-}
-
-class _ReaderState extends State<_Reader> {
-  bool _atEnd = false;
-  late final String _html = readerPage(widget.doc);
-
-  void _end() {
-    if (_atEnd || !mounted) return;
-    setState(() => _atEnd = true);
-    widget.onEnd();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final labels = widget.labels;
-    final style = AccentStyle.resolve(
-      custom: widget.accent,
-      brightness: Theme.of(context).brightness,
-    );
-    return Material(
-      child: SafeArea(
-        child: Column(
-          children: [
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      widget.doc.title,
-                      style: _docTitle,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Semantics(
-                    button: true,
-                    child: GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onTap: widget.onClose,
-                      child: Padding(
-                        padding: const EdgeInsets.all(12),
-                        child: Text(
-                          labels.close,
-                          style: TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.w600,
-                            color: style.fill,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            Expanded(child: readerViewBuilder(context, _html, _end)),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
-              child: _FilledButton(
-                label: _atEnd ? labels.acceptAndClose : labels.scrollToEnd,
-                style: style,
-                disabled: !_atEnd,
-                onPressed: widget.onAccept,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _FilledButton extends StatelessWidget {
-  const _FilledButton({
-    required this.label,
-    required this.style,
-    this.disabled = false,
-    required this.onPressed,
-  });
-
-  final String label;
-  final AccentStyle style;
-  final bool disabled;
-  final VoidCallback onPressed;
-
-  @override
-  Widget build(BuildContext context) => Semantics(
-    button: true,
-    enabled: !disabled,
-    child: GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: disabled ? null : onPressed,
-      child: Opacity(
-        opacity: disabled ? style.disabledOpacity : 1,
-        child: Container(
-          padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 20),
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            color: style.fill,
-            borderRadius: BorderRadius.circular(10),
-          ),
-          child: Text(
-            label,
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              color: style.text,
-              fontSize: 16,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-        ),
-      ),
-    ),
-  );
 }
