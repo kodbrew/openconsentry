@@ -1,0 +1,268 @@
+package com.kodbrew.openconsentry.android
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.kodbrew.openconsentry.ConsentClient
+import com.kodbrew.openconsentry.ConsentDocument
+import com.kodbrew.openconsentry.GateResult
+import com.kodbrew.openconsentry.Receipt
+import kotlinx.serialization.json.JsonObject
+
+/**
+ * Shows the gate's pending documents and shows [content] only after the
+ * server answers allow. Each document opens in a reader; its box unlocks once
+ * the text was scrolled to the end. Optional documents are unticked boxes that
+ * never block; an unticked one is recorded as declined. Errors keep the gate
+ * closed.
+ *
+ * @param client The client, with a client token from your backend.
+ * @param gate Gate key, for example `"signup"`.
+ * @param language Language of the texts (default: the workspace's).
+ * @param labels [ConsentLabels.En] (default), [ConsentLabels.Tr], or your own.
+ * @param offerOptional Also offer optional documents when the gate already allows. They never block.
+ * @param metadata Stored with the decisions, for example `{"screen": "signup"}`.
+ * @param accentColor Colour of buttons and ticked boxes (default #1f4fd1).
+ * @param onAllow Called once the gate allows, with the receipt when decisions were just recorded.
+ * @param onError Called when the check or the recording fails. The gate stays closed.
+ * @param loading Shown while checking (default: a spinner).
+ * @param content Shown only after the server answers allow.
+ */
+@Composable
+public fun ConsentGate(
+    client: ConsentClient,
+    gate: String,
+    modifier: Modifier = Modifier,
+    language: String? = null,
+    labels: ConsentLabels = ConsentLabels.En,
+    offerOptional: Boolean = false,
+    metadata: JsonObject? = null,
+    accentColor: Color = ConsentGateDefaults.AccentColor,
+    onAllow: ((GateResult, Receipt?) -> Unit)? = null,
+    onError: ((Throwable) -> Unit)? = null,
+    loading: @Composable () -> Unit = { ConsentGateDefaults.Spinner(labels.loading, modifier) },
+    content: @Composable () -> Unit,
+) {
+    val model = rememberModel("openconsentry:$gate:${language.orEmpty()}:$offerOptional")
+    SideEffect {
+        // Hand the latest parameters to the model before it acts.
+        val api = model.api
+        if (api !is ClientApi || api.client !== client) model.api = ClientApi(client)
+        model.gate = gate
+        model.language = language
+        model.offerOptional = offerOptional
+        model.metadata = metadata
+        model.onAllow = onAllow
+        model.onError = onError
+        model.start(StartKey(client, gate, language, offerOptional))
+    }
+
+    val ui by model.state.collectAsState()
+    when (val state = ui.state) {
+        GateState.Allowed -> content()
+        GateState.Loading -> loading()
+        GateState.Error -> Column(
+            modifier = modifier
+                .fillMaxSize()
+                .padding(24.dp)
+                .semantics { liveRegion = LiveRegionMode.Assertive },
+            verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(labels.error, fontSize = 15.sp, lineHeight = 21.sp, textAlign = TextAlign.Center)
+            FilledButton(labels.retry, accentColor, onClick = model::retry)
+        }
+        is GateState.Consent -> ConsentForm(ui, model, labels, accentColor, modifier)
+    }
+}
+
+/** Defaults of [ConsentGate]. */
+public object ConsentGateDefaults {
+    /** #1f4fd1 */
+    public val AccentColor: Color = Color(0xFF1F4FD1)
+
+    /** The default loading view: a spinner. */
+    @Composable
+    public fun Spinner(label: String, modifier: Modifier = Modifier) {
+        Box(modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator(Modifier.semantics { contentDescription = label })
+        }
+    }
+}
+
+private data class StartKey(val client: ConsentClient, val gate: String, val language: String?, val offerOptional: Boolean)
+
+/** Keeps the model in a ViewModel when there is an owner, so a rotation keeps the form. */
+internal class ConsentGateHolder : ViewModel() {
+    val model = ConsentGateModel(viewModelScope)
+}
+
+@Composable
+private fun rememberModel(key: String): ConsentGateModel {
+    val owner = LocalViewModelStoreOwner.current
+    return if (owner != null) {
+        viewModel(viewModelStoreOwner = owner, key = key) { ConsentGateHolder() }.model
+    } else {
+        val scope = rememberCoroutineScope()
+        remember(key) { ConsentGateModel(scope) }
+    }
+}
+
+@Composable
+private fun ConsentForm(ui: GateUi, model: ConsentGateModel, labels: ConsentLabels, color: Color, modifier: Modifier) {
+    Column(
+        modifier = modifier
+            .verticalScroll(rememberScrollState())
+            .padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(labels.title, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.semantics { heading() })
+        Text(labels.intro, fontSize = 15.sp, lineHeight = 21.sp)
+        for (doc in ui.documents) {
+            DocumentCard(doc, isRead = doc.versionId in ui.read, isAgreed = doc.versionId in ui.agreed, labels, color, model)
+        }
+        FilledButton(
+            label = if (ui.busy) labels.submitting else labels.submit,
+            color = color,
+            enabled = ui.ready && !ui.busy,
+            modifier = Modifier.padding(top = 8.dp),
+            onClick = model::submitAsync,
+        )
+    }
+    ui.open?.let { doc ->
+        Reader(
+            doc = doc,
+            labels = labels,
+            color = color,
+            onClose = model::close,
+            onEnd = { model.markRead(doc) },
+            onAccept = { model.acceptInReader(doc) },
+        )
+    }
+}
+
+private val Hairline = Color(0xFFC7C7CC)
+
+@Composable
+private fun DocumentCard(
+    doc: ConsentDocument,
+    isRead: Boolean,
+    isAgreed: Boolean,
+    labels: ConsentLabels,
+    color: Color,
+    model: ConsentGateModel,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(BorderStroke(0.5.dp, Hairline), RoundedCornerShape(10.dp))
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(doc.title, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f, fill = false))
+            if (!doc.required) {
+                Text(
+                    labels.optional,
+                    fontSize = 12.sp,
+                    color = Color(0xFF6E6E73),
+                    modifier = Modifier
+                        .border(BorderStroke(0.5.dp, Hairline), RoundedCornerShape(4.dp))
+                        .padding(horizontal = 6.dp, vertical = 1.dp),
+                )
+            }
+        }
+        Text(
+            if (isRead) labels.reread else labels.read,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = color,
+            modifier = Modifier
+                .clickable(role = Role.Button) { model.open(doc) }
+                .padding(vertical = 4.dp),
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .toggleable(value = isAgreed, enabled = isRead, role = Role.Checkbox) { model.toggle(doc) }
+                .alpha(if (isRead) 1f else 0.5f)
+                .padding(vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            val box = RoundedCornerShape(5.dp)
+            Box(
+                modifier = Modifier
+                    .size(22.dp)
+                    .background(if (isAgreed) color else Color.Transparent, box)
+                    .border(BorderStroke(1.5.dp, if (isAgreed) color else Color(0xFF8E8E93)), box),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (isAgreed) Text("✓", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            }
+            Text(if (isRead) labels.agree else labels.readFirst, fontSize = 15.sp, lineHeight = 21.sp)
+        }
+    }
+}
+
+@Composable
+internal fun FilledButton(
+    label: String,
+    color: Color,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .alpha(if (enabled) 1f else 0.5f)
+            .clip(RoundedCornerShape(10.dp))
+            .background(color)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .padding(vertical = 14.dp, horizontal = 20.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(label, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+    }
+}
