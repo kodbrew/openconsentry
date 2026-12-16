@@ -119,7 +119,7 @@ TextButton(onClick = { reader.openDocument("terms") }) { Text("Terms of use") }
 
 A document has a `category`: `consent`, `contract` or `notice`, set in the panel. Contracts (terms of use, a sales contract) and notices (a privacy notice) may be accepted by tapping a purchase button, with the documents named next to it. Consent (for example KVKK explicit consent, marketing) never may: it needs its own box, so ask for it with `ConsentGate` first.
 
-Your paywall draws the sentence under the button. Make each document's name a link that calls `openDocument`, and call `recordClickwrap` with the same gate result when the button is tapped:
+Your paywall draws the sentence under the button. Make each document's name a link that calls `reader.openDocument`, and call `recordClickwrap` with the same gate result when the button is tapped:
 
 ```kotlin
 val reader = rememberDocumentReader(client, language = "en")
@@ -155,11 +155,11 @@ Text(sentence, style = MaterialTheme.typography.bodySmall)
 |---|---|
 | ![A paywall with a Subscribe button and the line: By tapping Subscribe you agree to Terms of use and Privacy notice, with both names as links](/screenshots/android-paywall.webp) | ![The terms of use in the reader, with only a Close button](/screenshots/android-document.webp) |
 
-- `recordClickwrap` accepts the gate's pending contracts and notices, and sends the button's label, the surface and, as `opened_documents`, those of them the customer opened with `openDocument` on this client.
+- `recordClickwrap` accepts the gate's pending contracts and notices, and sends the button's label, the surface and, as `opened_documents`, those of them the customer opened with `reader.openDocument` on this client.
 - It throws `ConsentRequiresExplicitException` before sending anything when the gate also has pending consent documents.
 - For a web link instead of the reader, use `client.documentUrl(key)`; a document opened in the browser does not count as opened.
 
-The [clickwrap guide](https://kodbrew.github.io/openconsentry/integrate/clickwrap) covers when to use it and what the evidence shows. It comes with the server release that adds clickwrap.
+The same calls in the other SDKs: [names in each SDK](../guide/integrate#the-same-calls-in-each-sdk). The [clickwrap guide](https://kodbrew.github.io/openconsentry/integrate/clickwrap) covers when to use it and what the evidence shows. It comes with the server release that adds clickwrap.
 
 ## Plain http in development
 
