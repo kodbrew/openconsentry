@@ -110,6 +110,8 @@ services:
         traefik.enable: "true"
         traefik.http.routers.openconsentry.rule: Host(`consent.example.com`)
         traefik.http.routers.openconsentry.tls.certresolver: letsencrypt
+        # The panel port. Until the first administrator exists anyone who reaches it can create it: create it over
+        # 127.0.0.1 or an SSH tunnel before you add these labels, or keep the router private until then.
         traefik.http.services.openconsentry.loadbalancer.server.port: "8080"
         traefik.http.services.openconsentry.loadbalancer.healthcheck.path: /readyz
         traefik.http.services.openconsentry.loadbalancer.healthcheck.interval: 5s
@@ -130,11 +132,9 @@ The image's built-in `HEALTHCHECK` probes `http://127.0.0.1:8080/readyz`. Swarm 
 
 ## First run
 
-```sh
-openconsentry user create --email you@example.com --superadmin --password-link
-```
+Start the server and, within 15 minutes, open the panel: a server without users shows **Create the first administrator** instead of the sign-in. The account created there is the instance administrator. Until it exists anyone who can reach the panel can create it, so keep the port private until then; details in [Running in production](../self-hosting/production#first-administrator). With OIDC only, see [Connecting Authentik](../self-hosting/authentik#first-admin).
 
-This prints a one-time link valid for 7 days. With OIDC only, the first sign-in with that verified email claims the account. Then, in the panel:
+Then, in the panel:
 1. Create a workspace (one per application).
 2. Set its allowed origins for browser use.
 3. Write and publish documents.

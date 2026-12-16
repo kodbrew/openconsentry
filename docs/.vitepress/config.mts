@@ -92,6 +92,7 @@ export default defineConfig({
           { text: 'Other OIDC providers', link: '/self-hosting/oidc' },
           { text: 'Backups and upgrades', link: '/self-hosting/operations' },
           { text: 'Logs, metrics and traces', link: '/self-hosting/observability' },
+          { text: 'Troubleshooting and recovery', link: '/self-hosting/troubleshooting' },
         ],
       },
       {
