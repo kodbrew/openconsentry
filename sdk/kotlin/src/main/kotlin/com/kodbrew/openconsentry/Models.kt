@@ -46,6 +46,8 @@ public data class ConsentDocument(
     @SerialName("public_url") val publicUrl: String? = null,
     /** The versions in effect, newest first; present on [ConsentClient.getDocument]. */
     val versions: List<DocumentVersion>? = null,
+    /** The workspace's appearance for the consent screens; present on [ConsentClient.getDocument]. */
+    val theme: ConsentTheme? = null,
 ) {
     public companion object {
         /** Explicit consent (for example marketing). Never accepted with a purchase button. */
@@ -88,6 +90,14 @@ public data class GateResult(
     @SerialName("optional_pending") val optionalPending: List<ConsentDocument> = emptyList(),
     val documents: List<ConsentDocument> = emptyList(),
     @SerialName("checked_at") val checkedAt: String = "",
+    /** The workspace's appearance for the consent screens: only the values set in the panel. */
+    val theme: ConsentTheme = ConsentTheme(),
+    /**
+     * The gate's setting: a document's box unlocks only once its text was
+     * scrolled to the end, not as soon as it was opened. An app may override
+     * it per screen; the server records the rule, it does not enforce it.
+     */
+    @SerialName("require_scroll_to_end") val requireScrollToEnd: Boolean = false,
 ) {
     public companion object {
         public const val ALLOW: String = "allow"
@@ -115,8 +125,9 @@ public data class DecisionInput(
 
 /**
  * How the decisions were asked for. Sent with a recording; absent means an
- * explicit form such as the consent gate. [ConsentClient.recordClickwrap]
- * fills it in for a purchase button.
+ * explicit form. The Android consent gate sends [EXPLICIT] with the opened
+ * and scrolled documents; [ConsentClient.recordClickwrap] fills it in for a
+ * purchase button.
  */
 @OptIn(ExperimentalSerializationApi::class)
 @Serializable
@@ -129,6 +140,14 @@ public data class Presentation @JvmOverloads constructor(
     val surface: String? = null,
     /** Keys of the documents the customer opened. */
     @EncodeDefault @SerialName("opened_documents") val openedDocuments: List<String> = emptyList(),
+    /**
+     * Keys of the opened documents whose text the customer scrolled to the
+     * end; each must also be in [openedDocuments]. Null leaves it out, so the
+     * events say nothing about scrolling; an empty list means none.
+     */
+    @SerialName("scrolled_documents") val scrolledDocuments: List<String>? = null,
+    /** The rule on the screen: whether the end had to be reached before accepting. Null leaves it out. */
+    @SerialName("scroll_required") val scrollRequired: Boolean? = null,
 ) {
     public companion object {
         public const val EXPLICIT: String = "explicit"
