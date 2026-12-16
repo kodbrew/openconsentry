@@ -15,6 +15,13 @@ private struct Vector: Decodable {
         let subtleFill, divider, errorSurface: String
         let scrim: Scrim
         let accentNeedsEdge: Bool
+
+        enum CodingKeys: String, CodingKey {
+            case accentPressed = "accent_pressed", accentText = "accent_text", accentLine = "accent_line"
+            case disabledFill = "disabled_fill", disabledText = "disabled_text", disabledOutline = "disabled_outline"
+            case subtleFill = "subtle_fill", divider, errorSurface = "error_surface", scrim
+            case accentNeedsEdge = "accent_needs_edge"
+        }
     }
 
     let mode: String
@@ -22,6 +29,10 @@ private struct Vector: Decodable {
     let tokens: [String: String]
     let derived: Derived
     let failedChecks: [String]
+
+    enum CodingKeys: String, CodingKey {
+        case mode, input, tokens, derived, failedChecks = "failed_checks"
+    }
 }
 
 final class ThemeTests: XCTestCase {
@@ -30,39 +41,15 @@ final class ThemeTests: XCTestCase {
         let url = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent().appendingPathComponent("theme-vectors.json")
-        // The file may spell keys in snake_case or camelCase; both read as the token names.
-        let d = JSONDecoder()
-        d.keyDecodingStrategy = .convertFromSnakeCase
-        return try d.decode([Vector].self, from: Data(contentsOf: url)).map { v in
-            Vector(mode: v.mode, input: camel(v.input), tokens: camel(v.tokens), derived: v.derived,
-                   failedChecks: v.failedChecks.map(camelWords))
-        }
-    }
-
-    private func camel(_ m: [String: String]) -> [String: String] {
-        Dictionary(uniqueKeysWithValues: m.map { (camelWords($0.key), $0.value) })
-    }
-
-    /// `accent_foreground` -> `accentForeground`, in a key or in a sentence.
-    private func camelWords(_ s: String) -> String {
-        var out = ""
-        var upper = false
-        for c in s {
-            if c == "_" {
-                upper = true
-            } else {
-                out.append(upper ? Character(c.uppercased()) : c)
-                upper = false
-            }
-        }
-        return out
+        // Keys are snake_case, as on the wire; nothing else is read.
+        return try JSONDecoder().decode([Vector].self, from: Data(contentsOf: url))
     }
 
     private func custom(_ input: [String: String]) -> ResolvedTheme.CustomTokens {
         func h(_ k: String) -> RGB8? { input[k].flatMap { RGB8(hex: $0) } }
         return ResolvedTheme.CustomTokens(
-            accent: h("accent"), accentForeground: h("accentForeground"), background: h("background"),
-            surface: h("surface"), text: h("text"), secondaryText: h("secondaryText"), border: h("border"),
+            accent: h("accent"), accentForeground: h("accent_foreground"), background: h("background"),
+            surface: h("surface"), text: h("text"), secondaryText: h("secondary_text"), border: h("border"),
             error: h("error"))
     }
 
@@ -74,8 +61,8 @@ final class ThemeTests: XCTestCase {
             let name = "\(v.mode) \(v.input)"
             let t = r.tokens
             let tokens: [String: RGB8] = [
-                "accent": t.accent, "accentForeground": t.accentForeground, "background": t.background,
-                "surface": t.surface, "text": t.text, "secondaryText": t.secondaryText, "border": t.border, "error": t.error,
+                "accent": t.accent, "accent_foreground": t.accentForeground, "background": t.background,
+                "surface": t.surface, "text": t.text, "secondary_text": t.secondaryText, "border": t.border, "error": t.error,
             ]
             for (k, want) in v.tokens { XCTAssertEqual(tokens[k]?.description, want, "\(name) \(k)") }
             let d = v.derived
@@ -91,9 +78,7 @@ final class ThemeTests: XCTestCase {
             XCTAssertEqual(r.scrim.description, d.scrim.color, "\(name) scrim")
             XCTAssertEqual(r.scrimAlpha, d.scrim.alpha, "\(name) scrim alpha")
             XCTAssertEqual(r.accentNeedsEdge, d.accentNeedsEdge, "\(name) accentNeedsEdge")
-            let failed = r.checks.filter { !$0.passed }.map {
-                "\($0.foreground) on \($0.background) \(String(format: "%.2f", $0.ratio)):1 < \($0.minimum == 3 ? "3" : "\($0.minimum)"):1"
-            }
+            let failed = r.checks.filter { !$0.passed }.map(\.description)
             XCTAssertEqual(failed, v.failedChecks, name)
         }
     }
@@ -186,11 +171,11 @@ final class ThemeTests: XCTestCase {
         let r = ResolvedTheme.resolve(code: code, server: nil, dark: false)
         XCTAssertNil(r.fontFamily, "falls back to the system font")
         XCTAssertEqual(messages, [
-            "[OpenConsentry] fontFamily \"No Such Font Family 42\" is not available in this app; using the system font",
-            "[OpenConsentry] theme: accentForeground on accent is 2.15:1, needs 4.5:1",
+            "[OpenConsentry] font_family \"No Such Font Family 42\" is not available in this app; using the system font",
+            "[OpenConsentry] theme: accent_foreground on accent 2.15:1 < 4.5:1",
         ])
         let failed = code.validate(.light)
-        XCTAssertEqual(failed.map(\.description), ["accentForeground on accent is 2.15:1, needs 4.5:1"])
+        XCTAssertEqual(failed.map(\.description), ["accent_foreground on accent 2.15:1 < 4.5:1"])
         XCTAssertTrue(code.validate(.dark).isEmpty, "dark is untouched")
     }
 

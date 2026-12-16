@@ -76,12 +76,12 @@ public struct OpenConsentryTheme: Equatable {
                   fontFamily: fontFamily)
     }
 
-    /// A contrast check of a resolved theme, as listed in the design: for example `accentForeground` on
-    /// `accent` must reach 4.5:1.
+    /// A contrast check of a resolved theme, as listed in the design: for example `accent_foreground` on
+    /// `accent` must reach 4.5:1. Tokens are named as on the wire (snake_case), like the panel's warnings.
     public struct ContrastCheck: Equatable, Sendable, CustomStringConvertible {
-        /// The token in front, for example `"secondaryText"`.
+        /// The token in front, as on the wire, for example `"secondary_text"`.
         public let foreground: String
-        /// The token behind, for example `"surface"`.
+        /// The token behind, as on the wire, for example `"surface"`.
         public let background: String
         /// The WCAG 2.x contrast ratio.
         public let ratio: Double
@@ -90,7 +90,7 @@ public struct OpenConsentryTheme: Equatable {
         public var passed: Bool { ratio >= minimum }
 
         public var description: String {
-            "\(foreground) on \(background) is \(String(format: "%.2f", ratio)):1, needs \(formatRatio(minimum)):1"
+            "\(foreground) on \(background) \(String(format: "%.2f", ratio)):1 < \(formatRatio(minimum)):1"
         }
     }
 
@@ -302,7 +302,7 @@ struct ResolvedTheme: Equatable {
             if fontAvailable(f) {
                 family = f
             } else {
-                if warn { ThemeWarnings.emit("fontFamily \"\(f)\" is not available in this app; using the system font") }
+                if warn { ThemeWarnings.emit("font_family \"\(f)\" is not available in this app; using the system font") }
                 family = nil
             }
         } else {
@@ -344,9 +344,9 @@ struct ResolvedTheme: Equatable {
         let subtleFill = t.surface.mix(t.text, 0.05)
         let errorSurface = t.surface.mix(t.error, 0.08)
         let all: [String: RGB8] = [
-            "accent": t.accent, "accentForeground": t.accentForeground, "background": t.background,
-            "surface": t.surface, "text": t.text, "secondaryText": t.secondaryText, "border": t.border,
-            "error": t.error, "disabledFill": disabledFill, "subtleFill": subtleFill, "errorSurface": errorSurface,
+            "accent": t.accent, "accent_foreground": t.accentForeground, "background": t.background,
+            "surface": t.surface, "text": t.text, "secondary_text": t.secondaryText, "border": t.border,
+            "error": t.error, "disabled_fill": disabledFill, "subtle_fill": subtleFill, "error_surface": errorSurface,
         ]
         let checks = checkList.map { fg, bg, min in
             OpenConsentryTheme.ContrastCheck(foreground: fg, background: bg,
@@ -371,17 +371,17 @@ struct ResolvedTheme: Equatable {
     }
 
     static let checkList: [(String, String, Double)] = [
-        ("accentForeground", "accent", 4.5),
+        ("accent_foreground", "accent", 4.5),
         ("text", "surface", 4.5),
         ("text", "background", 4.5),
-        ("secondaryText", "surface", 4.5),
-        ("secondaryText", "background", 4.5),
-        ("secondaryText", "disabledFill", 4.5),
-        ("secondaryText", "subtleFill", 4.5),
+        ("secondary_text", "surface", 4.5),
+        ("secondary_text", "background", 4.5),
+        ("secondary_text", "disabled_fill", 4.5),
+        ("secondary_text", "subtle_fill", 4.5),
         ("border", "surface", 3),
         ("border", "background", 3),
         ("error", "surface", 4.5),
-        ("error", "errorSurface", 4.5),
+        ("error", "error_surface", 4.5),
     ]
 
     /// White or Night, whichever contrasts more with `accent`; black when neither reaches 4.5:1.

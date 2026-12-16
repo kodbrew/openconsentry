@@ -103,7 +103,7 @@ ConsentGate(client: client, gate: "signup") {
 - Each value you leave unset falls through to the workspace's appearance (panel → Settings → Appearance), then to the OpenConsentry defaults (Seal `#0E7A6D` in light mode, `#3FB9A7` in dark mode, and the system font).
 - Your colours are used as given. The shades derived from them adapt: with only `accent` set, the label on it is white or dark, whichever contrasts more; links and the focus ring get darker or lighter until they are readable.
 - `fontFamily` must be a font your app bundles; the SDK never downloads fonts. A family the app does not have falls back to the system font. Sizes follow Dynamic Type.
-- In debug builds, each failed contrast check and a missing font log one warning (`[OpenConsentry] theme: accentForeground on accent is 2.15:1, needs 4.5:1`). Nothing is refused, and release builds stay silent. `theme.validate(.light)` returns the failed checks, so you can assert them in your own tests.
+- In debug builds, each failed contrast check and a missing font log one warning (`[OpenConsentry] theme: accent_foreground on accent 2.15:1 < 4.5:1`). Nothing is refused, and release builds stay silent. `theme.validate(.light)` returns the failed checks, so you can assert them in your own tests.
 - `accentColor:` still works on `ConsentGate` and `documentReaderSheet`, but is deprecated.
 
 See [Theming the consent UI](./theming) for the tokens, the derived colours and the panel setting.
