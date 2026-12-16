@@ -13,7 +13,8 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:17-alpine
+        # Docker Hub's pull limit hits shared runners; Google's public mirror serves the same digest.
+        image: mirror.gcr.io/library/postgres:17-alpine@sha256:af0fdbc877fc571fd90e131fc083cd84b6ab35e2123a34192592c016cffb8428
         env:
           POSTGRES_USER: openconsentry
           POSTGRES_PASSWORD: openconsentry
@@ -90,7 +91,7 @@ jobs:
           if [ -n "$range" ]; then opts=(--log-opts="$range"); echo "gitleaks range: $range"; else echo "gitleaks: full history"; fi
           docker run --rm -v "$GITHUB_WORKSPACE:/repo" -w /repo \
             -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=/repo \
-            zricethezav/gitleaks:v8.21.2@sha256:0e99e8821643ea5b235718642b93bb32486af9c8162c8b8731f7cbdc951a7f46 \
+            mirror.gcr.io/zricethezav/gitleaks:v8.21.2@sha256:0e99e8821643ea5b235718642b93bb32486af9c8162c8b8731f7cbdc951a7f46 \
             git --redact --verbose --no-banner ${opts[@]+"${opts[@]}"} /repo 2>&1 | tee gitleaks.log
           scanned=$(sed -n 's/.* \([0-9][0-9]*\) commits scanned.*/\1/p' gitleaks.log | tail -1)
           if [ -z "$scanned" ] || [ "$scanned" -lt 1 ]; then echo "gitleaks scanned no commits"; exit 1; fi
@@ -120,4 +121,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: docker build -t openconsentry:ci .
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+        with:
+          buildkitd-config-inline: |
+            [registry."docker.io"]
+              mirrors = ["mirror.gcr.io"]
+      - run: docker buildx build -t openconsentry:ci .
