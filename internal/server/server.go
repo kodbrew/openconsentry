@@ -36,7 +36,8 @@ func New(cfg config.Config, pool *pgxpool.Pool, log *slog.Logger, st *store.Stor
 		})
 	}
 	mux := http.NewServeMux()
-	(&api.Server{Store: st, Consent: svc, Log: log, ClientIP: cfg.ClientIP(), ClientTokenTTL: cfg.ClientTokenTTL}).Routes(mux)
+	(&api.Server{Store: st, Consent: svc, Log: log, ClientIP: cfg.ClientIP(), ClientTokenTTL: cfg.ClientTokenTTL,
+		PublicURL: cfg.PublicURL}).Routes(mux)
 	(&panel.Server{Store: st, Consent: svc, Log: log, Cfg: cfg, OIDC: oidcClient, Translator: translate.New(cfg)}).Routes(mux)
 	(&publicdoc.Handler{Store: st, Log: log, PublicURL: cfg.PublicURL, Trusted: cfg.TrustedProxies}).Routes(mux)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("ok")) })

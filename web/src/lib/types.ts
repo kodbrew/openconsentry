@@ -275,6 +275,8 @@ export interface DocumentView {
   body_html?: string
   sha256: string
   accepted_version?: number
+  /** The document's public page, or null while its public link is off. */
+  public_url: string | null
 }
 
 export interface GateResult {

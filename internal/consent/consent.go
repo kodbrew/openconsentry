@@ -73,6 +73,19 @@ type DocumentView struct {
 	SHA256      string    `json:"sha256"`
 	// AcceptedVersion is the version the customer last accepted, if any.
 	AcceptedVersion *int `json:"accepted_version,omitempty"`
+	// PublicURL is the document's public page, or null when its public link
+	// is off. Filled by the HTTP layer (SetPublicURLs), which knows the base.
+	PublicURL *string `json:"public_url"`
+	publicID  *string
+}
+
+// SetPublicURL fills PublicURL from the public origin base.
+func (v *DocumentView) SetPublicURL(base string) {
+	v.PublicURL = nil
+	if v.publicID != nil {
+		u := base + store.PublicPath(*v.publicID)
+		v.PublicURL = &u
+	}
 }
 
 // GateResult is the answer to a gate check.
@@ -86,6 +99,15 @@ type GateResult struct {
 	OptionalPending []DocumentView `json:"optional_pending"`
 	Documents       []DocumentView `json:"documents"`
 	CheckedAt       time.Time      `json:"checked_at"`
+}
+
+// SetPublicURLs fills public_url on every document of the result.
+func (g *GateResult) SetPublicURLs(base string) {
+	for _, l := range [][]DocumentView{g.Pending, g.OptionalPending, g.Documents} {
+		for i := range l {
+			l[i].SetPublicURL(base)
+		}
+	}
 }
 
 // resolvedDoc is a document with its current version and the content in the requested language.
@@ -127,7 +149,7 @@ func (s *Service) resolveAt(ctx context.Context, q store.Q, ws store.Workspace, 
 func view(r resolvedDoc, required bool, status string, withBody bool) DocumentView {
 	v := DocumentView{
 		Document: r.doc.Key, DocumentID: r.doc.ID, Name: r.doc.Name, Kind: r.doc.Kind, Category: r.doc.Category,
-		Required: required, Status: status,
+		Required: required, Status: status, publicID: r.doc.PublicID,
 		VersionID: r.version.ID, Version: r.version.Number, EffectiveAt: *r.version.EffectiveAt,
 		PublishedAt: *r.version.PublishedAt, Backdated: r.version.Backdated,
 		Language: r.content.Language, Title: r.content.Title, SHA256: r.content.SHA256,
@@ -204,19 +226,7 @@ func (s *Service) checkGate(ctx context.Context, q store.Q, sc Scope, gateKey, e
 		if err != nil {
 			return GateResult{}, err
 		}
-		status := StatusMissing
-		switch {
-		case action == "accepted" && versionID == r.version.ID:
-			status = StatusAccepted
-		case action == "accepted":
-			status = StatusOutdated
-		case action == "declined" && versionID == r.version.ID:
-			status = StatusDeclined
-		case action == "declined":
-			status = StatusMissing // declined an older version: ask about the new one
-		case action == "withdrawn":
-			status = StatusWithdrawn
-		}
+		status := statusOf(action, versionID, r.version.ID)
 		dv := view(r, gd.Required, status, false)
 		if action == "accepted" {
 			n := 0
@@ -243,6 +253,98 @@ func (s *Service) checkGate(ctx context.Context, q store.Q, sc Scope, gateKey, e
 		res.Decision = ConsentRequired
 	}
 	return res, nil
+}
+
+// statusOf is a customer's status for a document whose version in effect is
+// current, from their latest decision (action and version).
+func statusOf(action string, versionID, current uuid.UUID) string {
+	switch {
+	case action == "accepted" && versionID == current:
+		return StatusAccepted
+	case action == "accepted":
+		return StatusOutdated
+	case action == "declined" && versionID == current:
+		return StatusDeclined
+	case action == "withdrawn":
+		return StatusWithdrawn
+	}
+	return StatusMissing // nothing yet, or declined an older version: ask about the new one
+}
+
+// VersionInfo is one version of a document that has taken effect.
+type VersionInfo struct {
+	Version     int       `json:"version"`
+	EffectiveAt time.Time `json:"effective_at"`
+	Languages   []string  `json:"languages"`
+}
+
+// ClientDocument is a document as an app reads it for its own reader: the
+// version asked for (or the one in effect) with its text, and every version
+// that has taken effect, newest first.
+type ClientDocument struct {
+	DocumentView
+	Versions []VersionInfo `json:"versions"`
+}
+
+// Document reads a document of the scope's workspace for a customer: the
+// version in effect now, or version n (> 0) if it has taken effect, in lang
+// or the default language. Archived documents, drafts and scheduled versions
+// are not found. Status and AcceptedVersion describe the customer's decision
+// about the version in effect; Required is false, since no gate is involved.
+func (s *Service) Document(ctx context.Context, sc Scope, cust store.Customer, key string, n int, lang string) (ClientDocument, error) {
+	var out ClientDocument
+	err := s.Store.Snapshot(ctx, func(tx pgx.Tx) error {
+		d, err := s.Store.DocumentByKey(ctx, tx, sc.Workspace.ID, key)
+		if err != nil {
+			return err
+		}
+		if d.ArchivedAt != nil {
+			return apperr.NotFound("document")
+		}
+		vs, err := s.Store.EffectiveVersions(ctx, tx, d.ID, s.Store.Now())
+		if err != nil {
+			return err
+		}
+		if len(vs) == 0 {
+			return apperr.NotFound("document")
+		}
+		shown := vs[0]
+		if n != 0 {
+			found := false
+			for _, v := range vs {
+				if v.Number == n {
+					shown, found = v, true
+				}
+			}
+			if !found {
+				return apperr.NotFound("version")
+			}
+		}
+		cs, err := s.Store.Contents(ctx, tx, shown.ID)
+		if err != nil {
+			return err
+		}
+		c, ok := store.PickContent(cs, NormalizeLanguage(sc.Workspace, lang), sc.Workspace.DefaultLanguage)
+		if !ok {
+			return apperr.NotFound("document")
+		}
+		action, versionID, _, err := s.Store.LatestDecision(ctx, tx, cust.ID, d.ID)
+		if err != nil {
+			return err
+		}
+		out.DocumentView = view(resolvedDoc{doc: d, version: shown, content: c}, false, statusOf(action, versionID, vs[0].ID), true)
+		if action == "accepted" {
+			if v, err := s.Store.VersionByID(ctx, tx, d.ID, versionID); err == nil {
+				out.AcceptedVersion = &v.Number
+			}
+		}
+		out.Versions = make([]VersionInfo, len(vs))
+		for i, v := range vs {
+			out.Versions[i] = VersionInfo{Version: v.Number, EffectiveAt: *v.EffectiveAt, Languages: v.Languages}
+		}
+		return nil
+	})
+	return out, err
 }
 
 // DecisionInput is one decision in a record request.

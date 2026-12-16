@@ -627,6 +627,7 @@ func (s *Server) previewGate(w http.ResponseWriter, r *http.Request) error {
 	if anonymous {
 		res.Customer = ""
 	}
+	res.SetPublicURLs(s.panelOrigin(r))
 	httpx.JSON(w, 200, res)
 	return nil
 }

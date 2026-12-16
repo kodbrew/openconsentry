@@ -28,6 +28,28 @@ type Server struct {
 	Log            *slog.Logger
 	ClientIP       httpx.ClientIPConfig
 	ClientTokenTTL time.Duration
+	// PublicURL is OC_PUBLIC_URL, the base of public_url when set. Without
+	// it, public_url uses the origin the application called the API at.
+	PublicURL string
+}
+
+// publicBase is the origin public_url values start with.
+func (s *Server) publicBase(r *http.Request) string {
+	return httpx.PublicOrigin(s.PublicURL, r, s.ClientIP.Trusted)
+}
+
+// gateJSON writes a gate result with its public_url values filled.
+func (s *Server) gateJSON(w http.ResponseWriter, r *http.Request, res consent.GateResult) {
+	res.SetPublicURLs(s.publicBase(r))
+	httpx.JSON(w, 200, res)
+}
+
+// receiptJSON writes a receipt; the gate result in it gets its public_url values.
+func (s *Server) receiptJSON(w http.ResponseWriter, r *http.Request, rec consent.Receipt) {
+	if rec.Gate != nil {
+		rec.Gate.SetPublicURLs(s.publicBase(r))
+	}
+	httpx.JSON(w, statusFor(rec), rec)
 }
 
 type ctxKey int
@@ -64,6 +86,7 @@ func (s *Server) Routes(mux *http.ServeMux) {
 	mux.Handle("POST /v1/client/consents", cl(s.clientRecord))
 	mux.Handle("POST /v1/client/consents/withdraw", cl(s.clientWithdraw))
 	mux.Handle("GET /v1/client/status", cl(s.clientStatus))
+	mux.Handle("GET /v1/client/documents/{key}", cl(s.clientDocument))
 
 	mux.Handle("/v1/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, r, s.Log, apperr.NotFound("route"))
@@ -213,11 +236,13 @@ func (s *Server) withClientToken(h handler) http.Handler {
 // ---- documents ----
 
 type publicDocument struct {
-	Document    string     `json:"document"`
-	DocumentID  uuid.UUID  `json:"document_id"`
-	Name        string     `json:"name"`
-	Kind        string     `json:"kind"`
-	Category    string     `json:"category"`
+	Document   string    `json:"document"`
+	DocumentID uuid.UUID `json:"document_id"`
+	Name       string    `json:"name"`
+	Kind       string    `json:"kind"`
+	Category   string    `json:"category"`
+	// PublicURL is the document's public page, or null when it is off.
+	PublicURL   *string    `json:"public_url"`
 	VersionID   uuid.UUID  `json:"version_id"`
 	Version     int        `json:"version"`
 	EffectiveAt *time.Time `json:"effective_at"`
@@ -232,13 +257,16 @@ type publicDocument struct {
 	SHA256      string     `json:"sha256"`
 }
 
-func (s *Server) publicDoc(ctx context.Context, sc consent.Scope, d store.Document, v store.Version, lang string, body bool) (publicDocument, error) {
+func (s *Server) publicDoc(r *http.Request, sc consent.Scope, d store.Document, v store.Version, lang string, body bool) (publicDocument, error) {
+	ctx := r.Context()
+	d.SetPublicURL(s.publicBase(r))
 	cs, err := s.Store.Contents(ctx, s.Store.Pool, v.ID)
 	if err != nil {
 		return publicDocument{}, err
 	}
 	c, _ := store.PickContent(cs, consent.NormalizeLanguage(sc.Workspace, lang), sc.Workspace.DefaultLanguage)
-	p := publicDocument{Document: d.Key, DocumentID: d.ID, Name: d.Name, Kind: d.Kind, Category: d.Category, VersionID: v.ID, Version: v.Number,
+	p := publicDocument{Document: d.Key, DocumentID: d.ID, Name: d.Name, Kind: d.Kind, Category: d.Category, PublicURL: d.PublicURL,
+		VersionID: v.ID, Version: v.Number,
 		EffectiveAt: v.EffectiveAt, PublishedAt: v.PublishedAt, Backdated: v.Backdated, Language: c.Language, Languages: v.Languages, Title: c.Title, SHA256: c.SHA256}
 	if body {
 		p.BodyHTML = c.BodyHTML
@@ -257,7 +285,7 @@ func (s *Server) listDocuments(w http.ResponseWriter, r *http.Request) error {
 		if d.Current == nil {
 			continue
 		}
-		p, err := s.publicDoc(r.Context(), sc, d.Document, *d.Current, r.URL.Query().Get("language"), false)
+		p, err := s.publicDoc(r, sc, d.Document, *d.Current, r.URL.Query().Get("language"), false)
 		if err != nil {
 			return err
 		}
@@ -277,7 +305,7 @@ func (s *Server) getDocument(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	p, err := s.publicDoc(r.Context(), sc, d, v, r.URL.Query().Get("language"), true)
+	p, err := s.publicDoc(r, sc, d, v, r.URL.Query().Get("language"), true)
 	if err != nil {
 		return err
 	}
@@ -302,7 +330,7 @@ func (s *Server) getDocumentVersion(w http.ResponseWriter, r *http.Request) erro
 	if v.Status != "published" {
 		return apperr.NotFound("version")
 	}
-	p, err := s.publicDoc(r.Context(), sc, d, v, r.URL.Query().Get("language"), true)
+	p, err := s.publicDoc(r, sc, d, v, r.URL.Query().Get("language"), true)
 	if err != nil {
 		return err
 	}
@@ -353,7 +381,7 @@ func (s *Server) checkGate(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	httpx.JSON(w, 200, res)
+	s.gateJSON(w, r, res)
 	return nil
 }
 
@@ -367,7 +395,7 @@ func (s *Server) record(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	s.logRecorded(r, rec)
-	httpx.JSON(w, statusFor(rec), rec)
+	s.receiptJSON(w, r, rec)
 	return nil
 }
 
@@ -381,7 +409,7 @@ func (s *Server) withdraw(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	s.logRecorded(r, rec)
-	httpx.JSON(w, statusFor(rec), rec)
+	s.receiptJSON(w, r, rec)
 	return nil
 }
 
@@ -511,7 +539,7 @@ func (s *Server) clientCheck(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	httpx.JSON(w, 200, res)
+	s.gateJSON(w, r, res)
 	return nil
 }
 
@@ -535,7 +563,7 @@ func (s *Server) clientRecord(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	s.logRecorded(r, rec)
-	httpx.JSON(w, statusFor(rec), rec)
+	s.receiptJSON(w, r, rec)
 	return nil
 }
 
@@ -557,7 +585,27 @@ func (s *Server) clientWithdraw(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	s.logRecorded(r, rec)
-	httpx.JSON(w, statusFor(rec), rec)
+	s.receiptJSON(w, r, rec)
+	return nil
+}
+
+// clientDocument returns a document of the token's workspace for the app's
+// own reader: GET /v1/client/documents/{key}?version=&language=.
+func (s *Server) clientDocument(w http.ResponseWriter, r *http.Request) error {
+	n := 0
+	if v := r.URL.Query().Get("version"); v != "" {
+		var err error
+		if n, err = strconv.Atoi(v); err != nil || n < 1 {
+			return apperr.Invalid("version must be a version number")
+		}
+	}
+	doc, err := s.Consent.Document(r.Context(), scopeFrom(r.Context()), customerFrom(r.Context()), r.PathValue("key"),
+		n, r.URL.Query().Get("language"))
+	if err != nil {
+		return err
+	}
+	doc.SetPublicURL(s.publicBase(r))
+	httpx.JSON(w, 200, doc)
 	return nil
 }
 
