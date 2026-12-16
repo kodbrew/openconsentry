@@ -123,10 +123,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
-        with:
-          channel: stable
-          flutter-version: 3.47.5
+      # Flutter straight from its repository at a pinned release: the setup actions use unpinned actions
+      # internally, which this repository's "pin every action to a commit" rule refuses.
+      - name: Install Flutter 3.47.5
+        working-directory: ${{ runner.temp }}
+        env:
+          FLUTTER_TAG: 3.47.5
+          FLUTTER_COMMIT: 6a19cca56475dbfba1478ee68d7bd0c2ef891da1
+        run: |
+          git clone --quiet --depth 1 --branch "$FLUTTER_TAG" https://github.com/flutter/flutter.git flutter
+          test "$(git -C flutter rev-parse HEAD)" = "$FLUTTER_COMMIT"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - run: flutter --version
       - run: flutter pub get
       - run: dart format --output=none --set-exit-if-changed .
       - run: flutter analyze
