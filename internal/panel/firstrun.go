@@ -83,9 +83,22 @@ func (s *Server) StartFirstRun(ctx context.Context) error {
 	}
 	if exists {
 		s.hasUsers.Store(true)
-		return nil
 	}
-	if !s.Cfg.LocalAuth {
+	if !s.Cfg.LocalAuth && s.Cfg.OIDCAdminGroup == "" {
+		// Single sign-on only, and nothing maps an identity to an administrator: unless one exists already (made
+		// before password sign-in was turned off), nobody can ever become one. Not a start-up error: an existing
+		// installation with an administrator is valid this way.
+		admin, err := s.Store.HasActiveSuperadmin(ctx, s.Store.Pool)
+		if err != nil {
+			return err
+		}
+		if !admin {
+			s.Log.ErrorContext(ctx, "no instance administrator can ever exist: password sign-in is off (OC_AUTH_LOCAL=false) "+
+				"and OC_OIDC_ADMIN_GROUP is not set; set the admin group and sign in as a member",
+				slog.String("event", "auth.no_admin_possible"))
+		}
+	}
+	if exists || !s.Cfg.LocalAuth {
 		return nil
 	}
 	closes := s.firstRunCloses().UTC()
@@ -148,8 +161,9 @@ func (s *Server) firstRunStatus(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	// Once a user exists the answer is the sign-in on any host; before that only an allowed host learns more.
-	if state != firstRunDone && !s.firstRunHostAllowed(r) {
+	// The guard applies only while the screen is (or was) offered. Once a user exists the answer is the sign-in on any
+	// host, and an instance with single sign-on only must still show its sign-in by name.
+	if (state == firstRunOpen || state == firstRunTimedOut) && !s.firstRunHostAllowed(r) {
 		return errFirstRunHost()
 	}
 	resp := map[string]any{"state": state, "min_password": FirstAdminMinPassword}
@@ -161,20 +175,47 @@ func (s *Server) firstRunStatus(w http.ResponseWriter, r *http.Request) error {
 }
 
 // createFirstAdmin creates the first administrator and signs it in. It is a public route, so it gets the checks the
-// sign-in gets: a same-origin Origin, a JSON body (a cross-site form cannot send one without a preflight this panel
-// never answers) and the per-client rate limit; and against DNS rebinding, https or an IP-literal / localhost Host
-// (403 first_run_host_not_allowed). It refuses once any user exists (409 already_set_up) and outside the window
-// (410 setup_timed_out).
+// sign-in gets, in this order:
+//   - a same-origin Origin and a JSON body (a cross-site form cannot send one without a preflight this panel never
+//     answers);
+//   - once any user exists, 409 already_set_up at once, before anything is counted or logged, so that requests after
+//     the setup cost nothing and fill no log;
+//   - the per-client rate limit, shared with the sign-in (429 rate_limited);
+//   - against DNS rebinding, https or an IP-literal / localhost Host (403 first_run_host_not_allowed, logged at DEBUG
+//     only: anyone can send such requests);
+//   - the window (410 setup_timed_out) and the password sign-in switch;
+//   - the fields.
 func (s *Server) createFirstAdmin(w http.ResponseWriter, r *http.Request) error {
 	if !s.sameOrigin(r) {
 		return apperr.Forbidden("cross-origin request rejected")
 	}
-	if !s.firstRunHostAllowed(r) {
-		s.firstRunRefused(r, "host_not_allowed")
-		return errFirstRunHost()
-	}
 	if ct := r.Header.Get("Content-Type"); !strings.HasPrefix(ct, "application/json") {
 		return apperr.New(http.StatusUnsupportedMediaType, "unsupported_media_type", "use application/json")
+	}
+	ctx := r.Context()
+	state, err := s.firstRunState(ctx)
+	if err != nil {
+		return err
+	}
+	if state == firstRunDone {
+		return store.ErrAlreadySetUp()
+	}
+	ip := httpx.ClientIP(r, s.Cfg.ClientIP())
+	ipKey, key := ipBucket(ip), "first_run:"+ipBucket(ip)
+	if !s.limiter.take(ipKey, key, false) {
+		s.firstRunRefused(r, slog.LevelWarn, "rate_limited")
+		return apperr.New(http.StatusTooManyRequests, "rate_limited", "too many attempts; try again in a few minutes")
+	}
+	if !s.firstRunHostAllowed(r) {
+		s.firstRunRefused(r, slog.LevelDebug, "host_not_allowed")
+		return errFirstRunHost()
+	}
+	switch state {
+	case firstRunSSO:
+		return apperr.Forbidden("password sign-in is disabled")
+	case firstRunTimedOut:
+		s.firstRunRefused(r, slog.LevelWarn, "timed_out")
+		return errSetupTimedOut()
 	}
 	var b struct {
 		Email           string `json:"email"`
@@ -184,26 +225,6 @@ func (s *Server) createFirstAdmin(w http.ResponseWriter, r *http.Request) error 
 	}
 	if err := httpx.Decode(r, &b); err != nil {
 		return err
-	}
-	ctx := r.Context()
-	ip := httpx.ClientIP(r, s.Cfg.ClientIP())
-	ipKey, key := ipBucket(ip), "first_run:"+ipBucket(ip)
-	if !s.limiter.take(ipKey, key, false) {
-		s.firstRunRefused(r, "rate_limited")
-		return apperr.New(http.StatusTooManyRequests, "rate_limited", "too many attempts; try again in a few minutes")
-	}
-	state, err := s.firstRunState(ctx)
-	if err != nil {
-		return err
-	}
-	switch state {
-	case firstRunDone:
-		return store.ErrAlreadySetUp()
-	case firstRunSSO:
-		return apperr.Forbidden("password sign-in is disabled")
-	case firstRunTimedOut:
-		s.firstRunRefused(r, "timed_out")
-		return errSetupTimedOut()
 	}
 	email, name := store.NormalizeEmail(b.Email), strings.TrimSpace(b.Name)
 	if !strings.Contains(email, "@") || len(email) < 3 || len(email) > 254 {
@@ -232,6 +253,7 @@ func (s *Server) createFirstAdmin(w http.ResponseWriter, r *http.Request) error 
 		if u, err = s.Store.CreateFirstAdmin(ctx, tx, email, name, hash); err != nil {
 			return err
 		}
+		// The email, IP and user agent are kept here, in the audit log, and not in the log stream.
 		if err := s.Store.Audit(ctx, tx, nil, &u.ID, "user.created", u.Email, map[string]any{"superadmin": true,
 			"via": "first_run", "ip": ip, "user_agent": ua}); err != nil {
 			return err
@@ -240,7 +262,7 @@ func (s *Server) createFirstAdmin(w http.ResponseWriter, r *http.Request) error 
 	})
 	if apperr.Is(err, "already_set_up") {
 		s.hasUsers.Store(true)
-		s.firstRunRefused(r, "already_set_up")
+		s.firstRunRefused(r, slog.LevelWarn, "already_set_up")
 		return err
 	}
 	if err != nil {
@@ -248,17 +270,16 @@ func (s *Server) createFirstAdmin(w http.ResponseWriter, r *http.Request) error 
 	}
 	s.hasUsers.Store(true)
 	s.limiter.succeeded(ipKey, key, false)
-	// WARN, not INFO: whoever reached the panel first now owns the instance, so an operator must be able to see a
-	// takeover in the log without reading the audit table.
+	// WARN, not INFO: whoever reached the panel first now owns the instance, so an operator must be able to see it in
+	// the log without reading the audit table (which has the email, IP and user agent).
 	s.Log.WarnContext(ctx, "first administrator created on the first-run screen", slog.String("event", "auth.first_run"),
-		slog.String("user_id", "u_"+u.ID.String()), slog.String("email", u.Email), slog.String("client_ip", ip),
-		slog.String("user_agent", ua))
+		slog.String("user_id", "u_"+u.ID.String()))
 	httpx.JSON(w, http.StatusCreated, map[string]any{"ok": true})
 	return nil
 }
 
-// firstRunRefused logs a refused setup attempt.
-func (s *Server) firstRunRefused(r *http.Request, reason string) {
-	s.Log.WarnContext(r.Context(), "first-run setup refused", slog.String("event", "auth.first_run_refused"),
+// firstRunRefused logs a refused setup attempt at level.
+func (s *Server) firstRunRefused(r *http.Request, level slog.Level, reason string) {
+	s.Log.Log(r.Context(), level, "first-run setup refused", slog.String("event", "auth.first_run_refused"),
 		slog.String("reason", reason))
 }

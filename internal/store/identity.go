@@ -88,6 +88,13 @@ func (s *Store) HasUsers(ctx context.Context, q Q) (bool, error) {
 	return exists, err
 }
 
+// HasActiveSuperadmin reports whether an instance administrator exists that is not disabled.
+func (s *Store) HasActiveSuperadmin(ctx context.Context, q Q) (bool, error) {
+	var exists bool
+	err := q.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE is_superadmin AND disabled_at IS NULL)`).Scan(&exists)
+	return exists, err
+}
+
 // CreateFirstAdmin creates the first user, an instance administrator, only while there is no user at all. It takes a
 // transaction-scoped advisory lock and then checks that the users table is still empty, so of two parallel calls one
 // creates the administrator and the other gets the already_set_up conflict. tx must be a READ COMMITTED transaction
@@ -97,6 +104,8 @@ func (s *Store) CreateFirstAdmin(ctx context.Context, tx pgx.Tx, email, name, pa
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, firstAdminLockID); err != nil {
 		return User{}, err
 	}
+	// READ COMMITTED: this statement takes a fresh snapshot after the lock, so it sees a user the lock's previous
+	// holder committed.
 	exists, err := s.HasUsers(ctx, tx)
 	if err != nil {
 		return User{}, err

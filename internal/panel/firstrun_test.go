@@ -89,7 +89,7 @@ func (e *firstRunEnv) at(d time.Duration) { e.clock.Store(int64(d)) }
 // req describes one request to the first-run routes. The defaults are a browser at http://127.0.0.1:8080.
 type req struct {
 	host, origin, contentType, remote, userAgent string
-	tls                                          bool
+	tls, emptyHost                               bool
 	headers                                      map[string]string
 }
 
@@ -104,7 +104,7 @@ func (e *firstRunEnv) do(method string, rq req, body any) (int, map[string]any, 
 	}
 	r := httptest.NewRequest(method, "/api/auth/first-run", rd)
 	r.Host = "127.0.0.1:8080"
-	if rq.host != "" {
+	if rq.host != "" || rq.emptyHost {
 		r.Host = rq.host
 	}
 	scheme := "http://"
@@ -450,12 +450,14 @@ func TestFirstRunAuditAndLog(t *testing.T) {
 			_ = json.Unmarshal([]byte(l), &line)
 		}
 	}
-	if line["level"] != "warn" || line["email"] != "owner@example.org" || line["client_ip"] != "203.0.113.5" ||
-		line["user_agent"] != "Mozilla/5.0 (setup test)" || line["user_id"] != "u_"+u.ID.String() {
+	if line["level"] != "warn" || line["user_id"] != "u_"+u.ID.String() {
 		t.Fatalf("creation log line: %v\n%s", line, e.log.String())
 	}
-	if strings.Contains(e.log.String(), goodPassword) {
-		t.Fatal("the password reached the log")
+	// The log stream gets the pseudonymous id only; the audit row keeps the rest.
+	for _, secret := range []string{goodPassword, "owner@example.org", "203.0.113.5", "setup test"} {
+		if strings.Contains(e.log.String(), secret) {
+			t.Fatalf("%q reached the log:\n%s", secret, e.log.String())
+		}
 	}
 }
 
@@ -547,6 +549,8 @@ func TestFirstRunHostRule(t *testing.T) {
 		{"domain over http", req{host: "evil.example"}, false},
 		{"domain with a port over http", req{host: "evil.example:8080"}, false},
 		{"localhost-like domain", req{host: "localhost.evil.example"}, false},
+		{"localhost.evil.com", req{host: "localhost.evil.com"}, false},
+		{"empty Host", req{emptyHost: true}, false},
 		{"IPv4 loopback", req{host: "127.0.0.1:8080"}, true},
 		{"IPv6 loopback", req{host: "[::1]:8080"}, true},
 		{"IPv6 without a port", req{host: "[::1]"}, true},
@@ -555,6 +559,8 @@ func TestFirstRunHostRule(t *testing.T) {
 		{"domain over TLS", req{host: "consent.example.com", tls: true}, true},
 		{"domain over https through a trusted proxy", req{host: "consent.example.com", remote: "192.0.2.1:5000", headers: fwdHTTPS}, true},
 		{"forwarded https from an untrusted peer", req{host: "consent.example.com", remote: "198.51.100.9:5000", headers: fwdHTTPS}, false},
+		{"forwarded host and proto from an untrusted peer are ignored", req{host: "10.0.0.5", remote: "198.51.100.9:5000",
+			headers: map[string]string{"X-Forwarded-Host": "evil.example", "X-Forwarded-Proto": "http"}}, true},
 		{"IP literal forwarded as a domain by a trusted proxy", req{host: "10.0.0.5", remote: "192.0.2.1:5000",
 			headers: map[string]string{"X-Forwarded-Host": "evil.example"}}, false},
 	}
@@ -570,6 +576,9 @@ func TestFirstRunHostRule(t *testing.T) {
 			// The POST is refused as well, with an Origin that matches the Host (what a rebinding page sends).
 			rq := c.rq
 			rq.origin = "http://" + rq.host
+			if rq.emptyHost {
+				rq.origin = ""
+			}
 			if xfh := rq.headers["X-Forwarded-Host"]; xfh != "" {
 				rq.origin = "http://" + xfh
 			}
@@ -587,6 +596,10 @@ func TestFirstRunHostRule(t *testing.T) {
 	if n := e.userCount(); n != 0 {
 		t.Fatalf("%d users", n)
 	}
+	// Anyone can send these: they are not logged at INFO or above.
+	if strings.Contains(e.log.String(), "host_not_allowed") {
+		t.Fatalf("host refusals logged:\n%s", e.log.String())
+	}
 	// Over https by name the setup works end to end.
 	if code, out, _ := e.create(req{host: "consent.example.com", tls: true}, "owner@example.org", goodPassword); code != http.StatusCreated {
 		t.Fatalf("create over TLS: %d %v", code, out)
@@ -601,7 +614,50 @@ func TestFirstRunWithoutPasswordSignIn(t *testing.T) {
 	if code, out := e.status(req{}); code != 200 || out["state"] != "sso" {
 		t.Fatalf("status: %d %v", code, out)
 	}
+	// By name over plain http too: the sign-in page must still show the single sign-on button.
+	if code, out := e.status(req{host: "consent.example.com"}); code != 200 || out["state"] != "sso" {
+		t.Fatalf("status by name: %d %v", code, out)
+	}
 	if code, out, _ := e.create(req{}, "owner@example.org", goodPassword); code != http.StatusForbidden {
 		t.Fatalf("create: %d %v", code, out)
+	}
+	// Nothing maps an identity to an administrator and none exists: said at start, at ERROR.
+	if !strings.Contains(e.log.String(), `"event":"auth.no_admin_possible"`) || !strings.Contains(e.log.String(), `"level":"error"`) {
+		t.Fatalf("no error about the missing administrator:\n%s", e.log.String())
+	}
+}
+
+// Single sign-on only is fine when the admin group is set, or when an administrator exists already.
+func TestSSOOnlyWithAWayToAnAdministrator(t *testing.T) {
+	e := newFirstRunEnv(t, firstRunOpts{cfg: func(c *config.Config) { c.LocalAuth = false; c.OIDCAdminGroup = "consent-admins" }})
+	if strings.Contains(e.log.String(), "auth.no_admin_possible") {
+		t.Fatalf("error with an admin group:\n%s", e.log.String())
+	}
+	e = newFirstRunEnv(t, firstRunOpts{usersAtStart: 1, cfg: func(c *config.Config) { c.LocalAuth = false }})
+	if strings.Contains(e.log.String(), "auth.no_admin_possible") {
+		t.Fatalf("error with an administrator present:\n%s", e.log.String())
+	}
+}
+
+// Once set up, the setup POST answers 409 before counting or logging anything, from any host.
+func TestFirstRunAfterSetupIsCheap(t *testing.T) {
+	e := newFirstRunEnv(t, firstRunOpts{})
+	if code, out, _ := e.create(req{}, "owner@example.org", goodPassword); code != http.StatusCreated {
+		t.Fatalf("create: %d %v", code, out)
+	}
+	before := e.log.String()
+	for range limitPerAccount + 5 {
+		if code, out, _ := e.create(req{host: "evil.example"}, "x@example.org", goodPassword); code != http.StatusConflict || errCode(out) != "already_set_up" {
+			t.Fatalf("after setup: %d %v", code, out)
+		}
+	}
+	if after := e.log.String(); after != before {
+		t.Fatalf("requests after the setup were logged:\n%s", strings.TrimPrefix(after, before))
+	}
+	// Not counted either: the same address can still sign in.
+	for i := range limitPerIP {
+		if !e.s.limiter.take(ipBucket("192.0.2.10"), fmt.Sprintf("probe%d", i), false) {
+			t.Fatalf("requests after the setup used the address's budget (refused at %d)", i)
+		}
 	}
 }
