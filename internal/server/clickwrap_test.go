@@ -35,13 +35,13 @@ func TestClickwrap(t *testing.T) {
 		return map[string]any{"document": p["document"], "version_id": p["version_id"], "sha256": p["sha256"], "action": action}
 	}
 
-	// Recorded from the browser with the footer's flags.
+	// Recorded from the browser after the customer opened the terms.
 	ct := s.clientToken("c1")
 	p := pending("checkout", "c1")
 	body := map[string]any{"gate": "checkout", "idempotency_key": "buy-1",
 		"decisions": []any{decision(p["terms"], "accept"), decision(p["privacy"], "accept")},
 		"presentation": map[string]any{"method": "clickwrap", "action_label": "Satın al", "surface": "paywall",
-			"links_shown": true, "opened_documents": []string{"terms"}}}
+			"opened_documents": []string{"terms"}}}
 	origin := map[string]string{"Origin": "https://shop.example.com"}
 	st, rec := apiCall(t, s.e.srv.URL, ct, "POST", "/v1/client/consents", body, origin)
 	if st != 201 || rec["gate"].(map[string]any)["decision"] != "allow" {
@@ -54,7 +54,7 @@ func TestClickwrap(t *testing.T) {
 	for key, opened := range map[string]bool{"terms": true, "privacy": false} {
 		e := byDoc[key]
 		if e["presentation_method"] != "clickwrap" || e["action_label"] != "Satın al" || e["surface"] != "paywall" ||
-			e["links_shown"] != true || e["document_opened"] != opened || e["action"] != "accepted" {
+			e["document_opened"] != opened || e["action"] != "accepted" {
 			t.Fatalf("%s event: %v", key, e)
 		}
 		var c map[string]any
@@ -62,14 +62,14 @@ func TestClickwrap(t *testing.T) {
 			t.Fatal(err)
 		}
 		if c["presentation_method"] != "clickwrap" || c["action_label"] != "Satın al" || c["surface"] != "paywall" ||
-			c["links_shown"] != true || c["document_opened"] != opened {
+			c["document_opened"] != opened {
 			t.Fatalf("%s canonical: %s", key, e["canonical"])
 		}
 	}
-	if got := byDoc["terms"]["presentation_text"]; got != "Clickwrap: 'Satın al' on paywall. Links shown. Kullanım Koşulları opened." {
+	if got := byDoc["terms"]["presentation_text"]; got != "Clickwrap: 'Satın al' on paywall. Kullanım Koşulları opened." {
 		t.Fatalf("presentation_text: %v", got)
 	}
-	if got := byDoc["privacy"]["presentation_text"]; got != "Clickwrap: 'Satın al' on paywall. Links shown. Aydınlatma Metni not opened." {
+	if got := byDoc["privacy"]["presentation_text"]; got != "Clickwrap: 'Satın al' on paywall. Aydınlatma Metni not opened." {
 		t.Fatalf("presentation_text: %v", got)
 	}
 
@@ -78,7 +78,7 @@ func TestClickwrap(t *testing.T) {
 	for k, v := range body {
 		body2[k] = v
 	}
-	body2["presentation"] = map[string]any{"method": "clickwrap", "action_label": "Öde", "surface": "paywall", "links_shown": true}
+	body2["presentation"] = map[string]any{"method": "clickwrap", "action_label": "Öde", "surface": "paywall"}
 	if st, g := apiCall(t, s.e.srv.URL, ct, "POST", "/v1/client/consents", body2, origin); st != 409 || errCode(g) != "idempotency_mismatch" {
 		t.Fatalf("changed presentation under the same key: %d %v", st, g)
 	}
@@ -86,25 +86,25 @@ func TestClickwrap(t *testing.T) {
 		t.Fatalf("replay: %d %v", st, g)
 	}
 
-	// links_shown defaults to false; the decision is still recorded and says so.
+	// Nothing opened, no surface: document_opened is false on every event.
 	p2 := pending("checkout", "c2")
 	st, rec = s.api("POST", "/v1/consents", map[string]any{"customer": "c2", "gate": "checkout", "idempotency_key": "buy-2",
 		"decisions":    []any{decision(p2["terms"], "accept"), decision(p2["privacy"], "accept")},
 		"presentation": map[string]any{"method": "clickwrap", "action_label": "Buy"}})
 	if st != 201 {
-		t.Fatalf("clickwrap without links_shown: %d %v", st, rec)
+		t.Fatalf("clickwrap with nothing opened: %d %v", st, rec)
 	}
 	for _, e := range rec["events"].([]any) {
 		ev := e.(map[string]any)
-		if ev["links_shown"] != false || ev["document_opened"] != false || ev["source"] != "api" ||
-			!strings.Contains(ev["presentation_text"].(string), "Links not shown.") || !strings.Contains(ev["canonical"].(string), `"links_shown":false`) {
+		if ev["document_opened"] != false || ev["source"] != "api" || ev["surface"] != nil ||
+			!strings.HasSuffix(ev["presentation_text"].(string), " not opened.") || !strings.Contains(ev["canonical"].(string), `"document_opened":false`) {
 			t.Fatalf("defaults: %v", ev)
 		}
 	}
 
 	// Consent is never clickwrap: 422 with the offending keys.
 	p3 := pending("signup", "c3")
-	clickwrap := map[string]any{"method": "clickwrap", "action_label": "Sign up", "links_shown": true}
+	clickwrap := map[string]any{"method": "clickwrap", "action_label": "Sign up"}
 	st, g := s.api("POST", "/v1/consents", map[string]any{"customer": "c3", "gate": "signup", "idempotency_key": "s-1",
 		"decisions": []any{decision(p3["terms"], "accept"), decision(p3["marketing"], "accept")}, "presentation": clickwrap})
 	if st != 422 || errCode(g) != "consent_requires_explicit" {
@@ -124,7 +124,7 @@ func TestClickwrap(t *testing.T) {
 	// The same documents with an explicit presentation are fine.
 	st, rec = s.api("POST", "/v1/consents", map[string]any{"customer": "c3", "gate": "signup", "idempotency_key": "s-3",
 		"decisions":    []any{decision(p3["terms"], "accept"), decision(p3["marketing"], "decline")},
-		"presentation": map[string]any{"method": "explicit", "surface": "signup", "links_shown": true, "opened_documents": []string{"marketing"}}})
+		"presentation": map[string]any{"method": "explicit", "surface": "signup", "opened_documents": []string{"marketing"}}})
 	if st != 201 {
 		t.Fatalf("explicit presentation: %d %v", st, rec)
 	}
@@ -148,7 +148,7 @@ func TestClickwrap(t *testing.T) {
 		"label with a line break":             {both, map[string]any{"method": "clickwrap", "action_label": "Buy\nnow"}},
 		"surface with capitals":               {both, map[string]any{"method": "clickwrap", "action_label": "Buy", "surface": "Pay Wall"}},
 		"surface too long":                    {both, map[string]any{"method": "clickwrap", "action_label": "Buy", "surface": strings.Repeat("a", 41)}},
-		"unknown field":                       {both, map[string]any{"method": "clickwrap", "action_label": "Buy", "shown": true}},
+		"links_shown is not a field":          {both, map[string]any{"method": "clickwrap", "action_label": "Buy", "links_shown": true}},
 	} {
 		st, g := s.api("POST", "/v1/consents", map[string]any{"customer": "c4", "gate": "checkout", "idempotency_key": "bad-" + name,
 			"decisions": c.decisions, "presentation": c.presentation})
@@ -171,12 +171,12 @@ func TestClickwrap(t *testing.T) {
 	}
 	for _, e := range rec["events"].([]any) {
 		ev := e.(map[string]any)
-		for _, k := range []string{"presentation_method", "action_label", "surface", "links_shown", "document_opened", "presentation_text"} {
+		for _, k := range []string{"presentation_method", "action_label", "surface", "document_opened", "presentation_text"} {
 			if _, ok := ev[k]; ok {
 				t.Fatalf("plain event has %s: %v", k, ev)
 			}
 		}
-		if strings.Contains(ev["canonical"].(string), "presentation") || strings.Contains(ev["canonical"].(string), "links_shown") {
+		if strings.Contains(ev["canonical"].(string), "presentation") || strings.Contains(ev["canonical"].(string), "document_opened") {
 			t.Fatalf("plain canonical: %s", ev["canonical"])
 		}
 	}
@@ -189,7 +189,7 @@ func TestClickwrap(t *testing.T) {
 	}
 	var ev store.Event
 	s.admin.must("GET", "/api/w/shop/events/"+byDoc["terms"]["id"].(string), nil, &ev)
-	if ev.PresentationMethod != "clickwrap" || ev.LinksShown == nil || !*ev.LinksShown || ev.DocumentOpened == nil || !*ev.DocumentOpened {
+	if ev.PresentationMethod != "clickwrap" || ev.ActionLabel != "Satın al" || ev.DocumentOpened == nil || !*ev.DocumentOpened {
 		t.Fatalf("panel event: %+v", ev)
 	}
 	st, exp := s.api("GET", "/v1/customers/c1/export", nil)
@@ -199,8 +199,8 @@ func TestClickwrap(t *testing.T) {
 	found := 0
 	for _, e := range exp["events"].([]any) {
 		ev := e.(map[string]any)
-		if ev["presentation_method"] == "clickwrap" && ev["action_label"] == "Satın al" && ev["links_shown"] == true &&
-			strings.HasPrefix(ev["presentation_text"].(string), "Clickwrap: 'Satın al' on paywall. Links shown.") {
+		if ev["presentation_method"] == "clickwrap" && ev["action_label"] == "Satın al" && ev["document_opened"] != nil &&
+			strings.HasPrefix(ev["presentation_text"].(string), "Clickwrap: 'Satın al' on paywall.") {
 			found++
 		}
 	}
@@ -214,7 +214,7 @@ func TestClickwrap(t *testing.T) {
 	}
 	s.admin.must("GET", "/api/w/shop/customers?q=c1", nil, &c1)
 	s.admin.must("GET", "/api/w/shop/customers/"+c1.Customers[0].ID.String()+"/export", nil, &panelExp)
-	if b, _ := json.Marshal(panelExp["events"]); !strings.Contains(string(b), `"presentation_text":"Clickwrap: 'Satın al' on paywall. Links shown. Kullanım Koşulları opened."`) {
+	if b, _ := json.Marshal(panelExp["events"]); !strings.Contains(string(b), `"presentation_text":"Clickwrap: 'Satın al' on paywall. Kullanım Koşulları opened."`) {
 		t.Fatalf("panel export: %s", b)
 	}
 }

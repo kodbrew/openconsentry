@@ -272,9 +272,6 @@ function Presentation({ event: e }: { event: ConsentEvent }) {
         </span>
       )}
       {!e.action_label && e.surface && <span className="block">{t('evidence.presentation.surface', { surface: e.surface })}</span>}
-      {e.links_shown !== undefined && (
-        <span className="block">{e.links_shown ? t('evidence.presentation.linksShown') : t('evidence.presentation.linksNotShown')}</span>
-      )}
       {e.document_opened !== undefined && (
         <span className="block">
           {e.document_opened ? t('evidence.presentation.opened', { name }) : t('evidence.presentation.notOpened', { name })}

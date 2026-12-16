@@ -443,8 +443,6 @@ export const en = {
   'evidence.presentation.label': 'Button: “{label}”',
   'evidence.presentation.labelOn': 'Button: “{label}” on {surface}',
   'evidence.presentation.surface': 'Shown on {surface}',
-  'evidence.presentation.linksShown': 'The documents were linked beside the button.',
-  'evidence.presentation.linksNotShown': 'The documents were not linked beside the button.',
   'evidence.presentation.opened': '{name} was opened before the decision.',
   'evidence.presentation.notOpened': '{name} was not opened.',
   'evidence.metadata': 'Extra data from your app',

@@ -437,8 +437,6 @@ export const tr: Record<MessageKey, string> = {
   'evidence.presentation.label': 'Düğme: “{label}”',
   'evidence.presentation.labelOn': 'Düğme: “{label}” ({surface} ekranında)',
   'evidence.presentation.surface': '{surface} ekranında gösterildi',
-  'evidence.presentation.linksShown': 'Metinlerin bağlantıları düğmenin yanında gösterildi.',
-  'evidence.presentation.linksNotShown': 'Metinlerin bağlantıları düğmenin yanında gösterilmedi.',
   'evidence.presentation.opened': '{name} karardan önce açıldı.',
   'evidence.presentation.notOpened': '{name} açılmadı.',
   'evidence.metadata': 'Uygulamanızın eklediği bilgiler',

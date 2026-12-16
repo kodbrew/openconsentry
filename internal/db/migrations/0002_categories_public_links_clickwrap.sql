@@ -36,11 +36,10 @@ ALTER TABLE consent_events
     ADD COLUMN presentation_method text NOT NULL DEFAULT '' CHECK (presentation_method IN ('', 'explicit', 'clickwrap')),
     ADD COLUMN action_label text NOT NULL DEFAULT '' CHECK (char_length(action_label) <= 80),
     ADD COLUMN surface text NOT NULL DEFAULT '' CHECK (surface ~ '^[a-z0-9_-]{0,40}$'),
-    ADD COLUMN links_shown boolean,
     ADD COLUMN document_opened boolean,
     ADD CONSTRAINT consent_events_presentation CHECK (
         CASE WHEN presentation_method = ''
-            THEN action_label = '' AND surface = '' AND links_shown IS NULL AND document_opened IS NULL
-            ELSE links_shown IS NOT NULL AND document_opened IS NOT NULL
+            THEN action_label = '' AND surface = '' AND document_opened IS NULL
+            ELSE document_opened IS NOT NULL
         END
         AND (presentation_method <> 'clickwrap' OR (action = 'accepted' AND action_label <> '')));

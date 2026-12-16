@@ -386,9 +386,6 @@ type Presentation struct {
 	// Surface names where the button was, such as "paywall": at most 40 of
 	// a-z, 0-9, _ and -.
 	Surface string `json:"surface"`
-	// LinksShown is true when every document was shown as a link the
-	// customer could open. False when not sent.
-	LinksShown bool `json:"links_shown"`
 	// OpenedDocuments lists the keys of the documents the customer opened;
 	// each must be one of the request's decisions.
 	OpenedDocuments []string `json:"opened_documents"`
@@ -639,7 +636,7 @@ func (s *Service) Record(ctx context.Context, sc Scope, in RecordInput, source s
 			}
 			if p := in.Presentation; p != nil {
 				ne.Presentation = &store.Presentation{Method: p.Method, ActionLabel: p.ActionLabel, Surface: p.Surface,
-					LinksShown: p.LinksShown, DocumentOpened: opened[doc.Key]}
+					DocumentOpened: opened[doc.Key]}
 			}
 			news = append(news, ne)
 		}

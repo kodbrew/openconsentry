@@ -192,8 +192,6 @@ export interface ConsentEvent {
   action_label?: string
   /** Where in the app the decision was made, e.g. "paywall". */
   surface?: string
-  /** Whether the documents were linked beside the button. */
-  links_shown?: boolean
   /** Whether this event's document was opened before the decision. */
   document_opened?: boolean
   /** The same in one English sentence, as the export shows it. */

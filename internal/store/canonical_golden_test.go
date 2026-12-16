@@ -39,13 +39,13 @@ func TestCanonicalOfOlderEventsIsUnchanged(t *testing.T) {
 const goldenHash = "b8bf2f1a6cbcbc103728a8df12fcdfa07fa97e915c7a6c99195abf0f55f0bc54"
 
 // An event recorded with a presentation carries its fields in the canonical
-// form, the booleans even when false; the order of the older fields is kept.
+// form, document_opened even when false; the order of the older fields is kept.
 func TestCanonicalWithPresentation(t *testing.T) {
 	e := goldenEvent()
 	f, tr := false, true
-	e.PresentationMethod, e.ActionLabel, e.Surface, e.LinksShown, e.DocumentOpened = "clickwrap", "Satın al", "paywall", &f, &tr
+	e.PresentationMethod, e.ActionLabel, e.Surface, e.DocumentOpened = "clickwrap", "Satın al", "paywall", &f
 	want := goldenCanonical[:len(goldenCanonical)-1] +
-		`,"presentation_method":"clickwrap","action_label":"Satın al","surface":"paywall","links_shown":false,"document_opened":true}`
+		`,"presentation_method":"clickwrap","action_label":"Satın al","surface":"paywall","document_opened":false}`
 	if got := string(Canonical(e)); got != want {
 		t.Fatalf("canonical with presentation:\n got %s\nwant %s", got, want)
 	}
@@ -56,7 +56,7 @@ func TestCanonicalWithPresentation(t *testing.T) {
 	}
 	e.PresentationMethod = "clickwrap"
 	if got := DescribePresentation(Event{PresentationMethod: "clickwrap", ActionLabel: "Satın al", Surface: "paywall",
-		LinksShown: &tr, DocumentOpened: &f, DocumentName: "Terms of use"}); got != "Clickwrap: 'Satın al' on paywall. Links shown. Terms of use not opened." {
+		DocumentOpened: &tr, DocumentName: "Terms of use"}); got != "Clickwrap: 'Satın al' on paywall. Terms of use opened." {
 		t.Fatalf("description: %q", got)
 	}
 	if DescribePresentation(goldenEvent()) != "" {
