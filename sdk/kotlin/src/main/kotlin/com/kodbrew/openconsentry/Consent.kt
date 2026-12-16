@@ -40,8 +40,8 @@ public fun declining(d: ConsentDocument): DecisionInput =
 
 /**
  * The gate's pending documents that a purchase button may accept: its
- * required, pending contracts and notices. [ClickwrapFooter]-style UIs list
- * these, and [ConsentClient.recordClickwrap] accepts them.
+ * required, pending contracts and notices. Name these next to the button, and
+ * [ConsentClient.recordClickwrap] accepts them.
  */
 public fun clickwrapDocuments(res: GateResult?): List<ConsentDocument> =
     res?.pending.orEmpty().filter { it.category == ConsentDocument.CONTRACT || it.category == ConsentDocument.NOTICE }

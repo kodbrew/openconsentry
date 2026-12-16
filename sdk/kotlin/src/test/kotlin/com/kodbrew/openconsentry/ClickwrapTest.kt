@@ -83,9 +83,8 @@ class ClickwrapTest {
                 GateResult.serializer(),
                 gate(listOf(doc("terms", "contract"), doc("privacy", "notice")), optional = listOf(doc("news", "consent", false))),
             )
-            client.clickwrap.markLinksShown(listOf("terms", "privacy"))
-            client.clickwrap.markOpened("terms")
-            client.clickwrap.markOpened("elsewhere")
+            client.markDocumentOpened("terms")
+            client.markDocumentOpened("elsewhere")
             client.recordClickwrap(res, actionLabel = "Satın al", surface = "paywall")
 
             val req = srv.requests.single()
@@ -99,7 +98,7 @@ class ClickwrapTest {
             assertEquals("v-terms", decisions[0]["version_id"]!!.jsonPrimitive.content)
             assertEquals(
                 Json.parseToJsonElement(
-                    """{"method":"clickwrap","action_label":"Satın al","surface":"paywall","links_shown":true,"opened_documents":["terms"]}""",
+                    """{"method":"clickwrap","action_label":"Satın al","surface":"paywall","opened_documents":["terms"]}""",
                 ),
                 b["presentation"],
             )
@@ -107,18 +106,14 @@ class ClickwrapTest {
     }
 
     @Test
-    fun `links_shown is false unless every document was shown, and is always sent`() = runBlocking {
+    fun `opened_documents is always sent, empty when nothing was opened`() = runBlocking {
         StubServer { StubServer.Reply(201, RECEIPT) }.use { srv ->
             val client = ConsentClient(srv.url, "oc_ct_1")
             val res = json.decodeFromString(GateResult.serializer(), gate(listOf(doc("terms", "contract"), doc("privacy", "notice"))))
             client.recordClickwrap(res, "Buy", "paywall")
-            client.clickwrap.markLinksShown(listOf("terms"))
-            client.recordClickwrap(res, "Buy", "paywall")
-            for (r in srv.requests) {
-                val p = body(r)["presentation"]!!.jsonObject
-                assertEquals("false", p["links_shown"]!!.jsonPrimitive.content)
-                assertEquals(0, p["opened_documents"]!!.jsonArray.size)
-            }
+            val p = body(srv.requests.single())["presentation"]!!.jsonObject
+            assertEquals(setOf("method", "action_label", "surface", "opened_documents"), p.keys)
+            assertEquals(0, p["opened_documents"]!!.jsonArray.size)
         }
     }
 
@@ -149,28 +144,20 @@ class ClickwrapTest {
     }
 
     @Test
-    fun `plain record sends no presentation, and each client has its own session`() = runBlocking {
+    fun `plain record sends no presentation, and each client has its own opened set`() = runBlocking {
         StubServer { StubServer.Reply(201, RECEIPT) }.use { srv ->
             val a = ConsentClient(srv.url, "oc_ct_1")
             val b = ConsentClient(srv.url, "oc_ct_2")
             a.record(listOf(DecisionInput("terms", "v2", "abc", DecisionInput.ACCEPT)))
             assertFalse("presentation" in body(srv.requests.single()))
-            a.clickwrap.markOpened("terms")
-            assertEquals(setOf("terms"), a.clickwrap.openedDocuments)
-            assertTrue(b.clickwrap.openedDocuments.isEmpty())
-            a.clickwrap.reset()
-            assertTrue(a.clickwrap.openedDocuments.isEmpty())
+            a.markDocumentOpened("terms")
+            a.markDocumentOpened("privacy")
+            a.markDocumentOpened("terms")
+            assertEquals(listOf("terms", "privacy"), a.openedDocuments.toList())
+            assertTrue(b.openedDocuments.isEmpty())
+            a.resetOpenedDocuments()
+            assertTrue(a.openedDocuments.isEmpty())
         }
-    }
-
-    @Test
-    fun `session links need every key and at least one`() {
-        val s = ClickwrapSession()
-        assertFalse(s.linksShown(emptyList()))
-        s.markLinksShown(listOf("a", "b"))
-        assertTrue(s.linksShown(listOf("a")))
-        assertTrue(s.linksShown(listOf("a", "b")))
-        assertFalse(s.linksShown(listOf("a", "c")))
     }
 
     @Test
@@ -186,7 +173,7 @@ class ClickwrapTest {
             )
             assertEquals(
                 Json.parseToJsonElement(
-                    """{"method":"clickwrap","action_label":"Buy","surface":"web_checkout","links_shown":false,"opened_documents":[]}""",
+                    """{"method":"clickwrap","action_label":"Buy","surface":"web_checkout","opened_documents":[]}""",
                 ),
                 body(srv.requests.single())["presentation"],
             )

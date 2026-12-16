@@ -127,8 +127,6 @@ public data class Presentation @JvmOverloads constructor(
     @SerialName("action_label") val actionLabel: String? = null,
     /** Where the button is, for example "paywall". At most 40 characters of a-z, 0-9, _ and -. */
     val surface: String? = null,
-    /** True only when every document was shown as a link next to the button. */
-    @EncodeDefault @SerialName("links_shown") val linksShown: Boolean = false,
     /** Keys of the documents the customer opened. */
     @EncodeDefault @SerialName("opened_documents") val openedDocuments: List<String> = emptyList(),
 ) {

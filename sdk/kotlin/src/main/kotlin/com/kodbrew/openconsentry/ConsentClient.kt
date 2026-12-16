@@ -103,22 +103,36 @@ public class ConsentClient private constructor(
         return call("POST", "/v1/client/consents", body.toString())
     }
 
+    private val opened = LinkedHashSet<String>()
+
     /**
-     * What this customer saw around purchase buttons in this session: the
-     * documents shown as links and the ones opened in the SDK's reader. One
-     * per client; the Android reader and footer write to it.
+     * Keys of the documents the customer opened in this session, in the order
+     * first opened. The Android reader (`openDocument`) adds to it once a
+     * document is on screen; [recordClickwrap] sends the ones it records as
+     * `opened_documents`. It belongs to this client object only.
      */
-    public val clickwrap: ClickwrapSession = ClickwrapSession()
+    public val openedDocuments: Set<String>
+        get() = synchronized(opened) { LinkedHashSet(opened) }
+
+    /** Notes that the customer opened [document] (a key), for a reader you built yourself. */
+    public fun markDocumentOpened(document: String) {
+        synchronized(opened) { opened.add(document) }
+    }
+
+    /** Forgets the opened documents, for example when another customer signs in on the same client. */
+    public fun resetOpenedDocuments() {
+        synchronized(opened) { opened.clear() }
+    }
 
     /**
      * Records acceptance of the gate's pending contracts and notices by a tap
      * on a purchase button ("clickwrap"). Call it when the customer taps the
      * button, with the gate result the footer showed.
      *
-     * It sends `links_shown` from [clickwrap] (true only when a footer laid out
-     * every one of these documents as a link) and the keys of those the
-     * customer opened. With nothing to accept it sends nothing and returns an
-     * empty receipt.
+     * It sends a `presentation` with the button's label, the surface and, as
+     * `opened_documents`, those of these documents that are in
+     * [openedDocuments]. With nothing to accept it sends nothing and returns
+     * an empty receipt.
      *
      * @param gate The gate check whose documents were shown next to the button.
      * @param actionLabel The button's text, for example "Buy". At most 80 characters.
@@ -146,7 +160,13 @@ public class ConsentClient private constructor(
             language = language ?: gate.language.ifEmpty { null },
             idempotencyKey = idempotencyKey,
             metadata = metadata,
-            presentation = clickwrap.presentation(docs, actionLabel, surface),
+            presentation = Presentation(
+                method = Presentation.CLICKWRAP,
+                actionLabel = actionLabel,
+                surface = surface,
+                // The server accepts only keys among the recorded documents.
+                openedDocuments = docs.map { it.document }.filter { it in openedDocuments },
+            ),
         )
     }
 

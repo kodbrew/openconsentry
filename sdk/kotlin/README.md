@@ -127,19 +127,19 @@ val url: String? = client.documentUrl("terms")           // null when the public
 
 ## Purchase buttons (clickwrap)
 
-Documents have a `category`: `consent`, `contract` or `notice`. Contracts and notices may be accepted with a tap on a purchase button, with the documents linked next to it; consent never may.
+Documents have a `category`: `consent`, `contract` or `notice`. Contracts and notices may be accepted with a tap on a purchase button, with the documents named next to it; consent never may.
 
 ```kotlin
 val res = client.checkGate("paywall")
-// Show clickwrapDocuments(res) as links next to the button, then on tap:
+// Name clickwrapDocuments(res) next to the button, each opening the document, then on tap:
 try {
-    client.recordClickwrap(res, actionLabel = "Buy", surface = "paywall")
+    client.recordClickwrap(res, actionLabel = "Subscribe", surface = "paywall")
 } catch (e: ConsentRequiresExplicitException) {
     // e.documents need explicit consent: ask for them with a consent form first
 }
 ```
 
-It sends `presentation` with `links_shown` and `opened_documents` from `client.clickwrap`, which the Android SDK's footer and reader fill in; a custom footer calls `client.clickwrap.markLinksShown(keys)` and `markOpened(key)` itself. See the [clickwrap guide](https://kodbrew.github.io/openconsentry/integrate/clickwrap) (published with the server release that adds clickwrap).
+It sends `presentation` with `opened_documents` from `client.openedDocuments`, which the Android SDK's reader fills in; a reader of your own calls `client.markDocumentOpened(key)`. See the [clickwrap guide](https://kodbrew.github.io/openconsentry/integrate/clickwrap) (published with the server release that adds clickwrap).
 
 ## Errors
 

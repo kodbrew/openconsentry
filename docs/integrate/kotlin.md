@@ -155,23 +155,30 @@ On Android, `openDocument` in the Android SDK (`openconsentry-android`) shows th
 
 ## Purchase buttons (clickwrap)
 
-A document has a `category`: `consent`, `contract` or `notice`. Contracts (terms of use, a sales contract) and notices (a privacy notice) may be accepted by tapping a purchase button, with the documents linked next to it. Consent (for example KVKK explicit consent, marketing) never may: it needs its own unticked box, so ask for it with a consent form first.
+A document has a `category`: `consent`, `contract` or `notice`. Contracts (terms of use, a sales contract) and notices (a privacy notice) may be accepted by tapping a purchase button, with the documents named next to it. Consent (for example KVKK explicit consent, marketing) never may: it needs its own unticked box, so ask for it with a consent form first.
+
+Your app draws the sentence next to the button, from the gate's pending contracts and notices, with each name as a link that opens the document:
 
 ```kotlin
 val res = client.checkGate("paywall", language = "en")
-// Show clickwrapDocuments(res) as links next to the button, then on tap:
+val docs = clickwrapDocuments(res) // the pending contracts and notices
+// "By tapping Subscribe you agree to Terms of use and Privacy notice."
+// Each name opens the document: in the Android reader with openDocument,
+// or on the web with client.documentUrl(doc.document).
+
+// When the button is tapped:
 try {
-    client.recordClickwrap(res, actionLabel = "Buy", surface = "paywall")
+    client.recordClickwrap(res, actionLabel = "Subscribe", surface = "paywall")
 } catch (e: ConsentRequiresExplicitException) {
     // e.documents need explicit consent: show them with a consent form, then check the gate again
 }
 ```
 
-`recordClickwrap` accepts the gate's pending contracts and notices and sends a `presentation`: `method` `clickwrap`, the button's `action_label`, the `surface`, `links_shown` and `opened_documents`. It throws `ConsentRequiresExplicitException` before sending anything when the gate also has pending consent documents.
+`recordClickwrap` accepts the gate's pending contracts and notices and sends a `presentation`: `method` `clickwrap`, the button's `action_label`, the `surface` and `opened_documents`. It throws `ConsentRequiresExplicitException` before sending anything when the gate also has pending consent documents.
 
-`links_shown` and `opened_documents` come from `client.clickwrap`, a `ClickwrapSession` that each client owns. The Android SDK's `ClickwrapFooter` and reader fill it in. If you build your own footer, call `client.clickwrap.markLinksShown(keys)` once every document is on screen as a link, and `client.clickwrap.markOpened(key)` when the customer opens one. Recording still succeeds when `links_shown` is false; the evidence shows it.
+`opened_documents` comes from `client.openedDocuments`, the documents opened in this session on this client object. The Android SDK's reader adds to it; if you show documents yourself, call `client.markDocumentOpened(key)` once one is on screen.
 
-The server SDK takes the same object: `RecordInput(..., presentation = Presentation(Presentation.CLICKWRAP, actionLabel = "Buy", surface = "web_checkout", linksShown = true))`.
+The server SDK takes the same object: `RecordInput(..., presentation = Presentation(Presentation.CLICKWRAP, actionLabel = "Buy", surface = "web_checkout"))`.
 
 The [clickwrap guide](https://kodbrew.github.io/openconsentry/integrate/clickwrap) covers when to use it and what the evidence shows. It comes with the server release that adds clickwrap.
 
