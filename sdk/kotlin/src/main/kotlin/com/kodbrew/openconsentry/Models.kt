@@ -42,7 +42,7 @@ public data class ConsentDocument(
     val sha256: String = "",
     /** The version the customer accepted before, when there is one. */
     @SerialName("accepted_version") val acceptedVersion: Int? = null,
-    /** The document's public page, or null when its public link is off. */
+    /** The document's public page, or null when its public link is off or the server has no OC_PUBLIC_URL. */
     @SerialName("public_url") val publicUrl: String? = null,
     /** The versions in effect, newest first; present on [ConsentClient.getDocument]. */
     val versions: List<DocumentVersion>? = null,

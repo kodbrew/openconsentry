@@ -186,7 +186,7 @@ public class ConsentClient private constructor(
         return call("GET", "/v1/client/documents/${enc(key)}" + if (query.isEmpty()) "" else "?$query")
     }
 
-    /** The document's public web page, or null when its public link is off. */
+    /** The document's public web page, or null when its public link is off or the server has no OC_PUBLIC_URL. */
     public suspend fun documentUrl(key: String): String? = getDocument(key).publicUrl
 
     /** Withdraws the customer's acceptance of a document. An idempotency key is generated when null. */

@@ -107,7 +107,7 @@ if (!isAllowed(res)) {
 | `withdraw(document, idempotencyKey?, metadata?)` | Withdraw the latest acceptance |
 | `status()` | Which version of each document the customer accepted |
 | `getDocument(key, version?, language?)` | One document with its text, `category`, `publicUrl` and the versions in effect |
-| `documentUrl(key)` | The document's public page, or null when its public link is off |
+| `documentUrl(key)` | The document's public page, or null when its public link is off or the server has no OC_PUBLIC_URL |
 | `recordClickwrap(gate, actionLabel, surface, language?, idempotencyKey?, metadata?)` | Accept the gate's pending contracts and notices with a purchase button |
 
 `ConsentClient(baseUrl, token)` takes a fixed token instead; then a 401 is an error. From Java:
@@ -122,7 +122,7 @@ GateResult res = client.checkGate("signup", "en");
 
 ```kotlin
 val terms = client.getDocument("terms", language = "en") // bodyHtml, category, publicUrl, versions
-val url: String? = client.documentUrl("terms")           // null when the public link is off
+val url: String? = client.documentUrl("terms")           // null when the public link is off or the server has no OC_PUBLIC_URL
 ```
 
 ## Purchase buttons (clickwrap)
