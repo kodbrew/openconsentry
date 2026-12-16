@@ -67,6 +67,7 @@ export default defineConfig({
         items: [
           { text: 'Web apps (React, Next.js)', link: '/integrate/web' },
           { text: 'Mobile apps (React Native, Expo)', link: '/integrate/mobile' },
+          { text: 'Android apps (Compose)', link: '/integrate/android' },
           { text: 'Backends (Express, Next.js, NestJS)', link: '/integrate/backend' },
           { text: 'Go services', link: '/integrate/go' },
           { text: 'Kotlin and Java services', link: '/integrate/kotlin' },
