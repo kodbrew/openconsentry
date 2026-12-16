@@ -91,7 +91,7 @@ final class ConsentDocument {
   final String sha256;
   final int? acceptedVersion;
 
-  /// The document's public web page, or null when its public link is off.
+  /// The document's public web page, or null when its public link is off or the server has no OC_PUBLIC_URL.
   final String? publicUrl;
 
   /// The versions in effect, newest first. Present only on

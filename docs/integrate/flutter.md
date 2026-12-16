@@ -150,7 +150,7 @@ for (final v in terms.versions ?? const <DocumentVersion>[]) {
   debugPrint('v${v.version} from ${v.effectiveAt}: ${v.languages}');
 }
 
-// The document's public web page, or null when its public link is off in the panel.
+// The document's public web page, or null when its public link is off in the panel or the server has no OC_PUBLIC_URL.
 final url = await client.documentUrl('terms');
 ```
 
