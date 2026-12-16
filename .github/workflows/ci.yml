@@ -109,6 +109,7 @@ jobs:
       - run: npm ci
       - run: npx tsc -b web
       - run: npm run build --workspace web
+      - run: npm test --workspace openconsentry-panel
       - run: npm test --workspace @openconsentry/node
       - run: npm test --workspace @openconsentry/react
       - run: npm test --workspace @openconsentry/react-native
