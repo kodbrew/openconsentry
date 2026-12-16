@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { useNavigate, useSearch } from '@tanstack/react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { KeyRound } from 'lucide-react'
@@ -9,6 +9,8 @@ import { Button } from '@/components/ui/button'
 import { Field, Input } from '@/components/ui/field'
 import { ErrorNote } from '@/components/ui/misc'
 import { Logo } from '@/components/logo'
+import { isHostNotAllowed } from '@/lib/firstrun'
+import { useFirstRun } from './first-run'
 
 interface AuthConfig {
   local: boolean
@@ -79,6 +81,12 @@ export function LoginPage() {
   const [error, setError] = useState<string | null>(
     search.error ? t(ssoErrors[search.error] ?? 'auth.ssoFailed') : null,
   )
+  // A server without any user shows the first-run screen instead (or its timed-out note).
+  const firstRun = useFirstRun()
+  const fr = isHostNotAllowed(firstRun.error) ? 'host' : firstRun.data?.state
+  useEffect(() => {
+    if (fr === 'open' || fr === 'timed_out' || fr === 'host') navigate({ to: '/first-run', replace: true })
+  }, [fr, navigate])
 
   const submit = async (e: FormEvent) => {
     e.preventDefault()

@@ -63,7 +63,7 @@ OIDC is on when `OC_OIDC_ISSUER` is set. Register the redirect URI `${OC_PUBLIC_
 
 With Authentik, create an OAuth2/OpenID provider (confidential client, signing key set) and an application for it. The issuer is then `https://auth.example.com/application/o/<slug>/`.
 
-To use OIDC only, set `OC_AUTH_LOCAL=false`. Create the first superadmin with `openconsentry user create --email you@example.com --superadmin --password-link`; their first OIDC sign-in with that verified email claims the account.
+To use OIDC only, set `OC_AUTH_LOCAL=false`. The panel's first-run setup screen creates a password account, so it is not offered then: the first superadmin comes from `OC_OIDC_ADMIN_GROUP`, or you create it on the setup screen before you turn password sign-in off. With password sign-in off, no admin group and no administrator yet, nobody could ever become one: the server says so at start with an ERROR (`auth.no_admin_possible`). See [Connecting Authentik](../self-hosting/authentik#first-admin).
 
 ## Client IP and proxies
 
