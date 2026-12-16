@@ -258,9 +258,12 @@ Send batches oldest first and revoke the import key when you are done. Each batc
 
 | Package | Path | For |
 |---|---|---|
-| `@openconsentry/node` | `sdk/js/node` | Server-side JS and TS |
-| `@openconsentry/react` | `sdk/js/react` | Browser client and `<ConsentGate>` |
+| `@openconsentry/node` | `sdk/js/node` | Server-side JS and TS ([backend](../integrate/backend.md)) |
+| `@openconsentry/react` | `sdk/js/react` | Browser client, `<ConsentGate>` and `<DocumentReader>` ([web](../integrate/web.md)) |
+| `@openconsentry/react-native` | `sdk/js/react-native` | React Native `<ConsentGate>` and `<DocumentReader>` ([mobile](../integrate/mobile.md)) |
 | `github.com/kodbrew/openconsentry/sdk/go` | `sdk/go` | Go servers |
+
+Besides the gate, the browser and React Native clients fetch a single document (`getDocument`), return its public page (`documentUrl`), show it in the SDK's reader (`openDocument`) and record purchase-button acceptance (`recordClickwrap`); see [clickwrap](../integrate/clickwrap.md).
 
 `<ConsentGate client gate="signup">…</ConsentGate>` renders its children only after an `allow`.
 
