@@ -100,6 +100,8 @@ func (s *Server) Routes(mux *http.ServeMux) {
 	mux.Handle("GET /api/w/{ws}/overview", w("viewer", s.overview))
 	mux.Handle("GET /api/w/{ws}/settings", w("viewer", s.getSettings))
 	mux.Handle("PATCH /api/w/{ws}/settings", w("admin", s.updateSettings))
+	mux.Handle("GET /api/w/{ws}/appearance", w("viewer", s.getAppearance))
+	mux.Handle("PUT /api/w/{ws}/appearance", w("publisher", s.updateAppearance))
 
 	mux.Handle("GET /api/w/{ws}/documents", w("viewer", s.listDocuments))
 	mux.Handle("POST /api/w/{ws}/documents", w("editor", s.createDocument))

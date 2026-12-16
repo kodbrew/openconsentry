@@ -70,6 +70,7 @@ func (s *Server) Routes(mux *http.ServeMux) {
 	mux.Handle("GET /v1/documents", key(s.listDocuments))
 	mux.Handle("GET /v1/documents/{key}", key(s.getDocument))
 	mux.Handle("GET /v1/documents/{key}/versions/{n}", key(s.getDocumentVersion))
+	mux.Handle("GET /v1/workspace", key(s.getWorkspace))
 	mux.Handle("GET /v1/gates", key(s.listGates))
 	mux.Handle("POST /v1/gates/{key}/check", key(s.checkGate))
 	mux.Handle("POST /v1/consents", key(s.record))
@@ -350,19 +351,31 @@ func (s *Server) listGates(w http.ResponseWriter, r *http.Request) error {
 		Required bool   `json:"required"`
 	}
 	type g struct {
-		Gate      string `json:"gate"`
-		Name      string `json:"name"`
-		Documents []gd   `json:"documents"`
+		Gate               string `json:"gate"`
+		Name               string `json:"name"`
+		RequireScrollToEnd bool   `json:"require_scroll_to_end"`
+		Documents          []gd   `json:"documents"`
 	}
 	out := []g{}
 	for _, x := range gs {
-		item := g{Gate: x.Key, Name: x.Name, Documents: []gd{}}
+		item := g{Gate: x.Key, Name: x.Name, RequireScrollToEnd: x.RequireScrollToEnd, Documents: []gd{}}
 		for _, d := range x.Documents {
 			item.Documents = append(item.Documents, gd{d.DocumentKey, d.Required})
 		}
 		out = append(out, item)
 	}
-	httpx.JSON(w, 200, map[string]any{"gates": out})
+	httpx.JSON(w, 200, map[string]any{"gates": out, "theme": sc.Workspace.Appearance})
+	return nil
+}
+
+// getWorkspace describes the key's workspace: its languages and the theme of
+// the SDKs' consent screens.
+func (s *Server) getWorkspace(w http.ResponseWriter, r *http.Request) error {
+	ws := scopeFrom(r.Context()).Workspace
+	httpx.JSON(w, 200, map[string]any{
+		"workspace": ws.Slug, "name": ws.Name, "default_language": ws.DefaultLanguage, "languages": ws.Languages,
+		"theme": ws.Appearance,
+	})
 	return nil
 }
 
