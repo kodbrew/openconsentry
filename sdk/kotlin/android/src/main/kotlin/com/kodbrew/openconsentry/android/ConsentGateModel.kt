@@ -106,6 +106,18 @@ internal class ConsentGateModel(private val scope: CoroutineScope) {
         retry()
     }
 
+    /**
+     * The call site is gone: nothing running may report any more. Drops the
+     * callbacks, cancels the check and the recording, and drops their answers.
+     */
+    fun dispose() {
+        generation++
+        onAllow = null
+        onError = null
+        checkJob?.cancel()
+        submitJob?.cancel()
+    }
+
     /** Checks again, dropping the answer of an older check. */
     fun retry() {
         checkJob?.cancel()

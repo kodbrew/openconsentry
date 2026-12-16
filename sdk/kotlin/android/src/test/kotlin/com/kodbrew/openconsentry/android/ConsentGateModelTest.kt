@@ -477,6 +477,58 @@ class ConsentGateModelTest {
     }
 
     @Test
+    fun disposedModelNeverReportsALateReceipt() = runTest(UnconfinedTestDispatcher()) {
+        val answer = CompletableDeferred<Receipt>()
+        val api = FakeApi(check = { gate(GateResult.CONSENT_REQUIRED, listOf(terms)) }, record = { answer.await() })
+        val old = model(api)
+        old.start("signup")
+        old.acceptInReader(old.ui.documents[0])
+        val submitting = launch { old.submit() } // even a recording dispose() cannot cancel
+        old.dispose()
+        answer.complete(Receipt(gate = allow))
+        submitting.join()
+        assertTrue(allowed.isEmpty())
+        assertTrue(errors.isEmpty())
+    }
+
+    @Test
+    fun disposedModelNeverReportsALateCheck() = runTest(UnconfinedTestDispatcher()) {
+        val answer = CompletableDeferred<GateResult>()
+        val old = model(FakeApi(check = { answer.await() }))
+        val checking = launch { old.check() }
+        old.dispose()
+        answer.complete(allow)
+        checking.join()
+        assertTrue(allowed.isEmpty())
+    }
+
+    @Test
+    fun twoCallSitesHaveTheirOwnModels() = runTest(UnconfinedTestDispatcher()) {
+        val answer = CompletableDeferred<Receipt>()
+        val first = model(FakeApi(check = { gate(GateResult.CONSENT_REQUIRED, listOf(terms)) }, record = { answer.await() }))
+        val secondAllowed = mutableListOf<GateResult>()
+        val second = ConsentGateModel(this).also {
+            it.api = FakeApi(check = { gate(GateResult.CONSENT_REQUIRED, listOf(privacy), key = "checkout") })
+            it.gate = "checkout"
+            it.onAllow = { res, _ -> secondAllowed += res }
+        }
+        first.start("signup")
+        second.start("checkout")
+        first.acceptInReader(first.ui.documents[0])
+        first.submitAsync()
+        answer.complete(Receipt(gate = allow))
+        assertEquals(GateState.Allowed, first.ui.state)
+        assertNotNull("the other gate is not opened", second.consent())
+        assertTrue(secondAllowed.isEmpty())
+    }
+
+    @Test
+    fun holderKeyIsPerCallSiteOnly() {
+        assertEquals(holderKey("a"), holderKey("a"))
+        assertFalse(holderKey("a") == holderKey("b"))
+    }
+
+    @Test
     fun labels() {
         assertEquals("Continue", ConsentLabels.En.submit)
         assertEquals("Devam et", ConsentLabels.Tr.submit)

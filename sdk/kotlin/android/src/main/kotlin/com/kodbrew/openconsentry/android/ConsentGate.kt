@@ -19,11 +19,13 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -48,6 +50,7 @@ import com.kodbrew.openconsentry.ConsentDocument
 import com.kodbrew.openconsentry.GateResult
 import com.kodbrew.openconsentry.Receipt
 import kotlinx.serialization.json.JsonObject
+import java.util.UUID
 
 /**
  * Shows the gate's pending documents and shows [content] only after the
@@ -83,7 +86,7 @@ public fun ConsentGate(
     loading: @Composable () -> Unit = { ConsentGateDefaults.Spinner(labels.loading, modifier) },
     content: @Composable () -> Unit,
 ) {
-    val model = rememberModel("openconsentry:$gate:${language.orEmpty()}:$offerOptional")
+    val model = rememberModel()
     SideEffect {
         // Hand the latest parameters to the model before it acts.
         val api = model.api
@@ -135,16 +138,33 @@ private data class StartKey(val client: ConsentClient, val gate: String, val lan
 /** Keeps the model in a ViewModel when there is an owner, so a rotation keeps the form. */
 internal class ConsentGateHolder : ViewModel() {
     val model = ConsentGateModel(viewModelScope)
+
+    override fun onCleared() {
+        model.dispose()
+    }
 }
 
+/** The ViewModel key of one ConsentGate call site. It never depends on the gate, client or language. */
+internal fun holderKey(callSite: String): String = "openconsentry.ConsentGate:$callSite"
+
+/**
+ * One model per call site, for as long as the call site lives: an id saved
+ * with the screen picks its ViewModel, so two gates on one screen never share
+ * a model, and a rotation finds the same one. A change of client, gate,
+ * language or offerOptional goes through [ConsentGateModel.start], which drops
+ * everything still running for the old one.
+ */
 @Composable
-private fun rememberModel(key: String): ConsentGateModel {
+private fun rememberModel(): ConsentGateModel {
+    val callSite = rememberSaveable { UUID.randomUUID().toString() }
     val owner = LocalViewModelStoreOwner.current
     return if (owner != null) {
-        viewModel(viewModelStoreOwner = owner, key = key) { ConsentGateHolder() }.model
+        viewModel(viewModelStoreOwner = owner, key = holderKey(callSite)) { ConsentGateHolder() }.model
     } else {
         val scope = rememberCoroutineScope()
-        remember(key) { ConsentGateModel(scope) }
+        val model = remember { ConsentGateModel(scope) }
+        DisposableEffect(model) { onDispose { model.dispose() } }
+        model
     }
 }
 
