@@ -394,6 +394,45 @@ func TestCreateFirstAdminUnderTheLock(t *testing.T) {
 	}
 }
 
+// A user created by another path (single sign-on, say) in a transaction that has not committed yet holds the shared
+// lock, so the first administrator waits for it and then sees the user: one user, and the setup answers 409.
+func TestCreateFirstAdminWaitsForAnotherUserCreation(t *testing.T) {
+	pool := testdb.New(t)
+	st := store.New(pool)
+	ctx := context.Background()
+	// Hashed first: under the race detector hashing takes longer than the wait below.
+	hash := auth.HashPassword(goodPassword)
+	tx, err := pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck // a no-op once committed
+	if _, err := st.CreateUser(ctx, tx, "sso@example.org", "SSO user", "", false); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		done <- st.Tx(ctx, func(tx pgx.Tx) error {
+			_, err := st.CreateFirstAdmin(ctx, tx, "owner@example.org", "", hash)
+			return err
+		})
+	}()
+	time.Sleep(300 * time.Millisecond)
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err == nil || err.Error() != store.ErrAlreadySetUp().Error() {
+		t.Fatalf("first administrator: %v, want already_set_up", err)
+	}
+	var users int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM users`).Scan(&users); err != nil {
+		t.Fatal(err)
+	}
+	if users != 1 {
+		t.Fatalf("%d users, want 1", users)
+	}
+}
+
 func TestFirstRunRateLimit(t *testing.T) {
 	e := newFirstRunEnv(t, firstRunOpts{})
 	for i := range limitPerAccount {
