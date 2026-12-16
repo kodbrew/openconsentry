@@ -308,4 +308,46 @@ class OpenConsentryTest {
     fun `an empty key is refused`() {
         assertThrows(IllegalArgumentException::class.java) { OpenConsentry("http://127.0.0.1", "") }
     }
+
+    @Test
+    fun `plain http is refused except for loopback or with the opt-in`() {
+        val err = assertThrows(IllegalArgumentException::class.java) {
+            OpenConsentry("http://consent.example.com", "oc_test_x")
+        }
+        assertTrue(err.message!!.contains("https"), err.message)
+        assertThrows(IllegalArgumentException::class.java) {
+            ConsentClient("http://consent.example.com", "oc_ct_1")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            ConsentClient("http://consent.example.com") { "oc_ct_1" }
+        }
+        assertThrows(IllegalArgumentException::class.java) { OpenConsentry("ftp://consent.example.com", "oc_test_x") }
+        assertThrows(IllegalArgumentException::class.java) { OpenConsentry("consent.example.com", "oc_test_x") }
+
+        OpenConsentry("https://consent.example.com", "oc_test_x")
+        OpenConsentry("http://localhost:8080", "oc_test_x")
+        OpenConsentry("http://127.0.0.1:8080/", "oc_test_x")
+        OpenConsentry("http://[::1]:8080", "oc_test_x")
+        OpenConsentry("http://consent.internal", "oc_test_x", allowInsecureHttp = true)
+        ConsentClient("http://consent.internal", "oc_ct_1", allowInsecureHttp = true)
+        ConsentClient("http://consent.internal", allowInsecureHttp = true) { "oc_ct_1" }
+        ConsentClient.withTokenSupplier("http://consent.internal", { "oc_ct_1" }, allowInsecureHttp = true)
+    }
+
+    @Test
+    fun `a redirect is not followed and fails as an error`() {
+        StubServer { req ->
+            if (req.path.startsWith("/elsewhere")) {
+                StubServer.Reply(200, GATE_ALLOW)
+            } else {
+                StubServer.Reply(302, headers = mapOf("Location" to "/elsewhere"))
+            }
+        }.use { srv ->
+            val oc = OpenConsentry(srv.url, "oc_test_x")
+            val err = runCatching { runBlocking { oc.checkGate("signup", "u1") } }.exceptionOrNull()
+            assertTrue(err is OpenConsentryException, "got $err")
+            assertEquals(302, (err as OpenConsentryException).status)
+            assertTrue(srv.requests.none { it.path.startsWith("/elsewhere") })
+        }
+    }
 }

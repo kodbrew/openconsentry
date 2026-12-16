@@ -29,38 +29,53 @@ import java.io.IOException
  * Each attempt times out after `timeoutMillis` (default 5 000). A dropped
  * connection, a timeout or a 502/503/504 is retried once; a 4xx never is.
  * From Java, use [blocking] and [withTokenSupplier].
+ *
+ * The base URL must use https; plain http is refused unless the host is
+ * localhost, 127.0.0.1 or ::1, or `allowInsecureHttp` is true.
  */
 public class ConsentClient private constructor(
     baseUrl: String,
     fixedToken: String?,
     provider: (suspend () -> String)?,
     timeoutMillis: Long,
+    allowInsecureHttp: Boolean,
 ) {
     /** A client with a fixed token. */
     @JvmOverloads
-    public constructor(baseUrl: String, token: String, timeoutMillis: Long = DEFAULT_TIMEOUT_MILLIS) :
-        this(baseUrl, token, null, timeoutMillis)
+    public constructor(
+        baseUrl: String,
+        token: String,
+        timeoutMillis: Long = DEFAULT_TIMEOUT_MILLIS,
+        allowInsecureHttp: Boolean = false,
+    ) : this(baseUrl, token, null, timeoutMillis, allowInsecureHttp)
 
     /** A client that asks [tokenProvider] for a token, and again for a fresh one after a 401. */
     public constructor(
         baseUrl: String,
         timeoutMillis: Long = DEFAULT_TIMEOUT_MILLIS,
+        allowInsecureHttp: Boolean = false,
         tokenProvider: suspend () -> String,
-    ) : this(baseUrl, null, tokenProvider, timeoutMillis)
+    ) : this(baseUrl, null, tokenProvider, timeoutMillis, allowInsecureHttp)
 
     private val lock = Mutex()
     private var cached: String? = fixedToken
 
-    private val http: Transport = Transport(baseUrl, timeoutMillis, refreshOn401 = provider != null) { fresh ->
-        if (provider == null) {
-            fixedToken!!
-        } else {
-            lock.withLock {
-                val current = cached
-                if (current == null || fresh) provider().also { cached = it } else current
+    private val http: Transport = Transport(
+        baseUrl,
+        timeoutMillis,
+        refreshOn401 = provider != null,
+        token = { fresh ->
+            if (provider == null) {
+                fixedToken!!
+            } else {
+                lock.withLock {
+                    val current = cached
+                    if (current == null || fresh) provider().also { cached = it } else current
+                }
             }
-        }
-    }
+        },
+        allowInsecureHttp = allowInsecureHttp,
+    )
 
     /** Asks whether the token's customer may pass the gate. */
     public suspend fun checkGate(gate: String, language: String? = null): GateResult {
@@ -152,6 +167,7 @@ public class ConsentClient private constructor(
             baseUrl: String,
             supplier: TokenSupplier,
             timeoutMillis: Long = DEFAULT_TIMEOUT_MILLIS,
-        ): ConsentClient = ConsentClient(baseUrl, timeoutMillis) { withContext(Dispatchers.IO) { supplier.get() } }
+            allowInsecureHttp: Boolean = false,
+        ): ConsentClient = ConsentClient(baseUrl, timeoutMillis, allowInsecureHttp) { withContext(Dispatchers.IO) { supplier.get() } }
     }
 }

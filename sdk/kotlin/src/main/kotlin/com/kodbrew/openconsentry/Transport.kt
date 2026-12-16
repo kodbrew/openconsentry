@@ -16,6 +16,7 @@ import java.io.IOException
 import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.SocketTimeoutException
+import java.net.URI
 import java.net.URL
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
@@ -45,11 +46,13 @@ internal class Transport(
     private val timeoutMillis: Long,
     private val refreshOn401: Boolean,
     private val token: suspend (fresh: Boolean) -> String,
+    allowInsecureHttp: Boolean = false,
 ) {
     private val base = baseUrl.trimEnd('/')
 
     init {
         require(timeoutMillis > 0) { "timeoutMillis must be positive" }
+        checkBaseUrl(base, allowInsecureHttp)
     }
 
     suspend fun request(method: String, path: String, body: String? = null): String =
@@ -90,6 +93,9 @@ internal class Transport(
                 }
             }
             try {
+                // A redirect would carry the Authorization header to another
+                // URL; a 3xx is returned as an error instead.
+                conn.instanceFollowRedirects = false
                 conn.requestMethod = method
                 conn.connectTimeout = timeoutMillis.toIntClamped()
                 conn.readTimeout = timeoutMillis.toIntClamped()
@@ -135,6 +141,29 @@ internal class Transport(
             message = message ?: res.message.ifEmpty { "HTTP ${res.status}" },
             details = details,
         )
+    }
+}
+
+private val LOOPBACK_HOSTS = setOf("localhost", "127.0.0.1", "::1", "[::1]")
+
+/**
+ * Accepts https, and plain http only for a loopback host or when the caller
+ * opts in, so a key or token never crosses the network in cleartext by mistake.
+ */
+internal fun checkBaseUrl(baseUrl: String, allowInsecureHttp: Boolean) {
+    val uri = try {
+        URI(baseUrl)
+    } catch (e: Exception) {
+        throw IllegalArgumentException("OpenConsentry: invalid baseUrl \"$baseUrl\"", e)
+    }
+    val scheme = uri.scheme?.lowercase()
+    val host = uri.host?.lowercase()
+    require((scheme == "https" || scheme == "http") && !host.isNullOrEmpty()) {
+        "OpenConsentry: baseUrl must be an http(s) URL with a host, got \"$baseUrl\""
+    }
+    require(scheme == "https" || allowInsecureHttp || host in LOOPBACK_HOSTS) {
+        "OpenConsentry: baseUrl must use https (got \"$baseUrl\"); plain http is allowed only for " +
+            "localhost, 127.0.0.1 and ::1, or with allowInsecureHttp = true"
     }
 }
 

@@ -123,6 +123,8 @@ An error answer from the server throws `OpenConsentryException`, with `status`, 
 
 Each attempt times out after `timeoutMillis` (default 5000), a constructor argument of both clients. A dropped connection, a timeout or a 502/503/504 is retried once with the same idempotency key; a 4xx is never retried. Keep the timeout short: a gate check sits on your user's path.
 
+The base URL must use `https`: both clients refuse plain `http` unless the host is `localhost`, `127.0.0.1` or `::1`, or you pass `allowInsecureHttp = true`; redirects are never followed, so a 3xx fails as an `OpenConsentryException`.
+
 ## License
 
 Apache-2.0

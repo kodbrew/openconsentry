@@ -18,6 +18,7 @@ class StubServer(private val handler: (Req) -> Reply) : AutoCloseable {
         val body: String = "",
         val delayMillis: Long = 0,
         val contentType: String = "application/json",
+        val headers: Map<String, String> = emptyMap(),
     )
 
     val requests: MutableList<Req> = CopyOnWriteArrayList()
@@ -39,6 +40,7 @@ class StubServer(private val handler: (Req) -> Reply) : AutoCloseable {
                 if (reply.delayMillis > 0) Thread.sleep(reply.delayMillis)
                 val bytes = reply.body.toByteArray(Charsets.UTF_8)
                 ex.responseHeaders.add("Content-Type", reply.contentType)
+                reply.headers.forEach { (k, v) -> ex.responseHeaders.add(k, v) }
                 ex.sendResponseHeaders(reply.status, if (bytes.isEmpty()) -1 else bytes.size.toLong())
                 if (bytes.isNotEmpty()) ex.responseBody.use { it.write(bytes) }
             } catch (e: Exception) {

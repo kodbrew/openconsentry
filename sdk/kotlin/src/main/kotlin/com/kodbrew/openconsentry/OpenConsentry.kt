@@ -25,17 +25,21 @@ import java.io.IOException
  * Each attempt times out after [timeoutMillis] (default 5 000). A dropped
  * connection, a timeout or a 502/503/504 is retried once; a 4xx never is.
  * From Java, use [blocking].
+ *
+ * [baseUrl] must use https; plain http is refused unless the host is
+ * localhost, 127.0.0.1 or ::1, or [allowInsecureHttp] is true.
  */
 public class OpenConsentry @JvmOverloads public constructor(
     baseUrl: String,
     apiKey: String,
     timeoutMillis: Long = DEFAULT_TIMEOUT_MILLIS,
+    allowInsecureHttp: Boolean = false,
 ) {
     private val http: Transport
 
     init {
         require(apiKey.isNotEmpty()) { "OpenConsentry: apiKey is required" }
-        http = Transport(baseUrl, timeoutMillis, refreshOn401 = false) { apiKey }
+        http = Transport(baseUrl, timeoutMillis, refreshOn401 = false, token = { apiKey }, allowInsecureHttp = allowInsecureHttp)
     }
 
     /** Asks whether the customer may pass the gate. */
