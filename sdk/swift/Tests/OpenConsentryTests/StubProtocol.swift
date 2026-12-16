@@ -1,0 +1,105 @@
+import Foundation
+
+/// A URLProtocol that answers from a handler instead of the network.
+final class StubProtocol: URLProtocol, @unchecked Sendable {
+    enum Answer {
+        case respond(Int, String)
+        case fail(URLError)
+        /// Never answers (until the request is cancelled).
+        case hang
+    }
+
+    struct Seen {
+        let request: URLRequest
+        let body: Data?
+
+        var json: [String: Any]? {
+            body.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+        }
+    }
+
+    private static let lock = NSLock()
+    private static var handler: (Seen) -> Answer = { _ in .respond(500, "") }
+    private static var seen: [Seen] = []
+
+    static func set(_ h: @escaping (Seen) -> Answer) {
+        lock.lock(); defer { lock.unlock() }
+        handler = h
+        seen = []
+    }
+
+    static var requests: [Seen] {
+        lock.lock(); defer { lock.unlock() }
+        return seen
+    }
+
+    static func session() -> URLSession {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [StubProtocol.self]
+        return URLSession(configuration: config)
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        let s = Seen(request: request, body: request.httpBody ?? request.httpBodyStream.map(Self.read))
+        Self.lock.lock()
+        Self.seen.append(s)
+        let h = Self.handler
+        Self.lock.unlock()
+        switch h(s) {
+        case .respond(let status, let body):
+            let res = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: "HTTP/1.1",
+                                      headerFields: ["Content-Type": "application/json"])!
+            client?.urlProtocol(self, didReceive: res, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: Data(body.utf8))
+            client?.urlProtocolDidFinishLoading(self)
+        case .fail(let e):
+            client?.urlProtocol(self, didFailWithError: e)
+        case .hang:
+            break
+        }
+    }
+
+    override func stopLoading() {}
+
+    private static func read(_ stream: InputStream) -> Data {
+        stream.open()
+        defer { stream.close() }
+        var data = Data()
+        var buf = [UInt8](repeating: 0, count: 4096)
+        while stream.hasBytesAvailable {
+            let n = stream.read(&buf, maxLength: buf.count)
+            if n <= 0 { break }
+            data.append(buf, count: n)
+        }
+        return data
+    }
+}
+
+enum Fixtures {
+    static func doc(_ key: String, version: String, required: Bool = true) -> String {
+        """
+        {"document":"\(key)","document_id":"d-\(key)","name":"\(key) name","kind":"terms","required":\(required),
+         "status":"missing","version_id":"\(version)","version":2,"effective_at":"2026-01-01T00:00:00Z",
+         "published_at":"2026-01-01T00:00:00Z","backdated":false,"language":"en","title":"\(key) title",
+         "body_html":"<p>text</p>","sha256":"sha-\(version)","accepted_version":1}
+        """
+    }
+
+    static func gate(_ decision: String, pending: [String] = [], optional: [String] = []) -> String {
+        """
+        {"decision":"\(decision)","gate":"signup","customer":"user-42","mode":"test","language":"en",
+         "pending":[\(pending.joined(separator: ","))],"optional_pending":[\(optional.joined(separator: ","))],
+         "documents":[],"checked_at":"2026-01-02T00:00:00Z"}
+        """
+    }
+
+    static let allow = gate("allow")
+
+    static func receipt(gate: String? = nil) -> String {
+        let g = gate.map { ",\"gate\":\($0)" } ?? ""
+        return #"{"events":[{"id":"e1","seq":7,"document":"terms","version":2,"action":"accepted","hash":"x"}],"replayed":false"# + g + "}"
+    }
+}
