@@ -4,6 +4,8 @@
  * only, and only from the workspace's allowed origins.
  */
 
+import type { ServerTheme } from './theme.js'
+
 export type Decision = 'allow' | 'consent_required'
 
 /**
@@ -59,6 +61,8 @@ export interface DocumentVersion {
 /** A document as `getDocument` returns it: the text, and every version in effect, newest first. */
 export interface ClientDocument extends ConsentDocument {
   versions: DocumentVersion[]
+  /** The workspace's Appearance from the panel: only the keys set there. */
+  theme?: ServerTheme
 }
 
 export interface GateResult {
@@ -71,6 +75,10 @@ export interface GateResult {
   optional_pending: ConsentDocument[]
   documents: ConsentDocument[]
   checked_at: string
+  /** The workspace's Appearance from the panel: only the keys set there (`{}` when none). Older servers omit it. */
+  theme?: ServerTheme
+  /** The gate's "Require reading to the end" setting. Older servers omit it (false). */
+  require_scroll_to_end?: boolean
 }
 
 export interface DecisionInput {
@@ -93,6 +101,10 @@ export interface Presentation {
   surface?: string
   /** Keys of the documents the customer opened; each must be one of the request's documents. Sent as [] when omitted. */
   opened_documents?: string[]
+  /** Keys of the opened documents whose reader reached the end of the text (a subset of `opened_documents`). Not sent when omitted. */
+  scrolled_documents?: string[]
+  /** Whether reading to the end was required on this screen. Not sent when omitted. */
+  scroll_required?: boolean
 }
 
 export interface RecordInput {
@@ -210,7 +222,17 @@ export interface BrowserClient {
  * Shows a document and resolves when it is closed. It calls `shown` once the
  * document is on screen. `<DocumentReader>` is one; see `attachDocumentReader`.
  */
-export type DocumentReaderHost = (doc: ClientDocument, shown: () => void) => Promise<void>
+export interface DocumentReaderHost {
+  (doc: ClientDocument, shown: () => void): Promise<void>
+  /**
+   * Optional: called when `openDocument` starts fetching, so the reader can
+   * show its loading state. It returns a function that is called once the
+   * fetch ends: with the error when it failed (`retry` opens the document
+   * again), without one when it succeeded, just before the host is called
+   * with the document.
+   */
+  loading?: (key: string, retry: () => void) => (error?: unknown) => void
+}
 
 const readers = new WeakMap<BrowserClient, DocumentReaderHost[]>()
 
@@ -299,8 +321,17 @@ export function createBrowserClient(opts: BrowserClientOptions): BrowserClient {
     getDocument,
     documentUrl: async (key) => (await getDocument(key)).public_url ?? null,
     openDocument: async (key, o) => {
-      if (!currentReader(client)) throw noReader()
-      const doc = await getDocument(key, o)
+      const first = currentReader(client)
+      if (!first) throw noReader()
+      const settle = first.loading?.(key, () => void client.openDocument(key, o).catch(() => {}))
+      let doc: ClientDocument
+      try {
+        doc = await getDocument(key, o)
+      } catch (e) {
+        settle?.(e)
+        throw e
+      }
+      settle?.()
       // Looked up again after the fetch: the reader may have changed meanwhile.
       const host = currentReader(client)
       if (!host) throw noReader()
@@ -374,6 +405,8 @@ function wirePresentation(p: Presentation) {
     ...(p.action_label !== undefined ? { action_label: p.action_label } : {}),
     ...(p.surface !== undefined ? { surface: p.surface } : {}),
     opened_documents: p.opened_documents ?? [],
+    ...(p.scrolled_documents !== undefined ? { scrolled_documents: p.scrolled_documents } : {}),
+    ...(p.scroll_required !== undefined ? { scroll_required: p.scroll_required } : {}),
   }
 }
 
