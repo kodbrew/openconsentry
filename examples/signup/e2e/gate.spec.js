@@ -6,19 +6,24 @@ test('content stays hidden until every required document is read and accepted', 
   await expect(page.getByRole('heading', { name: 'Devam etmeden önce' })).toBeVisible()
   await expect(page.getByTestId('welcome')).toHaveCount(0)
 
-  const submit = page.getByRole('button', { name: 'Devam et' })
+  const submit = page.getByRole('button', { name: 'Devam', exact: true })
   await expect(submit).toBeDisabled()
 
-  // Required documents unlock only after scrolling to the end.
-  const sections = page.locator('section.oc-gate__doc')
-  const n = await sections.count()
+  // Each box unlocks once its document was opened in the reader (and read to
+  // the end, when the gate requires it); the reader's Accept ticks it.
+  const cards = page.locator('section.oc-gate__doc')
+  const n = await cards.count()
   for (let i = 0; i < n; i++) {
-    const s = sections.nth(i)
-    const box = s.locator('.oc-gate__body')
-    await box.evaluate((el) => el.scrollTo(0, el.scrollHeight))
-    const agree = s.getByRole('checkbox')
-    await expect(agree).toBeEnabled()
-    await agree.check()
+    const card = cards.nth(i)
+    await expect(card.getByRole('checkbox')).toBeDisabled()
+    await card.getByRole('button', { name: /^Oku/ }).click()
+    const reader = page.locator('dialog.oc-reader')
+    await expect(reader).toBeVisible()
+    await reader.locator('.oc-reader__body').evaluate((el) => el.scrollTo(0, el.scrollHeight))
+    await reader.getByRole('button', { name: 'Kabul ediyorum' }).click()
+    await expect(reader).toHaveCount(0)
+    await expect(card.getByRole('checkbox')).toBeChecked()
+    await expect(card.getByRole('button', { name: /^Tekrar oku/ })).toBeVisible()
   }
   await expect(submit).toBeEnabled()
   await submit.click()
