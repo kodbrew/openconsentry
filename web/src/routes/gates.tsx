@@ -15,6 +15,7 @@ import { Button } from '@/components/ui/button'
 import { Dialog } from '@/components/ui/dialog'
 import { Field, Input, Textarea } from '@/components/ui/field'
 import { Select } from '@/components/ui/select'
+import { Switch } from '@/components/ui/switch'
 import { LanguageLabel } from '@/components/ui/language-picker'
 import { Badge, Bar, Empty, ErrorNote, Mono, Panel, PanelHeader } from '@/components/ui/misc'
 
@@ -202,6 +203,7 @@ export function GatePage() {
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
   const [rows, setRows] = useState<Row[]>([])
+  const [scroll, setScroll] = useState(false)
   const [dirty, setDirty] = useState(false)
   const [err, setErr] = useState<unknown>(null)
   const [deleting, setDeleting] = useState(false)
@@ -211,6 +213,7 @@ export function GatePage() {
     setName(q.data.name)
     setDescription(q.data.description)
     setRows(q.data.documents.map((d) => ({ document_id: d.document_id, required: d.required })))
+    setScroll(q.data.require_scroll_to_end)
     setDirty(false)
   }, [q.data])
 
@@ -232,7 +235,7 @@ export function GatePage() {
   const save = async () => {
     setErr(null)
     try {
-      await put(api.path(`/gates/${id}`), { key: g.key, name, description, documents: rows })
+      await put(api.path(`/gates/${id}`), { key: g.key, name, description, documents: rows, require_scroll_to_end: scroll })
       await qc.invalidateQueries({ queryKey: ['gate', api.slug, id] })
       await qc.invalidateQueries({ queryKey: ['gates', api.slug] })
       toast.success(t('gates.saved'))
@@ -344,6 +347,27 @@ export function GatePage() {
                   <Textarea id={fid} value={description} disabled={!editable} onChange={(e) => (setDescription(e.target.value), setDirty(true))} />
                 )}
               </Field>
+            </div>
+          </Panel>
+          <Panel>
+            <PanelHeader title={t('gates.reading')} />
+            <div className="flex items-start gap-3 p-4">
+              <Switch
+                id="gate-scroll"
+                className="mt-0.5"
+                checked={scroll}
+                disabled={!editable}
+                aria-describedby="gate-scroll-hint"
+                onCheckedChange={(v) => (setScroll(v), setDirty(true))}
+              />
+              <div className="min-w-0">
+                <label htmlFor="gate-scroll" className="block text-[13.5px] font-medium">
+                  {t('gates.scrollToEnd')}
+                </label>
+                <p id="gate-scroll-hint" className="mt-0.5 text-[13px] text-muted">
+                  {t('gates.scrollToEndHint')}
+                </p>
+              </div>
             </div>
           </Panel>
         </div>

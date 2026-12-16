@@ -23,9 +23,33 @@ export interface Workspace {
   network_retention_days: number | null
   /** Editors may send document text to a machine translation provider. Set by an instance admin. */
   ai_translation: boolean
+  /** The theme of the SDKs' consent screens; only the keys that are set. */
+  appearance: Appearance
   created_at: string
   archived_at: string | null
   role?: Role
+}
+
+/** The colour tokens of one mode, each "#RRGGBB"; a missing key uses the SDK default. */
+export interface ThemeColors {
+  accent?: string
+  accentForeground?: string
+  background?: string
+  surface?: string
+  text?: string
+  secondaryText?: string
+  border?: string
+  error?: string
+}
+
+/** A workspace's appearance, as the client API returns it in `theme`. */
+export interface Appearance {
+  light?: ThemeColors
+  dark?: ThemeColors
+  /** 0 to 24 (dp, pt or px). */
+  corner_radius?: number
+  /** A font the app already has; never downloaded. */
+  font_family?: string
 }
 
 export interface Me {
@@ -125,6 +149,8 @@ export interface Gate {
   key: string
   name: string
   description: string
+  /** The reader unlocks a document's checkbox only at the end of its text. */
+  require_scroll_to_end: boolean
   created_at: string
   updated_at: string
   documents: GateDocument[]
@@ -194,6 +220,10 @@ export interface ConsentEvent {
   surface?: string
   /** Whether this event's document was opened before the decision. */
   document_opened?: boolean
+  /** Whether the customer reached the end of this event's document; only when the app reported it. */
+  document_scrolled_to_end?: boolean
+  /** Whether the screen required reading to the end; only when the app reported it. */
+  scroll_required?: boolean
   /** The same in one English sentence, as the export shows it. */
   presentation_text?: string
   ip: string
@@ -302,4 +332,6 @@ export interface GateResult {
   pending: DocumentView[]
   optional_pending: DocumentView[]
   documents: DocumentView[]
+  theme: Appearance
+  require_scroll_to_end: boolean
 }

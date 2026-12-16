@@ -1,0 +1,83 @@
+/* The SDKs' consent gate and reader, drawn from the theme's CSS variables (see lib/theme.ts themeVars).
+   It follows the shared design mocks; keep it in step with the SDKs' look. */
+.ocp {
+  font-family: var(--oc-font);
+  -webkit-font-smoothing: antialiased;
+  background: var(--oc-background);
+  color: var(--oc-text);
+  border-radius: calc(var(--oc-r) + 4px);
+  border: 1px solid var(--oc-divider);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  text-align: left;
+  line-height: normal;
+}
+.ocp * { box-sizing: border-box; }
+.ocp .mono { font-family: ui-monospace, 'SF Mono', Menlo, monospace; }
+.ocp button { font: inherit; color: inherit; cursor: pointer; }
+.ocp button:focus-visible, .ocp [role='checkbox']:focus-visible { outline: 2px solid var(--oc-accent-line); outline-offset: 2px; }
+.ocp [role='checkbox']:focus-visible .ocp-cb { outline: 2px solid var(--oc-accent-line); outline-offset: 3px; }
+
+.ocp-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 20px 20px 16px; }
+.ocp-title { margin: 0; font-size: 24px; line-height: 30px; font-weight: 600; letter-spacing: -0.01em; }
+.ocp-intro { margin: 6px 0 0; font-size: 16px; line-height: 24px; color: var(--oc-secondary); }
+.ocp-docs { margin-top: 20px; display: flex; flex-direction: column; gap: 12px; }
+.ocp-card { background: var(--oc-surface); border: 1px solid var(--oc-divider); border-radius: var(--oc-r); padding: 16px 16px 8px; }
+.ocp-head { display: flex; gap: 8px; align-items: flex-start; justify-content: space-between; }
+.ocp-dtitle { margin: 0; font-size: 17px; line-height: 24px; font-weight: 600; }
+.ocp-meta { margin-top: 2px; font-size: 12px; line-height: 16px; font-weight: 500; letter-spacing: 0.06em; text-transform: uppercase; color: var(--oc-secondary); display: flex; gap: 6px; flex-wrap: wrap; }
+.ocp-badge { flex: none; margin-top: 2px; display: inline-flex; align-items: center; height: 22px; padding: 0 7px; border-radius: var(--oc-rs); background: var(--oc-subtle); border: 1px solid var(--oc-divider); color: var(--oc-secondary); font-size: 12px; font-weight: 500; letter-spacing: 0.06em; text-transform: uppercase; white-space: nowrap; }
+.ocp-btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 48px; padding: 0 16px; border-radius: var(--oc-r); font: 600 16px/20px var(--oc-font); border: 1px solid transparent; }
+.ocp-btn svg { width: 18px; height: 18px; flex: none; }
+.ocp-read { width: 100%; margin-top: 12px; justify-content: flex-start; background: var(--oc-surface); color: var(--oc-text); border-color: var(--oc-border); }
+.ocp-read:active { background: var(--oc-subtle); }
+.ocp-read .chev { margin-left: auto; color: var(--oc-secondary); display: inline-flex; }
+.ocp-primary { background: var(--oc-accent); color: var(--oc-accent-fg); }
+.ocp-primary.edge { border-color: var(--oc-accent-line); }
+.ocp-primary:active { background: var(--oc-accent-pressed); }
+.ocp-disabled { background: var(--oc-disabled); color: var(--oc-secondary); border-color: var(--oc-border); cursor: not-allowed !important; }
+.ocp-link { display: inline-flex; align-items: center; gap: 6px; min-height: 48px; margin-top: 2px; padding: 0; border: 0; background: none; color: var(--oc-accent-text) !important; font-size: 15px; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; }
+.ocp-link svg { width: 16px; height: 16px; }
+.ocp-readmark { display: inline-flex; align-items: center; gap: 4px; color: var(--oc-secondary); font-size: 14px; }
+.ocp-readmark svg { width: 14px; height: 14px; }
+.ocp-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.ocp-sep { height: 1px; background: var(--oc-divider); margin-top: 8px; }
+.ocp-cbrow { display: flex; align-items: flex-start; gap: 12px; min-height: 48px; padding: 12px 0 4px; width: 100%; border: 0; background: none; text-align: left; }
+.ocp-cbrow[aria-disabled='true'] { cursor: not-allowed; }
+.ocp-cb { flex: none; width: 24px; height: 24px; border-radius: var(--oc-rs); border: 2px solid var(--oc-border); background: var(--oc-surface); display: grid; place-items: center; }
+.ocp-cb svg { width: 16px; height: 16px; }
+.ocp-cb.on { background: var(--oc-accent); border-color: var(--oc-accent); color: var(--oc-accent-fg); }
+.ocp-cb.on.edge { border-color: var(--oc-accent-line); }
+.ocp-cb.locked { background: var(--oc-subtle); color: var(--oc-secondary); }
+.ocp-cb.locked svg { width: 13px; height: 13px; }
+.ocp-cblabel { font-size: 16px; line-height: 24px; }
+.ocp-cblabel.off { color: var(--oc-secondary); }
+.ocp-hint { display: flex; gap: 8px; align-items: flex-start; font-size: 14px; line-height: 20px; color: var(--oc-secondary); padding: 0 0 8px 36px; }
+.ocp-hint svg { width: 16px; height: 16px; flex: none; margin-top: 2px; }
+.ocp-foot { flex: none; background: var(--oc-surface); border-top: 1px solid var(--oc-divider); padding: 12px 20px 16px; }
+.ocp-progress { display: flex; align-items: center; gap: 8px; font-size: 14px; line-height: 20px; color: var(--oc-secondary); margin-bottom: 10px; }
+.ocp-progress svg { width: 16px; height: 16px; flex: none; }
+.ocp-foot .ocp-btn { width: 100%; }
+
+.ocp-reader { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--oc-surface); }
+.ocp-rhead { flex: none; display: flex; align-items: center; gap: 12px; padding: 8px 8px 8px 20px; border-bottom: 1px solid var(--oc-divider); position: relative; }
+.ocp-rhead .tt { flex: 1; min-width: 0; padding: 4px 0; }
+.ocp-rhead h1 { margin: 0; font-size: 17px; line-height: 22px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ocp-close { background: transparent; color: var(--oc-text); min-width: 48px; padding: 0 12px; }
+.ocp-bar { position: absolute; left: 0; bottom: -1px; height: 3px; background: var(--oc-accent-line); }
+.ocp-rbody { flex: 1; min-height: 0; overflow-y: auto; padding: 20px 20px 32px; }
+.ocp-doc { font-size: 16px; line-height: 26px; max-width: 68ch; }
+.ocp-doc h1, .ocp-doc h2, .ocp-doc h3 { font-size: 19px; line-height: 26px; font-weight: 600; margin: 24px 0 6px; }
+.ocp-doc p { margin: 0 0 12px; }
+.ocp-doc ul, .ocp-doc ol { margin: 0 0 12px; padding-left: 22px; }
+.ocp-doc ul { list-style: disc; }
+.ocp-doc ol { list-style: decimal; }
+.ocp-doc li { margin-bottom: 4px; }
+.ocp-doc a { color: var(--oc-accent-text); text-decoration: underline; text-underline-offset: 2px; }
+.ocp-doc table { border-collapse: collapse; width: 100%; font-size: 15px; line-height: 22px; margin: 4px 0 12px; }
+.ocp-doc th, .ocp-doc td { border: 1px solid var(--oc-divider); padding: 6px 10px; text-align: left; vertical-align: top; }
+.ocp-doc th { background: var(--oc-subtle); font-weight: 600; }
+.ocp-empty { color: var(--oc-secondary); }
+.ocp-rfoot { flex: none; border-top: 1px solid var(--oc-divider); padding: 12px 20px 16px; background: var(--oc-surface); }
+.ocp-rfoot .ocp-btn { width: 100%; }
