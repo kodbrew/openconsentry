@@ -30,7 +30,7 @@ import (
 const FirstRunWindow = 15 * time.Minute
 
 // FirstAdminMinPassword is the shortest password the first administrator may choose.
-const FirstAdminMinPassword = 12
+const FirstAdminMinPassword = auth.MinPasswordLength
 
 // processStart is when this process started (package initialization); the first-run window counts from it.
 var processStart = time.Now()
@@ -94,7 +94,8 @@ func (s *Server) StartFirstRun(ctx context.Context) error {
 		}
 		if !admin {
 			s.Log.ErrorContext(ctx, "no instance administrator can ever exist: password sign-in is off (OC_AUTH_LOCAL=false) "+
-				"and OC_OIDC_ADMIN_GROUP is not set; set the admin group and sign in as a member",
+				"and OC_OIDC_ADMIN_GROUP is not set; either set OC_OIDC_ADMIN_GROUP and sign in as a member of that group, or "+
+				"turn password sign-in on (OC_AUTH_LOCAL=true), restart, and create the administrator on the first-run screen",
 				slog.String("event", "auth.no_admin_possible"))
 		}
 	}

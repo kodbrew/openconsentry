@@ -232,7 +232,7 @@ export function SetupPage() {
             )}
             <Field label={t('setup.password')} hint={t('setup.passwordHint')}>
               {(id) => (
-                <Input id={id} type="password" autoComplete="new-password" minLength={10} required value={pw} onChange={(e) => setPw(e.target.value)} />
+                <Input id={id} type="password" autoComplete="new-password" minLength={12} required value={pw} onChange={(e) => setPw(e.target.value)} />
               )}
             </Field>
             <Field label={t('setup.repeat')}>

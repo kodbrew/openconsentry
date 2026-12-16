@@ -73,7 +73,7 @@ export const en = {
   'setup.for': 'For {email}',
   'setup.name': 'Your name',
   'setup.password': 'Password',
-  'setup.passwordHint': 'At least 10 characters.',
+  'setup.passwordHint': 'At least 12 characters.',
   'setup.repeat': 'Repeat password',
   'setup.mismatch': 'The passwords do not match.',
   'setup.submit': 'Save and sign in',

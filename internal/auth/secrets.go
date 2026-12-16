@@ -46,8 +46,8 @@ const (
 	argonKeyLen  = 32
 )
 
-// MinPasswordLength is the minimum password length.
-const MinPasswordLength = 10
+// MinPasswordLength is the minimum length of a password that is set or changed. Existing passwords still sign in.
+const MinPasswordLength = 12
 
 // CheckPasswordPolicy validates a new password.
 func CheckPasswordPolicy(pw string) error {
