@@ -55,7 +55,17 @@ internal data class GateUi(
     /** The document open in the reader. */
     val open: ConsentDocument? = null,
     val busy: Boolean = false,
+    /** The start key (client, gate, language, offerOptional) this state was produced for. */
+    val key: Any? = null,
 ) {
+    /**
+     * What to show for [current]: a state produced for another key (another
+     * user's client, another gate) shows as loading until the new check
+     * answers, so the content never appears for the wrong one, not even for
+     * one frame.
+     */
+    fun shownFor(current: Any?): GateState = if (key == current) state else GateState.Loading
+
     /** Required documents first, then optional ones. */
     val documents: List<ConsentDocument>
         get() = (state as? GateState.Consent)?.res?.let { it.pending + it.optionalPending } ?: emptyList()
@@ -228,6 +238,12 @@ internal class ConsentGateModel(private val scope: CoroutineScope) {
      * unchanged documents stay as they were.
      */
     private fun setState(new: GateState) = ui.update {
-        if (new is GateState.Consent) it.copy(state = new) else GateUi(state = new, busy = it.busy)
+        // Answers of an older generation are dropped before they get here, so
+        // the current start key is the one this state belongs to.
+        if (new is GateState.Consent) {
+            it.copy(state = new, key = startedFor)
+        } else {
+            GateUi(state = new, busy = it.busy, key = startedFor)
+        }
     }
 }

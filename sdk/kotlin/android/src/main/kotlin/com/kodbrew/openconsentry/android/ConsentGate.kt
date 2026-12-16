@@ -87,6 +87,7 @@ public fun ConsentGate(
     content: @Composable () -> Unit,
 ) {
     val model = rememberModel()
+    val key = StartKey(client, gate, language, offerOptional)
     SideEffect {
         // Hand the latest parameters to the model before it acts.
         val api = model.api
@@ -97,11 +98,12 @@ public fun ConsentGate(
         model.metadata = metadata
         model.onAllow = onAllow
         model.onError = onError
-        model.start(StartKey(client, gate, language, offerOptional))
+        model.start(key)
     }
 
     val ui by model.state.collectAsState()
-    when (val state = ui.state) {
+    // start() runs after this frame; until then a state for the old key shows as loading.
+    when (ui.shownFor(key)) {
         GateState.Allowed -> content()
         GateState.Loading -> loading()
         GateState.Error -> Column(

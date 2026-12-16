@@ -529,6 +529,25 @@ class ConsentGateModelTest {
     }
 
     @Test
+    fun anAllowForTheOldUserIsNotShownForTheNewOne() = runTest(UnconfinedTestDispatcher()) {
+        val answer = CompletableDeferred<GateResult>()
+        val api = FakeApi(check = { n -> if (n == 1) allow else answer.await() })
+        val m = model(api)
+        val userA = listOf("client-a", "signup")
+        val userB = listOf("client-b", "signup")
+        m.start(userA)
+        assertEquals(GateState.Allowed, m.ui.shownFor(userA))
+
+        // The composable draws with the new key before start() runs.
+        assertEquals(GateState.Loading, m.ui.shownFor(userB))
+        m.start(userB)
+        assertEquals(GateState.Loading, m.ui.shownFor(userB))
+        answer.complete(gate(GateResult.CONSENT_REQUIRED, listOf(terms)))
+        assertNotNull(m.ui.shownFor(userB) as? GateState.Consent)
+        assertEquals(GateState.Loading, m.ui.shownFor(userA))
+    }
+
+    @Test
     fun labels() {
         assertEquals("Continue", ConsentLabels.En.submit)
         assertEquals("Devam et", ConsentLabels.Tr.submit)
