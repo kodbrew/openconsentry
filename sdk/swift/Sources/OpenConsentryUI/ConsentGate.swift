@@ -13,7 +13,8 @@ public struct ConsentGate<Content: View, Loading: View>: View {
     private let labels: ConsentLabels
     private let offerOptional: Bool
     private let metadata: [String: JSONValue]?
-    private let accentColor: Color
+    private let accentColor: Color?
+    @Environment(\.colorScheme) private var colorScheme
     private let onAllow: ((GateResult, Receipt?) -> Void)?
     private let onError: ((Error) -> Void)?
     private let loading: Loading
@@ -28,7 +29,8 @@ public struct ConsentGate<Content: View, Loading: View>: View {
     ///   - labels: ``ConsentLabels/en`` (default), ``ConsentLabels/tr``, or your own.
     ///   - offerOptional: Also offer optional documents when the gate already allows. They never block.
     ///   - metadata: Stored with the decisions, for example `["screen": "signup"]`.
-    ///   - accentColor: Colour of buttons and ticked boxes (default #1f4fd1).
+    ///   - accentColor: Colour of buttons and ticked boxes. Default: #1f4fd1 in light mode and the lighter
+    ///     tint #7d9fff in dark mode. A colour you pass is used as given in both modes.
     ///   - onAllow: Called once the gate allows, with the receipt when decisions were just recorded.
     ///   - onError: Called when the check or the recording fails. The gate stays closed.
     ///   - loading: Shown while checking.
@@ -40,7 +42,7 @@ public struct ConsentGate<Content: View, Loading: View>: View {
         labels: ConsentLabels = .en,
         offerOptional: Bool = false,
         metadata: [String: JSONValue]? = nil,
-        accentColor: Color = ConsentGateDefaults.accentColor,
+        accentColor: Color? = nil,
         onAllow: ((GateResult, Receipt?) -> Void)? = nil,
         onError: ((Error) -> Void)? = nil,
         @ViewBuilder loading: () -> Loading,
@@ -70,7 +72,7 @@ public struct ConsentGate<Content: View, Loading: View>: View {
             case .error:
                 VStack(spacing: 12) {
                     Text(labels.error).multilineTextAlignment(.center)
-                    FilledButton(label: labels.retry, color: accentColor) {
+                    FilledButton(label: labels.retry, style: style) {
                         configure()
                         Task { await model.check() }
                     }
@@ -78,7 +80,7 @@ public struct ConsentGate<Content: View, Loading: View>: View {
                 .padding(24)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             case .consent:
-                ConsentForm(model: model, labels: labels, color: accentColor) { configure() }
+                ConsentForm(model: model, labels: labels, style: style) { configure() }
             }
         }
         .task(id: key) {
@@ -99,6 +101,8 @@ public struct ConsentGate<Content: View, Loading: View>: View {
     }
 
     /// What the gate shows a state for; a state made for other values is not shown.
+    private var style: AccentStyle { AccentStyle.resolve(custom: accentColor, dark: colorScheme == .dark) }
+
     private var key: ConsentGateModel.Key {
         ConsentGateModel.Key(client: ObjectIdentifier(client), gate: gate, language: language, offerOptional: offerOptional)
     }
@@ -113,7 +117,7 @@ extension ConsentGate where Loading == ConsentGateDefaults.Spinner {
         labels: ConsentLabels = .en,
         offerOptional: Bool = false,
         metadata: [String: JSONValue]? = nil,
-        accentColor: Color = ConsentGateDefaults.accentColor,
+        accentColor: Color? = nil,
         onAllow: ((GateResult, Receipt?) -> Void)? = nil,
         onError: ((Error) -> Void)? = nil,
         @ViewBuilder content: () -> Content
@@ -126,8 +130,11 @@ extension ConsentGate where Loading == ConsentGateDefaults.Spinner {
 
 /// Defaults of ``ConsentGate``.
 public enum ConsentGateDefaults {
-    /// #1f4fd1
+    /// #1f4fd1, the default accent in light mode.
     public static let accentColor = Color(red: 0x1f / 255, green: 0x4f / 255, blue: 0xd1 / 255)
+
+    /// #7d9fff, the default accent in dark mode: 5.49:1 against #2c2c2e, the lightest dark surface, 7.44:1 against #111111.
+    public static let accentColorDark = Color(red: 0x7d / 255, green: 0x9f / 255, blue: 0xff / 255)
 
     /// The default loading view: a spinner.
     public struct Spinner: View {
@@ -145,7 +152,7 @@ public enum ConsentGateDefaults {
 private struct ConsentForm: View {
     @ObservedObject var model: ConsentGateModel
     let labels: ConsentLabels
-    let color: Color
+    let style: AccentStyle
     let configure: () -> Void
 
     var body: some View {
@@ -158,7 +165,7 @@ private struct ConsentForm: View {
                 ForEach(model.documents, id: \.versionId) { doc in
                     card(doc)
                 }
-                FilledButton(label: model.busy ? labels.submitting : labels.submit, color: color,
+                FilledButton(label: model.busy ? labels.submitting : labels.submit, style: style,
                              disabled: !model.ready || model.busy) {
                     configure()
                     Task { await model.submit() }
@@ -169,7 +176,7 @@ private struct ConsentForm: View {
         }
         .sheet(isPresented: Binding(get: { model.openDocument != nil }, set: { if !$0 { model.close() } })) {
             if let doc = model.openDocument {
-                Reader(doc: doc, labels: labels, color: color,
+                Reader(doc: doc, labels: labels, style: style,
                        onClose: { model.close() },
                        onEnd: { model.markRead(doc) },
                        onAccept: { model.acceptInReader(doc) })
@@ -194,7 +201,7 @@ private struct ConsentForm: View {
                 }
             }
             Button { model.open(doc) } label: {
-                Text(isRead ? labels.reread : labels.read).fontWeight(.semibold).foregroundColor(color)
+                Text(isRead ? labels.reread : labels.read).fontWeight(.semibold).foregroundColor(style.fill)
             }
             .buttonStyle(.plain)
             .padding(.vertical, 4)
@@ -202,11 +209,11 @@ private struct ConsentForm: View {
                 HStack(spacing: 10) {
                     ZStack {
                         RoundedRectangle(cornerRadius: 5)
-                            .fill(isAgreed ? color : Color.clear)
+                            .fill(isAgreed ? style.fill : Color.clear)
                         RoundedRectangle(cornerRadius: 5)
-                            .stroke(isAgreed ? color : Color.gray, lineWidth: 1.5)
+                            .stroke(isAgreed ? style.fill : Color.gray, lineWidth: 1.5)
                         if isAgreed {
-                            Text("✓").font(.system(size: 14, weight: .bold)).foregroundColor(.white)
+                            Text("✓").font(.system(size: 14, weight: .bold)).foregroundColor(style.text)
                         }
                     }
                     .frame(width: 22, height: 22)
@@ -230,7 +237,7 @@ private struct ConsentForm: View {
 private struct Reader: View {
     let doc: ConsentDocument
     let labels: ConsentLabels
-    let color: Color
+    let style: AccentStyle
     let onClose: () -> Void
     let onEnd: () -> Void
     let onAccept: () -> Void
@@ -242,7 +249,7 @@ private struct Reader: View {
                 Text(doc.title).font(.headline).lineLimit(2)
                 Spacer()
                 Button(action: onClose) {
-                    Text(labels.close).fontWeight(.semibold).foregroundColor(color)
+                    Text(labels.close).fontWeight(.semibold).foregroundColor(style.fill)
                 }
                 .buttonStyle(.plain)
             }
@@ -254,7 +261,7 @@ private struct Reader: View {
                     onEnd()
                 }
             }
-            FilledButton(label: atEnd ? labels.acceptAndClose : labels.scrollToEnd, color: color, disabled: !atEnd, action: onAccept)
+            FilledButton(label: atEnd ? labels.acceptAndClose : labels.scrollToEnd, style: style, disabled: !atEnd, action: onAccept)
                 .padding(.horizontal, 20)
                 .padding(.bottom, 12)
                 .padding(.top, 8)
@@ -267,7 +274,7 @@ private struct Reader: View {
 
 private struct FilledButton: View {
     let label: String
-    let color: Color
+    let style: AccentStyle
     var disabled = false
     let action: () -> Void
 
@@ -275,14 +282,14 @@ private struct FilledButton: View {
         Button(action: action) {
             Text(label)
                 .font(.body.weight(.semibold))
-                .foregroundColor(.white)
+                .foregroundColor(style.text)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 14)
                 .padding(.horizontal, 20)
-                .background(RoundedRectangle(cornerRadius: 10).fill(color))
+                .background(RoundedRectangle(cornerRadius: 10).fill(style.fill))
         }
         .buttonStyle(.plain)
         .disabled(disabled)
-        .opacity(disabled ? 0.5 : 1)
+        .opacity(disabled ? style.disabledOpacity : 1)
     }
 }

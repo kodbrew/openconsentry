@@ -83,7 +83,7 @@ struct SignupScreen: View {
 Parameters:
 - **`language`**: language of the texts (default: the workspace's).
 - **`labels`**: `.en` (default), `.tr`, or your own. Start from one and change what you need: `var l = ConsentLabels.en; l.submit = "Next"`.
-- **`accentColor`**: colour of buttons and ticked boxes.
+- **`accentColor`**: colour of buttons, links and ticked boxes. Default `#1f4fd1` in light mode and the lighter tint `#7d9fff` in dark mode (at least 4.5:1 against dark surfaces: 5.49:1 on `#2c2c2e`, 7.44:1 on `#111111`). A colour you pass is used as given in both modes. Text on the accent is white or near-black, whichever has more contrast (at least 4.5:1 on both default accents).
 - **`loading`**: what to show while checking (default: a spinner).
 - **`onAllow`** and **`onError`**: callbacks. `onAllow` gets the receipt when decisions were just recorded.
 - **`metadata`**: stored with the decisions, for example `["screen": "signup"]`.
