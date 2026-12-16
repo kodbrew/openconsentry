@@ -6,9 +6,11 @@ let package = Package(
     platforms: [.iOS(.v15), .macOS(.v12)],
     products: [
         .library(name: "OpenConsentry", targets: ["OpenConsentry"]),
+        .library(name: "OpenConsentryUI", targets: ["OpenConsentryUI"]),
     ],
     targets: [
         .target(name: "OpenConsentry"),
-        .testTarget(name: "OpenConsentryTests", dependencies: ["OpenConsentry"]),
+        .target(name: "OpenConsentryUI", dependencies: ["OpenConsentry"]),
+        .testTarget(name: "OpenConsentryTests", dependencies: ["OpenConsentry", "OpenConsentryUI"]),
     ]
 )
