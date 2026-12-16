@@ -135,6 +135,7 @@ The gate and the reader take each colour, the corner radius and the font from th
 ```
 
 - Colour tokens per mode (`#RRGGBB`): `accent`, `accentForeground`, `background`, `surface`, `text`, `secondaryText`, `border`, `error`. Set any subset; the rest fall through. With only `accent`, the label colour on it is chosen for you.
+- `accent` and `accentForeground` go as a pair: the foreground is taken only from the place that set the accent in effect, or a higher one. If you set only `accent`, the Appearance's foreground is ignored and the label colour is chosen for your accent; if you set only `accentForeground`, it is used on the accent in effect.
 - Link, focus-ring, pressed and disabled colours are derived from the tokens so they keep their contrast; your colours are never changed.
 - OpenConsentry never downloads fonts. If the page has not loaded `fontFamily`, the system font is used.
 - In development builds each failed contrast check, and a font the page lacks, logs one `console.warn`. Production builds stay silent. To assert it in your own tests: `expect(validateTheme(theme)).toEqual([])`.

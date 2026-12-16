@@ -49,7 +49,7 @@ Props:
 
 ## Theming
 
-The gate and the reader take their colours, corner radius and font from three places, token by token: the `theme` prop, then the workspace's Appearance in the panel, then the OpenConsentry defaults. Every colour is `#RRGGBB`; set any subset per mode.
+The gate and the reader take their colours, corner radius and font from three places, token by token: the `theme` prop, then the workspace's Appearance in the panel, then the OpenConsentry defaults. Every colour is `#RRGGBB`; set any subset per mode. `accent` and `accentForeground` go as a pair: the foreground is taken only from the place that set the accent in effect, or a higher one. If you set only `accent`, the Appearance's foreground is ignored and the label colour is chosen for your accent; if you set only `accentForeground`, it is used on the accent in effect.
 
 ```tsx
 <ConsentGate

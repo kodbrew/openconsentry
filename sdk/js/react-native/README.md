@@ -70,6 +70,7 @@ import { ConsentThemeProvider } from '@openconsentry/react-native'
 ```
 
 - Tokens per mode (`#RRGGBB`): `accent`, `accentForeground`, `background`, `surface`, `text`, `secondaryText`, `border`, `error`. With only `accent`, the label colour on it is chosen for you; link, focus, pressed and disabled colours are derived.
+- `accent` and `accentForeground` go as a pair: the foreground is taken only from the place that set the accent in effect, or a higher one. If you set only `accent`, the Appearance's foreground is ignored and the label colour is chosen for your accent; if you set only `accentForeground`, it is used on the accent in effect.
 - `fontFamily` must be a font your app already loads; the SDK never downloads fonts.
 - In `__DEV__` builds each failed contrast check logs one `console.warn`. `validateTheme(theme)` returns the failed checks for your own tests.
 - The resolver is shared with the web SDK: `resolveTheme`, `mergeThemes`, `fromServerTheme`, `contrastRatio` and `validateTheme` are exported.

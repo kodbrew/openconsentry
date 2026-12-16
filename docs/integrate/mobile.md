@@ -121,6 +121,7 @@ export function App() {
 ```
 
 - Colour tokens per mode (`#RRGGBB`): `accent`, `accentForeground`, `background`, `surface`, `text`, `secondaryText`, `border`, `error`. Set any subset; the rest fall through. With only `accent`, the label colour on it is chosen for you.
+- `accent` and `accentForeground` go as a pair: the foreground is taken only from the place that set the accent in effect, or a higher one. If you set only `accent`, the Appearance's foreground is ignored and the label colour is chosen for your accent; if you set only `accentForeground`, it is used on the accent in effect.
 - Link, focus-ring, pressed and disabled colours are derived from the tokens so they keep their contrast; your colours are never changed.
 - `colorScheme` is `auto` (the system setting, `useColorScheme`), `light` or `dark`. A nested provider, or a `theme` prop on a component, wins token by token.
 - OpenConsentry never downloads fonts. Use a font your app has loaded (for example with `expo-font`); React Native cannot tell whether a font exists, so the SDK does not check it.
