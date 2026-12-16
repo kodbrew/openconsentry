@@ -14,6 +14,7 @@ const doc = {
   versions: [{ version: 1, effective_at: '2026-01-01T00:00:00Z', languages: ['en'] }],
 }
 
+const byClass = (r, c) => r.root.find((n) => typeof n.type === 'string' && typeof n.props.className === 'string' && n.props.className.split(' ').includes(c))
 const tick = () => new Promise((r) => setTimeout(r, 10))
 
 test('DocumentReader shows the opened document, marks it opened and resolves on close', async () => {
@@ -38,14 +39,16 @@ test('DocumentReader shows the opened document, marks it opened and resolves on 
   assert.deepEqual(calls, ['https://consent.example.com/v1/client/documents/terms?version=1&language=en'])
   const dialog = r.root.findByType('dialog')
   assert.equal(dialog.props.lang, 'en')
-  assert.equal(r.root.findByProps({ className: 'oc-reader__title' }).props.children, 'Terms of use')
+  assert.equal(byClass(r, 'oc-reader__title').props.children, 'Terms of use')
   assert.equal(dialog.findAll((n) => n.props.dangerouslySetInnerHTML?.__html === '<p>text</p>').length, 1)
   assert.equal(r.root.findAll((n) => n.type === 'input').length, 0, 'read-only: nothing to accept')
   assert.deepEqual(client.openedDocuments, ['terms'])
   assert.equal(closed, false)
 
-  const close = r.root.findByProps({ className: 'oc-reader__close' })
-  assert.equal(close.props.children, 'Kapat')
+  const close = byClass(r, 'oc-reader__close')
+  assert.equal(close.findByType('span').props.children, 'Kapat')
+  assert.equal(r.root.findAll((n) => n.props.className === 'oc-reader__footer').length, 0, 'no Accept footer from a paywall link')
+  assert.equal(r.root.findAll((n) => n.props.className === 'oc-reader__progress').length, 0, 'no progress bar')
   await act(async () => close.props.onClick())
   await opening
   assert.equal(closed, true)
@@ -74,7 +77,7 @@ test('DocumentReader shows the opened document, marks it opened and resolves on 
   })
   await opening
   assert.equal(first, true)
-  assert.equal(r.root.findByProps({ className: 'oc-reader__title' }).props.children, 'Privacy')
+  assert.equal(byClass(r, 'oc-reader__title').props.children, 'Privacy')
   assert.deepEqual(client.openedDocuments, ['terms', 'privacy'])
 
   // Unmounted, the reader settles what it showed, and openDocument says it is gone.

@@ -41,10 +41,13 @@ async function renderWith(props, child) {
 
 const shown = (r) => r.root.findAll((n) => n.props.id === 'secret').length > 0
 
-/** Ticks the box and presses Continue; `submitting` is the pending submit. */
+const byClass = (r, c) => r.root.find((n) => typeof n.type === 'string' && typeof n.props.className === 'string' && n.props.className.split(' ').includes(c))
+
+/** Opens the document, accepts it in the reader and presses Continue; `submitting` is the pending submit. */
 async function tickAndSubmit(r) {
-  const box = r.root.findByProps({ type: 'checkbox' })
-  await act(async () => box.props.onChange({ target: { checked: true } }))
+  await act(async () => byClass(r, 'oc-gate__read').props.onClick())
+  await act(async () => byClass(r, 'oc-reader__accept').props.onClick())
+  assert.equal(r.root.findByProps({ type: 'checkbox' }).props.checked, true)
   let submitting
   await act(async () => {
     submitting = r.root.findByType('form').props.onSubmit({ preventDefault() {} })

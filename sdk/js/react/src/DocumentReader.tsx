@@ -1,106 +1,95 @@
 import { useEffect, useRef, useState } from 'react'
-import { attachDocumentReader, type BrowserClient, type ClientDocument } from './client.js'
-import { bodyStyle, labelsEn, type ConsentLabels } from './ConsentGate.js'
+import { attachDocumentReader, type BrowserClient, type ClientDocument, type DocumentReaderHost } from './client.js'
+import { labelsEn, type ConsentLabels } from './ConsentGate.js'
+import { ReaderView, type ReaderContent } from './Reader.js'
+import { useThemeRoot, type ThemeProps } from './ui.js'
 
-export interface DocumentReaderProps {
+export interface DocumentReaderProps extends ThemeProps {
   /** The client whose `openDocument` shows documents here. */
   client: BrowserClient
-  /** Only `close` is used: the close button's text. */
+  /** The reader uses `close`, `locale`, `version`, `loadingDocument`, `documentErrorTitle`, `errorMessage`, `retry` and the empty texts. */
   labels?: Partial<ConsentLabels>
   /** For styling. Class names start with `oc-reader`. */
   className?: string
 }
 
-interface Open {
-  doc: ClientDocument
-  shown: () => void
-  done: () => void
-}
+type Open = { n: number } & (
+  | { kind: 'loading'; key: string }
+  | { kind: 'error'; key: string; retry: () => void }
+  | { kind: 'doc'; doc: ClientDocument; shown: () => void; done: () => void }
+)
+
+let seq = 0
 
 /**
  * The reader that `client.openDocument(key)` shows a document in: a modal
- * dialog with the title, the text in the gate's text box and a close button,
- * and no accept button. Mount one anywhere in the tree, for example next to
- * your app's root; it renders nothing until a document is opened. The key is
- * added to `client.openedDocuments` once the dialog is on screen.
+ * dialog (full screen under 600 px wide) with the title, the version and
+ * language, the text and Close, and no accept button. Mount one anywhere in
+ * the tree, for example next to your app's root; it renders nothing until a
+ * document is opened. It shows the loading and a failed load itself, with Try
+ * again. The key is added to `client.openedDocuments` once the text is on
+ * screen.
  */
-export function DocumentReader({ client, labels: custom, className }: DocumentReaderProps) {
+export function DocumentReader(props: DocumentReaderProps) {
+  const { client, labels: custom, className } = props
   const labels = { ...labelsEn, ...custom }
   const [open, setOpen] = useState<Open | null>(null)
+  const theme = useThemeRoot(props, open?.kind === 'doc' ? open.doc.theme : undefined)
 
-  useEffect(
-    () =>
-      attachDocumentReader(
-        client,
-        (doc, shown) =>
-          new Promise<void>((done) => {
-            setOpen((prev) => {
-              prev?.done() // a newer document replaces the one on screen
-              return { doc, shown, done }
-            })
-          }),
-      ),
-    [client],
-  )
+  useEffect(() => {
+    const host: DocumentReaderHost = (doc, shown) =>
+      new Promise<void>((done) => {
+        setOpen((prev) => {
+          if (prev?.kind === 'doc') prev.done() // a newer document replaces the one on screen
+          return { n: ++seq, kind: 'doc', doc, shown, done }
+        })
+      })
+    host.loading = (key, retry) => {
+      setOpen((prev) => {
+        if (prev?.kind === 'doc') prev.done()
+        return { n: ++seq, kind: 'loading', key }
+      })
+      return (error) =>
+        setOpen((prev) => {
+          if (prev?.kind !== 'loading' || prev.key !== key) return prev
+          // Loaded: the document follows at once (or another reader shows it).
+          return error === undefined ? null : { n: ++seq, kind: 'error', key, retry }
+        })
+    }
+    return attachDocumentReader(client, host)
+  }, [client])
 
   // A reader that goes away settles the document it was showing.
   const current = useRef<Open | null>(null)
   current.current = open
-  useEffect(() => () => current.current?.done(), [])
+  useEffect(
+    () => () => {
+      const o = current.current
+      if (o?.kind === 'doc') o.done()
+    },
+    [],
+  )
 
   if (!open) return null
+  const content: ReaderContent =
+    open.kind === 'doc' ? { kind: 'doc', doc: open.doc } : open.kind === 'error' ? { kind: 'error', retry: open.retry } : { kind: 'loading' }
   return (
-    <ReaderDialog
-      key={open.doc.version_id}
-      open={open}
-      closeLabel={labels.close}
-      className={className}
-      onClose={() => {
-        open.done()
-        setOpen((o) => (o === open ? null : o))
-      }}
-    />
-  )
-}
-
-function ReaderDialog({ open, closeLabel, className, onClose }: { open: Open; closeLabel: string; className?: string; onClose: () => void }) {
-  const ref = useRef<HTMLDialogElement>(null)
-  const { doc } = open
-  const id = `oc-reader-${doc.version_id}`
-
-  useEffect(() => {
-    const el = ref.current
-    // showModal puts the dialog in the top layer, keeps focus inside and
-    // closes on Escape. Without it (an old browser) it is shown open.
-    if (el && typeof el.showModal === 'function' && !el.open) el.showModal()
-    else if (el) el.setAttribute('open', '')
-    open.shown()
-  }, [open])
-
-  return (
-    <dialog
-      ref={ref}
-      className={['oc-reader', className].filter(Boolean).join(' ')}
-      aria-labelledby={`${id}-title`}
-      lang={doc.language}
-      onCancel={(e) => {
-        e.preventDefault()
-        onClose()
-      }}
-      style={{ width: 'min(720px, calc(100vw - 32px))', boxSizing: 'border-box' }}
-    >
-      <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 12 }}>
-        <h2 id={`${id}-title`} className="oc-reader__title" style={{ flex: 1, margin: 0 }}>
-          {doc.title}
-        </h2>
-        <button type="button" className="oc-reader__close" onClick={onClose}>
-          {closeLabel}
-        </button>
-      </div>
-      <div className="oc-reader__body" tabIndex={0} style={{ ...bodyStyle, maxHeight: 'calc(100vh - 160px)' }}>
-        {/* body_html is sanitized by the server before it is stored. */}
-        <div dangerouslySetInnerHTML={{ __html: doc.body_html ?? '' }} />
-      </div>
-    </dialog>
+    <>
+      {theme.styles}
+      <ReaderView
+        content={content}
+        contentKey={open.n}
+        labels={labels}
+        root={theme.props}
+        className={className}
+        onShown={() => {
+          if (open.kind === 'doc') open.shown()
+        }}
+        onClose={() => {
+          if (open.kind === 'doc') open.done()
+          setOpen((o) => (o === open ? null : o))
+        }}
+      />
+    </>
   )
 }
