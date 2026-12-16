@@ -57,7 +57,7 @@ The response:
                  "category": "contract", "required": true, "status": "outdated", "version_id": "…", "version": 2, "accepted_version": 1,
                  "effective_at": "…", "published_at": "…", "backdated": false,
                  "language": "tr", "title": "…", "body_html": "<p>…</p>", "sha256": "…",
-                 "public_url": "https://consent.example.com/doc/d_…" } ],
+                 "public_url": "https://consent.example.com/doc/shop/terms" } ],
   "optional_pending": [],
   "documents": [ … every document of the gate with its status, without body_html … ],
   "checked_at": "…"
@@ -89,7 +89,7 @@ The response:
   "ip": "203.0.113.9",
   "user_agent": "Mozilla/5.0 …",
   "metadata": { "screen": "signup" },
-  "presentation": { "method": "explicit", "surface": "signup", "links_shown": true, "opened_documents": ["terms"] }
+  "presentation": { "method": "explicit", "surface": "signup", "opened_documents": ["terms"] }
 }
 ```
 
@@ -113,7 +113,6 @@ The response:
 | `method` | Required. `explicit`: the customer decided about the documents themselves, for example with a checkbox. `clickwrap`: they accepted them by pressing the button that completes an action, such as "Buy" ([clickwrap](../integrate/clickwrap.md)). |
 | `action_label` | The button's words, exactly as shown: at most 80 characters, no line breaks or surrounding spaces. Required for `clickwrap`. |
 | `surface` | Where the decision was made, such as `paywall`: at most 40 characters of `a-z`, `0-9`, `_` and `-`. Optional. |
-| `links_shown` | `true` when every document of the request was shown as a link the customer could open. Defaults to `false`. |
 | `opened_documents` | The keys of the documents the customer opened before deciding. Each must be one of the request's documents. |
 
 With `method: "clickwrap"`:
@@ -125,7 +124,6 @@ With `method: "clickwrap"`:
                "message": "marketing cannot be accepted with clickwrap: consent needs its own explicit decision",
                "details": { "documents": ["marketing"] } } }
   ```
-- `links_shown: false` is accepted. The evidence then says the links were not shown.
 
 The presentation is part of the request's idempotency fingerprint: the same key with a different presentation is 409 `idempotency_mismatch`.
 
@@ -140,8 +138,8 @@ Each event has:
 - `gate`, `gate_name`, `source` (`api`, `client` or `import`)
 - `import_system`, `import_ref`, `import_id`: imported events only. `import_ref` is the HMAC of the system and the source id that the chain holds; `import_id` is the source id itself and is empty once the customer is erased
 - `ip`, `user_agent`, `metadata`
-- `presentation_method`, `action_label`, `surface`, `links_shown`, `document_opened`: only on events recorded with a [presentation](#presentation). `document_opened` says whether this event's document was among `opened_documents`
-- `presentation_text`: the same in one sentence, for example `Clickwrap: 'Satın al' on paywall. Links shown. Kullanım Koşulları opened.`
+- `presentation_method`, `action_label`, `surface`, `document_opened`: only on events recorded with a [presentation](#presentation). `document_opened` says whether this event's document was among `opened_documents`
+- `presentation_text`: the same in one sentence, for example `Clickwrap: 'Satın al' on paywall. Kullanım Koşulları opened.`
 - `occurred_at`, `recorded_at`
 - `prev_hash`, `hash`, `canonical`
 - `subject_hash`, `ip_hash`, `ua_hash`, `metadata_hash`
@@ -188,7 +186,7 @@ The text comes in the requested language when the version has it, otherwise in t
   "required": false, "status": "accepted", "version_id": "…", "version": 2,
   "effective_at": "…", "published_at": "…", "backdated": false,
   "language": "tr", "title": "…", "body_html": "<p>…</p>", "sha256": "…", "accepted_version": 2,
-  "public_url": "https://consent.example.com/doc/d_…",
+  "public_url": "https://consent.example.com/doc/shop/terms",
   "versions": [ { "version": 2, "effective_at": "…", "languages": ["tr", "en"] },
                 { "version": 1, "effective_at": "…", "languages": ["tr"] } ]
 }
@@ -200,10 +198,11 @@ The text comes in the requested language when the version has it, otherwise in t
 
 ## Public links
 
-A document whose public link is on can be read by anyone at `public_url`, `<base>/doc/d_…`, without a key. The page is plain HTML with no scripts. It takes the query parameters `v` (a version number) and `lang` (a language code), and answers `GET` and `HEAD`.
+A document whose public link is on can be read by anyone at `public_url`, `<base>/doc/{workspace slug}/{document slug}`, without a key. The page is plain HTML with no scripts. It takes the query parameters `v` (a version number) and `lang` (a language code), and answers `GET` and `HEAD`.
 
 - Without `v` it shows the version in effect. A `v` that has not taken effect, or does not exist, is 404.
-- An unknown or turned-off link, an archived document and a document with nothing in effect all get the same 404 page.
+- An unknown workspace or document slug, a turned-off link, an archived document and a document with nothing in effect all get the same 404 page.
+- A changed slug breaks the old address at once; there are no redirects.
 - Headers: a strict `Content-Security-Policy` (only the page's own stylesheet and fonts), `X-Robots-Tag: noindex`, `Referrer-Policy: no-referrer`, and a strong `ETag`. The current version is cached for 5 minutes (`public, max-age=300`); a page pinned with `v` for a day (`public, max-age=86400, immutable`).
 
 The base of `public_url` is `OC_PUBLIC_URL` when it is set, otherwise the origin of the request that returned the document. Set [`OC_PUBLIC_URL`](configuration.md) for links that are the same however the server is reached: a request from an app comes to the address the app uses for the API, which may not be the one you want customers to see.

@@ -68,14 +68,14 @@ A document that is no longer used can be archived. It must first be removed from
 
 A document can have a public page that anyone can open without signing in: for a link in a footer, an app store listing, an e-mail or a printed receipt. It is off by default.
 
-- **Turning it on.** On the document's page in the panel, switch on **Public link**. The panel shows the address, `https://<your server>/doc/d_…`, with a copy button. The part after `/doc/` is random, so the address cannot be guessed from the document's key.
+- **Turning it on.** On the document's page in the panel, switch on **Public link**. The panel shows the address with a copy button: `https://<your server>/doc/<workspace>/<document>`, for example `/doc/shop/terms`. The first part is the workspace's slug. The second is the document's own slug, made from its key the first time the link is turned on.
 - **What the page shows.** The version in effect, with the workspace's name as the publisher, the version number and its effective date, a switch between the languages that version has, and the history of versions that have taken effect. Each history entry has its own address (`?v=2`), which keeps showing that version after newer ones take effect. Scheduled versions are never shown. The page has no scripts, works in dark mode and on a phone, and prints as a clean black-on-white copy with the address and version at the top.
-- **New link.** **New link** replaces the address. The old one stops working at once. Use it when a link was shared where it should not have been.
-- **Turning it off.** The page disappears. Turning it on again later gives a new address.
-- **Not found looks the same.** A wrong address, a link that was turned off or replaced, an archived document and a document with nothing in effect all show the same "not found" page, so nobody can learn which documents exist.
+- **Changing the address.** The document's slug can be edited under the link: 1 to 40 lowercase letters, digits and dashes, unique in the workspace. The old address stops working at once, with no redirect, so the panel asks before saving.
+- **Turning it off.** The page disappears at once. The slug is kept, so turning the link on again brings back the same address. Turn it off when a page should no longer be read.
+- **Not found looks the same.** A wrong address, a link that was turned off or whose slug changed, an archived document and a document with nothing in effect all show the same "not found" page. The page does not say which documents exist.
 - **Not for search engines.** The pages tell search engines not to index them.
 
-Only publishers and admins can turn a link on or off or replace it, and each is written to the audit log. Every document the API returns has `public_url`, the address, or `null` while the link is off.
+Only publishers and admins can turn a link on or off or change its slug, and each is written to the audit log (`document.public_link_enabled`, `document.public_link_disabled`, `document.public_slug_changed`). The workspace slug cannot be changed, and no workspace can be called `assets`: that path holds the pages' stylesheet and fonts. Every document the API returns has `public_url`, the address, or `null` while the link is off.
 
 The address uses `OC_PUBLIC_URL` when it is set. Set it if you hand out links: otherwise the address follows whatever origin the request came to, which for an app's API calls may not be the one you want customers to see ([configuration](../reference/configuration.md)). Caches may keep a page for up to five minutes, and a page pinned to a version (`?v=`) for up to a day, even after the link is turned off.
 
