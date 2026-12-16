@@ -201,6 +201,7 @@ Send batches oldest first and revoke the import key when you are done. Each batc
 | `@openconsentry/node` | `sdk/js/node` | Server-side JS and TS |
 | `@openconsentry/react` | `sdk/js/react` | Browser client and `<ConsentGate>` |
 | `github.com/kodbrew/openconsentry/sdk/go` | `sdk/go` | Go servers |
+| `com.kodbrew:openconsentry` | `sdk/kotlin` | Kotlin and Java servers, Android apps |
 
 `<ConsentGate client gate="signup">…</ConsentGate>` renders its children only after an `allow`.
 

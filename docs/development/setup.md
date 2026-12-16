@@ -119,6 +119,7 @@ npm run build --workspace docs   # checks links, writes docs/.vitepress/dist
 | `web/` | The panel (React, Vite, Tailwind) |
 | `sdk/js/node`, `sdk/js/react`, `sdk/js/react-native` | JavaScript SDKs (npm workspaces) |
 | `sdk/go` | The Go SDK, its own Go module |
+| `sdk/kotlin` | The Kotlin/JVM SDK, its own Gradle build |
 | `examples/signup` | Example app with a Playwright test |
 | `docs/` | This site (VitePress) |
 | `brand/` | Logos and brand files |

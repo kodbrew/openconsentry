@@ -82,6 +82,7 @@ export default defineConfig({
           { text: 'React', link: '/sdk/react' },
           { text: 'React Native', link: '/sdk/react-native' },
           { text: 'Go', link: '/sdk/go' },
+          { text: 'Kotlin and Java', link: '/sdk/kotlin' },
         ],
       },
       {
