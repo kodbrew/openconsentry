@@ -68,9 +68,9 @@ ConsentGate(
 ## The reader
 
 The text is HTML that the server sanitized when it was saved. The reader adds a title, styles (with a dark mode) and a small script that reports when the end was reached, then shows it in an `android.webkit.WebView`:
-- JavaScript is on only for that script, which calls one bridge method; file and content access, DOM storage, geolocation and new windows are off.
+- JavaScript is on only for that script, which calls one bridge method; network loads (so images from the web too), file and content access, DOM storage, geolocation and new windows are off.
 - Only the page itself (`about:blank`) and its anchors load in the reader.
-- `http`, `https`, `mailto` and `tel` links open outside the app through an `ACTION_VIEW` intent; anything else (`javascript:`, `data:`, `file:`, `content:`, `intent:`, app links) is blocked.
+- `http`, `https`, `mailto` and `tel` links open outside the app through an `ACTION_VIEW` intent; anything else (`data:`, `file:`, `content:`, `intent:`, app links) is blocked. WebView runs `javascript:` links without asking the app, so those rely on the server removing them when it sanitizes the text.
 
 ## The client alone
 

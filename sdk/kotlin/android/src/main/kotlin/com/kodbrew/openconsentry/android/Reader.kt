@@ -98,8 +98,9 @@ internal fun Reader(
 
 /**
  * The reader's WebView. JavaScript is on only for the page's own script, which
- * reports through [READER_BRIDGE] when the end was reached. No file or content
- * access, no new windows; navigation follows [readerNavigation].
+ * reports through [READER_BRIDGE] when the end was reached. No network loads,
+ * no file or content access, no new windows; navigation follows
+ * [readerNavigation].
  */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
@@ -117,6 +118,8 @@ private fun ReaderWebView(html: String, modifier: Modifier, onEnd: () -> Unit) {
                 settings.allowContentAccess = false
                 settings.domStorageEnabled = false
                 settings.setGeolocationEnabled(false)
+                // The page is complete as given: no images, fonts or frames from the network.
+                settings.blockNetworkLoads = true
                 webViewClient = ReaderClient()
                 addJavascriptInterface(ReaderBridge { latestOnEnd() }, READER_BRIDGE)
                 loadDataWithBaseURL("about:blank", html, "text/html", "utf-8", null)

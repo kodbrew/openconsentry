@@ -10,7 +10,12 @@ internal enum class ReaderNavigation {
     /** A web, mail or phone link: opened outside the app. */
     OpenExternally,
 
-    /** Any other scheme (javascript:, data:, file:, intent:, app links): blocked. */
+    /**
+     * Any other scheme (data:, file:, content:, intent:, app links): blocked.
+     * WebView runs `javascript:` links itself without asking
+     * shouldOverrideUrlLoading, so those are stopped by the server, which
+     * removes them when it sanitizes the text.
+     */
     Block,
 }
 
