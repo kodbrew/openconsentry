@@ -264,6 +264,6 @@ system](../guide/import).
 
 ## 8. Licensing
 
-Server: AGPL-3.0. SDKs and examples: Apache-2.0. Contributions are signed off
-under the Developer Certificate of Origin (DCO); see
+Server: AGPL-3.0. SDKs and examples: Apache-2.0. Contributors agree to the
+Kodbrew Contributor License Agreement (CLA); see
 [Contributing](../development/contributing).

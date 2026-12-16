@@ -1,6 +1,6 @@
 # Contributing
 
-How to contribute to OpenConsentry: what to open first, how to set up, the code style, the tests that are expected, the sign-off, the licenses and how to report a security problem. It is for anyone sending a change.
+How to contribute to OpenConsentry: what to open first, how to set up, the code style, the tests that are expected, the Contributor License Agreement, the licenses and how to report a security problem. It is for anyone sending a change.
 
 ## Before you start
 
@@ -23,7 +23,7 @@ Set up your machine with [Setting up](./setup).
    make test
    ```
 4. Update the documentation and SDK READMEs when behaviour or an API changes. Docs are in `docs/`; check names, options and examples against the code.
-5. Commit with a sign-off (below) and open a pull request. Say what changed and why, and how you tested it.
+5. Commit and open a pull request. On your first pull request, agree to the CLA (below). Say what changed and why, and how you tested it.
 
 The maintainer reviews every pull request; it merges after CI passes and the code owner approves. See [Repository settings](./repository) for the exact rules.
 
@@ -46,15 +46,19 @@ A change needs tests, unless it only touches documentation or comments:
 
 Go tests need `OC_TEST_DATABASE_URL`, or the database tests are skipped. See [Tests](./testing).
 
-## Sign-off (DCO)
+## Contributor License Agreement (CLA)
 
-Every commit must carry a `Signed-off-by` line, which certifies that you wrote the change or have the right to submit it under the project's license, as in the [Developer Certificate of Origin](https://developercertificate.org/). Add it with `-s`:
+Before your first pull request can be merged, you agree to the [Kodbrew Individual CLA](https://github.com/kodbrew/openconsentry/blob/master/CLA.md). In short: you keep the copyright in your work; you give Kodbrew a license to use, change and relicense it under any terms, commercial ones included; you grant a patent license for your contribution; and you confirm you have the right to contribute it.
 
-```sh
-git commit -s -m "Reject imports dated in the future"
+To agree, post this comment on the pull request, exactly:
+
+```text
+I have read the Kodbrew CLA and I agree to it.
 ```
 
-This appends `Signed-off-by: Your Name <you@example.com>` using your git name and email. To add it to commits you have already made: `git rebase --signoff master`.
+The **CLA** check finds the comment and turns green. You agree once: the check also accepts an agreement you posted on any earlier pull request in a `kodbrew` repository. Every commit author on the pull request must agree, and commits whose author email is not linked to a GitHub account cannot be checked, so add that email to your GitHub account or rewrite the commit.
+
+If you contribute for your employer, or your employer owns what you write, your employer signs the [Corporate CLA](https://github.com/kodbrew/openconsentry/blob/master/CLA-corporate.md) first. Questions go to opensource@kodbrew.com.
 
 ## Licenses
 
