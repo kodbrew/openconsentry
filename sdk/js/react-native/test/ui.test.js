@@ -194,6 +194,64 @@ test('scroll rule from the server: Accept waits for the end, which a screen read
   })
 })
 
+test('every open of the reader starts at the top with no progress and Accept locked', async () => {
+  const client = fakeClient({ check: async () => result({ pending: [terms, privacy], documents: [terms, privacy] }) })
+  const r = await gate({ client, requireScrollToEnd: true })
+  const progress = () => {
+    const bar = r.root.findAll((n) => n.type === 'View' && n.props.importantForAccessibility === 'no' && flat(n.props.style).height === 3)
+    return flat(bar[0].props.style).width
+  }
+  let page = null
+  const fresh = (what) => {
+    // A new WebView with a new page: it is at the top of the text.
+    const web = r.root.findByType('WebView')
+    assert.notEqual(web, page, `${what}: a new page, at the top`)
+    page = web
+    assert.equal(progress(), '0%', `${what}: progress starts at 0`)
+    assert.equal(button(r, 'Scroll to the end to accept').props.disabled, true, `${what}: Accept is locked`)
+    assert.ok(!buttons(r).some((b) => b.props.accessibilityLabel === 'Accept'), `${what}: no Accept`)
+  }
+
+  // Part of the way down, then closed.
+  await open(r, 'Terms of Use')
+  fresh('first open')
+  await message(r, 'p:0.5')
+  assert.equal(progress(), '50%', 'partly read')
+  await press(button(r, 'Close'))
+
+  // The same document again (its card now says Read again): from the top.
+  await open(r, 'Terms of Use', 'Read again')
+  fresh('same document, after a partial read')
+
+  // To the end, then closed without accepting.
+  await message(r, 'end')
+  assert.equal(progress(), '100%')
+  assert.equal(button(r, 'Accept').props.disabled, false)
+  await press(button(r, 'Close'))
+
+  // Once more, now through Read again: the end reached before does not carry over.
+  await open(r, 'Terms of Use', 'Read again')
+  fresh('same document, after reaching the end')
+  await press(button(r, 'Close'))
+
+  // Another document after one was read to the end.
+  await open(r, 'Privacy Notice')
+  fresh('another document')
+  await message(r, 'end')
+  await press(button(r, 'Accept'))
+
+  // Accept on the first one needs the end again in this open.
+  await open(r, 'Terms of Use', 'Read again')
+  fresh('same document, opened to accept')
+  await message(r, 'end')
+  await press(button(r, 'Accept'))
+  await press(button(r, 'Continue'))
+  await act(async () => wait(0))
+  assert.deepEqual(client.calls.records[0].presentation, {
+    method: 'explicit', opened_documents: ['terms', 'privacy'], scrolled_documents: ['terms', 'privacy'], scroll_required: true,
+  })
+})
+
 test('the requireScrollToEnd prop wins over the server', async () => {
   const off = await gate({ client: fakeClient({ check: async () => result({ require_scroll_to_end: true }) }), requireScrollToEnd: false })
   await open(off, 'Terms of Use')

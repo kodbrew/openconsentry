@@ -15,8 +15,6 @@ export type ReaderContent = null | { kind: 'loading' } | { kind: 'error'; retry:
 /** The gate's part: the end rule and the Accept button. */
 export interface ReaderGate {
   requireScrollToEnd: boolean
-  /** The end was reached before (a document read again). */
-  ended: boolean
   onEnd: () => void
   onAccept: () => void
 }
@@ -89,9 +87,11 @@ function ReaderBody({
 }) {
   const doc = content.kind === 'doc' ? content.doc : null
   const empty = !!doc && !(doc.body_html ?? '').trim()
-  const [progress, setProgress] = useState(gate?.ended ? 1 : 0)
-  const [ended, setEnded] = useState(!!gate?.ended)
-  const endedRef = useRef(ended)
+  // Every open starts at the top with no progress and Accept locked: reaching
+  // the end is evidence for this open only, even when an earlier one got there.
+  const [progress, setProgress] = useState(0)
+  const [ended, setEnded] = useState(false)
+  const endedRef = useRef(false)
   const gateRef = useRef(gate)
   gateRef.current = gate
 

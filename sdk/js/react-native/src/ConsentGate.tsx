@@ -344,7 +344,6 @@ function ConsentForm({
           reading
             ? {
                 requireScrollToEnd,
-                ended: !!ended[reading.version_id],
                 onEnd: () => setEnded((x) => ({ ...x, [reading.version_id]: true })),
                 onAccept: () => {
                   markShown(reading) // Accept was pressed, so the reader was on screen

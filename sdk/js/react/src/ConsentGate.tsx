@@ -355,7 +355,6 @@ function ConsentForm({
           root={theme.props}
           gate={{
             requireScrollToEnd,
-            ended: !!ended[reading.version_id],
             onEnd: () => setEnded((x) => ({ ...x, [reading.version_id]: true })),
             onAccept: () => {
               setAgreed((a) => ({ ...a, [reading.version_id]: true }))

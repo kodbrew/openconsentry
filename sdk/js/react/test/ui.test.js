@@ -153,11 +153,75 @@ test('scroll rule on: Accept waits for the end of the text, then unlocks', async
   assert.equal(within(dialog()).getByRole('button', { name: 'Accept' }).disabled, false)
   assert.equal(within(card('Terms of Use')).getByRole('checkbox').disabled, false)
   assert.equal(dialog().querySelector('.oc-reader__progress').style.width, '100%')
-  // Closed without accepting: the box is unlocked but not ticked; reading again starts at the end.
+  // Closed without accepting: the box is unlocked but not ticked; reading again starts over.
   await act(async () => fireEvent.click(within(dialog()).getByRole('button', { name: 'Close' })))
   assert.equal(within(card('Terms of Use')).getByRole('checkbox').checked, false)
   await act(async () => fireEvent.click(within(card('Terms of Use')).getByRole('button', { name: /^Read again/ })))
+  assert.equal(within(dialog()).getByRole('button', { name: 'Scroll to the end to accept' }).disabled, true)
+})
+
+test('every open of the reader starts at the top with no progress and Accept locked', async () => {
+  const client = fakeClient({ check: async () => gateRes({ optional_pending: [] }) })
+  await show({ client, requireScrollToEnd: true })
+  const body = () => dialog().querySelector('.oc-reader__body')
+  const progress = () => dialog().querySelector('.oc-reader__progress').style.width
+  const close = () => act(async () => fireEvent.click(within(dialog()).getByRole('button', { name: 'Close' })))
+  const open = (title, read = /^Read/) => act(async () => fireEvent.click(within(card(title)).getByRole('button', { name: read })))
+  const fresh = (what) => {
+    assert.equal(body().scrollTop, 0, `${what}: at the top`)
+    assert.equal(progress(), '0%', `${what}: progress starts at 0`)
+    assert.equal(within(dialog()).getByRole('button', { name: 'Scroll to the end to accept' }).disabled, true, `${what}: Accept is locked`)
+    assert.equal(within(dialog()).queryByRole('button', { name: 'Accept' }), null, `${what}: no Accept`)
+  }
+  // A text taller than its box, scrolled half way: the layout happy-dom does not have.
+  const scrollHalf = () => {
+    const b = body()
+    Object.defineProperty(b, 'clientHeight', { configurable: true, value: 100 })
+    Object.defineProperty(b, 'scrollHeight', { configurable: true, value: 1100 })
+    b.scrollTop = 500
+    fireEvent.scroll(b)
+  }
+
+  // Part of the way down, then closed.
+  await open('Terms of Use')
+  fresh('first open')
+  await act(async () => scrollHalf())
+  assert.equal(progress(), '50%', 'partly read')
+  await close()
+
+  // The same document again: from the top.
+  await open('Terms of Use')
+  fresh('same document, after a partial read')
+
+  // To the end, then closed without accepting.
+  await act(async () => reachEnd())
+  assert.equal(progress(), '100%')
   assert.equal(within(dialog()).getByRole('button', { name: 'Accept' }).disabled, false)
+  await close()
+
+  // Once more, now through Read again: the end reached before does not carry over.
+  await open('Terms of Use', /^Read again/)
+  fresh('same document, after reaching the end')
+  await close()
+
+  // Another document after one was read to the end.
+  await open('Privacy Notice')
+  fresh('another document')
+  await act(async () => reachEnd())
+  await act(async () => fireEvent.click(within(dialog()).getByRole('button', { name: 'Accept' })))
+
+  // Accept on the first one needs the end again in this open.
+  await open('Terms of Use', /^Read again/)
+  fresh('same document, opened to accept')
+  await act(async () => reachEnd())
+  await act(async () => fireEvent.click(within(dialog()).getByRole('button', { name: 'Accept' })))
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Continue' })))
+  assert.deepEqual(client.calls.record[0].presentation, {
+    method: 'explicit',
+    opened_documents: ['terms', 'privacy'],
+    scrolled_documents: ['terms', 'privacy'],
+    scroll_required: true,
+  })
 })
 
 test("the server's require_scroll_to_end applies, and the prop overrides it", async () => {

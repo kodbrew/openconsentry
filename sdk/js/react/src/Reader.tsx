@@ -16,8 +16,6 @@ export type ReaderContent =
 export interface ReaderGate {
   /** Accept stays disabled until the end of the text was reached. */
   requireScrollToEnd: boolean
-  /** The end was reached before (a document read again). */
-  ended: boolean
   /** Called once, when the end of the text is reached. */
   onEnd: () => void
   /** Accept: ticks the box and closes. */
@@ -136,9 +134,11 @@ function ReaderBody({
   const empty = !!doc && !(doc.body_html ?? '').trim()
   const body = useRef<HTMLDivElement>(null)
   const end = useRef<HTMLDivElement>(null)
-  const [progress, setProgress] = useState(gate?.ended ? 1 : 0)
-  const [ended, setEnded] = useState(!!gate?.ended)
-  const endedRef = useRef(ended)
+  // Every open starts at the top with no progress and Accept locked: reaching
+  // the end is evidence for this open only, even when an earlier one got there.
+  const [progress, setProgress] = useState(0)
+  const [ended, setEnded] = useState(false)
+  const endedRef = useRef(false)
   const gateRef = useRef(gate)
   gateRef.current = gate
 
