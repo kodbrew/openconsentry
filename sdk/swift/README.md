@@ -73,7 +73,7 @@ struct SignupScreen: View {
 
 ## How the gate behaves
 
-- **Opening unlocks the box.** Each document is a card with **Read**. The reader shows the text in a web view; **Accept** there ticks the box. Until then the box shows a lock and the hint "Open and read the text to accept it."
+- **Reading unlocks the box.** Each document is a card with **Read**. The reader shows the text in a web view; **Accept** there ticks the box. Until then the box shows a lock and the hint "Open and read the text to accept it."
 - **Reading to the end, when asked.** With the gate's panel setting, or `requireScrollToEnd: true`, a box unlocks only once the reader reached the end ("Scroll to the end to accept"). With VoiceOver, reaching the last element counts.
 - **Optional documents never block.** They carry an **Optional** badge and are unticked boxes; an unticked one is recorded as declined.
 - **Continue needs every required box.** The footer says "1 of 2 required accepted"; Continue is grey with an outline until all required boxes are ticked, and then saves the decisions with the documents opened and read to the end.

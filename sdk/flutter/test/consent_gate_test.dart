@@ -488,6 +488,10 @@ void main() {
       expect(offset(), greaterThan(0));
       expect(bar(), inExclusiveRange(0, 1));
       await close();
+      // The card follows the box: a partial read leaves it on Read, with no
+      // "Read again" and no read mark, as on every platform.
+      expect(find.text('Read again'), findsNothing);
+      expect(find.text('Read'), findsNWidgets(2));
 
       // The same document again: from the top.
       await open('Read', 0);

@@ -90,7 +90,7 @@ The gate opens the reader as a full-screen route, so it needs a `Navigator` abov
 
 ## How the gate behaves
 
-- **Opening unlocks the box.** Each document is a card with a **Read** button. The reader shows the text in a web view, full screen on phones and as a 760 wide modal on wider screens; **Accept** ticks the box. Until a document was opened, its box shows a lock and a hint; afterwards the card shows **Read again** and a "✓ Read" mark.
+- **Reading unlocks the box.** Each document is a card with a **Read** button. The reader shows the text in a web view, full screen on phones and as a 760 wide modal on wider screens; **Accept** ticks the box. Until its box unlocks (once the document was opened, or once its text was scrolled to the end when the gate requires that), the box shows a lock and a hint; then the card shows **Read again** and a "✓ Read" mark.
 - **Reading to the end, when required.** With the gate's **Require scrolling to the end** setting in the panel, or `requireScrollToEnd: true`, a box unlocks only once the reader reached the end of the text ("Scroll to the end to accept" until then). With TalkBack or VoiceOver, reaching the last element counts as the end.
 - **Optional documents never block.** They carry an **Optional** badge and are unticked boxes; an unticked one is recorded as declined.
 - **Continue needs every required box.** The footer says how many are accepted ("1 of 2 required accepted"); **Continue** is grey with an outline until all are ticked, and then saves the decisions with what was opened and read to the end. If saving fails, a banner says so and **Continue** tries again.

@@ -301,7 +301,6 @@ function ConsentForm({
                 doc={d}
                 labels={labels}
                 s={s}
-                read={!!opened[d.version_id]}
                 unlocked={unlocked(d)}
                 agreed={!!agreed[d.version_id]}
                 onRead={() => !busy && setReading(d)}
@@ -364,7 +363,6 @@ function DocumentCard({
   doc,
   labels,
   s,
-  read,
   unlocked,
   agreed,
   onRead,
@@ -373,7 +371,6 @@ function DocumentCard({
   doc: ConsentDocument
   labels: ConsentLabels
   s: Styles
-  read: boolean
   unlocked: boolean
   agreed: boolean
   onRead: () => void
@@ -398,7 +395,7 @@ function DocumentCard({
         )}
       </View>
       <View style={s.readRow}>
-        {read ? (
+        {unlocked ? (
           <Pressable accessibilityRole="button" accessibilityLabel={`${labels.reread}, ${doc.title}`} onPress={onRead} {...readRing.handlers} style={s.rereadButton}>
             <Glyph name="doc" color={s.rereadLabel.color as string} size={16} />
             <Text style={s.rereadLabel}>{labels.reread}</Text>
@@ -418,7 +415,7 @@ function DocumentCard({
             {readRing.focused && <View pointerEvents="none" style={s.focusRing} />}
           </Pressable>
         )}
-        {read && (
+        {unlocked && (
           <Text style={s.readMark} accessibilityLabel={labels.readDone}>
             ✓ {labels.readDone}
           </Text>

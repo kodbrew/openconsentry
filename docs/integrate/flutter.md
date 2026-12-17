@@ -90,7 +90,7 @@ On the iOS simulator:
 | ![The gate in light mode: two required documents, one read and accepted, and an optional one with a Read button](/screenshots/flutter-gate-light.webp) | ![The same gate in dark mode](/screenshots/flutter-gate-dark.webp) | ![The gate with a blue accent colour](/screenshots/flutter-gate-accent.webp) |
 
 - Each pending document is a card with a **Read** button that opens the reader: full screen on phones, a 760 wide modal on tablets and other wide windows. **Accept** in the reader ticks the box and closes it.
-- Until a document was opened, its box shows a lock and the hint "Open and read the text to accept it."; afterwards the card shows **Read again** and a "✓ Read" mark.
+- Until its box unlocks (once the document was opened, or once its text was scrolled to the end when the gate requires that), the box shows a lock and the hint "Open and read the text to accept it."; then the card shows **Read again** and a "✓ Read" mark.
 - Optional documents carry an **Optional** badge and are unticked boxes that never block; an unticked one is recorded as declined.
 - The footer says how many required documents are accepted ("1 of 2 required accepted"). **Continue** is grey with an outline until every required box is ticked, and saves the decisions. If saving fails, a banner says so and **Continue** tries again.
 - Loading shows the title with placeholder cards; a failed check shows **Try again**.

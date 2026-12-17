@@ -309,7 +309,6 @@ function ConsentForm({
                 key={d.version_id}
                 doc={d}
                 labels={labels}
-                read={!!opened[d.version_id]}
                 unlocked={unlocked(d)}
                 agreed={!!agreed[d.version_id]}
                 onRead={() => !busy && setReading(d)}
@@ -375,7 +374,6 @@ function ConsentForm({
 function DocumentCard({
   doc,
   labels,
-  read,
   unlocked,
   agreed,
   onRead,
@@ -383,7 +381,6 @@ function DocumentCard({
 }: {
   doc: ConsentDocument
   labels: ConsentLabels
-  read: boolean
   unlocked: boolean
   agreed: boolean
   onRead: () => void
@@ -407,16 +404,16 @@ function DocumentCard({
         {/* One button for Read and Read again, so focus comes back to it when the reader closes. */}
         <button
           type="button"
-          className={cls('oc-gate__read', read && 'oc-gate__read--again')}
+          className={cls('oc-gate__read', unlocked && 'oc-gate__read--again')}
           aria-haspopup="dialog"
           aria-describedby={`${id}-title`}
           onClick={onRead}
         >
-          {Icon.doc(read ? 16 : 18)}
-          <span className="oc-gate__read-label">{read ? labels.reread : labels.read}</span>
-          {!read && <span className="oc-gate__chevron">{Icon.chevron()}</span>}
+          {Icon.doc(unlocked ? 16 : 18)}
+          <span className="oc-gate__read-label">{unlocked ? labels.reread : labels.read}</span>
+          {!unlocked && <span className="oc-gate__chevron">{Icon.chevron()}</span>}
         </button>
-        {read && (
+        {unlocked && (
           <span className="oc-gate__readmark">
             {Icon.tickThin()}
             {labels.readDone}

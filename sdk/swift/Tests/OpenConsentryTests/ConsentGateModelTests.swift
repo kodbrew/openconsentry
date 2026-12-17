@@ -365,6 +365,26 @@ final class ConsentGateModelTests: XCTestCase {
         XCTAssertNil(m.openDocument)
     }
 
+    /// DocumentCard shows "Read again" and "✓ Read" from the same `unlocked` as the box, so a partial
+    /// read leaves the card on Read, as on every platform.
+    func testAPartialReadLeavesTheDocumentLockedSoTheCardStillSaysRead() async throws {
+        serve(check: { .respond(200, Fixtures.gate("consent_required", pending: [self.terms],
+                                                   extra: #""require_scroll_to_end":true"#)) })
+        let m = model()
+        await m.check()
+        let doc = try XCTUnwrap(m.documents.first)
+        m.open(doc)
+        m.didOpen(doc)
+        m.readerProgressed(doc, 0.5)
+        m.close()
+        XCTAssertFalse(m.isUnlocked(doc), "a partial read: still Read")
+        m.open(doc)
+        m.didOpen(doc)
+        m.reachedEnd(doc)
+        m.close()
+        XCTAssertTrue(m.isUnlocked(doc), "read to the end: Read again")
+    }
+
     /// Reading to the end is evidence, so the reader never starts a new open where an earlier one
     /// stopped: every open starts with no progress and Accept locked, for the same document after a
     /// partial read, after reaching the end, and for another document.

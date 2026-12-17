@@ -194,6 +194,33 @@ test('scroll rule from the server: Accept waits for the end, which a screen read
   })
 })
 
+test('the card says Read again and ✓ Read only once its box unlocks, the same on every platform', async () => {
+  const client = fakeClient({ check: async () => result({ pending: [terms, privacy], documents: [terms, privacy] }) })
+  const r = await gate({ client, requireScrollToEnd: true })
+  const again = () => buttons(r).some((n) => n.props.accessibilityLabel?.startsWith('Read again,'))
+  const mark = () => r.root.findAll((n) => n.type === 'Text' && n.props.accessibilityLabel === 'Read').length > 0
+  await open(r, 'Terms of Use')
+  await message(r, 'p:0.5')
+  await press(button(r, 'Close'))
+  assert.equal(boxes(r)[0].props.disabled, true, 'half read: still locked')
+  assert.equal(again(), false, 'half read: the card still says Read')
+  assert.equal(mark(), false, 'half read: no ✓ Read')
+  await open(r, 'Terms of Use')
+  await message(r, 'end')
+  await press(button(r, 'Close'))
+  assert.equal(boxes(r)[0].props.disabled, false)
+  assert.equal(again(), true, 'read to the end: Read again')
+  assert.equal(mark(), true, 'read to the end: ✓ Read')
+})
+
+test('without the scroll rule, opening unlocks the box and the card says Read again', async () => {
+  const r = await gate({ client: fakeClient(), requireScrollToEnd: false })
+  await open(r, 'Terms of Use')
+  await press(button(r, 'Close'))
+  assert.equal(boxes(r)[0].props.disabled, false)
+  assert.ok(button(r, 'Read again'))
+})
+
 test('every open of the reader starts at the top with no progress and Accept locked', async () => {
   const client = fakeClient({ check: async () => result({ pending: [terms, privacy], documents: [terms, privacy] }) })
   const r = await gate({ client, requireScrollToEnd: true })
@@ -219,8 +246,8 @@ test('every open of the reader starts at the top with no progress and Accept loc
   assert.equal(progress(), '50%', 'partly read')
   await press(button(r, 'Close'))
 
-  // The same document again (its card now says Read again): from the top.
-  await open(r, 'Terms of Use', 'Read again')
+  // The same document again (its card still says Read: the box is locked): from the top.
+  await open(r, 'Terms of Use')
   fresh('same document, after a partial read')
 
   // To the end, then closed without accepting.
