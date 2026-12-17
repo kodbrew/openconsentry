@@ -116,6 +116,17 @@ jobs:
       - name: SDK declarations compile on TypeScript 5 and 6
         run: scripts/check-sdk-types.sh 5.9.3 6.0.3
 
+  swift:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: swift test
+        working-directory: sdk/swift
+      - run: xcodebuild -scheme OpenConsentry-Package -destination 'generic/platform=iOS Simulator' build
+        working-directory: sdk/swift
+
   flutter:
     runs-on: ubuntu-latest
     defaults:
@@ -156,3 +167,45 @@ jobs:
             [registry."docker.io"]
               mirrors = ["mirror.gcr.io"]
       - run: docker buildx build -t openconsentry:ci .
+
+  kotlin:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: sdk/kotlin
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+          cache-dependency-path: |
+            sdk/kotlin/*.gradle.kts
+            sdk/kotlin/gradle/wrapper/gradle-wrapper.properties
+      # The runner has an Android SDK; the core job builds the core alone.
+      - run: ./gradlew --no-daemon -Popenconsentry.jvmOnly=true build test
+
+  android:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: sdk/kotlin
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+          cache-dependency-path: |
+            sdk/kotlin/*.gradle.kts
+            sdk/kotlin/android/*.gradle.kts
+            sdk/kotlin/gradle/wrapper/gradle-wrapper.properties
+      # ANDROID_HOME comes from the runner image, which adds the module to the build.
+      - run: test -d "$ANDROID_HOME"
+      - run: ./gradlew --no-daemon :animalsnifferMain :android:assembleRelease :android:testDebugUnitTest :android:lintRelease

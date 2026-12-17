@@ -1,0 +1,797 @@
+package com.kodbrew.openconsentry.android
+
+import com.kodbrew.openconsentry.ConsentClient
+import com.kodbrew.openconsentry.ConsentDocument
+import com.kodbrew.openconsentry.DecisionInput
+import com.kodbrew.openconsentry.GateResult
+import com.kodbrew.openconsentry.OpenConsentryException
+import com.kodbrew.openconsentry.Presentation
+import com.kodbrew.openconsentry.Receipt
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.IOException
+
+private fun doc(key: String, version: String, required: Boolean = true) = ConsentDocument(
+    document = key,
+    versionId = version,
+    title = key,
+    required = required,
+    language = "en",
+    bodyHtml = "<p>text</p>",
+    sha256 = "sha-$version",
+)
+
+private fun gate(
+    decision: String,
+    pending: List<ConsentDocument> = emptyList(),
+    optional: List<ConsentDocument> = emptyList(),
+    key: String = "signup",
+) = GateResult(
+    decision = decision,
+    gate = key,
+    customer = "cus_1",
+    language = "en",
+    pending = pending,
+    optionalPending = optional,
+)
+
+private val allow = gate(GateResult.ALLOW)
+
+private class Recorded(
+    val decisions: List<DecisionInput>,
+    val gate: String,
+    val language: String?,
+    val metadata: JsonObject?,
+    val presentation: Presentation,
+)
+
+/** Answers checks with [check] and recordings with [record]. */
+private class FakeApi(
+    var check: suspend (Int) -> GateResult = { allow },
+    var record: suspend () -> Receipt = { throw OpenConsentryException(500, "http_error", "HTTP 500") },
+) : GateApi {
+    var checks = 0
+    val checked = mutableListOf<Pair<String, String?>>()
+    val recorded = mutableListOf<Recorded>()
+
+    override suspend fun checkGate(gate: String, language: String?): GateResult {
+        checks++
+        checked += gate to language
+        return check(checks)
+    }
+
+    override suspend fun record(
+        decisions: List<DecisionInput>,
+        gate: String,
+        language: String?,
+        metadata: JsonObject?,
+        presentation: Presentation,
+    ): Receipt {
+        recorded += Recorded(decisions, gate, language, metadata, presentation)
+        return record()
+    }
+}
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class ConsentGateModelTest {
+    private val terms = doc("terms", "v-terms")
+    private val privacy = doc("privacy", "v-privacy")
+    private val news = doc("news", "v-news", required = false)
+
+    private val allowed = mutableListOf<Pair<GateResult, Receipt?>>()
+    private val errors = mutableListOf<Throwable>()
+
+    private fun TestScope.model(api: FakeApi, offerOptional: Boolean = false, metadata: JsonObject? = null) =
+        ConsentGateModel(this).also {
+            it.api = api
+            it.gate = "signup"
+            it.language = "en"
+            it.offerOptional = offerOptional
+            it.metadata = metadata
+            it.onAllow = { res, receipt -> allowed += res to receipt }
+            it.onError = { e -> errors += e }
+        }
+
+    private val ConsentGateModel.ui get() = state.value
+
+    private fun ConsentGateModel.consent(): GateResult? = (ui.state as? GateState.Consent)?.res
+
+    @Test
+    fun startsLoadingThenAllows() = runTest {
+        val api = FakeApi()
+        val m = model(api)
+        assertEquals(GateState.Loading, m.ui.state)
+        m.check()
+        assertEquals(GateState.Allowed, m.ui.state)
+        assertEquals(listOf("signup" to "en"), api.checked)
+        assertEquals(1, allowed.size)
+        assertNull("no receipt when nothing was recorded", allowed[0].second)
+        assertTrue(errors.isEmpty())
+    }
+
+    @Test
+    fun allowWithOptionalPendingPassesWithoutOfferOptional() = runTest {
+        val m = model(FakeApi(check = { gate(GateResult.ALLOW, optional = listOf(news)) }))
+        m.check()
+        assertEquals(GateState.Allowed, m.ui.state)
+    }
+
+    @Test
+    fun offerOptionalShowsOptionalDocumentsWhenAllowed() = runTest {
+        val api = FakeApi(
+            check = { gate(GateResult.ALLOW, optional = listOf(news)) },
+            record = { Receipt(gate = allow) },
+        )
+        val m = model(api, offerOptional = true)
+        m.check()
+        assertNotNull(m.consent())
+        assertTrue(allowed.isEmpty())
+        assertTrue("Continue stays enabled: optional documents never block", m.ui.ready)
+
+        m.submit()
+        assertEquals(
+            listOf(DecisionInput("news", "v-news", "sha-v-news", DecisionInput.DECLINE)),
+            api.recorded.single().decisions,
+        )
+        assertEquals(GateState.Allowed, m.ui.state)
+    }
+
+    @Test
+    fun offerOptionalWithNothingOptionalAllows() = runTest {
+        val m = model(FakeApi(), offerOptional = true)
+        m.check()
+        assertEquals(GateState.Allowed, m.ui.state)
+    }
+
+    @Test
+    fun consentRequiredShowsRequiredThenOptional() = runTest {
+        val m = model(FakeApi(check = { gate(GateResult.CONSENT_REQUIRED, listOf(terms, privacy), listOf(news)) }))
+        m.check()
+        assertNotNull(m.consent())
+        assertEquals(listOf("terms", "privacy", "news"), m.ui.documents.map { it.document })
+        assertFalse(m.ui.ready)
+        assertTrue(allowed.isEmpty())
+    }
+
+    @Test
+    fun boxUnlocksOnceOpenedWhenScrollingIsNotRequired() = runTest {
+        val m = model(FakeApi(check = { gate(GateResult.CONSENT_REQUIRED, listOf(terms)) }))
+        m.check()
+        val d = m.ui.documents.first()
+        assertFalse(m.ui.scrollRequired)
+
+        m.toggle(d)
+        assertFalse("cannot tick before opening", d.versionId in m.ui.agreed)
+
+        m.open(d)
+        assertEquals(d, m.ui.open)
+        m.markOpened(d)
+        m.close()
+        assertNull(m.ui.open)
+        m.toggle(d)
+        assertTrue(d.versionId in m.ui.agreed)
+        assertTrue(m.ui.ready)
+        m.toggle(d)
+        assertFalse(m.ui.ready)
+    }
+
+    @Test
+    fun acceptInReaderTicksAndCloses() = runTest {
+        val m = model(FakeApi(check = { gate(GateResult.CONSENT_REQUIRED, listOf(terms)) }))
+        m.check()
+        val d = m.ui.documents.first()
+        m.open(d)
+        m.acceptInReader(d)
+        assertNull(m.ui.open)
+        assertTrue(d.versionId in m.ui.opened)
+        assertTrue(d.versionId in m.ui.agreed)
+        assertTrue(m.ui.ready)
+    }
+
+    @Test
+    fun theGateSettingRequiresScrollingToTheEnd() = runTest {
+        val m = model(FakeApi(check = { gate(GateResult.CONSENT_REQUIRED, listOf(terms)).copy(requireScrollToEnd = true) }))
+        m.check()
+        val d = m.ui.documents.first()
+        assertTrue(m.ui.scrollRequired)
+        m.open(d)
+        m.markOpened(d)
+        assertFalse("opened is not enough", m.ui.unlocked(d))
+        m.toggle(d)
+        m.acceptInReader(d)
+        assertTrue("Accept is ignored before the end", m.ui.agreed.isEmpty())
+        assertEquals(d, m.ui.open)
+        m.markScrolled(d)
+        assertTrue(m.ui.unlocked(d))
+        m.acceptInReader(d)
+        assertTrue(m.ui.ready)
+        assertNull(m.ui.open)
+    }
+
+    @Test
+    fun theAppOverridesTheGateSettingBothWays() = runTest {
+        var required = true
+        val m = model(FakeApi(check = { gate(GateResult.CONSENT_REQUIRED, listOf(terms)).copy(requireScrollToEnd = required) }))
+        m.setScrollOverride(false)
+        m.check()
+        val d = m.ui.documents.first()
+        assertFalse(m.ui.scrollRequired)
+        m.markOpened(d)
+        assertTrue(m.ui.unlocked(d))
+
+        required = false
+        m.setScrollOverride(true)
+        m.check()
+        assertTrue(m.ui.scrollRequired)
+        assertFalse("the override survives a new check", m.ui.unlocked(d))
+        m.setScrollOverride(null)
+        assertFalse(m.ui.scrollRequired)
+    }
+
+    @Test
+    fun theRecordingSendsWhatWasOpenedAndScrolled() = runTest {
+        val api = FakeApi(
+            check = { gate(GateResult.CONSENT_REQUIRED, listOf(terms, privacy), listOf(news)).copy(requireScrollToEnd = true) },
+            record = { Receipt(gate = allow) },
+        )
+        val m = model(api)
+        m.check()
+        val (t, p, n) = m.ui.documents
+        m.markScrolled(t)
+        m.acceptInReader(t)
+        m.markScrolled(p)
+        m.acceptInReader(p)
+        m.markOpened(n) // opened, closed before the end, left unticked
+        m.submit()
+        assertEquals(
+            Presentation(
+                method = Presentation.EXPLICIT,
+                openedDocuments = listOf("terms", "privacy", "news"),
+                scrolledDocuments = listOf("terms", "privacy"),
+                scrollRequired = true,
+            ),
+            api.recorded.single().presentation,
+        )
+    }
+
+    @Test
+    fun withoutScrollingNothingIsListedAsScrolled() = runTest {
+        val api = FakeApi(check = { gate(GateResult.CONSENT_REQUIRED, listOf(terms)) }, record = { Receipt(gate = allow) })
+        val m = model(api)
+        m.check()
+        m.acceptInReader(m.ui.documents[0])
+        m.submit()
+        val p = api.recorded.single().presentation
+        assertEquals(listOf("terms"), p.openedDocuments)
+        assertEquals(emptyList<String>(), p.scrolledDocuments)
+        assertEquals(false, p.scrollRequired)
+    }
+
+    @Test
+    fun aNetworkFailureWhileSavingKeepsTheFormWithABanner() = runTest {
+        var fail = true
+        val api = FakeApi(
+            check = { gate(GateResult.CONSENT_REQUIRED, listOf(terms)) },
+            record = { if (fail) throw IOException("offline") else Receipt(gate = allow) },
+        )
+        val m = model(api)
+        m.check()
+        m.acceptInReader(m.ui.documents[0])
+        m.submit()
+        assertTrue(m.ui.saveError)
+        assertTrue("the form stays as it was", m.ui.ready)
+        assertEquals(1, api.checks)
+        assertTrue(errors.single() is IOException)
+        fail = false
+        m.submit()
+        assertEquals(GateState.Allowed, m.ui.state)
+        assertFalse(m.ui.saveError)
+    }
+
+    @Test
+    fun retryableFailures() {
+        assertTrue(retryable(IOException("offline")))
+        assertTrue(retryable(OpenConsentryException(503, "unavailable", "x")))
+        assertTrue(retryable(OpenConsentryException(429, "rate_limited", "x")))
+        assertFalse(retryable(OpenConsentryException(409, "version_mismatch", "x")))
+        assertFalse(retryable(OpenConsentryException(400, "invalid", "x")))
+    }
+
+    @Test
+    fun theServerThemeIsKeptWhileCheckingAgain() = runTest {
+        val theme = com.kodbrew.openconsentry.ConsentTheme(cornerRadius = 12.0)
+        val m = model(FakeApi(check = { n -> if (n == 1) gate(GateResult.CONSENT_REQUIRED, listOf(terms)).copy(theme = theme) else throw IOException("x") }))
+        m.check()
+        assertEquals(theme, m.ui.theme)
+        m.check()
+        assertEquals(GateState.Error, m.ui.state)
+        assertEquals(theme, m.ui.theme)
+    }
+
+    @Test
+    fun submitIsIgnoredUntilReady() = runTest {
+        val api = FakeApi(check = { gate(GateResult.CONSENT_REQUIRED, listOf(terms)) })
+        val m = model(api)
+        m.check()
+        m.submit()
+        assertTrue("only the check", api.recorded.isEmpty())
+        assertEquals(1, api.checks)
+    }
+
+    @Test
+    fun submitRecordsAcceptsAndDeclinesThenAllows() = runTest {
+        val api = FakeApi(
+            check = { gate(GateResult.CONSENT_REQUIRED, listOf(terms), listOf(news)) },
+            record = { Receipt(gate = allow) },
+        )
+        val meta = JsonObject(mapOf("screen" to JsonPrimitive("signup")))
+        val m = model(api, metadata = meta)
+        m.check()
+        m.acceptInReader(m.ui.documents[0])
+        m.submit()
+
+        val r = api.recorded.single()
+        assertEquals("signup", r.gate)
+        assertEquals("en", r.language)
+        assertEquals(meta, r.metadata)
+        assertEquals(
+            listOf(
+                DecisionInput("terms", "v-terms", "sha-v-terms", DecisionInput.ACCEPT),
+                DecisionInput("news", "v-news", "sha-v-news", DecisionInput.DECLINE),
+            ),
+            r.decisions,
+        )
+        assertEquals(GateState.Allowed, m.ui.state)
+        assertFalse(m.ui.busy)
+        assertEquals(1, allowed.size)
+        assertNotNull("the receipt is passed on", allowed[0].second)
+    }
+
+    @Test
+    fun recordUsesTheLanguageTheServerAnswered() = runTest {
+        val api = FakeApi(
+            check = { gate(GateResult.CONSENT_REQUIRED, listOf(terms)).copy(language = "tr") },
+            record = { Receipt(gate = allow) },
+        )
+        val m = model(api)
+        m.check()
+        m.acceptInReader(m.ui.documents[0])
+        m.submit()
+        assertEquals("tr", api.recorded.single().language)
+    }
+
+    @Test
+    fun busyWhileRecordingAndSecondSubmitIgnored() = runTest(UnconfinedTestDispatcher()) {
+        val answer = CompletableDeferred<Receipt>()
+        val api = FakeApi(check = { gate(GateResult.CONSENT_REQUIRED, listOf(terms)) }, record = { answer.await() })
+        val m = model(api)
+        m.check()
+        m.acceptInReader(m.ui.documents[0])
+        m.submitAsync()
+        assertTrue(m.ui.busy)
+        m.submitAsync()
+        assertEquals(1, api.recorded.size)
+        answer.complete(Receipt(gate = allow))
+        assertFalse(m.ui.busy)
+        assertEquals(GateState.Allowed, m.ui.state)
+    }
+
+    @Test
+    fun tickedOptionalIsAccepted() = runTest {
+        val api = FakeApi(
+            check = { gate(GateResult.CONSENT_REQUIRED, listOf(terms), listOf(news)) },
+            record = { Receipt(gate = allow) },
+        )
+        val m = model(api)
+        m.check()
+        m.acceptInReader(m.ui.documents[0])
+        m.markOpened(m.ui.documents[1])
+        m.toggle(m.ui.documents[1])
+        m.submit()
+        assertEquals(listOf("accept", "accept"), api.recorded.single().decisions.map { it.action })
+    }
+
+    @Test
+    fun newerVersionDuringRecordingIsShown() = runTest {
+        val newer = gate(GateResult.CONSENT_REQUIRED, listOf(doc("terms", "v-terms-3")))
+        val api = FakeApi(
+            check = { gate(GateResult.CONSENT_REQUIRED, listOf(terms)) },
+            record = { Receipt(gate = newer) },
+        )
+        val m = model(api)
+        m.check()
+        m.acceptInReader(m.ui.documents[0])
+        m.submit()
+        assertEquals(listOf("v-terms-3"), m.consent()?.pending?.map { it.versionId })
+        assertFalse(m.ui.ready)
+        assertTrue(allowed.isEmpty())
+        assertEquals(1, api.checks)
+    }
+
+    @Test
+    fun receiptWithoutGateChecksAgain() = runTest {
+        val api = FakeApi(
+            check = { n -> if (n == 1) gate(GateResult.CONSENT_REQUIRED, listOf(terms)) else allow },
+            record = { Receipt() },
+        )
+        val m = model(api)
+        m.check()
+        m.acceptInReader(m.ui.documents[0])
+        m.submit()
+        assertEquals(2, api.checks)
+        assertEquals(GateState.Allowed, m.ui.state)
+    }
+
+    @Test
+    fun recordErrorReportsAndChecksAgain() = runTest {
+        val api = FakeApi(
+            check = { gate(GateResult.CONSENT_REQUIRED, listOf(terms)) },
+            record = { throw OpenConsentryException(409, "version_mismatch", "gone") },
+        )
+        val m = model(api)
+        m.check()
+        m.acceptInReader(m.ui.documents[0])
+        m.submit()
+        assertEquals("version_mismatch", (errors.single() as OpenConsentryException).code)
+        assertNotNull("shown again after the new check", m.consent())
+        assertTrue("the form starts over", m.ui.agreed.isEmpty())
+        assertFalse(m.ui.busy)
+        assertEquals(2, api.checks)
+    }
+
+    @Test
+    fun checkErrorKeepsGateClosedAndRetryWorks() = runTest {
+        val api = FakeApi(check = { n -> if (n == 1) throw OpenConsentryException(403, "forbidden", "no") else allow })
+        val m = model(api)
+        m.check()
+        assertEquals(GateState.Error, m.ui.state)
+        assertEquals(1, errors.size)
+        assertTrue(allowed.isEmpty())
+
+        m.check()
+        assertEquals(GateState.Allowed, m.ui.state)
+    }
+
+    @Test
+    fun networkFailureFailsClosed() = runTest {
+        val m = model(FakeApi(check = { throw IOException("offline") }))
+        m.check()
+        assertEquals(GateState.Error, m.ui.state)
+        assertTrue(errors.single() is IOException)
+    }
+
+    @Test
+    fun unknownDecisionFailsClosedWithoutOnError() = runTest {
+        val m = model(FakeApi(check = { gate("maybe") }))
+        m.check()
+        assertEquals(GateState.Error, m.ui.state)
+        assertTrue(errors.isEmpty())
+        assertTrue(allowed.isEmpty())
+    }
+
+    @Test
+    fun newerCheckDropsTheOlderAnswer() = runTest(UnconfinedTestDispatcher()) {
+        val first = CompletableDeferred<GateResult>()
+        val api = FakeApi(check = { n -> if (n == 1) first.await() else gate(GateResult.CONSENT_REQUIRED, listOf(terms)) })
+        val m = model(api)
+        m.start("a")
+        assertEquals(GateState.Loading, m.ui.state)
+        m.start("a")
+        assertEquals("same key: no second check", 1, api.checks)
+        m.start("b")
+        assertNotNull(m.consent())
+        first.complete(allow)
+        assertNotNull("the older allow is dropped", m.consent())
+        assertTrue(allowed.isEmpty())
+    }
+
+    @Test
+    fun retryChecksAgain() = runTest(UnconfinedTestDispatcher()) {
+        val api = FakeApi(check = { n -> if (n == 1) throw IOException("offline") else allow })
+        val m = model(api)
+        m.start("k")
+        assertEquals(GateState.Error, m.ui.state)
+        m.retry()
+        assertEquals(GateState.Allowed, m.ui.state)
+    }
+
+    @Test
+    fun gateSwappedMidSubmitIsNotAllowed() = runTest(UnconfinedTestDispatcher()) {
+        val answer = CompletableDeferred<Receipt>()
+        val api = FakeApi(
+            check = { n ->
+                if (n == 1) gate(GateResult.CONSENT_REQUIRED, listOf(terms)) else gate(GateResult.CONSENT_REQUIRED, listOf(privacy), key = "checkout")
+            },
+            record = { answer.await() },
+        )
+        val m = model(api)
+        m.start("signup")
+        m.acceptInReader(m.ui.documents[0])
+        m.submitAsync()
+        assertTrue(m.ui.busy)
+
+        m.gate = "checkout"
+        m.start("checkout")
+        answer.complete(Receipt(gate = allow))
+
+        assertEquals(listOf("v-privacy"), m.consent()?.pending?.map { it.versionId })
+        assertTrue("onAllow is not called for the old gate's receipt", allowed.isEmpty())
+        assertFalse(m.ui.busy)
+    }
+
+    @Test
+    fun staleReceiptIsDroppedEvenWhenTheRecordingIsNotCancelled() = runTest(UnconfinedTestDispatcher()) {
+        val answer = CompletableDeferred<Receipt>()
+        val api = FakeApi(
+            check = { n ->
+                if (n == 1) gate(GateResult.CONSENT_REQUIRED, listOf(terms)) else gate(GateResult.CONSENT_REQUIRED, listOf(privacy), key = "checkout")
+            },
+            record = { answer.await() },
+        )
+        val m = model(api)
+        m.start("signup")
+        m.acceptInReader(m.ui.documents[0])
+        val submitting = launch { m.submit() } // not the model's own job, so start() cannot cancel it
+
+        m.gate = "checkout"
+        m.start("checkout")
+        answer.complete(Receipt(gate = allow))
+        submitting.join()
+
+        assertNotNull(m.consent())
+        assertEquals("checkout", m.consent()?.gate)
+        assertTrue(allowed.isEmpty())
+        assertEquals(2, api.checks)
+    }
+
+    @Test
+    fun staleRecordErrorIsDropped() = runTest(UnconfinedTestDispatcher()) {
+        val answer = CompletableDeferred<Receipt>()
+        val api = FakeApi(check = { gate(GateResult.CONSENT_REQUIRED, listOf(terms)) }, record = { answer.await() })
+        val m = model(api)
+        m.start("a")
+        m.acceptInReader(m.ui.documents[0])
+        val submitting = launch { m.submit() }
+        m.start("b")
+        answer.completeExceptionally(IOException("offline"))
+        submitting.join()
+        assertTrue("an error for the old key is not reported", errors.isEmpty())
+        assertEquals(2, api.checks)
+    }
+
+    @Test
+    fun receiptForAnotherGateChecksAgain() = runTest {
+        val api = FakeApi(
+            check = { gate(GateResult.CONSENT_REQUIRED, listOf(terms)) },
+            record = { Receipt(gate = allow.copy(gate = "checkout")) },
+        )
+        val m = model(api)
+        m.check()
+        m.acceptInReader(m.ui.documents[0])
+        m.submit()
+        assertEquals(2, api.checks)
+        assertNotNull(m.consent())
+        assertTrue(allowed.isEmpty())
+    }
+
+    @Test
+    fun receiptForAnotherCustomerChecksAgain() = runTest {
+        val api = FakeApi(
+            check = { gate(GateResult.CONSENT_REQUIRED, listOf(terms)) },
+            record = { Receipt(gate = allow.copy(customer = "cus_2")) },
+        )
+        val m = model(api)
+        m.check()
+        m.acceptInReader(m.ui.documents[0])
+        m.submit()
+        assertEquals(2, api.checks)
+        assertNotNull(m.consent())
+        assertTrue(allowed.isEmpty())
+    }
+
+    @Test
+    fun disposedModelNeverReportsALateReceipt() = runTest(UnconfinedTestDispatcher()) {
+        val answer = CompletableDeferred<Receipt>()
+        val api = FakeApi(check = { gate(GateResult.CONSENT_REQUIRED, listOf(terms)) }, record = { answer.await() })
+        val old = model(api)
+        old.start("signup")
+        old.acceptInReader(old.ui.documents[0])
+        val submitting = launch { old.submit() } // even a recording dispose() cannot cancel
+        old.dispose()
+        answer.complete(Receipt(gate = allow))
+        submitting.join()
+        assertTrue(allowed.isEmpty())
+        assertTrue(errors.isEmpty())
+    }
+
+    @Test
+    fun disposedModelNeverReportsALateCheck() = runTest(UnconfinedTestDispatcher()) {
+        val answer = CompletableDeferred<GateResult>()
+        val old = model(FakeApi(check = { answer.await() }))
+        val checking = launch { old.check() }
+        old.dispose()
+        answer.complete(allow)
+        checking.join()
+        assertTrue(allowed.isEmpty())
+    }
+
+    @Test
+    fun twoCallSitesHaveTheirOwnModels() = runTest(UnconfinedTestDispatcher()) {
+        val answer = CompletableDeferred<Receipt>()
+        val first = model(FakeApi(check = { gate(GateResult.CONSENT_REQUIRED, listOf(terms)) }, record = { answer.await() }))
+        val secondAllowed = mutableListOf<GateResult>()
+        val second = ConsentGateModel(this).also {
+            it.api = FakeApi(check = { gate(GateResult.CONSENT_REQUIRED, listOf(privacy), key = "checkout") })
+            it.gate = "checkout"
+            it.onAllow = { res, _ -> secondAllowed += res }
+        }
+        first.start("signup")
+        second.start("checkout")
+        first.acceptInReader(first.ui.documents[0])
+        first.submitAsync()
+        answer.complete(Receipt(gate = allow))
+        assertEquals(GateState.Allowed, first.ui.state)
+        assertNotNull("the other gate is not opened", second.consent())
+        assertTrue(secondAllowed.isEmpty())
+    }
+
+    @Test
+    fun theEndReachedInThisGateSessionSurvivesAReopenClosedEarly() = runTest {
+        val api = FakeApi(
+            check = { gate(GateResult.CONSENT_REQUIRED, listOf(terms)).copy(requireScrollToEnd = true) },
+            record = { Receipt(gate = allow) },
+        )
+        val m = model(api)
+        m.check()
+        val d = m.ui.documents.first()
+        m.open(d)
+        m.markScrolled(d)
+        m.close()
+        // Reopened and closed before the end: the earlier end still counts in this session.
+        m.open(d)
+        m.markOpened(d)
+        m.close()
+        assertTrue(m.ui.unlocked(d))
+        m.toggle(d)
+        assertTrue(m.ui.ready)
+        m.submit()
+        assertEquals(listOf("terms"), api.recorded.single().presentation.scrolledDocuments)
+    }
+
+    @Test
+    fun aNewGateSessionStartsWithNoScrollEvidence() = runTest {
+        val check: suspend (Int) -> GateResult = { gate(GateResult.CONSENT_REQUIRED, listOf(terms, privacy)).copy(requireScrollToEnd = true) }
+        // Gate A: the first document read to the end. Process death or leaving the
+        // screen drops its ViewModel, so the next gate gets a new model.
+        val a = model(FakeApi(check = check))
+        a.check()
+        a.markScrolled(a.ui.documents[0])
+        assertTrue(a.ui.unlocked(a.ui.documents[0]))
+
+        // Gate B, same documents: nothing is unlocked and nothing is scrolled.
+        val b = model(FakeApi(check = check))
+        b.check()
+        assertTrue(b.ui.scrolled.isEmpty())
+        assertTrue(b.ui.opened.isEmpty())
+        assertTrue(b.ui.documents.none { b.ui.unlocked(it) })
+        b.toggle(b.ui.documents[0])
+        assertTrue("the box stays locked", b.ui.agreed.isEmpty())
+        assertEquals(emptyList<String>(), b.ui.presentation().scrolledDocuments)
+
+        // Gate C accepts by another allowed path (the app turns the rule off): nothing is listed as scrolled.
+        val api = FakeApi(check = check, record = { Receipt(gate = allow) })
+        val c = model(api)
+        c.setScrollOverride(false)
+        c.check()
+        c.acceptInReader(c.ui.documents[0])
+        c.acceptInReader(c.ui.documents[1])
+        c.submit()
+        assertEquals(emptyList<String>(), api.recorded.single().presentation.scrolledDocuments)
+    }
+
+    @Test
+    fun aNewCheckInTheSameModelDropsTheScrollEvidence() = runTest {
+        val m = model(FakeApi(check = { gate(GateResult.CONSENT_REQUIRED, listOf(terms)).copy(requireScrollToEnd = true) }))
+        m.check()
+        m.markScrolled(m.ui.documents[0])
+        m.check() // retry, or a new client, gate or language
+        assertTrue(m.ui.scrolled.isEmpty())
+        assertFalse(m.ui.unlocked(m.ui.documents[0]))
+    }
+
+    @Test
+    fun holderKeyIsPerCallSiteOnly() {
+        assertEquals(holderKey("a"), holderKey("a"))
+        assertFalse(holderKey("a") == holderKey("b"))
+    }
+
+    @Test
+    fun anAllowForTheOldUserIsNotShownForTheNewOne() = runTest(UnconfinedTestDispatcher()) {
+        val answer = CompletableDeferred<GateResult>()
+        val api = FakeApi(check = { n -> if (n == 1) allow else answer.await() })
+        val m = model(api)
+        val userA = listOf("client-a", "signup")
+        val userB = listOf("client-b", "signup")
+        m.start(userA)
+        assertEquals(GateState.Allowed, m.ui.shownFor(userA))
+
+        // The composable draws with the new key before start() runs.
+        assertEquals(GateState.Loading, m.ui.shownFor(userB))
+        m.start(userB)
+        assertEquals(GateState.Loading, m.ui.shownFor(userB))
+        answer.complete(gate(GateResult.CONSENT_REQUIRED, listOf(terms)))
+        assertNotNull(m.ui.shownFor(userB) as? GateState.Consent)
+        assertEquals(GateState.Loading, m.ui.shownFor(userA))
+    }
+
+    @Test
+    fun returningToAnEarlierGateChecksAgain() = runTest(UnconfinedTestDispatcher()) {
+        val api = FakeApi(
+            check = { n ->
+                when (n) {
+                    1 -> allow
+                    2 -> gate(GateResult.CONSENT_REQUIRED, listOf(privacy), key = "checkout")
+                    else -> gate(GateResult.CONSENT_REQUIRED, listOf(doc("terms", "v-terms-2")))
+                }
+            },
+        )
+        val m = model(api)
+        m.start("signup")
+        assertEquals(GateState.Allowed, m.ui.shownFor("signup"))
+        m.gate = "checkout"
+        m.start("checkout")
+        m.gate = "signup"
+        m.start("signup")
+        assertEquals("a new check, not the old allow", 3, api.checks)
+        assertEquals(listOf("v-terms-2"), (m.ui.shownFor("signup") as GateState.Consent).res.pending.map { it.versionId })
+        assertEquals(1, allowed.size)
+    }
+
+    @Test
+    fun labels() {
+        assertEquals("Continue", ConsentLabels.En.submit)
+        assertEquals("Devam", ConsentLabels.Tr.submit)
+        assertEquals("Oku", ConsentLabels.Tr.read)
+        assertEquals("Okudum, kabul ediyorum.", ConsentLabels.Tr.agree)
+        assertEquals("Kabul etmek için metni açıp okuyun.", ConsentLabels.Tr.readFirst)
+        assertEquals("Open and read the text to accept it.", ConsentLabels.En.readFirst)
+        assertEquals("1 of 2 required accepted", ConsentLabels.En.progressText(1, 2))
+        assertEquals("2 of 2 required accepted", ConsentLabels.En.progressText(2, 2))
+        assertEquals("2 zorunlu metinden 2 tanesi kabul edildi", ConsentLabels.Tr.progressText(2, 2))
+        assertEquals("Lütfen aşağıdaki metinleri okuyup kabul edin.", ConsentLabels.Tr.intro)
+        assertEquals("2 zorunlu metinden 1 tanesi kabul edildi", ConsentLabels.Tr.progressText(1, 2))
+        assertEquals("Version 4 · You accepted v3", versionLine(doc("t", "v").copy(version = 4, acceptedVersion = 3), ConsentLabels.En))
+        assertEquals("Sürüm 4", versionLine(doc("t", "v").copy(version = 4, acceptedVersion = 4), ConsentLabels.Tr))
+        assertEquals("SÜRÜM 4 · V3 KABUL EDİLMİŞTİ", upper(versionLine(doc("t", "v").copy(version = 4, acceptedVersion = 3), ConsentLabels.Tr), "tr"))
+        assertEquals("İSTEĞE BAĞLI", upper(ConsentLabels.Tr.optional, "tr"))
+        assertEquals("Türkçe", languageName("tr"))
+        assertEquals("English", languageName("en"))
+        assertEquals("İsteğe bağlı", ConsentLabels.Tr.optional)
+        assertEquals("Kabul ediyorum", ConsentLabels.Tr.acceptAndClose)
+        val custom = ConsentLabels.En.copy(submit = "Next")
+        assertEquals("Next", custom.submit)
+        assertEquals("Before you continue", custom.title)
+    }
+
+    /** ConsentGate takes the client as built, so allowInsecureHttp passes through it unchanged. */
+    @Test
+    fun emulatorHostNeedsAllowInsecureHttp() {
+        assertThrows(IllegalArgumentException::class.java) { ConsentClient("http://10.0.2.2:8080") { "oc_ct_1" } }
+        ConsentClient("http://10.0.2.2:8080", allowInsecureHttp = true) { "oc_ct_1" }
+        ConsentClient("http://10.0.2.2:8080", "oc_ct_1", allowInsecureHttp = true)
+        ConsentClient("http://localhost:8080") { "oc_ct_1" }
+    }
+}
