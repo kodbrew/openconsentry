@@ -11,12 +11,13 @@ A sign-up screen that can't be passed until the person reads and accepts the doc
    cd ../signup
    OPENCONSENTRY_URL=http://localhost:8080 OPENCONSENTRY_KEY=oc_test_… npm run server
    ```
-3. Build the SDK packages from this repository and install (the app installs them as tarballs, the way it would from npm):
+3. Build the SDK packages from this repository and install the app (it installs them as tarballs, the way it would from npm):
 
    ```sh
    npm run sdk
-   npm install
    ```
+
+   Run it again after every change to the SDK. It installs the tarballs by name on purpose: a plain `npm install` takes the version recorded in `package-lock.json` and can reuse npm's cached copy of an older tarball with the same version.
 4. Start the app in the iOS simulator (or scan the QR code with Expo Go):
 
    ```sh

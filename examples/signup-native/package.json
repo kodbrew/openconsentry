@@ -3,8 +3,8 @@
   "version": "1.0.0",
   "main": "index.ts",
   "dependencies": {
-    "@openconsentry/react": "file:./vendor/openconsentry-react.tgz",
-    "@openconsentry/react-native": "file:./vendor/openconsentry-react-native.tgz",
+    "@openconsentry/react": "file:vendor/openconsentry-react.tgz",
+    "@openconsentry/react-native": "file:vendor/openconsentry-react-native.tgz",
     "expo": "~58.1.4",
     "expo-status-bar": "~58.0.6",
     "react": "19.3.0",
@@ -20,7 +20,7 @@
     "android": "expo start --android",
     "ios": "expo start --ios",
     "web": "expo start --web",
-    "sdk": "mkdir -p vendor && cd ../.. && npm run build --workspace @openconsentry/react --workspace @openconsentry/react-native && npm pack --pack-destination examples/signup-native/vendor --workspace @openconsentry/react --workspace @openconsentry/react-native && cd examples/signup-native/vendor && mv openconsentry-react-[0-9]*.tgz openconsentry-react.tgz && mv openconsentry-react-native-[0-9]*.tgz openconsentry-react-native.tgz"
+    "sdk": "mkdir -p vendor && cd ../.. && npm run build --workspace @openconsentry/react --workspace @openconsentry/react-native && npm pack --pack-destination examples/signup-native/vendor --workspace @openconsentry/react --workspace @openconsentry/react-native && cd examples/signup-native/vendor && mv openconsentry-react-[0-9]*.tgz openconsentry-react.tgz && mv openconsentry-react-native-[0-9]*.tgz openconsentry-react-native.tgz && cd .. && npm install ./vendor/openconsentry-react.tgz ./vendor/openconsentry-react-native.tgz"
   },
   "private": true,
   "overrides": {
