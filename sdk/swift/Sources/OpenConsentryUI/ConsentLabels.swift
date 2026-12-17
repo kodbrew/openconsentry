@@ -2,7 +2,7 @@ import Foundation
 
 /// The texts of ``ConsentGate`` and the document reader. Start from ``en`` or ``tr`` and change what you need.
 ///
-/// `progress`, `allAccepted`, `version` and `acceptedVersion` are format strings (`%d`, or `%1$d` and `%2$d`).
+/// `progress`, `version` and `acceptedVersion` are format strings (`%d`, or `%1$d` and `%2$d`).
 public struct ConsentLabels: Hashable, Sendable {
     /// The language the labels are in, for upper-casing the version line and badge (`tr` gives İ).
     public var locale: String
@@ -28,8 +28,6 @@ public struct ConsentLabels: Hashable, Sendable {
     public var submitting: String
     /// The progress line: `%1$d` accepted of `%2$d` required.
     public var progress: String
-    /// The progress line once every required document is accepted: `%d` required.
-    public var allAccepted: String
     /// The version line: `%d` is the version.
     public var version: String
     /// Added to the version line when an earlier version was accepted: `%d` is that version.
@@ -53,7 +51,7 @@ public struct ConsentLabels: Hashable, Sendable {
     public init(
         locale: String, title: String, intro: String, read: String, reread: String, readDone: String,
         readFirst: String, agree: String, optional: String, acceptAndClose: String, scrollToEnd: String,
-        close: String, submit: String, submitting: String, progress: String, allAccepted: String,
+        close: String, submit: String, submitting: String, progress: String,
         version: String, acceptedVersion: String, loading: String, loadingDocument: String,
         errorTitle: String, errorMessage: String, documentErrorTitle: String, retry: String, saveError: String,
         emptyTitle: String, emptyMessage: String, documentEmptyTitle: String, documentEmptyMessage: String
@@ -73,7 +71,6 @@ public struct ConsentLabels: Hashable, Sendable {
         self.submit = submit
         self.submitting = submitting
         self.progress = progress
-        self.allAccepted = allAccepted
         self.version = version
         self.acceptedVersion = acceptedVersion
         self.loading = loading
@@ -106,7 +103,6 @@ public struct ConsentLabels: Hashable, Sendable {
         submit: "Continue",
         submitting: "Saving…",
         progress: "%1$d of %2$d required accepted",
-        allAccepted: "All %d required accepted",
         version: "Version %d",
         acceptedVersion: "You accepted v%d",
         loading: "Loading documents…",
@@ -126,7 +122,7 @@ public struct ConsentLabels: Hashable, Sendable {
     public static let tr = ConsentLabels(
         locale: "tr",
         title: "Devam etmeden önce",
-        intro: "Lütfen aşağıdaki metinleri okuyup onaylayın.",
+        intro: "Lütfen aşağıdaki metinleri okuyup kabul edin.",
         read: "Oku",
         reread: "Tekrar oku",
         readDone: "Okundu",
@@ -134,14 +130,13 @@ public struct ConsentLabels: Hashable, Sendable {
         agree: "Okudum, kabul ediyorum.",
         optional: "İsteğe bağlı",
         acceptAndClose: "Kabul ediyorum",
-        scrollToEnd: "Onaylamak için sonuna kadar kaydırın",
+        scrollToEnd: "Kabul etmek için sonuna kadar kaydırın",
         close: "Kapat",
         submit: "Devam",
         submitting: "Kaydediliyor…",
         progress: "%2$d zorunlu metinden %1$d tanesi kabul edildi",
-        allAccepted: "%d zorunlu metnin hepsi kabul edildi",
         version: "Sürüm %d",
-        acceptedVersion: "v%d onaylanmıştı",
+        acceptedVersion: "v%d kabul edilmişti",
         loading: "Metinler yükleniyor…",
         loadingDocument: "Yükleniyor…",
         errorTitle: "Metinler yüklenemedi.",
@@ -149,8 +144,8 @@ public struct ConsentLabels: Hashable, Sendable {
         documentErrorTitle: "Bu metin yüklenemedi.",
         retry: "Tekrar dene",
         saveError: "Yanıtlarınız kaydedilemedi. Tekrar deneyin.",
-        emptyTitle: "Onaylanacak metin yok",
-        emptyMessage: "Bu adımdaki bütün metinleri zaten onayladınız.",
+        emptyTitle: "Kabul edilecek metin yok",
+        emptyMessage: "Bu adımdaki bütün metinleri zaten kabul ettiniz.",
         documentEmptyTitle: "Bu metin henüz eklenmedi.",
         documentEmptyMessage: "Yayıncı bu dil için metin eklemedi."
     )
@@ -162,9 +157,7 @@ extension ConsentLabels {
     func upper(_ s: String) -> String { s.uppercased(with: localeValue) }
 
     func progressLine(accepted: Int, required: Int) -> String {
-        accepted >= required
-            ? String(format: allAccepted, locale: localeValue, required)
-            : String(format: progress, locale: localeValue, accepted, required)
+        String(format: progress, locale: localeValue, accepted, required)
     }
 
     /// "VERSION 4 · YOU ACCEPTED V3", upper-cased for the label style.
