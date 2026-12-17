@@ -109,7 +109,7 @@ See [Theming the consent UI](https://kodbrew.github.io/openconsentry/integrate/t
 
 By default a document's box unlocks as soon as the document was opened, and the reader's **Accept** works at once. A gate can ask for more in the panel (**Require scrolling to the end before accepting**): the reader then says "Scroll to the end to accept" until the end of the text was reached. `requireScrollToEnd = true / false` on `ConsentGate` overrides the gate's setting for that screen. With TalkBack on, reaching the last element of the text counts as the end.
 
-The gate sends what happened with the decisions: `presentation` with `method: "explicit"`, `opened_documents`, `scrolled_documents` and `scroll_required`. The server records it; it does not enforce scrolling.
+The gate sends what happened with the decisions: `presentation` with `method: "explicit"`, `opened_documents`, `scrolled_documents` and `scroll_required`. The server records it; it does not enforce scrolling. Scroll evidence belongs to one gate session: reaching the end earlier in the same session still counts after the reader is reopened and closed early, and it never carries over a new gate, a process restart or a new consent flow (a rotation within the same gate keeps it).
 
 ## The reader
 

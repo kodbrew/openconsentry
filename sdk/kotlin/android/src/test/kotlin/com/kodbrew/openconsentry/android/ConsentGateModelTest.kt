@@ -649,6 +649,70 @@ class ConsentGateModelTest {
     }
 
     @Test
+    fun theEndReachedInThisGateSessionSurvivesAReopenClosedEarly() = runTest {
+        val api = FakeApi(
+            check = { gate(GateResult.CONSENT_REQUIRED, listOf(terms)).copy(requireScrollToEnd = true) },
+            record = { Receipt(gate = allow) },
+        )
+        val m = model(api)
+        m.check()
+        val d = m.ui.documents.first()
+        m.open(d)
+        m.markScrolled(d)
+        m.close()
+        // Reopened and closed before the end: the earlier end still counts in this session.
+        m.open(d)
+        m.markOpened(d)
+        m.close()
+        assertTrue(m.ui.unlocked(d))
+        m.toggle(d)
+        assertTrue(m.ui.ready)
+        m.submit()
+        assertEquals(listOf("terms"), api.recorded.single().presentation.scrolledDocuments)
+    }
+
+    @Test
+    fun aNewGateSessionStartsWithNoScrollEvidence() = runTest {
+        val check: suspend (Int) -> GateResult = { gate(GateResult.CONSENT_REQUIRED, listOf(terms, privacy)).copy(requireScrollToEnd = true) }
+        // Gate A: the first document read to the end. Process death or leaving the
+        // screen drops its ViewModel, so the next gate gets a new model.
+        val a = model(FakeApi(check = check))
+        a.check()
+        a.markScrolled(a.ui.documents[0])
+        assertTrue(a.ui.unlocked(a.ui.documents[0]))
+
+        // Gate B, same documents: nothing is unlocked and nothing is scrolled.
+        val b = model(FakeApi(check = check))
+        b.check()
+        assertTrue(b.ui.scrolled.isEmpty())
+        assertTrue(b.ui.opened.isEmpty())
+        assertTrue(b.ui.documents.none { b.ui.unlocked(it) })
+        b.toggle(b.ui.documents[0])
+        assertTrue("the box stays locked", b.ui.agreed.isEmpty())
+        assertEquals(emptyList<String>(), b.ui.presentation().scrolledDocuments)
+
+        // Gate C accepts by another allowed path (the app turns the rule off): nothing is listed as scrolled.
+        val api = FakeApi(check = check, record = { Receipt(gate = allow) })
+        val c = model(api)
+        c.setScrollOverride(false)
+        c.check()
+        c.acceptInReader(c.ui.documents[0])
+        c.acceptInReader(c.ui.documents[1])
+        c.submit()
+        assertEquals(emptyList<String>(), api.recorded.single().presentation.scrolledDocuments)
+    }
+
+    @Test
+    fun aNewCheckInTheSameModelDropsTheScrollEvidence() = runTest {
+        val m = model(FakeApi(check = { gate(GateResult.CONSENT_REQUIRED, listOf(terms)).copy(requireScrollToEnd = true) }))
+        m.check()
+        m.markScrolled(m.ui.documents[0])
+        m.check() // retry, or a new client, gate or language
+        assertTrue(m.ui.scrolled.isEmpty())
+        assertFalse(m.ui.unlocked(m.ui.documents[0]))
+    }
+
+    @Test
     fun holderKeyIsPerCallSiteOnly() {
         assertEquals(holderKey("a"), holderKey("a"))
         assertFalse(holderKey("a") == holderKey("b"))
