@@ -1,0 +1,31 @@
+name: openconsentry_flutter
+description: >-
+  Flutter consent gate for OpenConsentry: shows the documents a person still
+  has to accept and shows your screen only after the server allows it.
+version: 0.1.0
+homepage: https://kodbrew.github.io/openconsentry/
+repository: https://github.com/kodbrew/openconsentry/tree/master/sdk/flutter
+issue_tracker: https://github.com/kodbrew/openconsentry/issues
+topics:
+  - consent
+  - gdpr
+  - kvkk
+  - privacy
+  - legal
+
+environment:
+  sdk: ^3.13.0
+  flutter: ">=3.47.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  http: ^1.6.0
+  url_launcher: ^6.3.2
+  webview_flutter: ^4.14.1
+  webview_flutter_android: ^4.14.1
+
+dev_dependencies:
+  flutter_lints: ^6.0.0
+  flutter_test:
+    sdk: flutter
