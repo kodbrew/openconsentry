@@ -34,16 +34,50 @@ On Android 11 and later, `url_launcher` can only open `mailto:` and `tel:` links
 
 ## Get a client token from your backend
 
-An app must never contain a secret key. Your backend issues a client token for the signed-in user (`POST /v1/client-tokens` with the secret key, or `createClientToken` in `@openconsentry/node`) and returns it to the app:
+Your app must never contain a secret key (`oc_live_…` or `oc_test_…`). A secret key can do everything in your workspace, and anyone can pull it out of an app file or a web page. Instead, your own backend, which already knows who is signed in, asks OpenConsentry for a short-lived **client token** (`oc_ct_…`) for that user and hands it to the app. The token works for one customer and one mode, and expires after 15 minutes.
+
+How the token gets to the app:
+
+```text
+1. App ──────────► Your backend       POST /consent-token  (the app's usual login)
+2.                 Your backend ────► OpenConsentry        POST /v1/client-tokens  { "customer": "<user id>" }  (secret key)
+3.                 Your backend ◄──── OpenConsentry        { "token": "oc_ct_…" }
+4. App ◄────────── Your backend       { "token": "oc_ct_…" }
+5. App ──────────► OpenConsentry      checks and records, using the client token
+```
+
+Step 1 is not an OpenConsentry login. It is whatever your app already uses to call your own backend (a session cookie, or your own bearer token), and your backend checks it as it does for any other route. The customer is the id of that signed-in user, taken on the server, never from the request.
+
+Your backend, in Node (Express) with `@openconsentry/node`:
 
 ```ts
+import { OpenConsentry } from '@openconsentry/node'
+
+const oc = new OpenConsentry({ baseUrl: 'https://consent.example.com', apiKey: process.env.OPENCONSENTRY_KEY! }) // the secret key stays here
+
 app.post('/consent-token', requireLogin, async (req, res) => {
   const { token } = await oc.createClientToken(req.user.id)
   res.set('Cache-Control', 'no-store').json({ token })
 })
 ```
 
-The app fetches it with its own login:
+Or in Kotlin (Ktor) with `com.kodbrew:openconsentry`:
+
+```kotlin
+val oc = OpenConsentry("https://consent.example.com", System.getenv("OPENCONSENTRY_KEY")) // the secret key stays here
+
+post("/consent-token") {
+    val user = call.principal<UserIdPrincipal>() ?: return@post call.respond(HttpStatusCode.Unauthorized)
+    val token = runCatching { oc.createClientToken(user.name).token }.getOrNull()
+        ?: return@post call.respond(HttpStatusCode.BadGateway)
+    call.response.header(HttpHeaders.CacheControl, "no-store")
+    call.respondText("""{"token":"$token"}""", ContentType.Application.Json)
+}
+```
+
+Any other language can call `POST /v1/client-tokens` itself; the Go SDK has `CreateClientToken` too.
+
+In the app, the token provider calls your backend's `/consent-token` with that same login and returns the token:
 
 ```dart
 import 'dart:convert';
@@ -56,14 +90,17 @@ final client = ConsentClient.withTokenProvider(
   tokenProvider: () async {
     final res = await http.post(
       Uri.parse('https://api.example.com/consent-token'),
-      headers: {'Authorization': 'Bearer ${await session.accessToken()}'},
+      // yourBackend is your app's existing login to its own backend, not part of OpenConsentry.
+      headers: {'Authorization': await yourBackend.authHeader()},
     );
     return (jsonDecode(res.body) as Map<String, dynamic>)['token'] as String;
   },
 );
 ```
 
-A token lasts 15 minutes. With a provider, an expired token is replaced once and the call retried. You can also pass a fixed token: `ConsentClient(baseUrl: ..., token: ...)`.
+A token lasts 15 minutes. With a provider, an expired token is replaced once and the call retried, so you do not refresh anything yourself. You can also pass a fixed token: `ConsentClient(baseUrl: ..., token: ...)`.
+
+**No backend?** Without one there is nothing to hold the secret key or to say who the user is, so the app cannot record acceptance: a recorded decision must be tied to a verified user. What you can do is show a document read-only. Turn on **Public link** for the document in the panel, then link to its public page (`https://<your server>/doc/<workspace>/<document>`, the `public_url` the API returns). Anyone can open that page without a token. `client.documentUrl('terms')` returns that address.
 
 The base URL must use `https`: the constructor throws an `ArgumentError` for plain `http` unless the host is `localhost`, `127.0.0.1` or `::1`, or you pass `allowInsecureHttp: true`. Redirects are never followed: a 3xx answer fails as a `ConsentError`, so the token is never sent to another URL.
 

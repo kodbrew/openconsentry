@@ -23,7 +23,14 @@ iOS 15 or newer (macOS 12 for the client alone), Swift 5.9 or newer. No other de
 
 ## 1. Get a token from your backend
 
-An app must never contain a secret key. Your backend issues a client token for the signed-in user and returns it to the app. With [`@openconsentry/node`](../sdk/node) in Express:
+An app must never contain a secret key (`oc_live_…` or `oc_test_…`): it can do everything in your workspace, and anyone can pull it out of an app file. Your own backend, which already knows who is signed in, issues a short-lived client token (`oc_ct_…`) for that user instead.
+
+1. The app calls your backend's `/consent-token`, with the login it already uses for your other API calls (a session cookie or your own bearer token). This is not an OpenConsentry login.
+2. Your backend checks that login, then calls OpenConsentry `POST /v1/client-tokens` with `{ "customer": "<user id>" }` and the secret key.
+3. OpenConsentry returns the token, and your backend passes it to the app.
+4. The app calls OpenConsentry with the token. It works for that one customer, for 15 minutes.
+
+Your backend route, with [`@openconsentry/node`](../sdk/node) in Express (Kotlin and Go work the same way, see [Backends](./backend) and [Kotlin and Java services](./kotlin#issue-client-tokens-for-apps)):
 
 ```ts
 app.post('/consent-token', requireLogin, async (req, res) => {
@@ -32,7 +39,7 @@ app.post('/consent-token', requireLogin, async (req, res) => {
 })
 ```
 
-See [Backends](./backend) for other frameworks, or `POST /v1/client-tokens` in [Any language (HTTP)](./http#client-tokens). The token names one customer and lasts 15 minutes by default (`OC_CLIENT_TOKEN_TTL`). Mobile apps send no browser origin, so the workspace's allowed origins do not limit them: **the token is the limit**. Issue one only for a user who is signed in, and take the customer from your session.
+See [Backends](./backend) for other frameworks, or `POST /v1/client-tokens` in [Any language (HTTP)](./http#client-tokens). The token names one customer and lasts 15 minutes by default (`OC_CLIENT_TOKEN_TTL`). Mobile apps send no browser origin, so the workspace's allowed origins do not limit them: **the token is the limit**. Issue one only for a user who is signed in, and take the customer from your backend's own sign-in, never from the request.
 
 ## 2. Create the client
 
@@ -42,7 +49,8 @@ import OpenConsentry
 let client = try ConsentClient(baseURL: URL(string: "https://consent.example.com")!) {
     var req = URLRequest(url: URL(string: "https://api.example.com/consent-token")!)
     req.httpMethod = "POST"
-    req.setValue("Bearer \(await session.accessToken())", forHTTPHeaderField: "Authorization")
+    // yourBackend is your app's existing login to its own backend, not part of OpenConsentry.
+    req.setValue(await yourBackend.authHeader(), forHTTPHeaderField: "Authorization")
     let (data, _) = try await URLSession.shared.data(for: req)
     struct Answer: Decodable { let token: String }
     return try JSONDecoder().decode(Answer.self, from: data).token

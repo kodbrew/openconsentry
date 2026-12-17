@@ -22,7 +22,14 @@ npm install @openconsentry/react-native
 `react-native-webview` shows each document's text in a reader. Expo Go includes it.
 ## 1. Get a token from your backend
 
-An app must never contain a secret key. Your backend issues a client token for the signed-in user with `createClientToken` and returns it to the app. See [Backends](./backend) for the route; the Express version is:
+An app must never contain a secret key (`oc_live_…` or `oc_test_…`): it can do everything in your workspace, and anyone can pull it out of an app file. Your own backend, which already knows who is signed in, issues a short-lived client token (`oc_ct_…`) for that user instead.
+
+1. The app calls your backend's `/consent-token`, with the login it already uses for your other API calls (a session cookie or your own bearer token). This is not an OpenConsentry login.
+2. Your backend checks that login, then calls OpenConsentry `POST /v1/client-tokens` with `{ "customer": "<user id>" }` and the secret key.
+3. OpenConsentry returns the token, and your backend passes it to the app.
+4. The app calls OpenConsentry with the token. It works for that one customer, for 15 minutes.
+
+See [Backends](./backend) for the route; the Express version is:
 
 ```ts
 app.post('/consent-token', requireLogin, async (req, res) => {
@@ -43,7 +50,8 @@ const client = createClient({
   token: () =>
     fetch('https://api.example.com/consent-token', {
       method: 'POST',
-      headers: { Authorization: `Bearer ${sessionToken()}` },
+      // yourBackend is your app's existing login to its own backend, not part of OpenConsentry.
+      headers: { Authorization: yourBackend.authHeader() },
     })
       .then((r) => r.json())
       .then((j) => j.token),

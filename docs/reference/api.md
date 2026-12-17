@@ -248,7 +248,8 @@ The base of `public_url` is [`OC_PUBLIC_URL`](configuration.md), and only that: 
 
 `POST /v1/client-tokens` with body `{ "customer": "user-42" }` returns `{ "token": "oc_ct_…", "expires_at", "customer", "mode" }`.
 
-- Issue one from your backend for the signed-in user.
+- Issue one from your backend for the signed-in user. Your app calls your backend with the login it already uses (not an OpenConsentry login), your backend calls this route with the secret key, and the app uses the returned token. A secret key never goes into an app or a web page.
+- It names one customer and one mode, and expires after 15 minutes by default, so the app asks your backend for a new one when it does.
 - The token works only from origins listed in the workspace settings (CORS).
 - The browser SDK asks your backend for a new token when one expires.
 

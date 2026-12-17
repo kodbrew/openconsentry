@@ -8,15 +8,59 @@ npm install @openconsentry/react
 
 React 18 or newer.
 
-## Use
+## Get a client token from your backend
 
-Your backend issues a client token for the signed-in user, using `@openconsentry/node` `createClientToken`. Never ship a secret key to the browser.
+Your app must never contain a secret key (`oc_live_…` or `oc_test_…`). A secret key can do everything in your workspace, and anyone can pull it out of an app file or a web page. Instead, your own backend, which already knows who is signed in, asks OpenConsentry for a short-lived **client token** (`oc_ct_…`) for that user and hands it to the app. The token works for one customer and one mode, and expires after 15 minutes.
+
+How the token gets to the app:
+
+```text
+1. App ──────────► Your backend       POST /consent-token  (the app's usual login)
+2.                 Your backend ────► OpenConsentry        POST /v1/client-tokens  { "customer": "<user id>" }  (secret key)
+3.                 Your backend ◄──── OpenConsentry        { "token": "oc_ct_…" }
+4. App ◄────────── Your backend       { "token": "oc_ct_…" }
+5. App ──────────► OpenConsentry      checks and records, using the client token
+```
+
+Step 1 is not an OpenConsentry login. It is whatever your app already uses to call your own backend (a session cookie, or your own bearer token), and your backend checks it as it does for any other route. The customer is the id of that signed-in user, taken on the server, never from the request.
+
+Your backend, in Node (Express) with `@openconsentry/node`:
+
+```ts
+import { OpenConsentry } from '@openconsentry/node'
+
+const oc = new OpenConsentry({ baseUrl: 'https://consent.example.com', apiKey: process.env.OPENCONSENTRY_KEY! }) // the secret key stays here
+
+app.post('/consent-token', requireLogin, async (req, res) => {
+  const { token } = await oc.createClientToken(req.user.id)
+  res.set('Cache-Control', 'no-store').json({ token })
+})
+```
+
+Or in Kotlin (Ktor) with `com.kodbrew:openconsentry`:
+
+```kotlin
+val oc = OpenConsentry("https://consent.example.com", System.getenv("OPENCONSENTRY_KEY")) // the secret key stays here
+
+post("/consent-token") {
+    val user = call.principal<UserIdPrincipal>() ?: return@post call.respond(HttpStatusCode.Unauthorized)
+    val token = runCatching { oc.createClientToken(user.name).token }.getOrNull()
+        ?: return@post call.respond(HttpStatusCode.BadGateway)
+    call.response.header(HttpHeaders.CacheControl, "no-store")
+    call.respondText("""{"token":"$token"}""", ContentType.Application.Json)
+}
+```
+
+Any other language can call `POST /v1/client-tokens` itself; the Go SDK has `CreateClientToken` too.
+
+In the browser, the `token` function calls your backend's `/consent-token` route (here `/api/consent-token`). The browser sends your site's own login with that request, for example its session cookie, and gets the token back:
 
 ```tsx
 import { createBrowserClient, ConsentGate, labelsTr } from '@openconsentry/react'
 
 const client = createBrowserClient({
   baseUrl: 'https://consent.example.com',
+  // Your site's own login (for example its session cookie) goes along with this request to your backend.
   token: () => fetch('/api/consent-token', { method: 'POST' }).then((r) => r.json()).then((j) => j.token),
 })
 
@@ -24,6 +68,10 @@ const client = createBrowserClient({
   <SignupForm />
 </ConsentGate>
 ```
+
+A token lasts 15 minutes. When it expires, the SDK calls your `token` function again to get a new one, so you do not refresh anything yourself.
+
+**No backend?** Without one there is nothing to hold the secret key or to say who the user is, so the app cannot record acceptance: a recorded decision must be tied to a verified user. What you can do is show a document read-only. Turn on **Public link** for the document in the panel, then link to its public page (`https://<your server>/doc/<workspace>/<document>`, the `public_url` the API returns). Anyone can open that page without a token.
 
 Add your site's origin to the workspace's allowed origins in the panel.
 
