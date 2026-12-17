@@ -19,6 +19,7 @@
 <p align="center">
   <a href="https://github.com/kodbrew/openconsentry/actions/workflows/ci.yml"><img src="https://github.com/kodbrew/openconsentry/actions/workflows/ci.yml/badge.svg?branch=master" alt="CI"></a>
   <a href="https://scorecard.dev/viewer/?uri=github.com/kodbrew/openconsentry"><img src="https://api.scorecard.dev/projects/github.com/kodbrew/openconsentry/badge" alt="OpenSSF Scorecard"></a>
+  <a href="https://pkg.go.dev/github.com/kodbrew/openconsentry/sdk/go"><img src="https://pkg.go.dev/badge/github.com/kodbrew/openconsentry/sdk/go.svg" alt="Go Reference"></a>
 </p>
 
 ---
@@ -56,14 +57,13 @@ It shows each pending document. A box unlocks after the text has been scrolled t
 ```sh
 docker compose up -d --wait            # PostgreSQL for local use
 docker build -t openconsentry .
-docker run -d -p 8080:8080 \
+docker run -d -p 127.0.0.1:8080:8080 \
   -e OC_DATABASE_URL='postgres://openconsentry:openconsentry@host.docker.internal:5453/openconsentry?sslmode=disable' \
   -e OC_TOMBSTONE_KEY="$(openssl rand -hex 32)" \
   -e OC_AUTO_MIGRATE=true --name openconsentry openconsentry
-docker exec openconsentry /openconsentry user create --email you@example.com --superadmin --password-link
 ```
 
-Open the printed link, then create a workspace, a document, a gate and a key. The [quick start](https://kodbrew.github.io/openconsentry/guide/quickstart) walks through it.
+Within 15 minutes, open http://localhost:8080 and create the first administrator on the setup screen. Until it exists, anyone who can reach the port can create it, so keep the port private (as the `127.0.0.1:` above does) until then. Then create a workspace, a document, a gate and a key. The [quick start](https://kodbrew.github.io/openconsentry/guide/quickstart) walks through it.
 
 ## SDKs
 

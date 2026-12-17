@@ -29,8 +29,9 @@ interface I18n {
 
 const Ctx = createContext<I18n | null>(null)
 
-export function I18nProvider({ children }: { children: ReactNode }) {
-  const [locale, setLocaleState] = useState<Locale>(initialLocale)
+/** `locale` fixes the starting language (tests, previews); without it the saved choice or the browser's language. */
+export function I18nProvider({ children, locale: fixed }: { children: ReactNode; locale?: Locale }) {
+  const [locale, setLocaleState] = useState<Locale>(() => fixed ?? initialLocale())
   const setLocale = useCallback((l: Locale) => {
     setLocaleState(l)
     try {
