@@ -365,6 +365,64 @@ final class ConsentGateModelTests: XCTestCase {
         XCTAssertNil(m.openDocument)
     }
 
+    /// Reading to the end is evidence, so the reader never starts a new open where an earlier one
+    /// stopped: every open starts with no progress and Accept locked, for the same document after a
+    /// partial read, after reaching the end, and for another document.
+    func testEveryReaderOpenStartsWithNoProgressAndAcceptLocked() async throws {
+        serve(check: { .respond(200, Fixtures.gate("consent_required", pending: [self.terms, self.privacy],
+                                                   extra: #""require_scroll_to_end":true"#)) })
+        let m = model()
+        await m.check()
+        let terms = try XCTUnwrap(m.documents.first)
+        let privacy = try XCTUnwrap(m.documents.last)
+
+        func assertFreshOpen(_ doc: ConsentDocument, _ what: String, line: UInt = #line) {
+            m.open(doc)
+            m.didOpen(doc)
+            XCTAssertEqual(m.openDocument, doc, what, line: line)
+            XCTAssertEqual(m.readerProgress, 0, "\(what): progress starts at 0", line: line)
+            XCTAssertFalse(m.readerAtEnd, "\(what): the end is not reached yet", line: line)
+            XCTAssertFalse(m.canAcceptInReader, "\(what): Accept is locked", line: line)
+            m.acceptInReader(doc)
+            XCTAssertFalse(m.agreed.contains(doc.versionId), "\(what): Accept is ignored", line: line)
+            XCTAssertNotNil(m.openDocument, "\(what): the reader stays open", line: line)
+        }
+
+        // Part of the way down, then closed.
+        assertFreshOpen(terms, "first open")
+        m.readerProgressed(terms, 0.4)
+        XCTAssertEqual(m.readerProgress, 0.4)
+        m.close()
+
+        // The same document again: from the top.
+        assertFreshOpen(terms, "same document, after a partial read")
+
+        // To the end, then closed without accepting.
+        m.readerProgressed(terms, 0.9)
+        m.reachedEnd(terms)
+        XCTAssertEqual(m.readerProgress, 1)
+        XCTAssertTrue(m.canAcceptInReader)
+        m.close()
+        XCTAssertTrue(m.isUnlocked(terms), "the box stays unlocked")
+
+        // The same document once more: the end reached before does not carry over.
+        assertFreshOpen(terms, "same document, after reaching the end")
+        m.close()
+
+        // Another document after one was read to the end.
+        assertFreshOpen(privacy, "another document")
+        m.close()
+
+        // Accept in an open that reached the end works, and sends the scroll evidence.
+        m.open(terms)
+        m.didOpen(terms)
+        m.reachedEnd(terms)
+        m.acceptInReader(terms)
+        XCTAssertTrue(m.agreed.contains(terms.versionId))
+        XCTAssertNil(m.openDocument)
+        XCTAssertEqual(m.presentation.scrolledDocuments, ["terms"])
+    }
+
     func testTheScreensOptionOverridesTheGate() async throws {
         serve(check: { .respond(200, Fixtures.gate("consent_required", pending: [self.terms],
                                                    extra: #""require_scroll_to_end":true"#)) })
@@ -392,6 +450,7 @@ final class ConsentGateModelTests: XCTestCase {
         let m = model()
         await m.check()
         let docs = m.documents
+        m.open(docs[0])
         m.reachedEnd(docs[0])
         m.acceptInReader(docs[0])
         m.reachedEnd(docs[1])

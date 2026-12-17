@@ -12,10 +12,16 @@ enum ReaderContent: Equatable {
 }
 
 /// The gate's part of the reader: the progress bar and the Accept footer.
+/// The progress and the end come from the gate's model, which starts every open at 0 and locked.
 struct ReaderGateOptions {
     /// Accept stays disabled until the end of the text.
     var scrollRequired: Bool
+    /// How far this open got (0 to 1).
+    var progress: Double = 0
+    /// This open reached the end of the text.
+    var atEnd = false
     var onShown: () -> Void
+    var onProgress: (Double) -> Void = { _ in }
     var onEnd: () -> Void
     var onAccept: () -> Void
 }
@@ -32,8 +38,6 @@ struct Reader: View {
     var initialProgress: Double = 0
     @Environment(\.ocResolved) private var theme
     @Environment(\.ocReaderModal) private var modal
-    @State private var progress: Double?
-    @State private var atEnd = false
     @ScaledMetric(relativeTo: .body) private var bodySize: CGFloat = 16
 
     private var doc: ConsentDocument? {
@@ -44,7 +48,7 @@ struct Reader: View {
         }
     }
 
-    private var shownProgress: Double { progress ?? initialProgress }
+    private var shownProgress: Double { max(gate?.progress ?? 0, initialProgress) }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -61,13 +65,8 @@ struct Reader: View {
                     StateView(kind: .done, title: labels.documentEmptyTitle, message: labels.documentEmptyMessage)
                 case .loaded(let d):
                     ReaderWebView(html: readerPage(d, theme: theme, textScale: bodySize / 16),
-                                  onEnd: {
-                                      if !atEnd {
-                                          atEnd = true
-                                          gate?.onEnd()
-                                      }
-                                  },
-                                  onProgress: { progress = $0 })
+                                  onEnd: { gate?.onEnd() },
+                                  onProgress: { gate?.onProgress($0) })
                         .onAppear { gate?.onShown() }
                 }
             }
@@ -149,7 +148,7 @@ struct Reader: View {
     }
 
     private func footer(_ gate: ReaderGateOptions) -> some View {
-        let canAccept = !gate.scrollRequired || atEnd
+        let canAccept = !gate.scrollRequired || gate.atEnd
         // Full width on phones; in the modal, label-sized on the right.
         return HStack(spacing: 0) {
             if modal { Spacer(minLength: 0) }

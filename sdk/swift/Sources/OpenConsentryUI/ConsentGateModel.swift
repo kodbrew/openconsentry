@@ -31,6 +31,11 @@ final class ConsentGateModel: ObservableObject {
     @Published private(set) var agreed: Set<String> = []
     /// The document open in the reader.
     @Published private(set) var openDocument: ConsentDocument?
+    /// How far this open of the reader got (0 to 1). Every open starts at 0.
+    @Published private(set) var readerProgress: Double = 0
+    /// This open of the reader reached the end of the text. Every open starts without it, even for a
+    /// document read to the end before: Accept in the reader is evidence of reading in that open.
+    @Published private(set) var readerAtEnd = false
     @Published private(set) var busy = false
     /// The last recording failed; the form stays and Continue retries.
     @Published private(set) var saveError = false
@@ -140,9 +145,34 @@ final class ConsentGateModel: ObservableObject {
         scrollRequired ? scrolled.contains(doc.versionId) : opened.contains(doc.versionId)
     }
 
-    func open(_ doc: ConsentDocument) { openDocument = doc }
+    /// Opens the reader on `doc`, at the top, with no progress and Accept locked when reading to the end is required.
+    func open(_ doc: ConsentDocument) {
+        resetReader()
+        openDocument = doc
+    }
 
-    func close() { openDocument = nil }
+    func close() {
+        openDocument = nil
+        resetReader()
+    }
+
+    private func resetReader() {
+        readerProgress = 0
+        readerAtEnd = false
+    }
+
+    /// The reader's progress through the text of `doc`.
+    func readerProgressed(_ doc: ConsentDocument, _ progress: Double) {
+        guard openDocument?.versionId == doc.versionId else { return }
+        readerProgress = min(max(progress, 0), 1)
+    }
+
+    /// Whether Accept in the open reader works: the text was opened, and read to the end in this open
+    /// when that is required.
+    var canAcceptInReader: Bool {
+        guard let doc = openDocument, opened.contains(doc.versionId) else { return false }
+        return !scrollRequired || readerAtEnd
+    }
 
     /// The reader shows the text of `doc`.
     func didOpen(_ doc: ConsentDocument) { opened.insert(doc.versionId) }
@@ -151,11 +181,16 @@ final class ConsentGateModel: ObservableObject {
     func reachedEnd(_ doc: ConsentDocument) {
         opened.insert(doc.versionId)
         scrolled.insert(doc.versionId)
+        if openDocument?.versionId == doc.versionId {
+            readerAtEnd = true
+            readerProgress = 1
+        }
     }
 
-    /// Accept in the reader: ticks the box and closes the reader. Ignored while the box is locked.
+    /// Accept in the reader: ticks the box and closes the reader. Ignored until the end was reached in
+    /// this open, when that is required.
     func acceptInReader(_ doc: ConsentDocument) {
-        guard isUnlocked(doc) else { return }
+        guard openDocument?.versionId == doc.versionId, canAcceptInReader else { return }
         agreed.insert(doc.versionId)
         openDocument = nil
     }
@@ -248,6 +283,7 @@ final class ConsentGateModel: ObservableObject {
             scrolled = []
             agreed = []
             openDocument = nil
+            resetReader()
         }
         saveError = false
         stateKey = key

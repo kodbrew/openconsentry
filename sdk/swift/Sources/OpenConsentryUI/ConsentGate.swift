@@ -490,7 +490,10 @@ struct ConsentForm: View {
                 ReaderFrame {
                     Reader(content: .loaded(doc), labels: labels,
                            gate: ReaderGateOptions(scrollRequired: model.scrollRequired,
+                                                   progress: model.readerProgress,
+                                                   atEnd: model.readerAtEnd,
                                                    onShown: { model.didOpen(doc) },
+                                                   onProgress: { model.readerProgressed(doc, $0) },
                                                    onEnd: { model.reachedEnd(doc) },
                                                    onAccept: { model.acceptInReader(doc) }),
                            onClose: { model.close() })
