@@ -9,7 +9,7 @@ The server refuses to start when a value is invalid and lists every problem in o
 | Variable | Default | |
 |---|---|---|
 | `OC_DATABASE_URL` | required | PostgreSQL URL, for example `postgres://oc_app:…@db:5432/openconsentry?sslmode=require`. Use the runtime role here ([deployment](deployment.md#database-roles)). |
-| `OC_PUBLIC_URL` | none | The address people open the panel at, as an origin only (scheme and host, no path). Required with OIDC, for the exact redirect URI. When set, password links use it. Without it the panel works at whatever address the browser uses: by IP, by name, or behind a proxy. |
+| `OC_PUBLIC_URL` | none | The address people open the panel at, as an origin only (scheme and host, no path). Required with OIDC, for the exact redirect URI. When set, password links and the documents' [public links](../system/documents.md#public-links) use it. Without it the panel works at whatever address the browser uses: by IP, by name, or behind a proxy. Set it if you use public links: `public_url` is built only from it, and is `null` without it. |
 | `OC_LISTEN_ADDR` | `:8080` | Listen address. |
 | `OC_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error`. Logs are JSON on stdout. |
 | `OC_AUTO_MIGRATE` | `false` | Apply migrations at startup. Without it, `serve` refuses to start while migrations are pending; run `openconsentry migrate` (with the owner role) first. |
@@ -63,7 +63,7 @@ OIDC is on when `OC_OIDC_ISSUER` is set. Register the redirect URI `${OC_PUBLIC_
 
 With Authentik, create an OAuth2/OpenID provider (confidential client, signing key set) and an application for it. The issuer is then `https://auth.example.com/application/o/<slug>/`.
 
-To use OIDC only, set `OC_AUTH_LOCAL=false`. Create the first superadmin with `openconsentry user create --email you@example.com --superadmin --password-link`; their first OIDC sign-in with that verified email claims the account.
+To use OIDC only, set `OC_AUTH_LOCAL=false`. The panel's first-run setup screen creates a password account, so it is not offered then: the first superadmin comes from `OC_OIDC_ADMIN_GROUP`, or you create it on the setup screen before you turn password sign-in off. With password sign-in off, no admin group and no administrator yet, nobody could ever become one: the server says so at start with an ERROR (`auth.no_admin_possible`). See [Connecting Authentik](../self-hosting/authentik#first-admin).
 
 ## Client IP and proxies
 

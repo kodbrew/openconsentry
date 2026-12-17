@@ -93,6 +93,10 @@ func (s *Server) listDocuments(w http.ResponseWriter, r *http.Request) error {
 	if docs == nil {
 		docs = []store.DocumentSummary{}
 	}
+	base := s.Cfg.PublicURL // never the request's origin: the link is for end users
+	for i := range docs {
+		docs[i].SetPublicURL(base, currentWS(r).Slug)
+	}
 	httpx.JSON(w, 200, map[string]any{"documents": docs})
 	return nil
 }
@@ -104,15 +108,27 @@ func (s *Server) createDocument(w http.ResponseWriter, r *http.Request) error {
 	}
 	var d store.Document
 	err := s.tx(r, func(tx pgx.Tx) error {
+		if in.Category != nil {
+			if err := s.needRoleTx(r, tx, "publisher", "setting a document's category"); err != nil {
+				return err
+			}
+		}
 		var err error
 		if d, err = s.Store.CreateDocument(r.Context(), tx, currentWS(r), in, userID(r)); err != nil {
 			return err
 		}
-		return s.audit(r, tx, "document.created", d.Key, nil)
+		if err := s.audit(r, tx, "document.created", d.Key, map[string]any{"category": d.Category}); err != nil {
+			return err
+		}
+		if in.Category != nil {
+			return s.audit(r, tx, "document.category_changed", d.Key, map[string]any{"from": nil, "to": d.Category})
+		}
+		return nil
 	})
 	if err != nil {
 		return err
 	}
+	d.SetPublicURL(s.Cfg.PublicURL, currentWS(r).Slug)
 	httpx.JSON(w, http.StatusCreated, d)
 	return nil
 }
@@ -189,6 +205,7 @@ func (s *Server) getDocument(w http.ResponseWriter, r *http.Request) error {
 	if vs == nil {
 		vs = []store.Version{}
 	}
+	d.SetPublicURL(s.Cfg.PublicURL, currentWS(r).Slug)
 	httpx.JSON(w, 200, map[string]any{"document": d, "versions": vs, "current_version_id": curID, "gates": uses,
 		"stats": stats, "role": currentRole(r)})
 	return nil
@@ -205,15 +222,79 @@ func (s *Server) updateDocument(w http.ResponseWriter, r *http.Request) error {
 	}
 	var d store.Document
 	err = s.tx(r, func(tx pgx.Tx) error {
-		var err error
+		cur, err := s.Store.LockDocumentRow(r.Context(), tx, currentWS(r).ID, id)
+		if err != nil {
+			return err
+		}
+		// Saving the category it already has, once confirmed, changes nothing;
+		// anything else decides whether the document may be accepted with
+		// clickwrap, so it needs the role that publishes.
+		if in.Category != nil && *in.Category == cur.Category && cur.CategoryConfirmedAt != nil {
+			in.Category = nil
+		}
+		if in.Category != nil {
+			if err := s.needRoleTx(r, tx, "publisher", "changing a document's category"); err != nil {
+				return err
+			}
+		}
 		if d, err = s.Store.UpdateDocument(r.Context(), tx, currentWS(r).ID, id, in); err != nil {
 			return err
 		}
-		return s.audit(r, tx, "document.updated", d.Key, map[string]any{"name": d.Name, "kind": d.Kind})
+		if err := s.audit(r, tx, "document.updated", d.Key, map[string]any{"name": d.Name, "kind": d.Kind}); err != nil {
+			return err
+		}
+		if in.Category != nil {
+			return s.audit(r, tx, "document.category_changed", d.Key, map[string]any{"from": cur.Category, "to": d.Category,
+				"was_confirmed": cur.CategoryConfirmedAt != nil})
+		}
+		return nil
 	})
 	if err != nil {
 		return err
 	}
+	d.SetPublicURL(s.Cfg.PublicURL, currentWS(r).Slug)
+	httpx.JSON(w, 200, d)
+	return nil
+}
+
+// publicLink turns the public page on or off and sets its slug. A new slug
+// replaces the old address, which stops working at once.
+func (s *Server) publicLink(w http.ResponseWriter, r *http.Request) error {
+	id, err := pathUUID(r, "id", "document")
+	if err != nil {
+		return err
+	}
+	var ch store.PublicLinkChange
+	if err := httpx.Decode(r, &ch); err != nil {
+		return err
+	}
+	var d store.Document
+	err = s.tx(r, func(tx pgx.Tx) error {
+		before, after, err := s.Store.SetPublicLink(r.Context(), tx, currentWS(r).ID, id, ch)
+		if err != nil {
+			return err
+		}
+		d = after
+		if !before.PublicEnabled && after.PublicEnabled {
+			if err := s.audit(r, tx, "document.public_link_enabled", d.Key, map[string]any{"slug": *after.PublicSlug}); err != nil {
+				return err
+			}
+		}
+		if before.PublicSlug != nil && after.PublicSlug != nil && *before.PublicSlug != *after.PublicSlug {
+			if err := s.audit(r, tx, "document.public_slug_changed", d.Key,
+				map[string]any{"from": *before.PublicSlug, "to": *after.PublicSlug, "enabled": after.PublicEnabled}); err != nil {
+				return err
+			}
+		}
+		if before.PublicEnabled && !after.PublicEnabled {
+			return s.audit(r, tx, "document.public_link_disabled", d.Key, map[string]any{"slug": *after.PublicSlug})
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	d.SetPublicURL(s.Cfg.PublicURL, currentWS(r).Slug)
 	httpx.JSON(w, 200, d)
 	return nil
 }
@@ -532,6 +613,7 @@ func (s *Server) previewGate(w http.ResponseWriter, r *http.Request) error {
 	if anonymous {
 		res.Customer = ""
 	}
+	res.SetPublicURLs(s.Cfg.PublicURL, currentWS(r).Slug)
 	httpx.JSON(w, 200, res)
 	return nil
 }

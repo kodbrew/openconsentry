@@ -13,6 +13,7 @@ import (
 	"net/netip"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -38,9 +39,15 @@ type Server struct {
 	OIDC    *auth.OIDC // nil when disabled
 	// Translator holds the machine translation providers; nil or empty when none is configured.
 	Translator *translate.Service
+	// Started is when the first-run window opened (see StartFirstRun); zero means the process start.
+	Started time.Time
+	// Now returns the current time; nil means time.Now. Tests replace it.
+	Now func() time.Time
 
 	limiter         *limiter
 	translateBudget *budget
+	hasUsers        atomic.Bool // a user exists (kept once seen, for the life of the process)
+	firstRunArmed   atomic.Bool // the users table was empty at start (StartFirstRun): the first-run window applies
 }
 
 type ctxKey int
@@ -78,6 +85,8 @@ func (s *Server) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/auth/logout", s.serve(s.logout))
 	mux.HandleFunc("POST /api/auth/setup/peek", s.serve(s.peekSetup))
 	mux.HandleFunc("POST /api/auth/setup", s.serve(s.completeSetup))
+	mux.HandleFunc("GET /api/auth/first-run", s.serve(s.firstRunStatus))
+	mux.HandleFunc("POST /api/auth/first-run", s.serve(s.createFirstAdmin))
 	mux.HandleFunc("GET /auth/oidc/start", s.oidcStart)
 	mux.HandleFunc("GET /auth/oidc/callback", s.oidcCallback)
 
@@ -107,6 +116,7 @@ func (s *Server) Routes(mux *http.ServeMux) {
 	mux.Handle("PATCH /api/w/{ws}/documents/{id}", w("editor", s.updateDocument))
 	mux.Handle("POST /api/w/{ws}/documents/{id}/archive", w("publisher", s.archiveDocument))
 	mux.Handle("POST /api/w/{ws}/documents/{id}/restore", w("publisher", s.restoreDocument))
+	mux.Handle("PUT /api/w/{ws}/documents/{id}/public-link", w("publisher", s.publicLink))
 	mux.Handle("GET /api/w/{ws}/documents/{id}/versions/{n}", w("viewer", s.getVersion))
 	mux.Handle("POST /api/w/{ws}/documents/{id}/draft", w("editor", s.startDraft))
 	mux.Handle("PUT /api/w/{ws}/documents/{id}/draft", w("editor", s.saveDraft))
@@ -311,6 +321,31 @@ func (s *Server) recheckActor(r *http.Request, tx pgx.Tx) error {
 	}
 	if !store.RoleAtLeast(role, n.minRole) {
 		return apperr.Forbidden("this action needs the %s role", n.minRole)
+	}
+	return nil
+}
+
+// needRoleTx checks, under the same share locks as recheckActor, that the
+// caller has at least role in the current workspace: for a step of a request
+// that needs more than the route's own minimum.
+func (s *Server) needRoleTx(r *http.Request, tx pgx.Tx, role, what string) error {
+	u := currentUser(r)
+	super, ok, err := s.Store.LockActor(r.Context(), tx, u.ID, u.AuthEpoch)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return apperr.Unauthorized("sign in required")
+	}
+	if super {
+		return nil
+	}
+	have, err := s.Store.LockMemberRole(r.Context(), tx, currentWS(r).ID, u.ID)
+	if err != nil {
+		return err
+	}
+	if !store.RoleAtLeast(have, role) {
+		return apperr.Forbidden("%s needs the %s role", what, role)
 	}
 	return nil
 }

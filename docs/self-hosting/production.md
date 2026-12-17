@@ -123,6 +123,8 @@ services:
     image: caddy:2
     restart: unless-stopped
     depends_on: [openconsentry]
+    # These ports serve the panel to the internet. Until the first administrator exists anyone who reaches it can
+    # create it: create it over 127.0.0.1 or an SSH tunnel first (see "First administrator"), or firewall these ports.
     ports: ["80:80", "443:443"]
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
@@ -162,6 +164,10 @@ consent.example.com {
 ```
 
 Caddy gets and renews a certificate for `consent.example.com` by itself once DNS points at the host and ports 80 and 443 are open. It sets `X-Forwarded-For` to the client's address.
+
+::: warning Create the first administrator before Caddy serves the panel
+On a fresh database, create the first administrator over 127.0.0.1 or an SSH tunnel before you let the proxy route to the panel port: until it exists, anyone who reaches the panel can create it. See [First administrator](#first-administrator).
+:::
 
 ## Client IP: `OC_TRUSTED_PROXIES`
 
@@ -203,14 +209,32 @@ docker compose ps    # openconsentry should become healthy
 
 The server refuses to start while migrations are pending, which is what you want.
 
-## First superadmin
+## First administrator
 
-```sh
-docker compose exec openconsentry /openconsentry user create \
-  --email you@example.com --superadmin --password-link
-```
+There is no command for it. The first time the server starts with an empty users table, the panel shows **Create the first administrator** instead of the sign-in, for 15 minutes:
 
-It prints a one-time link (valid 7 days) like `https://consent.example.com/setup#…`. Open it and choose a password. With single sign-on only, the first SSO sign-in with that verified email claims the account; see [Connecting Authentik](./authentik). Later, `openconsentry user password-link --email …` prints a reset link.
+1. Start the stack (above).
+2. Within 15 minutes, open the panel.
+3. Enter your email, a name and a password (at least 12 characters, twice). The account is the instance administrator and is signed in right away.
+
+![The first-run setup screen](/screenshots/first-run-light.webp){.screenshot .only-light}
+![The first-run setup screen](/screenshots/first-run-dark.webp){.screenshot .only-dark}
+
+The screen works at phone width too:
+
+![The first-run setup screen on a phone](/screenshots/first-run-phone.webp){.screenshot .phone}
+
+::: warning Keep the panel private until setup is done
+Until the first administrator exists, **anyone who can reach the panel can create it.** With the Compose file above, Caddy serves the panel on the internet as soon as DNS points at the host. Either allow ports 80 and 443 only from your own address until you have created the administrator, or reach the panel privately for the setup: publish the container's port on the host's loopback only (`ports: ["127.0.0.1:8080:8080"]` on the `openconsentry` service), open an SSH tunnel (`ssh -L 8080:127.0.0.1:8080 you@host`) or use your VPN, and open http://localhost:8080. Remove the extra port afterwards.
+:::
+
+The screen works over https (as behind Caddy) and at an IP address or `localhost` over plain http. A host name over plain http is refused with *For the first setup, open the panel by its IP address or over https.*: otherwise a web page you visit during the setup could point its own name at your server and create the administrator through your browser.
+
+The window counts from the start of the process and opens only when the users table is empty at that moment. After 15 minutes the screen says *Setup timed out. Restart the container to open it again.*; `docker compose restart openconsentry` opens it for another 15 minutes. A running server never opens it again, even if every user is deleted later. With several replicas, each counts from its own start.
+
+The server logs the window at WARN when it starts (`first-run setup open until …; anyone who can reach the panel can create the first administrator`) and the creation at WARN with the new user's pseudonymous id (`u_…`) only. The email, the client IP and the user agent of the creation are kept in the audit log (`user.created`, `via: first_run`), not in the log stream. Attempts are rate-limited per client IP together with the sign-in.
+
+With single sign-on only (`OC_AUTH_LOCAL=false`) there is no setup screen: the first administrator comes from `OC_OIDC_ADMIN_GROUP`. Without that group and without an existing administrator nobody could ever become one, so the server logs an ERROR (`auth.no_admin_possible`) at start. See [Connecting Authentik](./authentik#first-admin). If the only administrator is locked out later, see [Troubleshooting and recovery](./troubleshooting#locked-out-administrator).
 
 Then follow [First run](../reference/deployment#first-run): create a workspace, set allowed origins, publish documents, build gates and create an application key.
 
