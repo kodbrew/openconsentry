@@ -71,6 +71,14 @@ See the [clickwrap guide](https://kodbrew.github.io/openconsentry/integrate/clic
 
 Each attempt times out after `timeoutMs` (default 5000). A dropped connection, a timeout or a 502/503/504 is retried once with the same idempotency key; a 4xx is never retried. Keep the timeout short: a gate check sits on your user's path.
 
+## Changes in 0.2.0
+
+Only additions; code written for 0.1.x keeps working.
+
+- Documents carry `category` and `public_url`; `DocumentCategory` has the three values.
+- `record` takes an optional `presentation` (`explicit` or `clickwrap`). A clickwrap record with a consent document throws `ConsentRequiresExplicitError`.
+- Events from `customerEvents` that were recorded with a presentation carry `presentation_method`, `action_label`, `surface`, `document_opened` and `presentation_text`.
+
 ## License
 
 Apache-2.0

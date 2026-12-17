@@ -1,0 +1,122 @@
+# Publishes the Flutter SDK (openconsentry_flutter, sdk/flutter) to pub.dev when a tag like sdk-flutter-v0.1.1 is
+# pushed. Uses pub.dev automated publishing (GitHub OIDC): no pub.dev token is stored anywhere. On pub.dev the
+# package's admin page must allow publishing from this repository, with the tag pattern sdk-flutter-v{{version}} and
+# the required environment "pub.dev".
+#
+# Two jobs: "check" checks the tag, checks that pubspec.yaml carries the tag's version, and runs the formatter check,
+# analyze, the tests and a publish dry run with a read-only token. "publish" runs only after it, in the "pub.dev"
+# environment, and is the only job with id-token: write. It runs no tests: it fetches the dependencies, gets the
+# token through dart-lang/setup-dart and publishes.
+#
+# The very first version of a package cannot come from a workflow: it is uploaded by hand (see
+# docs/development/releasing.md). Switched off until the repository variable PUB_PUBLISH_ENABLED is "true"; a tag
+# pushed while it is off publishes nothing.
+#
+# Tag pushes only, the event pub.dev's automated publishing is set up for, so there is no "Run workflow" here. A failed
+# run is repeated with "Re-run jobs" on the tag's run, which keeps the tag push as its event.
+name: Release pub.dev package
+
+on:
+  push:
+    tags: ['sdk-flutter-v*']
+
+permissions: {}
+
+concurrency:
+  group: release-pub
+  cancel-in-progress: false
+
+jobs:
+  check:
+    if: vars.PUB_PUBLISH_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: sdk/flutter
+    env:
+      TAG: ${{ github.ref_name }}
+    steps:
+      - name: Check the tag name
+        working-directory: .
+        run: |
+          [[ "$TAG" =~ ^sdk-flutter-v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "not a Flutter SDK tag: $TAG"; exit 1; }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ env.TAG }}
+          persist-credentials: false
+      # Flutter straight from its repository at a pinned release, as in ci.yml: the setup actions use unpinned
+      # actions internally, which this repository's "pin every action to a commit" rule refuses.
+      - name: Install Flutter 3.47.5
+        working-directory: ${{ runner.temp }}
+        env:
+          FLUTTER_TAG: 3.47.5
+          FLUTTER_COMMIT: 6a19cca56475dbfba1478ee68d7bd0c2ef891da1
+        run: |
+          git clone --quiet --depth 1 --branch "$FLUTTER_TAG" https://github.com/flutter/flutter.git flutter
+          test "$(git -C flutter rev-parse HEAD)" = "$FLUTTER_COMMIT"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - run: flutter --version
+      - name: Check the tag matches pubspec.yaml
+        run: |
+          want="${TAG#sdk-flutter-v}"
+          have=$(sed -n 's/^version: *\([^ ]*\) *$/\1/p' pubspec.yaml)
+          [ "$have" = "$want" ] || { echo "sdk/flutter/pubspec.yaml is '$have', tag says $want"; exit 1; }
+      - run: flutter pub get
+      - run: dart format --output=none --set-exit-if-changed .
+      - run: flutter analyze
+      - run: flutter test
+      - run: dart pub publish --dry-run
+
+  publish:
+    needs: check
+    if: vars.PUB_PUBLISH_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # The environment only accepts sdk-flutter-v* tags; see docs/development/repository.md. pub.dev also requires it.
+    environment: pub.dev
+    permissions:
+      contents: read
+      id-token: write # the pub.dev OIDC token (automated publishing)
+    defaults:
+      run:
+        working-directory: sdk/flutter
+    env:
+      TAG: ${{ github.ref_name }}
+    steps:
+      - name: Check the tag name
+        working-directory: .
+        run: |
+          [[ "$TAG" =~ ^sdk-flutter-v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "not a Flutter SDK tag: $TAG"; exit 1; }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ env.TAG }}
+          persist-credentials: false
+      - name: Install Flutter 3.47.5
+        working-directory: ${{ runner.temp }}
+        env:
+          FLUTTER_TAG: 3.47.5
+          FLUTTER_COMMIT: 6a19cca56475dbfba1478ee68d7bd0c2ef891da1
+        run: |
+          git clone --quiet --depth 1 --branch "$FLUTTER_TAG" https://github.com/flutter/flutter.git flutter
+          test "$(git -C flutter rev-parse HEAD)" = "$FLUTTER_COMMIT"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      # Downloads Flutter's own Dart SDK now, so nothing slow runs between taking the token and publishing.
+      - run: flutter --version
+      - name: Check the tag matches pubspec.yaml
+        run: |
+          want="${TAG#sdk-flutter-v}"
+          have=$(sed -n 's/^version: *\([^ ]*\) *$/\1/p' pubspec.yaml)
+          [ "$have" = "$want" ] || { echo "sdk/flutter/pubspec.yaml is '$have', tag says $want"; exit 1; }
+      - run: flutter pub get
+      # The official pub.dev way to get the token: with id-token: write, setup-dart asks GitHub for an OIDC token
+      # with the audience https://pub.dev, exports it as PUB_TOKEN and runs "dart pub token add https://pub.dev
+      # --env-var PUB_TOKEN". It also installs a Dart SDK (pinned here to the one in Flutter 3.47.5) and puts it
+      # first on PATH, so the publish step below calls Flutter's dart by its path.
+      - uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
+        with:
+          sdk: '3.13.4'
+      - name: Publish
+        run: '"$RUNNER_TEMP/flutter/bin/dart" pub publish --force'
