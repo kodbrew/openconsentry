@@ -378,6 +378,7 @@ class ReaderFrame extends StatelessWidget {
             width: 760,
             color: OcScope.of(context).surface,
             fixedHeight: true,
+            safeArea: true,
             child: child,
           )
         : child,

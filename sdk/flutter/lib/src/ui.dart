@@ -103,7 +103,28 @@ double systemTracking(
   final p = platform ?? defaultTargetPlatform;
   if (fontFamily != null) return 0;
   if (p != TargetPlatform.iOS && p != TargetPlatform.macOS) return 0;
-  return _sfTracking[size.round().clamp(12, 24)] ?? 0;
+  final t = _sfTracking[size.round().clamp(12, 24)] ?? 0;
+  // SF Pro Display (see systemDisplayFamily) gets none of the optical
+  // tracking UIKit gives it; this matches SwiftUI's width at 24 pt.
+  return size >= 20 ? t + _displayTracking : t;
+}
+
+const _displayTracking = 0.35;
+
+/// The system font's optical size on Apple platforms: SF Pro Display from 20
+/// points, as UIKit and SwiftUI pick it (narrower than SF Pro Text at the same
+/// size); null keeps the inherited family (SF Pro Text there, and elsewhere
+/// the platform's own font).
+@visibleForTesting
+String? systemDisplayFamily(
+  double size, {
+  String? fontFamily,
+  TargetPlatform? platform,
+}) {
+  final p = platform ?? defaultTargetPlatform;
+  if (fontFamily != null || size < 20) return null;
+  if (p != TargetPlatform.iOS && p != TargetPlatform.macOS) return null;
+  return 'CupertinoSystemDisplay';
 }
 
 TextStyle ocStyle(
@@ -113,7 +134,9 @@ TextStyle ocStyle(
   bool underline = false,
 }) => TextStyle(
   inherit: true,
-  fontFamily: role == TextRole.label ? monospaceFamily : t.fontFamily,
+  fontFamily: role == TextRole.label
+      ? monospaceFamily
+      : t.fontFamily ?? systemDisplayFamily(role.size),
   fontFamilyFallback: role == TextRole.label ? monospaceFallback : null,
   fontSize: role.size,
   height: role.lineHeight / role.size,
@@ -128,6 +151,20 @@ TextStyle ocStyle(
   decorationColor: color,
   leadingDistribution: TextLeadingDistribution.even,
 );
+
+/// On Apple platforms the gate's title and intro use their line height only
+/// to space the lines, as SwiftUI's `lineSpacing` does: no extra leading
+/// above the first line or below the last, so the cards below sit where they
+/// do in the native SDK. Elsewhere every line gets the full line height.
+@visibleForTesting
+TextHeightBehavior? appleTextHeight({TargetPlatform? platform}) {
+  final p = platform ?? defaultTargetPlatform;
+  if (p != TargetPlatform.iOS && p != TargetPlatform.macOS) return null;
+  return const TextHeightBehavior(
+    applyHeightToFirstAscent: false,
+    applyHeightToLastDescent: false,
+  );
+}
 
 /// A text in one of the design's roles.
 class OcText extends StatelessWidget {
@@ -152,6 +189,9 @@ class OcText extends StatelessWidget {
   Widget build(BuildContext context) => Text(
     text,
     style: ocStyle(OcScope.of(context), role, color, underline: underline),
+    textHeightBehavior: role == TextRole.gateTitle || role == TextRole.intro
+        ? appleTextHeight()
+        : null,
     textAlign: align,
     maxLines: maxLines,
     overflow: maxLines == null ? null : TextOverflow.ellipsis,
@@ -794,6 +834,7 @@ class ModalPanel extends StatelessWidget {
     required this.color,
     required this.child,
     this.fixedHeight = false,
+    this.safeArea = false,
     this.label,
   });
 
@@ -801,6 +842,10 @@ class ModalPanel extends StatelessWidget {
   final Color color;
   final Widget child;
   final bool fixedHeight;
+
+  /// Sizes and centres the panel in the safe area (the scrim still covers
+  /// the whole screen), as SwiftUI lays out the reader's modal.
+  final bool safeArea;
   final String? label;
 
   @override
@@ -808,40 +853,48 @@ class ModalPanel extends StatelessWidget {
     final t = OcScope.of(context);
     return LayoutBuilder(
       builder: (context, c) {
-        final w = math.min(width, c.maxWidth - 48);
-        final h = math.max(math.min(320.0, c.maxHeight), c.maxHeight * 0.9);
+        final pad = safeArea ? MediaQuery.paddingOf(context) : EdgeInsets.zero;
+        final maxW = c.maxWidth - pad.horizontal;
+        final maxH = c.maxHeight - pad.vertical;
+        final w = math.min(width, maxW - 48);
+        final h = math.max(math.min(320.0, maxH), maxH * 0.9);
         final radius = BorderRadius.circular(t.modalRadius);
         return Stack(
           children: [
             Positioned.fill(child: ColoredBox(color: t.scrim)),
-            Center(
-              child: Semantics(
-                scopesRoute: true,
-                namesRoute: label != null,
-                explicitChildNodes: true,
-                label: label,
-                child: Container(
-                  width: w,
-                  height: fixedHeight ? h : null,
-                  constraints: BoxConstraints(maxHeight: h),
-                  decoration: BoxDecoration(
-                    color: color,
-                    borderRadius: radius,
-                    boxShadow: modalShadow,
-                  ),
-                  foregroundDecoration: BoxDecoration(
-                    borderRadius: radius,
-                    border: Border.all(color: t.divider),
-                  ),
-                  child: ClipRRect(
-                    borderRadius: radius,
-                    child: MediaQuery.removePadding(
-                      context: context,
-                      removeTop: true,
-                      removeBottom: true,
-                      removeLeft: true,
-                      removeRight: true,
-                      child: child,
+            Positioned.fill(
+              child: Padding(
+                padding: pad,
+                child: Center(
+                  child: Semantics(
+                    scopesRoute: true,
+                    namesRoute: label != null,
+                    explicitChildNodes: true,
+                    label: label,
+                    child: Container(
+                      width: w,
+                      height: fixedHeight ? h : null,
+                      constraints: BoxConstraints(maxHeight: h),
+                      decoration: BoxDecoration(
+                        color: color,
+                        borderRadius: radius,
+                        boxShadow: modalShadow,
+                      ),
+                      foregroundDecoration: BoxDecoration(
+                        borderRadius: radius,
+                        border: Border.all(color: t.divider),
+                      ),
+                      child: ClipRRect(
+                        borderRadius: radius,
+                        child: MediaQuery.removePadding(
+                          context: context,
+                          removeTop: true,
+                          removeBottom: true,
+                          removeLeft: true,
+                          removeRight: true,
+                          child: child,
+                        ),
+                      ),
                     ),
                   ),
                 ),
