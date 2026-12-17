@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import 'theme.dart';
@@ -71,6 +72,40 @@ enum TextRole {
 const monospaceFamily = 'Menlo';
 const monospaceFallback = ['Roboto Mono', 'monospace', 'Courier New'];
 
+/// The tracking Apple's system font gets by size (points), from the SF Pro
+/// table in the Human Interface Guidelines. UIKit and SwiftUI apply it on
+/// their own; Flutter does not, so its text runs about 4 % wider than the same
+/// text in a native app.
+const _sfTracking = {
+  12: 0.0,
+  13: -0.08,
+  14: -0.15,
+  15: -0.23,
+  16: -0.31,
+  17: -0.43,
+  18: -0.44,
+  19: -0.45,
+  20: -0.45,
+  21: -0.36,
+  22: -0.26,
+  23: -0.17,
+  24: -0.07,
+};
+
+/// The system font's own tracking at [size] on Apple platforms; 0 elsewhere
+/// and for a custom font family.
+@visibleForTesting
+double systemTracking(
+  double size, {
+  String? fontFamily,
+  TargetPlatform? platform,
+}) {
+  final p = platform ?? defaultTargetPlatform;
+  if (fontFamily != null) return 0;
+  if (p != TargetPlatform.iOS && p != TargetPlatform.macOS) return 0;
+  return _sfTracking[size.round().clamp(12, 24)] ?? 0;
+}
+
 TextStyle ocStyle(
   ResolvedTheme t,
   TextRole role,
@@ -83,7 +118,11 @@ TextStyle ocStyle(
   fontSize: role.size,
   height: role.lineHeight / role.size,
   fontWeight: role.weight,
-  letterSpacing: role.tracking * role.size,
+  letterSpacing:
+      role.tracking * role.size +
+      (role == TextRole.label
+          ? 0
+          : systemTracking(role.size, fontFamily: t.fontFamily)),
   color: color,
   decoration: underline ? TextDecoration.underline : TextDecoration.none,
   decorationColor: color,
@@ -123,7 +162,7 @@ class OcText extends StatelessWidget {
 /// font.
 enum OcGlyph {
   doc(2),
-  chevron(2.2),
+  chevron(2),
   tick(3.2),
   check(2.4),
   lock(2.6),
@@ -146,11 +185,15 @@ class OcIcon extends StatelessWidget {
     super.key,
     required this.size,
     required this.color,
+    this.stroke,
   });
 
   final OcGlyph glyph;
   final double size;
   final Color color;
+
+  /// The stroke on the 24 grid; null: the glyph's own.
+  final double? stroke;
 
   @override
   Widget build(BuildContext context) {
@@ -158,7 +201,7 @@ class OcIcon extends StatelessWidget {
     return ExcludeSemantics(
       child: CustomPaint(
         size: Size.square(s),
-        painter: GlyphPainter(glyph, color),
+        painter: GlyphPainter(glyph, color, stroke: stroke),
       ),
     );
   }

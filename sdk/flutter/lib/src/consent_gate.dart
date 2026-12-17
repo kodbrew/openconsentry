@@ -695,35 +695,32 @@ class DocumentCard extends StatelessWidget {
             if (unlocked)
               Padding(
                 padding: const EdgeInsets.only(top: 4),
+                // The link at its own width, the mark on the card's right edge.
                 child: Row(
                   children: [
-                    Flexible(
-                      child: Pressable(
-                        onTap: onRead,
-                        radius: 4,
-                        builder: (context, pressed) => Opacity(
-                          opacity: pressed ? 0.7 : 1,
-                          child: ConstrainedBox(
-                            constraints: const BoxConstraints(minHeight: 48),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                OcIcon(
-                                  OcGlyph.doc,
-                                  size: 17,
-                                  color: t.accentText,
-                                ),
-                                const SizedBox(width: 8),
-                                Flexible(
-                                  child: OcText(
-                                    labels.reread,
-                                    TextRole.link,
-                                    color: t.accentText,
-                                    underline: true,
-                                  ),
-                                ),
-                              ],
-                            ),
+                    Pressable(
+                      onTap: onRead,
+                      radius: 4,
+                      builder: (context, pressed) => Opacity(
+                        opacity: pressed ? 0.7 : 1,
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(minHeight: 48),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              OcIcon(
+                                OcGlyph.doc,
+                                size: 17,
+                                color: t.accentText,
+                              ),
+                              const SizedBox(width: 8),
+                              OcText(
+                                labels.reread,
+                                TextRole.link,
+                                color: t.accentText,
+                                underline: true,
+                              ),
+                            ],
                           ),
                         ),
                       ),
@@ -736,7 +733,8 @@ class DocumentCard extends StatelessWidget {
                         children: [
                           OcIcon(
                             OcGlyph.check,
-                            size: 13,
+                            size: 18,
+                            stroke: 2,
                             color: t.secondaryText,
                           ),
                           const SizedBox(width: 6),
@@ -852,7 +850,7 @@ class ReadButton extends StatelessWidget {
             const SizedBox(width: 12),
             Expanded(child: OcText(label, TextRole.button, color: t.text)),
             const SizedBox(width: 8),
-            OcIcon(OcGlyph.chevron, size: 14, color: t.secondaryText),
+            OcIcon(OcGlyph.chevron, size: 18, color: t.secondaryText),
           ],
         ),
       ),

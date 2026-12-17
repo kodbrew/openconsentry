@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:openconsentry_flutter/openconsentry_flutter.dart';
+import 'package:openconsentry_flutter/src/consent_gate.dart';
 import 'package:openconsentry_flutter/src/reader.dart';
 import 'package:openconsentry_flutter/src/theme.dart';
 import 'package:openconsentry_flutter/src/ui.dart';
@@ -29,6 +30,7 @@ class Server {
         next = records.removeAt(0);
       }
       if (next is http.Response) return next;
+      if (next is Future<http.Response>) return next;
       return http.Response(js(next), 200);
     }),
   );
@@ -131,7 +133,7 @@ void main() {
     expect(tester.getSize(reread).height, greaterThanOrEqualTo(48));
     expect(find.text('I have read and accept this.'), findsOneWidget);
     expect(tester.widget<CheckBox>(find.byType(CheckBox)).checked, isTrue);
-    expect(find.text('All 1 required accepted'), findsOneWidget);
+    expect(find.text('1 of 1 required accepted'), findsOneWidget);
 
     await tester.tap(find.text('Continue'));
     await settle(tester);
@@ -462,7 +464,7 @@ void main() {
       find.text('Your answers were not saved. Try again.'),
       findsOneWidget,
     );
-    expect(find.text('All 1 required accepted'), findsNothing);
+    expect(find.text('1 of 1 required accepted'), findsNothing);
     await tester.tap(find.text('Continue'));
     await settle(tester);
     expect(find.text('protected'), findsOneWidget);
@@ -762,6 +764,142 @@ void main() {
       await tester.pump();
       await tester.pump();
       expect(builds, ['signup']);
+    });
+  });
+
+  group('review fixes', () {
+    Rect rectOf(WidgetTester tester, Finder f) => tester.getRect(f);
+
+    Future<void> readFirst(WidgetTester tester) async {
+      await tester.tap(find.text('Read'));
+      await settle(tester);
+      await tester.tap(find.text('Accept'));
+      await settle(tester);
+    }
+
+    for (final size in const [Size(390, 844), Size(1024, 1366)]) {
+      testWidgets('the ✓ Read mark ends at the card edge (${size.width})', (
+        tester,
+      ) async {
+        server.checks.add(gate('consent_required', pending: [doc('terms')]));
+        await pumpGate(tester, size: size);
+        await settle(tester);
+        await readFirst(tester);
+        final card = rectOf(tester, find.byType(DocumentCard));
+        final mark = rectOf(
+          tester,
+          find
+              .ancestor(of: find.text('Read'), matching: find.byType(Row))
+              .first,
+        );
+        // 16 padding inside the 1 px border.
+        expect(mark.right, closeTo(card.right - 17, 0.5));
+      });
+    }
+
+    testWidgets('while saving, Continue keeps the accent and its label', (
+      tester,
+    ) async {
+      final answer = Completer<http.Response>();
+      server.checks.add(gate('consent_required', pending: [doc('terms')]));
+      server.records.add(answer.future);
+      await pumpGate(tester);
+      await settle(tester);
+      await readFirst(tester);
+      await tester.tap(find.text('Continue'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+
+      final t = resolveTheme(null, null, Brightness.light, warn: false);
+      final deco =
+          tester
+                  .widget<DecoratedBox>(
+                    find
+                        .ancestor(
+                          of: find.text('Saving…'),
+                          matching: find.byType(DecoratedBox),
+                        )
+                        .first,
+                  )
+                  .decoration
+              as BoxDecoration;
+      expect(deco.color, t.accent);
+      expect(
+        tester.widget<Text>(find.text('Saving…')).style!.color,
+        t.accentForeground,
+      );
+      expect(find.byType(Spinner), findsOneWidget);
+      await tester.tap(find.text('Saving…'));
+      await tester.pump();
+      expect(server.recorded, hasLength(1), reason: 'input is blocked');
+
+      answer.complete(http.Response(js(receipt(gate: gate('allow'))), 200));
+      await settle(tester);
+      expect(find.text('protected'), findsOneWidget);
+    });
+
+    testWidgets('on wide screens the reader puts Accept on the right', (
+      tester,
+    ) async {
+      server.checks.add(gate('consent_required', pending: [doc('terms')]));
+      await pumpGate(tester, size: const Size(1024, 1366));
+      await settle(tester);
+      await tester.tap(find.text('Read'));
+      await settle(tester);
+      final panel = rectOf(
+        tester,
+        find
+            .ancestor(of: find.text('Close'), matching: find.byType(ClipRRect))
+            .first,
+      );
+      final button = rectOf(
+        tester,
+        find
+            .ancestor(of: find.text('Accept'), matching: find.byType(Pressable))
+            .first,
+      );
+      expect(button.width, lessThan(panel.width / 2));
+      expect(button.width, greaterThanOrEqualTo(220));
+      expect(button.right, closeTo(panel.right - 28, 0.5));
+    });
+
+    test('the progress line counts, also when all are accepted', () {
+      expect(ConsentLabels.en.progressLine(1, 2), '1 of 2 required accepted');
+      expect(ConsentLabels.en.progressLine(2, 2), '2 of 2 required accepted');
+      expect(
+        ConsentLabels.tr.progressLine(2, 2),
+        '2 zorunlu metinden 2 tanesi kabul edildi',
+      );
+    });
+
+    test('Turkish evidence wording says kabul', () {
+      expect(
+        ConsentLabels.tr.intro,
+        'Lütfen aşağıdaki metinleri okuyup kabul edin.',
+      );
+      expect(
+        ConsentLabels.tr.versionLine(4, 3),
+        'SÜRÜM 4 · V3 KABUL EDİLMİŞTİ',
+      );
+      for (final s in [
+        ConsentLabels.tr.intro,
+        ConsentLabels.tr.scrollToEnd,
+        ConsentLabels.tr.acceptedVersion,
+        ConsentLabels.tr.emptyTitle,
+        ConsentLabels.tr.emptyMessage,
+      ]) {
+        expect(s.toLowerCase(), isNot(contains('onay')));
+      }
+    });
+
+    test('the system font gets its tracking on Apple platforms only', () {
+      expect(systemTracking(16, platform: TargetPlatform.iOS), -0.31);
+      expect(systemTracking(17, platform: TargetPlatform.macOS), -0.43);
+      expect(systemTracking(16, platform: TargetPlatform.android), 0);
+      expect(
+        systemTracking(16, platform: TargetPlatform.iOS, fontFamily: 'Plex'),
+        0,
+      );
     });
   });
 }

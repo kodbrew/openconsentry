@@ -171,19 +171,30 @@ class _ReaderScreenState extends State<ReaderScreen> {
                 ),
               ),
               if (gate != null && doc != null && !empty)
-                FooterBar(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 20,
-                    vertical: 12,
-                  ),
-                  child: PrimaryButton(
-                    label: canAccept
-                        ? labels.acceptAndClose
-                        : labels.scrollToEnd,
-                    icon: canAccept ? OcGlyph.check : null,
-                    disabled: !canAccept,
-                    onTap: gate.onAccept,
-                  ),
+                // Full width on phones; in the modal, label-sized on the right.
+                LayoutBuilder(
+                  builder: (context, c) {
+                    final wide = isWide(c.maxWidth);
+                    return FooterBar(
+                      padding: EdgeInsets.symmetric(
+                        horizontal: wide ? 28 : 20,
+                        vertical: wide ? 16 : 12,
+                      ),
+                      child: Align(
+                        alignment: AlignmentDirectional.centerEnd,
+                        child: PrimaryButton(
+                          label: canAccept
+                              ? labels.acceptAndClose
+                              : labels.scrollToEnd,
+                          icon: canAccept ? OcGlyph.check : null,
+                          disabled: !canAccept,
+                          fullWidth: !wide,
+                          minWidth: wide ? 220 : 0,
+                          onTap: gate.onAccept,
+                        ),
+                      ),
+                    );
+                  },
                 ),
             ],
           ),

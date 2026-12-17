@@ -90,21 +90,22 @@ void main() {
     String key,
     String title, {
     bool required = true,
+    int version = 1,
     int? accepted,
   }) => {
     ...doc(key, required: required),
     'title': title,
-    'version': accepted == null ? 1 : accepted + 1,
+    'version': version,
     'accepted_version': accepted,
   };
 
   Map<String, dynamic> twoAndOne({bool scroll = false}) => gate(
     'consent_required',
     pending: [
-      titled('terms', 'Terms of Service', accepted: 3),
-      titled('privacy', 'Privacy Policy'),
+      titled('terms', 'Terms of Use', version: 3),
+      titled('privacy', 'Privacy Notice', version: 4, accepted: 3),
     ],
-    optional: [titled('news', 'Product news by email', required: false)],
+    optional: [titled('marketing', 'Marketing emails', required: false)],
     extra: {'require_scroll_to_end': scroll},
   );
 
@@ -112,13 +113,17 @@ void main() {
     ...gate(
       'consent_required',
       pending: [
-        titled('terms', 'Kullanım Koşulları', accepted: 3),
+        titled('terms', 'Kullanım Koşulları', version: 3),
         titled(
-          'kvkk',
+          'privacy',
           'Kişisel Verilerin İşlenmesine İlişkin Aydınlatma Metni',
+          version: 4,
+          accepted: 3,
         ),
       ],
-      optional: [titled('news', 'E-posta ile ürün haberleri', required: false)],
+      optional: [
+        titled('marketing', 'Ticari elektronik ileti izni', required: false),
+      ],
     ),
     'language': 'tr',
   };
@@ -354,7 +359,7 @@ void main() {
             child: TextButton(
               onPressed: () => openDocument(
                 context,
-                client([titled('terms', 'Terms of Service')]),
+                client([titled('terms', 'Terms of Use', version: 3)]),
                 'terms',
               ),
               child: const Text('open'),
