@@ -156,7 +156,10 @@ accounts that already have a password or a sign-in are linked only with
 `OC_OIDC_LINK_EXISTING=true`. Linking removes the password. With
 `OC_OIDC_AUTO_CREATE=true` unknown identities get an account without
 workspaces. `OC_OIDC_ADMIN_GROUP`, when set, is authoritative for superadmin.
-The first superadmin is created with `openconsentry user create --superadmin`.
+The first superadmin is created on the panel's first-run setup screen: only
+while the users table is empty, within 15 minutes of the process start, over
+https or at an IP-literal or `localhost` host (against DNS rebinding), and
+under an advisory lock so that exactly one is created.
 
 Password links are one-time, valid for 7 days, and carry the token in the URL
 fragment so it never reaches access logs or traces. Setting or clearing a

@@ -8,9 +8,11 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"net/http"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
@@ -50,10 +52,13 @@ const (
 
 // DocumentView is a document version as shown to an end user.
 type DocumentView struct {
-	Document    string    `json:"document"`
-	DocumentID  uuid.UUID `json:"document_id"`
-	Name        string    `json:"name"`
-	Kind        string    `json:"kind"`
+	Document   string    `json:"document"`
+	DocumentID uuid.UUID `json:"document_id"`
+	Name       string    `json:"name"`
+	Kind       string    `json:"kind"`
+	// Category is consent, contract or notice: whether the document may be
+	// accepted through clickwrap.
+	Category    string    `json:"category"`
 	Required    bool      `json:"required"`
 	Status      string    `json:"status"`
 	VersionID   uuid.UUID `json:"version_id"`
@@ -70,6 +75,20 @@ type DocumentView struct {
 	SHA256      string    `json:"sha256"`
 	// AcceptedVersion is the version the customer last accepted, if any.
 	AcceptedVersion *int `json:"accepted_version,omitempty"`
+	// PublicURL is the document's public page, or null when its public link
+	// is off. Filled by the HTTP layer (SetPublicURLs), which knows the base.
+	PublicURL  *string `json:"public_url"`
+	publicSlug *string
+}
+
+// SetPublicURL fills PublicURL from base (OC_PUBLIC_URL) and the workspace's
+// slug. With no base it stays null.
+func (v *DocumentView) SetPublicURL(base, workspaceSlug string) {
+	v.PublicURL = nil
+	if v.publicSlug != nil && base != "" {
+		u := base + store.PublicPath(workspaceSlug, *v.publicSlug)
+		v.PublicURL = &u
+	}
 }
 
 // GateResult is the answer to a gate check.
@@ -83,6 +102,15 @@ type GateResult struct {
 	OptionalPending []DocumentView `json:"optional_pending"`
 	Documents       []DocumentView `json:"documents"`
 	CheckedAt       time.Time      `json:"checked_at"`
+}
+
+// SetPublicURLs fills public_url on every document of the result.
+func (g *GateResult) SetPublicURLs(base, workspaceSlug string) {
+	for _, l := range [][]DocumentView{g.Pending, g.OptionalPending, g.Documents} {
+		for i := range l {
+			l[i].SetPublicURL(base, workspaceSlug)
+		}
+	}
 }
 
 // resolvedDoc is a document with its current version and the content in the requested language.
@@ -123,7 +151,8 @@ func (s *Service) resolveAt(ctx context.Context, q store.Q, ws store.Workspace, 
 
 func view(r resolvedDoc, required bool, status string, withBody bool) DocumentView {
 	v := DocumentView{
-		Document: r.doc.Key, DocumentID: r.doc.ID, Name: r.doc.Name, Kind: r.doc.Kind, Required: required, Status: status,
+		Document: r.doc.Key, DocumentID: r.doc.ID, Name: r.doc.Name, Kind: r.doc.Kind, Category: r.doc.Category,
+		Required: required, Status: status, publicSlug: r.doc.PublicSlugIfOn(),
 		VersionID: r.version.ID, Version: r.version.Number, EffectiveAt: *r.version.EffectiveAt,
 		PublishedAt: *r.version.PublishedAt, Backdated: r.version.Backdated,
 		Language: r.content.Language, Title: r.content.Title, SHA256: r.content.SHA256,
@@ -200,19 +229,7 @@ func (s *Service) checkGate(ctx context.Context, q store.Q, sc Scope, gateKey, e
 		if err != nil {
 			return GateResult{}, err
 		}
-		status := StatusMissing
-		switch {
-		case action == "accepted" && versionID == r.version.ID:
-			status = StatusAccepted
-		case action == "accepted":
-			status = StatusOutdated
-		case action == "declined" && versionID == r.version.ID:
-			status = StatusDeclined
-		case action == "declined":
-			status = StatusMissing // declined an older version: ask about the new one
-		case action == "withdrawn":
-			status = StatusWithdrawn
-		}
+		status := statusOf(action, versionID, r.version.ID)
 		dv := view(r, gd.Required, status, false)
 		if action == "accepted" {
 			n := 0
@@ -241,6 +258,98 @@ func (s *Service) checkGate(ctx context.Context, q store.Q, sc Scope, gateKey, e
 	return res, nil
 }
 
+// statusOf is a customer's status for a document whose version in effect is
+// current, from their latest decision (action and version).
+func statusOf(action string, versionID, current uuid.UUID) string {
+	switch {
+	case action == "accepted" && versionID == current:
+		return StatusAccepted
+	case action == "accepted":
+		return StatusOutdated
+	case action == "declined" && versionID == current:
+		return StatusDeclined
+	case action == "withdrawn":
+		return StatusWithdrawn
+	}
+	return StatusMissing // nothing yet, or declined an older version: ask about the new one
+}
+
+// VersionInfo is one version of a document that has taken effect.
+type VersionInfo struct {
+	Version     int       `json:"version"`
+	EffectiveAt time.Time `json:"effective_at"`
+	Languages   []string  `json:"languages"`
+}
+
+// ClientDocument is a document as an app reads it for its own reader: the
+// version asked for (or the one in effect) with its text, and every version
+// that has taken effect, newest first.
+type ClientDocument struct {
+	DocumentView
+	Versions []VersionInfo `json:"versions"`
+}
+
+// Document reads a document of the scope's workspace for a customer: the
+// version in effect now, or version n (> 0) if it has taken effect, in lang
+// or the default language. Archived documents, drafts and scheduled versions
+// are not found. Status and AcceptedVersion describe the customer's decision
+// about the version in effect; Required is false, since no gate is involved.
+func (s *Service) Document(ctx context.Context, sc Scope, cust store.Customer, key string, n int, lang string) (ClientDocument, error) {
+	var out ClientDocument
+	err := s.Store.Snapshot(ctx, func(tx pgx.Tx) error {
+		d, err := s.Store.DocumentByKey(ctx, tx, sc.Workspace.ID, key)
+		if err != nil {
+			return err
+		}
+		if d.ArchivedAt != nil {
+			return apperr.NotFound("document")
+		}
+		vs, err := s.Store.EffectiveVersions(ctx, tx, d.ID, s.Store.Now())
+		if err != nil {
+			return err
+		}
+		if len(vs) == 0 {
+			return apperr.NotFound("document")
+		}
+		shown := vs[0]
+		if n != 0 {
+			found := false
+			for _, v := range vs {
+				if v.Number == n {
+					shown, found = v, true
+				}
+			}
+			if !found {
+				return apperr.NotFound("version")
+			}
+		}
+		cs, err := s.Store.Contents(ctx, tx, shown.ID)
+		if err != nil {
+			return err
+		}
+		c, ok := store.PickContent(cs, NormalizeLanguage(sc.Workspace, lang), sc.Workspace.DefaultLanguage)
+		if !ok {
+			return apperr.NotFound("document")
+		}
+		action, versionID, _, err := s.Store.LatestDecision(ctx, tx, cust.ID, d.ID)
+		if err != nil {
+			return err
+		}
+		out.DocumentView = view(resolvedDoc{doc: d, version: shown, content: c}, false, statusOf(action, versionID, vs[0].ID), true)
+		if action == "accepted" {
+			if v, err := s.Store.VersionByID(ctx, tx, d.ID, versionID); err == nil {
+				out.AcceptedVersion = &v.Number
+			}
+		}
+		out.Versions = make([]VersionInfo, len(vs))
+		for i, v := range vs {
+			out.Versions[i] = VersionInfo{Version: v.Number, EffectiveAt: *v.EffectiveAt, Languages: v.Languages}
+		}
+		return nil
+	})
+	return out, err
+}
+
 // DecisionInput is one decision in a record request.
 type DecisionInput struct {
 	Document  string    `json:"document"`
@@ -259,6 +368,69 @@ type RecordInput struct {
 	IP             string          `json:"ip"`
 	UserAgent      string          `json:"user_agent"`
 	Metadata       json.RawMessage `json:"metadata"`
+	// Presentation says how the app presented the decisions. Optional:
+	// without it nothing about the presentation is stored. (omitempty keeps
+	// the idempotency fingerprint of requests without it as it was.)
+	Presentation *Presentation `json:"presentation,omitempty"`
+}
+
+// Presentation is how the app presented the decisions of one request.
+type Presentation struct {
+	// Method is explicit (the customer decided about the documents
+	// themselves) or clickwrap (they accepted them with the button that
+	// completes an action, such as "Buy").
+	Method string `json:"method"`
+	// ActionLabel is the button's label as the customer saw it, at most 80
+	// characters. Required for clickwrap.
+	ActionLabel string `json:"action_label"`
+	// Surface names where the button was, such as "paywall": at most 40 of
+	// a-z, 0-9, _ and -.
+	Surface string `json:"surface"`
+	// OpenedDocuments lists the keys of the documents the customer opened;
+	// each must be one of the request's decisions.
+	OpenedDocuments []string `json:"opened_documents"`
+}
+
+var surfaceRe = regexp.MustCompile(`^[a-z0-9_-]{0,40}$`)
+
+// check validates a presentation against the request's decisions and returns
+// the set of opened documents.
+func (p *Presentation) check(decisions []DecisionInput) (map[string]bool, error) {
+	switch p.Method {
+	case store.PresentationExplicit, store.PresentationClickwrap:
+	default:
+		return nil, apperr.Invalid("presentation.method must be explicit or clickwrap")
+	}
+	if !storableText(p.ActionLabel) || utf8.RuneCountInString(p.ActionLabel) > 80 ||
+		strings.IndexFunc(p.ActionLabel, unicode.IsControl) >= 0 || strings.TrimSpace(p.ActionLabel) != p.ActionLabel {
+		return nil, apperr.Invalid("presentation.action_label must be at most 80 characters of text, without control characters or surrounding spaces")
+	}
+	if p.Method == store.PresentationClickwrap && p.ActionLabel == "" {
+		return nil, apperr.Invalid("presentation.action_label is required for clickwrap: the label of the button the customer pressed")
+	}
+	if !surfaceRe.MatchString(p.Surface) {
+		return nil, apperr.Invalid("presentation.surface must be at most 40 of a-z, 0-9, _ and -")
+	}
+	inRequest := map[string]bool{}
+	for _, d := range decisions {
+		inRequest[d.Document] = true
+	}
+	opened := map[string]bool{}
+	for _, k := range p.OpenedDocuments {
+		if !inRequest[k] {
+			return nil, apperr.Invalid("presentation.opened_documents may name only documents of this request's decisions").With("document", k)
+		}
+		opened[k] = true
+	}
+	if p.Method == store.PresentationClickwrap {
+		for _, d := range decisions {
+			if d.Action != "accept" {
+				return nil, apperr.Invalid("clickwrap records acceptances only; ask about %q separately to record a decline", d.Document).
+					With("document", d.Document)
+			}
+		}
+	}
+	return opened, nil
 }
 
 // Receipt is the result of recording.
@@ -345,6 +517,12 @@ func (s *Service) Record(ctx context.Context, sc Scope, in RecordInput, source s
 		}
 		seenDoc[d.Document] = true
 	}
+	var opened map[string]bool
+	if in.Presentation != nil {
+		if opened, err = in.Presentation.check(in.Decisions); err != nil {
+			return Receipt{}, err
+		}
+	}
 	lang := NormalizeLanguage(sc.Workspace, in.Language)
 	fp := in
 	fp.IP, fp.UserAgent = "", ""
@@ -400,6 +578,21 @@ func (s *Service) Record(ctx context.Context, sc Scope, in RecordInput, source s
 			}
 			docs[i] = doc
 		}
+		// Consent is never accepted with clickwrap: only contracts and
+		// notices may be.
+		if p := in.Presentation; p != nil && p.Method == store.PresentationClickwrap {
+			var explicit []string
+			for _, doc := range docs {
+				if doc.Category != store.CategoryContract && doc.Category != store.CategoryNotice {
+					explicit = append(explicit, doc.Key)
+				}
+			}
+			if len(explicit) > 0 {
+				return apperr.New(http.StatusUnprocessableEntity, "consent_requires_explicit",
+					"%s cannot be accepted with clickwrap: consent needs its own explicit decision", strings.Join(explicit, ", ")).
+					With("documents", explicit)
+			}
+		}
 		// Lock the documents, in id order, so a concurrent publication is
 		// ordered before or after this check.
 		locked := make([]uuid.UUID, len(docs))
@@ -436,11 +629,16 @@ func (s *Service) Record(ctx context.Context, sc Scope, in RecordInput, source s
 			if d.Action == "decline" {
 				action = "declined"
 			}
-			news = append(news, store.NewEvent{
-				Customer: cust, DocumentID: doc.ID, DocumentKey: doc.Key, VersionID: r.version.ID, VersionNumber: r.version.Number,
+			ne := store.NewEvent{
+				Customer: cust, DocumentID: doc.ID, DocumentKey: doc.Key, DocumentName: doc.Name, VersionID: r.version.ID, VersionNumber: r.version.Number,
 				Language: r.content.Language, SHA256: sum, Action: action, GateKey: in.Gate, Source: source,
 				IP: clipText(in.IP, 64), UserAgent: clipText(in.UserAgent, 512), Metadata: md,
-			})
+			}
+			if p := in.Presentation; p != nil {
+				ne.Presentation = &store.Presentation{Method: p.Method, ActionLabel: p.ActionLabel, Surface: p.Surface,
+					DocumentOpened: opened[doc.Key]}
+			}
+			news = append(news, ne)
 		}
 		evs, err := s.Store.AppendEventsAt(ctx, tx, sc.Workspace.ID, sc.Mode, at, news)
 		if err != nil {
@@ -539,7 +737,7 @@ func (s *Service) Withdraw(ctx context.Context, sc Scope, in WithdrawInput, sour
 		}
 		sum, _ := hex.DecodeString(accepted.SHA256)
 		evs, err := s.Store.AppendEvents(ctx, tx, sc.Workspace.ID, sc.Mode, []store.NewEvent{{
-			Customer: cust, DocumentID: doc.ID, DocumentKey: doc.Key, VersionID: versionID, VersionNumber: accepted.VersionNumber,
+			Customer: cust, DocumentID: doc.ID, DocumentKey: doc.Key, DocumentName: doc.Name, VersionID: versionID, VersionNumber: accepted.VersionNumber,
 			Language: accepted.Language, SHA256: sum, Action: "withdrawn", Source: source,
 			IP: clipText(in.IP, 64), UserAgent: clipText(in.UserAgent, 512), Metadata: md,
 		}})

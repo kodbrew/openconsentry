@@ -1,5 +1,7 @@
 # OpenConsentry Go SDK
 
+[![Go Reference](https://pkg.go.dev/badge/github.com/kodbrew/openconsentry/sdk/go.svg)](https://pkg.go.dev/github.com/kodbrew/openconsentry/sdk/go)
+
 ```sh
 go get github.com/kodbrew/openconsentry/sdk/go
 ```

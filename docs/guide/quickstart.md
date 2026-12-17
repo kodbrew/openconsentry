@@ -9,7 +9,7 @@ git clone https://github.com/kodbrew/openconsentry
 cd openconsentry
 docker compose up -d --wait        # PostgreSQL on 127.0.0.1:5453
 docker build -t openconsentry .
-docker run -d --name openconsentry -p 8080:8080 \
+docker run -d --name openconsentry -p 127.0.0.1:8080:8080 \
   -e OC_DATABASE_URL='postgres://openconsentry:openconsentry@host.docker.internal:5453/openconsentry?sslmode=disable' \
   -e OC_TOMBSTONE_KEY="$(openssl rand -hex 32)" \
   -e OC_AUTO_MIGRATE=true \
@@ -20,13 +20,18 @@ docker run -d --name openconsentry -p 8080:8080 \
 
 On Linux, add `--add-host=host.docker.internal:host-gateway` to `docker run`.
 
-## 2. Create the first admin
+## 2. Create the first administrator
 
-```sh
-docker exec openconsentry /openconsentry user create --email you@example.com --superadmin --password-link
-```
+Within 15 minutes of starting the server, open http://localhost:8080. A server without users shows **Create the first administrator** instead of the sign-in: enter your email, a name and a password of at least 12 characters, twice. The account is the instance administrator and is signed in right away. There is no command to run and nothing to copy from the logs.
 
-Open the printed link, choose a password, and sign in at http://localhost:8080.
+![The first-run setup screen](/screenshots/first-run-light.webp){.screenshot .only-light}
+![The first-run setup screen](/screenshots/first-run-dark.webp){.screenshot .only-dark}
+
+::: warning Keep the port private until setup is done
+Until the first administrator exists, anyone who can reach the panel's port can create it. The `docker run` above publishes the port on `127.0.0.1` only, so only your own machine can. On a server, keep the port private the same way (bound to 127.0.0.1, or reached through a VPN, an SSH tunnel or a firewall rule that admits only you) until you have created the administrator.
+:::
+
+If you open the panel later than 15 minutes after the start, it says *Setup timed out. Restart the container to open it again.* Run `docker restart openconsentry` and reload the page. More in [troubleshooting](../self-hosting/troubleshooting#setup-timed-out).
 
 ## 3. Set up a workspace
 
