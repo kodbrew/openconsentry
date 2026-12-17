@@ -16,22 +16,37 @@ A ruleset (`master`) applies to the default branch:
 | Signed commits | Required. Squash merges made on GitHub are signed by GitHub |
 | Bypass | Repository admins, only through a pull request. That is how the maintainer merges their own pull requests, since GitHub does not allow approving your own |
 
-The required status checks are `go`, `js` and `image`. Newer checks (lint, vulnerabilities, secrets, workflow audit) become required once they have passed on `master`.
+The required status checks are `go`, `js`, `image`, `kotlin`, `android`, `flutter`, `swift`, `Go lint (staticcheck)`, `Go vulnerabilities (govulncheck)`, `Secret scan (gitleaks)` and `Kodbrew CLA`. A newer check becomes required once it has passed on `master`.
 
 Merged branches are deleted automatically.
 
 ## Release tags
 
-A second ruleset (`release tags`) covers `v*`, `sdk-js-v*` and `sdk/go/v*`. Only admins can create these tags, and nobody can move or delete them. Each tag starts its release workflow; see [Releasing](./releasing).
+A second ruleset (`release tags`) covers these tags. Creating, updating and deleting them is restricted, and so are force pushes; only repository admins bypass the rules, so only an admin can create a release tag, and nobody can move or delete one.
+
+| Tag | Release |
+|---|---|
+| `v*` | The server image (`release-image.yml`) and the documentation site (`docs.yml`) |
+| `sdk/go/v*` | The Go SDK (`release-go.yml`) |
+| `sdk-js-v*` | The npm packages (`release-npm.yml`) |
+| `sdk-kotlin-v*` | The Kotlin and Android libraries on Maven Central (`release-maven.yml`) |
+| `sdk-flutter-v*` | The Flutter package on pub.dev (`release-pub.yml`) |
+
+`sdk-swift-v*`, the marker tag of a Swift release, is not in the ruleset yet; add it before the first such tag. The Swift package itself is tagged in `kodbrew/openconsentry-swift`. See [Releasing](./releasing).
 
 The publishing jobs run in GitHub environments that accept only their own refs:
 
-| Environment | Accepts | Used by |
-|---|---|---|
-| `ghcr` | tags `v*` | `release-image.yml` (the server image) |
-| `npm` | tags `sdk-js-v*`, and `master` for a manual rerun of a failed release | `release-npm.yml` |
+| Environment | Accepts | Secrets | Used by |
+|---|---|---|---|
+| `ghcr` | tags `v*` | none | `release-image.yml` (the server image) |
+| `npm` | tags `sdk-js-v*`, and `master` for a manual rerun of a failed release | none | `release-npm.yml` |
+| `maven` | tags `sdk-kotlin-v*` | `MAVEN_CENTRAL_USERNAME`, `MAVEN_CENTRAL_PASSWORD`, `MAVEN_SIGNING_KEY`, `MAVEN_SIGNING_KEY_PASSWORD` | `release-maven.yml` |
+| `pub.dev` | tags `sdk-flutter-v*` | none | `release-pub.yml` |
+| `github-pages` | tags `v*`, and `master` | none | `docs.yml` (the deploy job) |
 
-There is no required reviewer on the environments: the admin-only tags are the gate. npm publishing uses trusted publishing (OIDC), and the image is pushed with the workflow's own token, so no long-lived registry token is stored.
+There is no required reviewer on the environments: the admin-only tags are the gate. npm and pub.dev publishing use OIDC tokens and the image is pushed with the workflow's own token, so no long-lived token is stored for them. The Maven Central upload uses a Central Portal user token: that token and the signing key are secrets of the `maven` environment only, so no other job can read them, and a manual rerun of a Maven release starts from the tag, not from `master`.
+
+Each publishing workflow is switched off until its repository variable is `true`: `IMAGE_PUBLISH_ENABLED`, `NPM_PUBLISH_ENABLED`, `MAVEN_PUBLISH_ENABLED`, `PUB_PUBLISH_ENABLED`, and `PAGES_ENABLED` for the documentation site.
 
 ## GitHub Actions
 
@@ -44,7 +59,7 @@ There is no required reviewer on the environments: the admin-only tags are the g
 
 | Check | Workflow | What it does |
 |---|---|---|
-| `go`, `js`, `image` | `ci.yml` | Go and SDK tests, the panel build, the Docker build |
+| `go`, `js`, `image`, `kotlin`, `android`, `flutter`, `swift` | `ci.yml` | Go and SDK tests, the panel build, the Docker build, the Kotlin, Android, Flutter and Swift builds and tests |
 | Go lint (staticcheck) | `ci.yml` | `make lint` |
 | Go vulnerabilities (govulncheck) | `ci.yml` | `make vulncheck`; fails only on a vulnerability the code calls |
 | Secret scan (gitleaks) | `ci.yml` | Scans the commits of a pull request or push |
