@@ -46,6 +46,22 @@ cd sdk/go && go vet ./... && go test -race -count=1 ./...
 
 They use a fake HTTP server and need no database.
 
+## Kotlin SDK tests
+
+`sdk/kotlin` is a separate Gradle build. It needs JDK 17 or newer to build; the library itself targets Java 11:
+
+```sh
+cd sdk/kotlin && ./gradlew build
+```
+
+The tests run against a local stub HTTP server and need no database. They cover request shapes, retries, timeouts, the client token refresh, and use from Java. `E2eTest` talks to a real server and is **skipped** unless `OC_E2E_URL` and `OC_E2E_KEY` are set, like the Node test below.
+
+The Android module (`sdk/kotlin/android`) is part of the same build when an Android SDK is found (`ANDROID_HOME`, `ANDROID_SDK_ROOT` or `sdk.dir` in `local.properties`); `-Popenconsentry.jvmOnly=true` leaves it out. Its unit tests run on the JVM, with no emulator, and cover the gate's state holder and the reader's link rules. Animal Sniffer checks that the core uses only what Android 7.0 (API 24) has:
+
+```sh
+cd sdk/kotlin && ./gradlew :animalsnifferMain :android:assembleRelease :android:testDebugUnitTest :android:lintRelease
+```
+
 ## JavaScript tests
 
 ```sh
@@ -80,6 +96,8 @@ Playwright starts the example backend (port 5198) and Vite (port 5199) itself. I
 | `go` | PostgreSQL 17 service, `go vet ./...`, `gofmt` check, `go test -race -count=1 ./...`, then vet and test in `sdk/go` |
 | `js` | Node 24, `npm ci`, `npx tsc -b web`, build the panel, test the Node, React and React Native SDKs |
 | `image` | `docker build` of the image |
+| `kotlin` | Temurin 21, `./gradlew -Popenconsentry.jvmOnly=true build test` in `sdk/kotlin` (the core alone) |
+| `android` | Temurin 21 and the runner's Android SDK: Animal Sniffer on the core, then build, unit tests and lint of `sdk/kotlin/android` |
 
 Run `make check` and `make test` before you push; they cover the same ground.
 
