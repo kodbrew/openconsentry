@@ -1,6 +1,7 @@
 import { createRootRoute, createRoute, createRouter, Outlet, redirect } from '@tanstack/react-router'
 import { AuthGate } from './components/shell'
 import { LoginPage, SetupPage } from './routes/auth'
+import { FirstRunPage } from './routes/first-run'
 import { HomePage } from './routes/home'
 import { AccountPage } from './routes/account'
 import { AdminPage } from './routes/admin'
@@ -27,6 +28,7 @@ const login = createRoute({
   component: LoginPage,
 })
 const setup = createRoute({ getParentRoute: () => root, path: '/setup', component: SetupPage })
+const firstRun = createRoute({ getParentRoute: () => root, path: '/first-run', component: FirstRunPage })
 
 const app = createRoute({ getParentRoute: () => root, id: 'app', component: AuthGate })
 const home = createRoute({ getParentRoute: () => app, path: '/', component: HomePage })
@@ -90,6 +92,7 @@ const notFound = createRoute({
 const tree = root.addChildren([
   login,
   setup,
+  firstRun,
   app.addChildren([
     home,
     account,

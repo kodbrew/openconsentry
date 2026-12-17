@@ -62,6 +62,11 @@ func (s *Store) CreateUser(ctx context.Context, q Q, email, name, passwordHash s
 	if passwordHash != "" {
 		ph = passwordHash
 	}
+	// Shared with every other user creation, exclusive for the first administrator (CreateFirstAdmin): a user created
+	// in parallel by another path (single sign-on, say) is committed before the first-run check looks at the table.
+	if _, err := q.Exec(ctx, `SELECT pg_advisory_xact_lock_shared($1)`, firstAdminLockID); err != nil {
+		return User{}, err
+	}
 	u, err := scanUser(q.QueryRow(ctx, `INSERT INTO users (email, name, password_hash, is_superadmin)
 		VALUES ($1, $2, $3, $4) RETURNING `+userCols, email, strings.TrimSpace(name), ph, superadmin))
 	if isUnique(err) {
@@ -71,6 +76,49 @@ func (s *Store) CreateUser(ctx context.Context, q Q, email, name, passwordHash s
 		return User{}, apperr.Invalid("email or name is not valid")
 	}
 	return u, err
+}
+
+// firstAdminLockID is the advisory lock key that serializes the creation of the first administrator.
+const firstAdminLockID int64 = 0x6f635f6669727374 // "oc_first"
+
+// HasUsers reports whether any user exists; none means the panel offers its first-run setup.
+func (s *Store) HasUsers(ctx context.Context, q Q) (bool, error) {
+	var exists bool
+	err := q.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM users)`).Scan(&exists)
+	return exists, err
+}
+
+// HasActiveSuperadmin reports whether an instance administrator exists that is not disabled.
+func (s *Store) HasActiveSuperadmin(ctx context.Context, q Q) (bool, error) {
+	var exists bool
+	err := q.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE is_superadmin AND disabled_at IS NULL)`).Scan(&exists)
+	return exists, err
+}
+
+// CreateFirstAdmin creates the first user, an instance administrator, only while there is no user at all. It takes a
+// transaction-scoped advisory lock and then checks that the users table is still empty, so of two parallel calls one
+// creates the administrator and the other gets the already_set_up conflict. tx must be a READ COMMITTED transaction
+// (Store.Tx): the check after the lock then sees a user the other call committed. The lock is held until tx ends, so
+// what the caller writes with the user (its audit row, its session) commits before another call looks.
+func (s *Store) CreateFirstAdmin(ctx context.Context, tx pgx.Tx, email, name, passwordHash string) (User, error) {
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, firstAdminLockID); err != nil {
+		return User{}, err
+	}
+	// READ COMMITTED: this statement takes a fresh snapshot after the lock, so it sees a user the lock's previous
+	// holder committed.
+	exists, err := s.HasUsers(ctx, tx)
+	if err != nil {
+		return User{}, err
+	}
+	if exists {
+		return User{}, ErrAlreadySetUp()
+	}
+	return s.CreateUser(ctx, tx, email, name, passwordHash, true)
+}
+
+// ErrAlreadySetUp is the answer to a first-run setup once a user exists.
+func ErrAlreadySetUp() *apperr.Error {
+	return apperr.Conflict("already_set_up", "the first administrator exists already; sign in")
 }
 
 // UserByID loads a user.

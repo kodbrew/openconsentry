@@ -1,0 +1,13 @@
+/* Panel screenshots: a light and a dark capture of the same screen; the page shows the one that matches its theme. */
+.vp-doc img.screenshot {
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 8px;
+  margin: 16px 0;
+}
+.vp-doc img.screenshot.phone {
+  max-width: 300px;
+}
+html.dark .vp-doc img.only-light,
+html:not(.dark) .vp-doc img.only-dark {
+  display: none;
+}
