@@ -93,7 +93,7 @@ Reading to the end used to be required for every document. It now follows the ga
 
 ## Theming
 
-The gate and the reader take each colour, the corner radius and the font from the first place that sets it: the `theme` prop, then a `ConsentThemeProvider` around them, then the workspace's **Appearance** in the panel (Settings), then the OpenConsentry defaults.
+The gate and the reader take each colour, the corner radius and the font from the first place that sets it: the `theme` prop, then a `ConsentThemeProvider` around them, then the workspace's **Appearance** in the panel (Settings), then the OpenConsentry defaults. The [theming guide](./theming) lists every token and the contrast rules.
 
 ```tsx
 import { ConsentGate, ConsentThemeProvider, DocumentReader } from '@openconsentry/react-native'
