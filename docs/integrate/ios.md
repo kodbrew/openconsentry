@@ -107,7 +107,7 @@ ConsentGate(client: client, gate: "signup") {
 - In debug builds, each failed contrast check and a missing font log one warning (`[OpenConsentry] theme: accent_foreground on accent 2.15:1 < 4.5:1`). Nothing is refused, and release builds stay silent. `theme.validate(.light)` returns the failed checks, so you can assert them in your own tests.
 - `accentColor:` still works on `ConsentGate` and `documentReaderSheet`, but is deprecated.
 
-See [Theming the consent UI](./theming) for the tokens, the derived colours and the panel setting.
+The tokens, the derived colours and the panel setting are described in the theming guide (Integrate → Theming).
 
 ## Reading to the end
 
