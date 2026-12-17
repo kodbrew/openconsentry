@@ -75,7 +75,7 @@ fun SignupScreen(client: ConsentClient) {
 
 ## Theming
 
-The gate and the reader use ten tokens: eight colours per mode, `cornerRadius` and a font. Set any of them in the panel (**Settings → Appearance**, for every app of the workspace) or in code. Per token, the value in code wins over the panel's, which wins over the default. The exception is `accent` with `accentForeground`, a pair: set `accent` in code without `accentForeground` and the SDK picks the text colour for your accent (white or Night `#0E1222`) instead of using the panel's.
+The gate and the reader use ten tokens: eight colours per mode, `cornerRadius` and a font. Set any of them in the panel (**Settings → Appearance**, for every app of the workspace) or in code. Per token, the value in code wins over the panel's, which wins over the default. The exception is `accent` with `accentForeground`, a pair: set `accent` in code without `accentForeground` and the SDK picks the text colour for your accent (white or Night `#0E1222`) instead of using the panel's. See [Theming the consent UI](./theming) for the tokens, their defaults and the derived colours.
 
 In code, an `OpenConsentryTheme` goes to every gate and reader below it, or to one gate as `theme`:
 
