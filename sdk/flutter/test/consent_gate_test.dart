@@ -418,6 +418,136 @@ void main() {
       expect(find.text('Accept'), findsOneWidget);
     });
 
+    // Reading to the end is evidence, so the reader never starts a new open
+    // where an earlier one stopped: every open starts at the top with no
+    // progress and Accept locked, for the same document after a partial read,
+    // after reaching the end, and for another document.
+    testWidgets('every reader open starts at the top with no progress and '
+        'Accept locked', (tester) async {
+      readerViewBuilder = (context, html, onEnd, onProgress) =>
+          _ScrollingText(onEnd: onEnd, onProgress: onProgress);
+      server.checks.add(
+        gate(
+          'consent_required',
+          pending: [doc('terms'), doc('privacy')],
+          extra: {'require_scroll_to_end': true},
+        ),
+      );
+      await pumpGate(tester);
+      await settle(tester);
+
+      double bar() => tester
+          .widget<FractionallySizedBox>(
+            find.ancestor(
+              of: find.byWidgetPredicate(
+                (w) => w is ColoredBox && w.color == const Color(0xFF0E7A6D),
+              ),
+              matching: find.byType(FractionallySizedBox),
+            ),
+          )
+          .widthFactor!;
+      double offset() => tester
+          .state<ScrollableState>(
+            find.descendant(
+              of: find.byType(_ScrollingText),
+              matching: find.byType(Scrollable),
+            ),
+          )
+          .position
+          .pixels;
+      Future<void> open(String label, int n) async {
+        await tester.tap(find.text(label).at(n));
+        await settle(tester);
+      }
+
+      Future<void> close() async {
+        await tester.tap(find.text('Close'));
+        await settle(tester);
+      }
+
+      Future<void> swipe() async {
+        await tester.drag(find.byType(_ScrollingText), const Offset(0, -300));
+        await tester.pumpAndSettle();
+      }
+
+      void expectFreshOpen(String what) {
+        expect(offset(), 0, reason: '$what: at the top');
+        expect(bar(), 0, reason: '$what: progress starts at 0');
+        expect(
+          find.text('Scroll to the end to accept'),
+          findsOneWidget,
+          reason: '$what: Accept is locked',
+        );
+        expect(find.text('Accept'), findsNothing, reason: what);
+      }
+
+      // Part of the way down, then closed.
+      await open('Read', 0);
+      expectFreshOpen('first open');
+      await swipe();
+      expect(offset(), greaterThan(0));
+      expect(bar(), inExclusiveRange(0, 1));
+      await close();
+
+      // The same document again: from the top.
+      await open('Read', 0);
+      expectFreshOpen('same document, after a partial read');
+
+      // To the end, then closed without accepting.
+      for (var i = 0; i < 60 && find.text('Accept').evaluate().isEmpty; i++) {
+        await swipe();
+      }
+      expect(find.text('Accept'), findsOneWidget);
+      expect(bar(), 1);
+      await close();
+
+      // The same document once more, now through "Read again": the end
+      // reached before does not carry over.
+      expect(find.text('Read again'), findsOneWidget);
+      await open('Read again', 0);
+      expectFreshOpen('same document, after reaching the end');
+      await close();
+
+      // Another document after one was read to the end. The first card now
+      // has "Read again" and its "Read" mark; the second still has Read.
+      await open('Read', find.text('Read').evaluate().length - 1);
+      expect(find.text('Title of privacy'), findsWidgets);
+      expectFreshOpen('another document');
+    });
+
+    testWidgets('a new gate session starts with no scroll evidence', (
+      tester,
+    ) async {
+      for (var i = 0; i < 2; i++) {
+        server.checks.add(
+          gate(
+            'consent_required',
+            pending: [doc('terms')],
+            extra: {'require_scroll_to_end': true},
+          ),
+        );
+      }
+      // Gate A: read to the end and closed.
+      await pumpGate(tester);
+      await openTerms(tester);
+      await tester.tap(find.text('reach end'));
+      await tester.pump();
+      await tester.tap(find.text('Close'));
+      await settle(tester);
+      expect(find.text('Open and read the text to accept it.'), findsNothing);
+      expect(find.text('Read again'), findsOneWidget);
+
+      // Gate A goes away; gate B for the same documents starts over.
+      await tester.pumpWidget(const SizedBox());
+      await pumpGate(tester);
+      await settle(tester);
+      expect(find.text('Read again'), findsNothing);
+      expect(find.text('Open and read the text to accept it.'), findsOneWidget);
+      await tester.tap(find.text('I have read and accept this.'));
+      await tester.pump();
+      expect(tester.widget<CheckBox>(find.byType(CheckBox)).checked, isFalse);
+    });
+
     testWidgets('the progress bar follows the page', (tester) async {
       late ValueChanged<double> progress;
       readerViewBuilder = (context, html, onEnd, onProgress) {
@@ -902,4 +1032,43 @@ void main() {
       );
     });
   });
+}
+
+/// A stand-in for the reader's web view that scrolls like one: it reports the
+/// progress while it scrolls and the end once its bottom is on screen.
+class _ScrollingText extends StatefulWidget {
+  const _ScrollingText({required this.onEnd, required this.onProgress});
+
+  final VoidCallback onEnd;
+  final ValueChanged<double> onProgress;
+
+  @override
+  State<_ScrollingText> createState() => _ScrollingTextState();
+}
+
+class _ScrollingTextState extends State<_ScrollingText> {
+  bool _sent = false;
+
+  bool _onScroll(ScrollMetrics m) {
+    final max = m.maxScrollExtent;
+    final p = max <= 0 ? 1.0 : (m.pixels / max).clamp(0.0, 1.0);
+    if (p >= 1 && !_sent) {
+      _sent = true;
+      widget.onEnd();
+    }
+    widget.onProgress(p);
+    return false;
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      NotificationListener<ScrollUpdateNotification>(
+        onNotification: (n) => _onScroll(n.metrics),
+        child: ListView(
+          children: [
+            for (var i = 1; i <= 40; i++)
+              SizedBox(height: 80, child: Text('Section $i')),
+          ],
+        ),
+      );
 }

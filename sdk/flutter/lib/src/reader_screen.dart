@@ -31,12 +31,24 @@ final class ReaderLoaded extends ReaderContent {
 class ReaderGateOptions {
   const ReaderGateOptions({
     required this.scrollRequired,
+    this.progress = 0,
+    this.atEnd = false,
+    this.onProgress,
     required this.onEnd,
     required this.onAccept,
   });
 
   /// Accept unlocks only at the end of the text.
   final bool scrollRequired;
+
+  /// How far this open got, 0 to 1. The gate's controller starts every open
+  /// at 0.
+  final double progress;
+
+  /// This open reached the end of the text.
+  final bool atEnd;
+
+  final ValueChanged<double>? onProgress;
 
   /// The text was scrolled to the end (or a screen reader reached its last
   /// element).
@@ -76,23 +88,14 @@ class ReaderScreen extends StatefulWidget {
 }
 
 class _ReaderScreenState extends State<ReaderScreen> {
-  bool _atEnd = false;
-  double _progress = 0;
   bool _shown = false;
 
   void _end() {
-    if (!mounted) return;
-    if (!_atEnd) {
-      setState(() {
-        _atEnd = true;
-        _progress = 1;
-      });
-      widget.gate?.onEnd();
-    }
+    if (mounted) widget.gate?.onEnd();
   }
 
   void _onProgress(double p) {
-    if (mounted && p != _progress) setState(() => _progress = p);
+    if (mounted) widget.gate?.onProgress?.call(p);
   }
 
   void _reportShown() {
@@ -140,7 +143,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
           _onProgress,
         );
     }
-    final canAccept = gate != null && (!gate.scrollRequired || _atEnd);
+    final canAccept = gate != null && (!gate.scrollRequired || gate.atEnd);
     return CallbackShortcuts(
       bindings: {
         const SingleActivator(LogicalKeyboardKey.escape): widget.onClose,
@@ -159,7 +162,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
                   labels: labels,
                   onClose: widget.onClose,
                   progress: gate != null && doc != null && !empty
-                      ? _progress
+                      ? gate.progress
                       : null,
                 ),
               ),

@@ -57,6 +57,8 @@ class ConsentGateController extends ChangeNotifier {
   final Set<String> _scrolled = {};
   final Set<String> _agreed = {};
   ConsentDocument? _open;
+  double _readerProgress = 0;
+  bool _readerAtEnd = false;
   bool _busy = false;
   bool _saveError = false;
   WorkspaceTheme? _serverTheme;
@@ -80,6 +82,22 @@ class ConsentGateController extends ChangeNotifier {
 
   /// The document open in the reader.
   ConsentDocument? get openDocument => _open;
+
+  /// How far this open of the reader got, 0 to 1. Every open starts at 0.
+  double get readerProgress => _readerProgress;
+
+  /// This open of the reader reached the end of the text. Every open starts
+  /// without it, even for a document read to the end before: Accept in the
+  /// reader is evidence of reading in that open.
+  bool get readerAtEnd => _readerAtEnd;
+
+  /// Whether Accept in the open reader works: the text was opened, and read
+  /// to the end in this open when that is required.
+  bool get canAcceptInReader {
+    final doc = _open;
+    if (doc == null || !_opened.contains(doc.versionId)) return false;
+    return !scrollRequired || _readerAtEnd;
+  }
 
   bool get busy => _busy;
 
@@ -159,7 +177,10 @@ class ConsentGateController extends ChangeNotifier {
       ? _scrolled.contains(doc.versionId)
       : _opened.contains(doc.versionId);
 
+  /// Opens the reader on [doc], at the top, with no progress and Accept
+  /// locked when reading to the end is required.
   void open(ConsentDocument doc) {
+    _resetReader();
     _open = doc;
     _notify();
   }
@@ -167,6 +188,21 @@ class ConsentGateController extends ChangeNotifier {
   void close() {
     if (_open == null) return;
     _open = null;
+    _resetReader();
+    _notify();
+  }
+
+  void _resetReader() {
+    _readerProgress = 0;
+    _readerAtEnd = false;
+  }
+
+  /// The reader's progress through the text of [doc].
+  void readerProgressed(ConsentDocument doc, double progress) {
+    if (_open?.versionId != doc.versionId) return;
+    final p = progress.clamp(0, 1).toDouble();
+    if (p == _readerProgress) return;
+    _readerProgress = p;
     _notify();
   }
 
@@ -180,13 +216,19 @@ class ConsentGateController extends ChangeNotifier {
   void reachedEnd(ConsentDocument doc) {
     final a = _opened.add(doc.versionId);
     final b = _scrolled.add(doc.versionId);
-    if (a || b) _notify();
+    var c = false;
+    if (_open?.versionId == doc.versionId && !_readerAtEnd) {
+      _readerAtEnd = true;
+      _readerProgress = 1;
+      c = true;
+    }
+    if (a || b || c) _notify();
   }
 
-  /// Accept in the reader: ticks the box and closes the reader. Ignored while
-  /// the box is locked.
+  /// Accept in the reader: ticks the box and closes the reader. Ignored until
+  /// the end was reached in this open, when that is required.
   void acceptInReader(ConsentDocument doc) {
-    if (!isUnlocked(doc)) return;
+    if (_open?.versionId != doc.versionId || !canAcceptInReader) return;
     _agreed.add(doc.versionId);
     _open = null;
     _notify();
@@ -314,6 +356,7 @@ class ConsentGateController extends ChangeNotifier {
       _scrolled.clear();
       _agreed.clear();
       _open = null;
+      _resetReader();
     }
     _saveError = false;
     _state = next;

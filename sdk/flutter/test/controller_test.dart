@@ -258,6 +258,111 @@ void main() {
       expect(c.isUnlocked(c.documents.single), isTrue);
     });
 
+    test(
+      'every reader open starts with no progress and Accept locked',
+      () async {
+        server.checks.add({
+          ...gate('consent_required', pending: [terms, doc('privacy')]),
+          'require_scroll_to_end': true,
+        });
+        final c = make();
+        await c.check();
+        final t = c.documents.first;
+        final p = c.documents.last;
+        void expectFreshOpen(ConsentDocument d, String what) {
+          c
+            ..open(d)
+            ..didOpen(d);
+          expect(c.readerProgress, 0, reason: '$what: progress starts at 0');
+          expect(c.readerAtEnd, isFalse, reason: what);
+          expect(
+            c.canAcceptInReader,
+            isFalse,
+            reason: '$what: Accept is locked',
+          );
+          c.acceptInReader(d);
+          expect(c.agreed, isEmpty, reason: '$what: Accept is ignored');
+          expect(c.openDocument, d, reason: '$what: the reader stays open');
+        }
+
+        expectFreshOpen(t, 'first open');
+        c
+          ..readerProgressed(t, 0.4)
+          ..close();
+        expectFreshOpen(t, 'same document, after a partial read');
+        c.reachedEnd(t);
+        expect(c.readerProgress, 1);
+        expect(c.canAcceptInReader, isTrue);
+        c.close();
+        expect(c.isUnlocked(t), isTrue, reason: 'the box stays unlocked');
+        expectFreshOpen(t, 'same document, after reaching the end');
+        c.close();
+        expectFreshOpen(p, 'another document');
+      },
+    );
+
+    test(
+      'the end reached earlier in the same session stays evidence',
+      () async {
+        server.checks.add({
+          ...gate('consent_required', pending: [terms]),
+          'require_scroll_to_end': true,
+        });
+        server.records.add(receipt(gate: gate('allow')));
+        final c = make();
+        await c.check();
+        final d = c.documents.single;
+        c
+          ..open(d)
+          ..didOpen(d)
+          ..reachedEnd(d)
+          ..close()
+          ..open(d)
+          ..didOpen(d)
+          ..readerProgressed(d, 0.2)
+          ..close(); // closed early
+        expect(c.isUnlocked(d), isTrue, reason: 'the box stays unlocked');
+        c.toggle(d);
+        expect(c.agreed, {d.versionId});
+        await c.submit();
+        expect(server.recorded.single['presentation']['scrolled_documents'], [
+          'terms',
+        ]);
+      },
+    );
+
+    test('a new gate session starts with no scroll evidence', () async {
+      for (var i = 0; i < 3; i++) {
+        server.checks.add({
+          ...gate('consent_required', pending: [terms]),
+          'require_scroll_to_end': true,
+        });
+      }
+      final a = make();
+      await a.check();
+      final d = a.documents.single;
+      a
+        ..open(d)
+        ..didOpen(d)
+        ..reachedEnd(d)
+        ..close();
+      expect(a.isUnlocked(d), isTrue);
+      // The same gate checked again starts over.
+      await a.check();
+      expect(a.isUnlocked(d), isFalse, reason: 'checked again: no evidence');
+      a.dispose();
+
+      final b = make();
+      await b.check();
+      final again = b.documents.single;
+      expect(again.versionId, d.versionId);
+      expect(b.isUnlocked(again), isFalse, reason: 'locked in a new gate');
+      b.toggle(again);
+      expect(b.agreed, isEmpty);
+      expect(b.presentation.scrolledDocuments, isEmpty);
+      expect(b.presentation.openedDocuments, isEmpty);
+    });
+
     test('the screen overrides the gate either way', () async {
       server.checks.add({
         ...gate('consent_required', pending: [terms]),

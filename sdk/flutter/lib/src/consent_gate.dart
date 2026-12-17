@@ -173,6 +173,9 @@ class _ConsentGateState extends State<ConsentGate> {
                 onClose: _controller.close,
                 gate: ReaderGateOptions(
                   scrollRequired: _controller.scrollRequired,
+                  progress: _controller.readerProgress,
+                  atEnd: _controller.readerAtEnd,
+                  onProgress: (p) => _controller.readerProgressed(doc, p),
                   onEnd: () => _controller.reachedEnd(doc),
                   onAccept: () => _controller.acceptInReader(doc),
                 ),
