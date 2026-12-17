@@ -13,14 +13,18 @@ import (
 
 // Gate is a named point in an application where consent is checked.
 type Gate struct {
-	ID          uuid.UUID      `json:"id"`
-	WorkspaceID uuid.UUID      `json:"workspace_id"`
-	Key         string         `json:"key"`
-	Name        string         `json:"name"`
-	Description string         `json:"description"`
-	CreatedAt   time.Time      `json:"created_at"`
-	UpdatedAt   time.Time      `json:"updated_at"`
-	Documents   []GateDocument `json:"documents"`
+	ID          uuid.UUID `json:"id"`
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	Key         string    `json:"key"`
+	Name        string    `json:"name"`
+	Description string    `json:"description"`
+	// RequireScrollToEnd asks the gate's reader to unlock a document's
+	// checkbox only once the customer reached the end of its text. The app
+	// may override it per screen; the server records, it does not enforce.
+	RequireScrollToEnd bool           `json:"require_scroll_to_end"`
+	CreatedAt          time.Time      `json:"created_at"`
+	UpdatedAt          time.Time      `json:"updated_at"`
+	Documents          []GateDocument `json:"documents"`
 }
 
 // GateDocument links a document to a gate.
@@ -38,6 +42,9 @@ type GateInput struct {
 	Name        string             `json:"name"`
 	Description string             `json:"description"`
 	Documents   []GateDocumentSpec `json:"documents"`
+	// RequireScrollToEnd is false when a gate is created without it and
+	// unchanged when an update leaves it out.
+	RequireScrollToEnd *bool `json:"require_scroll_to_end,omitempty"`
 }
 
 // GateDocumentSpec selects a document for a gate.
@@ -46,11 +53,11 @@ type GateDocumentSpec struct {
 	Required   bool      `json:"required"`
 }
 
-const gateCols = `id, workspace_id, key, name, description, created_at, updated_at`
+const gateCols = `id, workspace_id, key, name, description, require_scroll_to_end, created_at, updated_at`
 
 func scanGate(r pgx.Row) (Gate, error) {
 	var g Gate
-	err := r.Scan(&g.ID, &g.WorkspaceID, &g.Key, &g.Name, &g.Description, &g.CreatedAt, &g.UpdatedAt)
+	err := r.Scan(&g.ID, &g.WorkspaceID, &g.Key, &g.Name, &g.Description, &g.RequireScrollToEnd, &g.CreatedAt, &g.UpdatedAt)
 	return g, err
 }
 
@@ -79,8 +86,9 @@ func (s *Store) CreateGate(ctx context.Context, q Q, workspaceID uuid.UUID, in G
 	if err := in.normalize(); err != nil {
 		return Gate{}, err
 	}
-	g, err := scanGate(q.QueryRow(ctx, `INSERT INTO gates (workspace_id, key, name, description) VALUES ($1, $2, $3, $4)
-		RETURNING `+gateCols, workspaceID, in.Key, in.Name, in.Description))
+	scroll := in.RequireScrollToEnd != nil && *in.RequireScrollToEnd
+	g, err := scanGate(q.QueryRow(ctx, `INSERT INTO gates (workspace_id, key, name, description, require_scroll_to_end)
+		VALUES ($1, $2, $3, $4, $5) RETURNING `+gateCols, workspaceID, in.Key, in.Name, in.Description, scroll))
 	if isUnique(err) {
 		return g, apperr.Conflict("key_taken", "a gate with this key already exists")
 	}
@@ -93,7 +101,8 @@ func (s *Store) CreateGate(ctx context.Context, q Q, workspaceID uuid.UUID, in G
 	return s.GateByID(ctx, q, workspaceID, g.ID)
 }
 
-// UpdateGate changes a gate's name, description and documents. The key is immutable.
+// UpdateGate changes a gate's name, description, documents and, when given,
+// its scroll setting. The key is immutable.
 func (s *Store) UpdateGate(ctx context.Context, q Q, workspaceID, id uuid.UUID, in GateInput) (Gate, error) {
 	cur, err := s.GateByID(ctx, q, workspaceID, id)
 	if err != nil {
@@ -103,8 +112,12 @@ func (s *Store) UpdateGate(ctx context.Context, q Q, workspaceID, id uuid.UUID, 
 	if err := in.normalize(); err != nil {
 		return cur, err
 	}
-	if _, err := q.Exec(ctx, `UPDATE gates SET name = $3, description = $4, updated_at = now() WHERE workspace_id = $1 AND id = $2`,
-		workspaceID, id, in.Name, in.Description); err != nil {
+	scroll := cur.RequireScrollToEnd
+	if in.RequireScrollToEnd != nil {
+		scroll = *in.RequireScrollToEnd
+	}
+	if _, err := q.Exec(ctx, `UPDATE gates SET name = $3, description = $4, require_scroll_to_end = $5, updated_at = now()
+		WHERE workspace_id = $1 AND id = $2`, workspaceID, id, in.Name, in.Description, scroll); err != nil {
 		return cur, err
 	}
 	if err := s.setGateDocuments(ctx, q, workspaceID, id, in.Documents); err != nil {
@@ -140,6 +153,17 @@ func (s *Store) DeleteGate(ctx context.Context, q Q, workspaceID, id uuid.UUID) 
 		return apperr.NotFound("gate")
 	}
 	return err
+}
+
+// LockGateByID loads a gate with its documents after locking its row FOR
+// UPDATE, so the caller sees the values a following UpdateGate changes.
+func (s *Store) LockGateByID(ctx context.Context, q Q, workspaceID, id uuid.UUID) (Gate, error) {
+	g, err := scanGate(q.QueryRow(ctx, `SELECT `+gateCols+` FROM gates WHERE workspace_id = $1 AND id = $2 FOR UPDATE`, workspaceID, id))
+	if err != nil {
+		return g, notFound(err, "gate")
+	}
+	g.Documents, err = s.gateDocuments(ctx, q, g.ID)
+	return g, err
 }
 
 // GateByID loads a gate with its documents.

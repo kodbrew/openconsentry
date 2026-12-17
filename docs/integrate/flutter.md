@@ -127,7 +127,7 @@ Or pass it to one gate, which also works without a `MaterialApp` theme: `Consent
 - In debug builds, each failed contrast check and a font the app does not declare print one warning (`[OpenConsentry] theme: accent_foreground on accent 2.15:1 < 4.5:1`). Nothing is refused, and release builds stay silent. `theme.validate(Brightness.light)` returns the failed checks, so you can assert them in your own tests.
 - `accentColor:` still works on `ConsentGate` and `openDocument`, but is deprecated.
 
-The tokens, the derived colours and the panel setting are described in the theming guide (Integrate → Theming).
+The tokens, the derived colours and the panel setting are described in the [theming guide](./theming).
 
 ## Reading to the end
 

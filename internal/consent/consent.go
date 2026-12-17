@@ -102,6 +102,12 @@ type GateResult struct {
 	OptionalPending []DocumentView `json:"optional_pending"`
 	Documents       []DocumentView `json:"documents"`
 	CheckedAt       time.Time      `json:"checked_at"`
+	// Theme is the workspace's appearance for the SDKs' consent screens:
+	// only the keys that are set, {} when none.
+	Theme store.Appearance `json:"theme"`
+	// RequireScrollToEnd is the gate's setting: the reader unlocks a
+	// document's checkbox only at the end of its text. An app may override it.
+	RequireScrollToEnd bool `json:"require_scroll_to_end"`
 }
 
 // SetPublicURLs fills public_url on every document of the result.
@@ -211,6 +217,7 @@ func (s *Service) checkGate(ctx context.Context, q store.Q, sc Scope, gateKey, e
 	res := GateResult{
 		Gate: g.Key, Customer: cust.ExternalID, Mode: sc.Mode, Language: lang, CheckedAt: s.Store.Now(),
 		Pending: []DocumentView{}, OptionalPending: []DocumentView{}, Documents: []DocumentView{},
+		Theme: sc.Workspace.Appearance, RequireScrollToEnd: g.RequireScrollToEnd,
 	}
 	for _, gd := range g.Documents {
 		r, err := s.resolve(ctx, q, sc.Workspace, gd.DocumentID, lang)
@@ -287,6 +294,8 @@ type VersionInfo struct {
 type ClientDocument struct {
 	DocumentView
 	Versions []VersionInfo `json:"versions"`
+	// Theme is the workspace's appearance, as on a gate check.
+	Theme store.Appearance `json:"theme"`
 }
 
 // Document reads a document of the scope's workspace for a customer: the
@@ -341,6 +350,7 @@ func (s *Service) Document(ctx context.Context, sc Scope, cust store.Customer, k
 				out.AcceptedVersion = &v.Number
 			}
 		}
+		out.Theme = sc.Workspace.Appearance
 		out.Versions = make([]VersionInfo, len(vs))
 		for i, v := range vs {
 			out.Versions[i] = VersionInfo{Version: v.Number, EffectiveAt: *v.EffectiveAt, Languages: v.Languages}
@@ -389,48 +399,68 @@ type Presentation struct {
 	// OpenedDocuments lists the keys of the documents the customer opened;
 	// each must be one of the request's decisions.
 	OpenedDocuments []string `json:"opened_documents"`
+	// ScrolledDocuments lists the keys of the opened documents whose end the
+	// customer reached in the reader. Optional: when it is left out, the
+	// events say nothing about scrolling; an empty list means none. (A
+	// pointer, so that [] and a missing list stay apart, also in the
+	// idempotency fingerprint.)
+	ScrolledDocuments *[]string `json:"scrolled_documents,omitempty"`
+	// ScrollRequired is the rule that applied on the screen: whether the
+	// customer had to reach the end before accepting. Optional. The server
+	// records it; the app decides and enforces it.
+	ScrollRequired *bool `json:"scroll_required,omitempty"`
 }
 
 var surfaceRe = regexp.MustCompile(`^[a-z0-9_-]{0,40}$`)
 
 // check validates a presentation against the request's decisions and returns
-// the set of opened documents.
-func (p *Presentation) check(decisions []DecisionInput) (map[string]bool, error) {
+// the sets of opened and scrolled documents; scrolled is nil when the request
+// did not list scrolled_documents.
+func (p *Presentation) check(decisions []DecisionInput) (opened, scrolled map[string]bool, err error) {
 	switch p.Method {
 	case store.PresentationExplicit, store.PresentationClickwrap:
 	default:
-		return nil, apperr.Invalid("presentation.method must be explicit or clickwrap")
+		return nil, nil, apperr.Invalid("presentation.method must be explicit or clickwrap")
 	}
 	if !storableText(p.ActionLabel) || utf8.RuneCountInString(p.ActionLabel) > 80 ||
 		strings.IndexFunc(p.ActionLabel, unicode.IsControl) >= 0 || strings.TrimSpace(p.ActionLabel) != p.ActionLabel {
-		return nil, apperr.Invalid("presentation.action_label must be at most 80 characters of text, without control characters or surrounding spaces")
+		return nil, nil, apperr.Invalid("presentation.action_label must be at most 80 characters of text, without control characters or surrounding spaces")
 	}
 	if p.Method == store.PresentationClickwrap && p.ActionLabel == "" {
-		return nil, apperr.Invalid("presentation.action_label is required for clickwrap: the label of the button the customer pressed")
+		return nil, nil, apperr.Invalid("presentation.action_label is required for clickwrap: the label of the button the customer pressed")
 	}
 	if !surfaceRe.MatchString(p.Surface) {
-		return nil, apperr.Invalid("presentation.surface must be at most 40 of a-z, 0-9, _ and -")
+		return nil, nil, apperr.Invalid("presentation.surface must be at most 40 of a-z, 0-9, _ and -")
 	}
 	inRequest := map[string]bool{}
 	for _, d := range decisions {
 		inRequest[d.Document] = true
 	}
-	opened := map[string]bool{}
+	opened = map[string]bool{}
 	for _, k := range p.OpenedDocuments {
 		if !inRequest[k] {
-			return nil, apperr.Invalid("presentation.opened_documents may name only documents of this request's decisions").With("document", k)
+			return nil, nil, apperr.Invalid("presentation.opened_documents may name only documents of this request's decisions").With("document", k)
 		}
 		opened[k] = true
+	}
+	if p.ScrolledDocuments != nil {
+		scrolled = map[string]bool{}
+		for _, k := range *p.ScrolledDocuments {
+			if !opened[k] {
+				return nil, nil, apperr.Invalid("presentation.scrolled_documents may name only documents in opened_documents").With("document", k)
+			}
+			scrolled[k] = true
+		}
 	}
 	if p.Method == store.PresentationClickwrap {
 		for _, d := range decisions {
 			if d.Action != "accept" {
-				return nil, apperr.Invalid("clickwrap records acceptances only; ask about %q separately to record a decline", d.Document).
+				return nil, nil, apperr.Invalid("clickwrap records acceptances only; ask about %q separately to record a decline", d.Document).
 					With("document", d.Document)
 			}
 		}
 	}
-	return opened, nil
+	return opened, scrolled, nil
 }
 
 // Receipt is the result of recording.
@@ -517,9 +547,9 @@ func (s *Service) Record(ctx context.Context, sc Scope, in RecordInput, source s
 		}
 		seenDoc[d.Document] = true
 	}
-	var opened map[string]bool
+	var opened, scrolled map[string]bool
 	if in.Presentation != nil {
-		if opened, err = in.Presentation.check(in.Decisions); err != nil {
+		if opened, scrolled, err = in.Presentation.check(in.Decisions); err != nil {
 			return Receipt{}, err
 		}
 	}
@@ -636,7 +666,11 @@ func (s *Service) Record(ctx context.Context, sc Scope, in RecordInput, source s
 			}
 			if p := in.Presentation; p != nil {
 				ne.Presentation = &store.Presentation{Method: p.Method, ActionLabel: p.ActionLabel, Surface: p.Surface,
-					DocumentOpened: opened[doc.Key]}
+					DocumentOpened: opened[doc.Key], ScrollRequired: p.ScrollRequired}
+				if scrolled != nil {
+					v := scrolled[doc.Key]
+					ne.Presentation.DocumentScrolledToEnd = &v
+				}
 			}
 			news = append(news, ne)
 		}

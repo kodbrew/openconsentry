@@ -83,6 +83,39 @@ func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
+// getAppearance returns the theme of the SDKs' consent screens.
+func (s *Server) getAppearance(w http.ResponseWriter, r *http.Request) error {
+	httpx.JSON(w, 200, map[string]any{"appearance": currentWS(r).Appearance})
+	return nil
+}
+
+// updateAppearance replaces the theme; every key is optional. Publishers and
+// admins may change it, and each change is audited with the keys it changed.
+func (s *Server) updateAppearance(w http.ResponseWriter, r *http.Request) error {
+	var in store.Appearance
+	if err := httpx.Decode(r, &in); err != nil {
+		return err
+	}
+	var after store.Appearance
+	var changed []string
+	err := s.tx(r, func(tx pgx.Tx) error {
+		before, a, err := s.Store.SetWorkspaceAppearance(r.Context(), tx, currentWS(r).ID, in)
+		if err != nil {
+			return err
+		}
+		after, changed = a, store.ChangedKeys(before, a)
+		if len(changed) == 0 {
+			return nil
+		}
+		return s.audit(r, tx, "workspace.appearance_changed", currentWS(r).Slug, map[string]any{"changed": changed})
+	})
+	if err != nil {
+		return err
+	}
+	httpx.JSON(w, 200, map[string]any{"appearance": after, "changed": changed})
+	return nil
+}
+
 // ---- documents ----
 
 func (s *Server) listDocuments(w http.ResponseWriter, r *http.Request) error {
@@ -493,7 +526,13 @@ func (s *Server) createGate(w http.ResponseWriter, r *http.Request) error {
 		if g, err = s.Store.CreateGate(r.Context(), tx, currentWS(r).ID, in); err != nil {
 			return err
 		}
-		return s.audit(r, tx, "gate.created", g.Key, gateDetails(g))
+		if err := s.audit(r, tx, "gate.created", g.Key, gateDetails(g)); err != nil {
+			return err
+		}
+		if g.RequireScrollToEnd {
+			return s.audit(r, tx, "gate.scroll_setting_changed", g.Key, map[string]any{"from": false, "to": true})
+		}
+		return nil
 	})
 	if err != nil {
 		return err
@@ -534,11 +573,21 @@ func (s *Server) updateGate(w http.ResponseWriter, r *http.Request) error {
 	}
 	var g store.Gate
 	err = s.tx(r, func(tx pgx.Tx) error {
-		var err error
+		cur, err := s.Store.LockGateByID(r.Context(), tx, currentWS(r).ID, id)
+		if err != nil {
+			return err
+		}
 		if g, err = s.Store.UpdateGate(r.Context(), tx, currentWS(r).ID, id, in); err != nil {
 			return err
 		}
-		return s.audit(r, tx, "gate.updated", g.Key, gateDetails(g))
+		if err := s.audit(r, tx, "gate.updated", g.Key, gateDetails(g)); err != nil {
+			return err
+		}
+		if cur.RequireScrollToEnd != g.RequireScrollToEnd {
+			return s.audit(r, tx, "gate.scroll_setting_changed", g.Key,
+				map[string]any{"from": cur.RequireScrollToEnd, "to": g.RequireScrollToEnd})
+		}
+		return nil
 	})
 	if err != nil {
 		return err

@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
+import { Link } from '@tanstack/react-router'
 import { Plus, X } from 'lucide-react'
 import { patch } from '@/lib/api'
 import { useWsApi } from '@/lib/ws'
@@ -80,6 +81,7 @@ export function SettingsPage() {
           )
         }
       />
+      <SettingsTabs current="general" />
       <ErrorNote error={err} />
       <Panel>
         <PanelHeader title={t('settings.general')} />
@@ -181,5 +183,30 @@ export function SettingsPage() {
         </div>
       </Panel>
     </form>
+  )
+}
+
+/** The tabs of the settings pages. */
+export function SettingsTabs({ current }: { current: 'general' | 'appearance' }) {
+  const { t } = useI18n()
+  const { ws } = useWorkspace()
+  const tab = (id: 'general' | 'appearance', to: string, label: string) => (
+    <Link
+      to={to}
+      params={{ ws: ws.slug }}
+      aria-current={current === id ? 'page' : undefined}
+      className={cn(
+        '-mb-px border-b-2 px-1 pb-2 text-[13.5px] font-medium',
+        current === id ? 'border-ink text-ink' : 'border-transparent text-muted hover:text-ink',
+      )}
+    >
+      {label}
+    </Link>
+  )
+  return (
+    <nav aria-label={t('nav.settings')} className="flex gap-5 border-b border-rule">
+      {tab('general', '/w/$ws/settings', t('settings.general'))}
+      {tab('appearance', '/w/$ws/settings/appearance', t('appearance.title'))}
+    </nav>
   )
 }

@@ -64,10 +64,15 @@ type Event struct {
 	// PresentationMethod is explicit or clickwrap; ActionLabel is the label of
 	// the button the customer used and Surface where it was; DocumentOpened
 	// says whether the customer opened this event's document.
-	PresentationMethod string `json:"presentation_method,omitempty"`
-	ActionLabel        string `json:"action_label,omitempty"`
-	Surface            string `json:"surface,omitempty"`
-	DocumentOpened     *bool  `json:"document_opened,omitempty"`
+	// DocumentScrolledToEnd says whether they reached the end of its text
+	// (only when the request listed scrolled_documents), and ScrollRequired
+	// whether the screen asked for that (only when the request said).
+	PresentationMethod    string `json:"presentation_method,omitempty"`
+	ActionLabel           string `json:"action_label,omitempty"`
+	Surface               string `json:"surface,omitempty"`
+	DocumentOpened        *bool  `json:"document_opened,omitempty"`
+	DocumentScrolledToEnd *bool  `json:"document_scrolled_to_end,omitempty"`
+	ScrollRequired        *bool  `json:"scroll_required,omitempty"`
 	// Display names, current at read time; not evidence.
 	DocumentName string `json:"document_name"`
 	GateName     string `json:"gate_name"`
@@ -88,11 +93,16 @@ type Presentation struct {
 	ActionLabel    string
 	Surface        string
 	DocumentOpened bool
+	// DocumentScrolledToEnd and ScrollRequired are nil when the request did
+	// not say.
+	DocumentScrolledToEnd *bool
+	ScrollRequired        *bool
 }
 
 // DescribePresentation says in plain words how an event's decision was
 // presented, for example: Clickwrap: 'Satın al' on paywall. Terms of use
-// opened. It is empty for events recorded without a presentation.
+// opened. or: Explicit choice. Terms of use opened, read to the end
+// (required). It is empty for events recorded without a presentation.
 func DescribePresentation(e Event) string {
 	if e.PresentationMethod == "" {
 		return ""
@@ -116,10 +126,30 @@ func DescribePresentation(e Event) string {
 			name = e.DocumentKey
 		}
 		if *e.DocumentOpened {
-			b.WriteString(" " + name + " opened.")
+			b.WriteString(" " + name + " opened")
 		} else {
-			b.WriteString(" " + name + " not opened.")
+			b.WriteString(" " + name + " not opened")
 		}
+		if s := e.DocumentScrolledToEnd; s != nil && *e.DocumentOpened {
+			if *s {
+				b.WriteString(", read to the end")
+			} else {
+				b.WriteString(", not read to the end")
+			}
+		}
+		if r := e.ScrollRequired; r != nil {
+			switch {
+			case e.DocumentScrolledToEnd != nil && *r:
+				b.WriteString(" (required)")
+			case e.DocumentScrolledToEnd != nil:
+				b.WriteString(" (not required)")
+			case *r:
+				b.WriteString(" (reading to the end required)")
+			default:
+				b.WriteString(" (reading to the end not required)")
+			}
+		}
+		b.WriteString(".")
 	}
 	return b.String()
 }
@@ -196,6 +226,10 @@ type canonicalV1 struct {
 	ActionLabel        string `json:"action_label,omitempty"`
 	Surface            string `json:"surface,omitempty"`
 	DocumentOpened     *bool  `json:"document_opened,omitempty"`
+	// Present only when the request reported them, so events recorded
+	// without them hash as before.
+	DocumentScrolledToEnd *bool `json:"document_scrolled_to_end,omitempty"`
+	ScrollRequired        *bool `json:"scroll_required,omitempty"`
 }
 
 const tsLayout = "2006-01-02T15:04:05.000000Z"
@@ -216,9 +250,18 @@ func Canonical(e Event) []byte {
 	if e.PresentationMethod != "" {
 		c.PresentationMethod, c.ActionLabel, c.Surface = e.PresentationMethod, e.ActionLabel, e.Surface
 		c.DocumentOpened = e.DocumentOpened
+		c.DocumentScrolledToEnd, c.ScrollRequired = e.DocumentScrolledToEnd, e.ScrollRequired
 	}
 	_ = enc.Encode(c)
 	return bytes.TrimRight(buf.Bytes(), "\n")
+}
+
+func copyBool(b *bool) *bool {
+	if b == nil {
+		return nil
+	}
+	v := *b
+	return &v
 }
 
 // PersonalHash is HMAC-SHA256(salt, value) for a personal field.
@@ -300,6 +343,7 @@ func (s *Store) AppendEventsAt(ctx context.Context, tx pgx.Tx, workspaceID uuid.
 		if p := n.Presentation; p != nil {
 			opened := p.DocumentOpened
 			e.PresentationMethod, e.ActionLabel, e.Surface, e.DocumentOpened = p.Method, p.ActionLabel, p.Surface, &opened
+			e.DocumentScrolledToEnd, e.ScrollRequired = copyBool(p.DocumentScrolledToEnd), copyBool(p.ScrollRequired)
 		}
 		canon := Canonical(e)
 		h := sha256.Sum256(canon)
@@ -308,12 +352,12 @@ func (s *Store) AppendEventsAt(ctx context.Context, tx pgx.Tx, workspaceID uuid.
 		if _, err := tx.Exec(ctx, `INSERT INTO consent_events (id, workspace_id, mode, seq, customer_id, subject_hash,
 			document_id, document_key, version_id, version_number, language, sha256, action, gate_key, source,
 			ip_hash, ua_hash, metadata_hash, occurred_at, recorded_at, prev_hash, hash, canonical, import_system, import_ref,
-			presentation_method, action_label, surface, document_opened)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29)`,
+			presentation_method, action_label, surface, document_opened, document_scrolled_to_end, scroll_required)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31)`,
 			e.ID, workspaceID, mode, seq, c.ID, subj, e.DocumentID, e.DocumentKey, e.VersionID, e.VersionNumber,
 			e.Language, n.SHA256, e.Action, e.GateKey, e.Source, iph, uah, mdh,
 			e.OccurredAt, e.RecordedAt, prev, h[:], e.Canonical, e.ImportSystem, e.ImportRef,
-			e.PresentationMethod, e.ActionLabel, e.Surface, e.DocumentOpened); err != nil {
+			e.PresentationMethod, e.ActionLabel, e.Surface, e.DocumentOpened, e.DocumentScrolledToEnd, e.ScrollRequired); err != nil {
 			return nil, err
 		}
 		if n.Source == "import" {
@@ -364,7 +408,7 @@ const eventCols = `e.id, e.workspace_id, e.mode, e.seq, e.customer_id, coalesce(
 	p.network_erased_at, p.erased_at,
 	e.occurred_at, e.recorded_at, encode(e.prev_hash, 'hex'), encode(e.hash, 'hex'), e.canonical,
 	e.import_system, e.import_ref, coalesce(ir.import_id, ''), coalesce(dn.name, ''), coalesce(gn.name, ''),
-	e.presentation_method, e.action_label, e.surface, e.document_opened`
+	e.presentation_method, e.action_label, e.surface, e.document_opened, e.document_scrolled_to_end, e.scroll_required`
 
 // eventFrom also joins the current document and gate names for display; they
 // are not part of the evidence and are not hashed.
@@ -379,7 +423,7 @@ func scanEvent(r pgx.Row) (Event, error) {
 		&e.VersionID, &e.VersionNumber, &e.Language, &e.SHA256, &e.Action, &e.GateKey, &e.Source, &e.IP, &e.UserAgent,
 		&e.NetworkKey, &e.Metadata, &e.SubjectHash, &e.IPHash, &e.UAHash, &e.MetadataHash, &e.NetworkErased, &e.PersonalErased,
 		&e.OccurredAt, &e.RecordedAt, &e.PrevHash, &e.Hash, &e.Canonical, &e.ImportSystem, &e.ImportRef, &e.ImportID, &e.DocumentName, &e.GateName,
-		&e.PresentationMethod, &e.ActionLabel, &e.Surface, &e.DocumentOpened)
+		&e.PresentationMethod, &e.ActionLabel, &e.Surface, &e.DocumentOpened, &e.DocumentScrolledToEnd, &e.ScrollRequired)
 	e.PresentationText = DescribePresentation(e)
 	return e, err
 }

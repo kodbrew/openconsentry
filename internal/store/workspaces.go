@@ -14,23 +14,25 @@ import (
 
 // Workspace is an isolation boundary, usually one application.
 type Workspace struct {
-	ID              uuid.UUID  `json:"id"`
-	Slug            string     `json:"slug"`
-	Name            string     `json:"name"`
-	DefaultLanguage string     `json:"default_language"`
-	Languages       []string   `json:"languages"`
-	AllowedOrigins  []string   `json:"allowed_origins"`
-	RetentionDays   *int       `json:"network_retention_days"`
-	AITranslation   bool       `json:"ai_translation"`
-	CreatedAt       time.Time  `json:"created_at"`
-	ArchivedAt      *time.Time `json:"archived_at"`
+	ID              uuid.UUID `json:"id"`
+	Slug            string    `json:"slug"`
+	Name            string    `json:"name"`
+	DefaultLanguage string    `json:"default_language"`
+	Languages       []string  `json:"languages"`
+	AllowedOrigins  []string  `json:"allowed_origins"`
+	RetentionDays   *int      `json:"network_retention_days"`
+	AITranslation   bool      `json:"ai_translation"`
+	// Appearance is the theme of the SDKs' consent screens.
+	Appearance Appearance `json:"appearance"`
+	CreatedAt  time.Time  `json:"created_at"`
+	ArchivedAt *time.Time `json:"archived_at"`
 }
 
-const wsCols = `id, slug, name, default_language, languages, allowed_origins, network_retention_days, ai_translation, created_at, archived_at`
+const wsCols = `id, slug, name, default_language, languages, allowed_origins, network_retention_days, ai_translation, appearance, created_at, archived_at`
 
 func scanWS(r pgx.Row) (Workspace, error) {
 	var w Workspace
-	err := r.Scan(&w.ID, &w.Slug, &w.Name, &w.DefaultLanguage, &w.Languages, &w.AllowedOrigins, &w.RetentionDays, &w.AITranslation, &w.CreatedAt, &w.ArchivedAt)
+	err := r.Scan(&w.ID, &w.Slug, &w.Name, &w.DefaultLanguage, &w.Languages, &w.AllowedOrigins, &w.RetentionDays, &w.AITranslation, &w.Appearance, &w.CreatedAt, &w.ArchivedAt)
 	return w, err
 }
 
@@ -184,7 +186,7 @@ func (s *Store) ListWorkspaces(ctx context.Context, q Q) ([]WorkspaceWithRole, e
 // ListUserWorkspaces returns the workspaces a user belongs to.
 func (s *Store) ListUserWorkspaces(ctx context.Context, q Q, userID uuid.UUID) ([]WorkspaceWithRole, error) {
 	rows, err := q.Query(ctx, `SELECT w.id, w.slug, w.name, w.default_language, w.languages, w.allowed_origins,
-		w.network_retention_days, w.ai_translation, w.created_at, w.archived_at, m.role
+		w.network_retention_days, w.ai_translation, w.appearance, w.created_at, w.archived_at, m.role
 		FROM workspaces w JOIN workspace_members m ON m.workspace_id = w.id
 		WHERE m.user_id = $1 ORDER BY w.name`, userID)
 	if err != nil {
@@ -196,7 +198,7 @@ func (s *Store) ListUserWorkspaces(ctx context.Context, q Q, userID uuid.UUID) (
 func collectWSRole(rows pgx.Rows) ([]WorkspaceWithRole, error) {
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (WorkspaceWithRole, error) {
 		var w WorkspaceWithRole
-		err := r.Scan(&w.ID, &w.Slug, &w.Name, &w.DefaultLanguage, &w.Languages, &w.AllowedOrigins, &w.RetentionDays, &w.AITranslation, &w.CreatedAt, &w.ArchivedAt, &w.Role)
+		err := r.Scan(&w.ID, &w.Slug, &w.Name, &w.DefaultLanguage, &w.Languages, &w.AllowedOrigins, &w.RetentionDays, &w.AITranslation, &w.Appearance, &w.CreatedAt, &w.ArchivedAt, &w.Role)
 		return w, err
 	})
 }

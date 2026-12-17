@@ -255,7 +255,7 @@ function ChainCheck() {
 
 /** Everything recorded for one decision, including what makes it verifiable. */
 // Presentation says how the decision was asked for: the method, the button's
-// words and place, whether the documents were linked and whether this one was opened.
+// words and place, whether this document was opened and read to the end, and whether that was required.
 function Presentation({ event: e }: { event: ConsentEvent }) {
   const { t } = useI18n()
   const name = e.document_name || e.document
@@ -275,6 +275,16 @@ function Presentation({ event: e }: { event: ConsentEvent }) {
       {e.document_opened !== undefined && (
         <span className="block">
           {e.document_opened ? t('evidence.presentation.opened', { name }) : t('evidence.presentation.notOpened', { name })}
+        </span>
+      )}
+      {e.document_scrolled_to_end !== undefined && e.document_opened && (
+        <span className="block">
+          {e.document_scrolled_to_end ? t('evidence.presentation.scrolled') : t('evidence.presentation.notScrolled')}
+        </span>
+      )}
+      {e.scroll_required !== undefined && (
+        <span className="block">
+          {e.scroll_required ? t('evidence.presentation.scrollRequired') : t('evidence.presentation.scrollNotRequired')}
         </span>
       )}
     </span>

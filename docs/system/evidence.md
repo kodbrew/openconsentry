@@ -12,6 +12,7 @@ Every accept, decline and withdrawal becomes an **event**. Events are only ever 
   - `occurred_at` is when the decision happened; for imports, the original time;
   - `recorded_at` is when OpenConsentry stored it.
 - **Context:** IP address, user agent and your own metadata, as fingerprints in the chain, with the raw values stored next to it.
+- **Presentation** (when the app reported it): how the decision was asked for, whether this document was opened, and, when reported, whether it was read to the end and whether that was required (see [clickwrap](../integrate/clickwrap.md#the-evidence) and [scrolling to the end](../integrate/theming.md#scrolling-to-the-end)). These fields are in `canonical` only when they were sent, so older events hash as before.
 - **Chain:** `seq`, `prev_hash`, `hash`, and `canonical`, the exact bytes that were hashed.
 
 ## The chain

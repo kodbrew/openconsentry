@@ -17,7 +17,7 @@ Roles are per workspace; one person can be an admin in one workspace and a viewe
 |---|---|
 | **Viewer** | Read documents, gates, customers and evidence |
 | **Editor** | + create documents, write drafts |
-| **Publisher** | + publish versions, edit gates, verify the chain |
+| **Publisher** | + publish versions, edit gates and the consent screens' appearance, verify the chain |
 | **Admin** | + manage members, API keys and settings; erase customers; read the audit log |
 
 An instance **superadmin** creates workspaces and manages all accounts. With SSO, `OC_OIDC_ADMIN_GROUP` makes a group in your identity provider the source of truth for superadmins.
@@ -32,7 +32,7 @@ An instance **superadmin** creates workspaces and manages all accounts. With SSO
 
 ### Audit log
 
-Every change made in the panel is logged with who and when: documents, versions, gates, keys, members, settings, erasures, and the machine translation permission. Imports are logged too, and so is every machine translation (provider and languages, never the text), even when the person lost their role while the provider was working. Account events are logged as well: the first administrator created on the setup screen (`user.created` with `via: first_run`, the client IP and the user agent), a password set from a link (`user.setup_completed`, in the workspace whose admin issued the link), a password change (`user.password_changed`), and a change of instance administrator rights (`user.superadmin_changed`, from the panel or from the single sign-on admin group). Admins see the workspace's entries under **Team**.
+Every change made in the panel is logged with who and when: documents, versions, gates (and their scroll setting, `gate.scroll_setting_changed`), keys, members, settings, the appearance of the consent screens (`workspace.appearance_changed`, with the keys that changed), erasures, and the machine translation permission. Imports are logged too, and so is every machine translation (provider and languages, never the text), even when the person lost their role while the provider was working. Account events are logged as well: the first administrator created on the setup screen (`user.created` with `via: first_run`, the client IP and the user agent), a password set from a link (`user.setup_completed`, in the workspace whose admin issued the link), a password change (`user.password_changed`), and a change of instance administrator rights (`user.superadmin_changed`, from the panel or from the single sign-on admin group). Admins see the workspace's entries under **Team**.
 
 ## API keys
 
