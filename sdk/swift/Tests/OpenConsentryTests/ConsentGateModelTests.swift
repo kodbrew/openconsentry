@@ -423,6 +423,61 @@ final class ConsentGateModelTests: XCTestCase {
         XCTAssertEqual(m.presentation.scrolledDocuments, ["terms"])
     }
 
+    /// The end reached earlier in the same gate session stays evidence after the reader is opened again
+    /// and closed before the end: the box stays unlocked and the document is in `scrolled_documents`.
+    func testTheEndReachedEarlierInTheSameSessionStaysEvidence() async throws {
+        serve(check: { .respond(200, Fixtures.gate("consent_required", pending: [self.terms],
+                                                   extra: #""require_scroll_to_end":true"#)) },
+              record: { .respond(201, Fixtures.receipt(gate: Fixtures.allow)) })
+        let m = model()
+        await m.check()
+        let doc = try XCTUnwrap(m.documents.first)
+        m.open(doc)
+        m.didOpen(doc)
+        m.reachedEnd(doc)
+        m.close()
+        m.open(doc)
+        m.didOpen(doc)
+        m.readerProgressed(doc, 0.2)
+        m.close() // closed early
+        XCTAssertTrue(m.isUnlocked(doc), "the box stays unlocked")
+        m.toggle(doc)
+        XCTAssertTrue(m.agreed.contains(doc.versionId))
+        await m.submit()
+        let body = try XCTUnwrap(StubProtocol.requests.last?.json)
+        let p = try XCTUnwrap(body["presentation"] as? [String: Any])
+        XCTAssertEqual(p["scrolled_documents"] as? [String], ["terms"])
+    }
+
+    /// Reading to the end is evidence for one gate session only: a new gate (a new view, an app
+    /// relaunch) for the same documents starts with none, and so does the same gate shown again.
+    func testANewGateSessionStartsWithNoScrollEvidence() async throws {
+        serve(check: { .respond(200, Fixtures.gate("consent_required", pending: [self.terms],
+                                                   extra: #""require_scroll_to_end":true"#)) })
+        var a: ConsentGateModel? = model()
+        await a!.check()
+        let doc = try XCTUnwrap(a!.documents.first)
+        a!.open(doc)
+        a!.didOpen(doc)
+        a!.reachedEnd(doc)
+        a!.close()
+        XCTAssertTrue(a!.isUnlocked(doc))
+        // The same gate shown again checks again and starts over.
+        await a!.check()
+        XCTAssertFalse(a!.isUnlocked(doc), "the same gate shown again keeps no evidence")
+        a = nil
+
+        let b = model()
+        await b.check()
+        let again = try XCTUnwrap(b.documents.first)
+        XCTAssertEqual(again.versionId, doc.versionId)
+        XCTAssertFalse(b.isUnlocked(again), "the box is locked in a new gate")
+        b.toggle(again)
+        XCTAssertFalse(b.agreed.contains(again.versionId))
+        XCTAssertEqual(b.presentation.scrolledDocuments, [])
+        XCTAssertEqual(b.presentation.openedDocuments, [])
+    }
+
     func testTheScreensOptionOverridesTheGate() async throws {
         serve(check: { .respond(200, Fixtures.gate("consent_required", pending: [self.terms],
                                                    extra: #""require_scroll_to_end":true"#)) })
