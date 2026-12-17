@@ -67,8 +67,11 @@ export default defineConfig({
         items: [
           { text: 'Web apps (React, Next.js)', link: '/integrate/web' },
           { text: 'Mobile apps (React Native, Expo)', link: '/integrate/mobile' },
+          { text: 'iOS apps (SwiftUI)', link: '/integrate/ios' },
+          { text: 'Android apps (Compose)', link: '/integrate/android' },
           { text: 'Backends (Express, Next.js, NestJS)', link: '/integrate/backend' },
           { text: 'Go services', link: '/integrate/go' },
+          { text: 'Kotlin and Java services', link: '/integrate/kotlin' },
           { text: 'Any language (HTTP)', link: '/integrate/http' },
           { text: 'Your own consent screen', link: '/integrate/custom-ui' },
           { text: 'Clickwrap', link: '/integrate/clickwrap' },
@@ -82,7 +85,10 @@ export default defineConfig({
           { text: 'Node.js', link: '/sdk/node' },
           { text: 'React', link: '/sdk/react' },
           { text: 'React Native', link: '/sdk/react-native' },
+          { text: 'Swift (iOS)', link: '/sdk/swift' },
           { text: 'Go', link: '/sdk/go' },
+          { text: 'Kotlin and Java', link: '/sdk/kotlin' },
+          { text: 'Android (Compose)', link: '/sdk/android' },
         ],
       },
       {
