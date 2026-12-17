@@ -20,7 +20,8 @@ type Config struct {
 	DatabaseURL string
 	ListenAddr  string
 	// PublicURL is the panel's public origin, e.g. https://consent.example.com (OC_PUBLIC_URL). Optional: required
-	// only with single sign-on (the exact redirect URI); when set, setup links use it.
+	// only with single sign-on (the exact redirect URI); when set, setup links and documents' public_url use it,
+	// which keeps public links stable however the server is reached.
 	PublicURL      string
 	LogLevel       string
 	TrustedProxies []netip.Prefix

@@ -9,7 +9,7 @@ The server refuses to start when a value is invalid and lists every problem in o
 | Variable | Default | |
 |---|---|---|
 | `OC_DATABASE_URL` | required | PostgreSQL URL, for example `postgres://oc_app:…@db:5432/openconsentry?sslmode=require`. Use the runtime role here ([deployment](deployment.md#database-roles)). |
-| `OC_PUBLIC_URL` | none | The address people open the panel at, as an origin only (scheme and host, no path). Required with OIDC, for the exact redirect URI. When set, password links use it. Without it the panel works at whatever address the browser uses: by IP, by name, or behind a proxy. |
+| `OC_PUBLIC_URL` | none | The address people open the panel at, as an origin only (scheme and host, no path). Required with OIDC, for the exact redirect URI. When set, password links and the documents' [public links](../system/documents.md#public-links) use it. Without it the panel works at whatever address the browser uses: by IP, by name, or behind a proxy. Set it if you use public links: `public_url` is built only from it, and is `null` without it. |
 | `OC_LISTEN_ADDR` | `:8080` | Listen address. |
 | `OC_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error`. Logs are JSON on stdout. |
 | `OC_AUTO_MIGRATE` | `false` | Apply migrations at startup. Without it, `serve` refuses to start while migrations are pending; run `openconsentry migrate` (with the owner role) first. |

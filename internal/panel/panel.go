@@ -116,6 +116,7 @@ func (s *Server) Routes(mux *http.ServeMux) {
 	mux.Handle("PATCH /api/w/{ws}/documents/{id}", w("editor", s.updateDocument))
 	mux.Handle("POST /api/w/{ws}/documents/{id}/archive", w("publisher", s.archiveDocument))
 	mux.Handle("POST /api/w/{ws}/documents/{id}/restore", w("publisher", s.restoreDocument))
+	mux.Handle("PUT /api/w/{ws}/documents/{id}/public-link", w("publisher", s.publicLink))
 	mux.Handle("GET /api/w/{ws}/documents/{id}/versions/{n}", w("viewer", s.getVersion))
 	mux.Handle("POST /api/w/{ws}/documents/{id}/draft", w("editor", s.startDraft))
 	mux.Handle("PUT /api/w/{ws}/documents/{id}/draft", w("editor", s.saveDraft))
@@ -320,6 +321,31 @@ func (s *Server) recheckActor(r *http.Request, tx pgx.Tx) error {
 	}
 	if !store.RoleAtLeast(role, n.minRole) {
 		return apperr.Forbidden("this action needs the %s role", n.minRole)
+	}
+	return nil
+}
+
+// needRoleTx checks, under the same share locks as recheckActor, that the
+// caller has at least role in the current workspace: for a step of a request
+// that needs more than the route's own minimum.
+func (s *Server) needRoleTx(r *http.Request, tx pgx.Tx, role, what string) error {
+	u := currentUser(r)
+	super, ok, err := s.Store.LockActor(r.Context(), tx, u.ID, u.AuthEpoch)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return apperr.Unauthorized("sign in required")
+	}
+	if super {
+		return nil
+	}
+	have, err := s.Store.LockMemberRole(r.Context(), tx, currentWS(r).ID, u.ID)
+	if err != nil {
+		return err
+	}
+	if !store.RoleAtLeast(have, role) {
+		return apperr.Forbidden("%s needs the %s role", what, role)
 	}
 	return nil
 }

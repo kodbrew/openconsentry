@@ -25,21 +25,83 @@ func ValidKey(k string) bool { return keyRe.MatchString(k) }
 
 // Document is a legal text with versions.
 type Document struct {
-	ID          uuid.UUID  `json:"id"`
-	WorkspaceID uuid.UUID  `json:"workspace_id"`
-	Key         string     `json:"key"`
-	Name        string     `json:"name"`
-	Kind        string     `json:"kind"`
-	Description string     `json:"description"`
-	CreatedAt   time.Time  `json:"created_at"`
-	ArchivedAt  *time.Time `json:"archived_at"`
+	ID          uuid.UUID `json:"id"`
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	Key         string    `json:"key"`
+	Name        string    `json:"name"`
+	Kind        string    `json:"kind"`
+	Description string    `json:"description"`
+	// Category is consent, contract or notice; see the Category constants.
+	Category string `json:"category"`
+	// CategoryConfirmedAt is when an administrator last saved the category;
+	// nil while the document still has the default it was migrated with.
+	CategoryConfirmedAt *time.Time `json:"category_confirmed_at"`
+	CreatedAt           time.Time  `json:"created_at"`
+	ArchivedAt          *time.Time `json:"archived_at"`
+	// PublicSlug is the document's part of its public page address,
+	// /doc/{workspace slug}/{public slug}; nil until the page is first turned
+	// on. It is kept while the page is off.
+	PublicSlug *string `json:"public_slug"`
+	// PublicEnabled turns the public page on and off.
+	PublicEnabled bool `json:"public_enabled"`
+	// PublicURL is the absolute address of the public page, or null when it
+	// is off. The store leaves it empty: whoever answers a request fills it
+	// with SetPublicURL, since the address depends on where the server is.
+	PublicURL *string `json:"public_url"`
 }
 
-const docCols = `id, workspace_id, key, name, kind, description, created_at, archived_at`
+// PublicPath is the path of a public document page.
+func PublicPath(workspaceSlug, publicSlug string) string {
+	return "/doc/" + workspaceSlug + "/" + publicSlug
+}
+
+// PublicSlugIfOn is the public slug while the public page is on, else nil.
+func (d Document) PublicSlugIfOn() *string {
+	if !d.PublicEnabled || d.PublicSlug == nil {
+		return nil
+	}
+	return d.PublicSlug
+}
+
+// SetPublicURL fills PublicURL from base, OC_PUBLIC_URL without a trailing
+// slash, and the document's workspace slug. With no base it stays null: a
+// link for end users is never built from the address a caller happened to use.
+func (d *Document) SetPublicURL(base, workspaceSlug string) {
+	d.PublicURL = nil
+	if slug := d.PublicSlugIfOn(); slug != nil && base != "" {
+		u := base + PublicPath(workspaceSlug, *slug)
+		d.PublicURL = &u
+	}
+}
+
+// Document categories.
+const (
+	// CategoryConsent is explicit consent (KVKK açık rıza, marketing). It is
+	// never accepted through clickwrap.
+	CategoryConsent = "consent"
+	// CategoryContract is a contract such as terms of use or a sales contract.
+	// It may be accepted through clickwrap.
+	CategoryContract = "contract"
+	// CategoryNotice is a notice such as a privacy notice: acknowledged, not
+	// consented to. It may be shown through clickwrap.
+	CategoryNotice = "notice"
+)
+
+// ValidCategory reports whether c is a known document category.
+func ValidCategory(c string) bool {
+	return c == CategoryConsent || c == CategoryContract || c == CategoryNotice
+}
+
+const docCols = `id, workspace_id, key, name, kind, description, category, category_confirmed_at, created_at, archived_at, public_slug, public_enabled`
+
+func docDest(d *Document) []any {
+	return []any{&d.ID, &d.WorkspaceID, &d.Key, &d.Name, &d.Kind, &d.Description, &d.Category, &d.CategoryConfirmedAt,
+		&d.CreatedAt, &d.ArchivedAt, &d.PublicSlug, &d.PublicEnabled}
+}
 
 func scanDoc(r pgx.Row) (Document, error) {
 	var d Document
-	err := r.Scan(&d.ID, &d.WorkspaceID, &d.Key, &d.Name, &d.Kind, &d.Description, &d.CreatedAt, &d.ArchivedAt)
+	err := r.Scan(docDest(&d)...)
 	return d, err
 }
 
@@ -99,6 +161,9 @@ type DocumentInput struct {
 	Name        string `json:"name"`
 	Kind        string `json:"kind"`
 	Description string `json:"description"`
+	// Category, when given, sets the category and confirms it. Absent keeps
+	// the current one (consent for a new document), unconfirmed if it was.
+	Category *string `json:"category,omitempty"`
 }
 
 func (in *DocumentInput) normalize() error {
@@ -115,6 +180,9 @@ func (in *DocumentInput) normalize() error {
 	if len(in.Kind) > 60 || len(in.Description) > 1000 {
 		return apperr.Invalid("kind or description is too long")
 	}
+	if in.Category != nil && !ValidCategory(*in.Category) {
+		return apperr.Invalid("category must be consent, contract or notice")
+	}
 	return nil
 }
 
@@ -123,8 +191,9 @@ func (s *Store) CreateDocument(ctx context.Context, q Q, ws Workspace, in Docume
 	if err := in.normalize(); err != nil {
 		return Document{}, err
 	}
-	d, err := scanDoc(q.QueryRow(ctx, `INSERT INTO documents (workspace_id, key, name, kind, description)
-		VALUES ($1, $2, $3, $4, $5) RETURNING `+docCols, ws.ID, in.Key, in.Name, in.Kind, in.Description))
+	d, err := scanDoc(q.QueryRow(ctx, `INSERT INTO documents (workspace_id, key, name, kind, description, category, category_confirmed_at)
+		VALUES ($1, $2, $3, $4, $5, coalesce($6::text, 'consent'), CASE WHEN $6::text IS NULL THEN NULL ELSE now() END) RETURNING `+docCols,
+		ws.ID, in.Key, in.Name, in.Kind, in.Description, in.Category))
 	if isUnique(err) {
 		return d, apperr.Conflict("key_taken", "a document with this key already exists")
 	}
@@ -141,7 +210,8 @@ func (s *Store) CreateDocument(ctx context.Context, q Q, ws Workspace, in Docume
 	return d, err
 }
 
-// UpdateDocument changes name, kind and description. The key is immutable.
+// UpdateDocument changes name, kind and description, and the category when
+// given (which also confirms it). The key is immutable.
 func (s *Store) UpdateDocument(ctx context.Context, q Q, workspaceID, id uuid.UUID, in DocumentInput) (Document, error) {
 	cur, err := s.DocumentByID(ctx, q, workspaceID, id)
 	if err != nil {
@@ -151,8 +221,10 @@ func (s *Store) UpdateDocument(ctx context.Context, q Q, workspaceID, id uuid.UU
 	if err := in.normalize(); err != nil {
 		return cur, err
 	}
-	d, err := scanDoc(q.QueryRow(ctx, `UPDATE documents SET name = $3, kind = $4, description = $5
-		WHERE workspace_id = $1 AND id = $2 RETURNING `+docCols, workspaceID, id, in.Name, in.Kind, in.Description))
+	d, err := scanDoc(q.QueryRow(ctx, `UPDATE documents SET name = $3, kind = $4, description = $5,
+		category = coalesce($6::text, category),
+		category_confirmed_at = CASE WHEN $6::text IS NULL THEN category_confirmed_at ELSE now() END
+		WHERE workspace_id = $1 AND id = $2 RETURNING `+docCols, workspaceID, id, in.Name, in.Kind, in.Description, in.Category))
 	return d, notFound(err, "document")
 }
 
@@ -181,6 +253,133 @@ func (s *Store) DocumentByID(ctx context.Context, q Q, workspaceID, id uuid.UUID
 	return d, notFound(err, "document")
 }
 
+// LockDocumentRow loads a document of a workspace and locks its row until the
+// transaction ends, archived or not.
+func (s *Store) LockDocumentRow(ctx context.Context, q Q, workspaceID, id uuid.UUID) (Document, error) {
+	d, err := scanDoc(q.QueryRow(ctx, `SELECT `+docCols+` FROM documents WHERE workspace_id = $1 AND id = $2 FOR UPDATE`, workspaceID, id))
+	return d, notFound(err, "document")
+}
+
+// ValidPublicSlug reports whether slug can be a document's public slug: the
+// same shape as a workspace slug.
+func ValidPublicSlug(slug string) bool { return slugRe.MatchString(slug) }
+
+// SlugFromKey turns a document key into a public slug: underscores become
+// dashes, runs of dashes one, at most 40 characters.
+func SlugFromKey(key string) string {
+	var b strings.Builder
+	dash := false
+	for _, r := range strings.ToLower(key) {
+		switch {
+		case r >= 'a' && r <= 'z', r >= '0' && r <= '9':
+			b.WriteRune(r)
+			dash = false
+		case !dash && b.Len() > 0:
+			b.WriteByte('-')
+			dash = true
+		}
+	}
+	out := b.String()
+	if len(out) > 40 {
+		out = out[:40]
+	}
+	out = strings.Trim(out, "-")
+	if out == "" {
+		out = "document"
+	}
+	return out
+}
+
+// PublicLinkChange is a change to a document's public page: turn it on or
+// off, change its slug, or both. Nil fields stay as they are.
+type PublicLinkChange struct {
+	Enabled *bool   `json:"enabled"`
+	Slug    *string `json:"slug"`
+}
+
+// SetPublicLink turns a document's public page on or off and sets its slug.
+// Turning it on for the first time gives it a slug made from the document's
+// key (with -2, -3 … when another document of the workspace has it). A new
+// slug replaces the old one, whose address stops working at once. It returns
+// the document as it was before and as it is now.
+func (s *Store) SetPublicLink(ctx context.Context, q Q, workspaceID, id uuid.UUID, ch PublicLinkChange) (before, after Document, err error) {
+	if ch.Enabled == nil && ch.Slug == nil {
+		return before, after, apperr.Invalid(`send "enabled", "slug" or both`)
+	}
+	before, err = s.LockDocumentRow(ctx, q, workspaceID, id)
+	if err != nil {
+		return before, after, err
+	}
+	enabled, slug := before.PublicEnabled, before.PublicSlug
+	if ch.Enabled != nil {
+		enabled = *ch.Enabled
+	}
+	if ch.Slug != nil {
+		v := strings.TrimSpace(*ch.Slug)
+		if !ValidPublicSlug(v) {
+			return before, after, apperr.Invalid("slug must be 1-40 lowercase letters, digits or dashes, "+
+				"starting and ending with a letter or digit").With("field", "slug")
+		}
+		slug = &v
+	}
+	if enabled && before.ArchivedAt != nil {
+		return before, after, apperr.Conflict("document_archived", "the document is archived")
+	}
+	if enabled && slug == nil {
+		v, err := s.freePublicSlug(ctx, q, workspaceID, SlugFromKey(before.Key))
+		if err != nil {
+			return before, after, err
+		}
+		slug = &v
+	}
+	after, err = scanDoc(q.QueryRow(ctx, `UPDATE documents SET public_enabled = $3, public_slug = $4
+		WHERE workspace_id = $1 AND id = $2 RETURNING `+docCols, workspaceID, id, enabled, slug))
+	if isUnique(err) {
+		return before, after, apperr.Conflict("slug_taken", "another document of this workspace has this public slug").With("field", "slug")
+	}
+	return before, after, notFound(err, "document")
+}
+
+// freePublicSlug returns base, or base-2, base-3 … if another document of
+// the workspace already has it.
+func (s *Store) freePublicSlug(ctx context.Context, q Q, workspaceID uuid.UUID, base string) (string, error) {
+	for n := 1; ; n++ {
+		cand := base
+		if n > 1 {
+			suffix := "-" + strconv.Itoa(n)
+			cand = strings.TrimRight(base[:min(len(base), 40-len(suffix))], "-") + suffix
+		}
+		var taken bool
+		if err := q.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM documents WHERE workspace_id = $1 AND public_slug = $2)`,
+			workspaceID, cand).Scan(&taken); err != nil {
+			return "", err
+		}
+		if !taken {
+			return cand, nil
+		}
+	}
+}
+
+// DocumentByPublicSlug loads the document of a workspace with the given
+// public slug, whether its page is on or not.
+func (s *Store) DocumentByPublicSlug(ctx context.Context, q Q, workspaceID uuid.UUID, slug string) (Document, error) {
+	d, err := scanDoc(q.QueryRow(ctx, `SELECT `+docCols+` FROM documents WHERE workspace_id = $1 AND public_slug = $2`,
+		workspaceID, slug))
+	return d, notFound(err, "document")
+}
+
+// EffectiveVersions returns the published versions of a document that are in
+// effect at the given time (the current one and those it replaced), newest
+// first. Scheduled versions and drafts are left out.
+func (s *Store) EffectiveVersions(ctx context.Context, q Q, documentID uuid.UUID, at time.Time) ([]Version, error) {
+	rows, err := q.Query(ctx, `SELECT `+versionCols+versionFrom+`
+		WHERE v.document_id = $1 AND v.status = 'published' AND v.effective_at <= $2 ORDER BY v.number DESC`, documentID, at)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (Version, error) { return scanVersion(r) })
+}
+
 // DocumentByKey loads a document of a workspace by key.
 func (s *Store) DocumentByKey(ctx context.Context, q Q, workspaceID uuid.UUID, key string) (Document, error) {
 	d, err := scanDoc(q.QueryRow(ctx, `SELECT `+docCols+` FROM documents WHERE workspace_id = $1 AND key = $2`, workspaceID, key))
@@ -207,7 +406,7 @@ func (s *Store) ListDocuments(ctx context.Context, q Q, workspaceID uuid.UUID, i
 	}
 	docs, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (DocumentSummary, error) {
 		var d DocumentSummary
-		err := r.Scan(&d.ID, &d.WorkspaceID, &d.Key, &d.Name, &d.Kind, &d.Description, &d.CreatedAt, &d.ArchivedAt, &d.GateCount)
+		err := r.Scan(append(docDest(&d.Document), &d.GateCount)...)
 		return d, err
 	})
 	if err != nil {

@@ -19,6 +19,7 @@ import (
 	"github.com/kodbrew/openconsentry/internal/obs"
 	"github.com/kodbrew/openconsentry/internal/panel"
 	"github.com/kodbrew/openconsentry/internal/panel/ui"
+	"github.com/kodbrew/openconsentry/internal/publicdoc"
 	"github.com/kodbrew/openconsentry/internal/store"
 	"github.com/kodbrew/openconsentry/internal/translate"
 )
@@ -35,9 +36,11 @@ func New(cfg config.Config, pool *pgxpool.Pool, log *slog.Logger, st *store.Stor
 		})
 	}
 	mux := http.NewServeMux()
-	(&api.Server{Store: st, Consent: svc, Log: log, ClientIP: cfg.ClientIP(), ClientTokenTTL: cfg.ClientTokenTTL}).Routes(mux)
+	(&api.Server{Store: st, Consent: svc, Log: log, ClientIP: cfg.ClientIP(), ClientTokenTTL: cfg.ClientTokenTTL,
+		PublicURL: cfg.PublicURL}).Routes(mux)
 	ps := &panel.Server{Store: st, Consent: svc, Log: log, Cfg: cfg, OIDC: oidcClient, Translator: translate.New(cfg)}
 	ps.Routes(mux)
+	(&publicdoc.Handler{Store: st, Log: log, PublicURL: cfg.PublicURL, Trusted: cfg.TrustedProxies}).Routes(mux)
 	// The first-run setup (no user yet) opens only if the users table is empty now, for panel.FirstRunWindow from the
 	// process's start. When the check fails it stays closed until a restart; the rest of the service runs on.
 	fctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
