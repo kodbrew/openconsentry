@@ -57,6 +57,20 @@ await oc.record({ customer: user.id, gate: 'signup', decisions: res.pending.map(
 
 Always send back the `version_id` and `sha256` you received. They prove which exact text the person saw.
 
+## The same calls in each SDK
+
+Clickwrap and single-document calls have the same job in every SDK, under each platform's own name. See [Purchase buttons (clickwrap)](../integrate/kotlin#purchase-buttons-clickwrap) for Kotlin; the Android, iOS and Flutter pages have the same section.
+
+| Call | JS (`@openconsentry/react`) | Kotlin / Java | Android (Compose) | Swift | Flutter |
+|---|---|---|---|---|---|
+| Fetch one document | `client.getDocument(key)` | `client.getDocument(key, version, language)` | the core's `client.getDocument` | `try await client.getDocument(key)` | `await client.getDocument(key)` |
+| Its public link | `client.documentUrl(key)` | `client.documentUrl(key): String?` | the core's `client.documentUrl` | `try await client.documentUrl(key) -> URL?` | `await client.documentUrl(key)` (`String?`) |
+| Show it in the SDK's reader | `client.openDocument(key)` | none (no UI) | `rememberDocumentReader(client)` + `DocumentReaderSheet(reader)`, then `reader.openDocument(key)` | `ConsentDocumentReader(client:)` + `.documentReaderSheet(reader)`, then `try await reader.openDocument(key)` | `openDocument(context, client, key)` |
+| Record a clickwrap | `client.recordClickwrap(gate, { actionLabel, surface })` | `client.recordClickwrap(gateResult, actionLabel, surface)` | the core's `client.recordClickwrap` | `try await client.recordClickwrap(gate: gateResult, actionLabel:, surface:)` | `await client.recordClickwrap(gateResult, actionLabel:, surface:)` |
+| Pending consent documents | throws; the server's code is `consent_requires_explicit` | `ConsentRequiresExplicitException` | the core's exception | `ConsentRequiresExplicitError` | `ConsentRequiresExplicitException` |
+
+The JS `recordClickwrap` takes the gate's key and checks it; the Kotlin, Swift and Flutter calls take the `GateResult` of a check you already made. A document counts as opened only when it was opened through the SDK's reader on the same client.
+
 ## Rules of thumb
 
 - **Treat errors as "not allowed".** The SDKs' `isAllowed` / `Allowed(err)` do this; don't write your own check.

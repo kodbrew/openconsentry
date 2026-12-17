@@ -88,6 +88,7 @@ web/                     panel SPA (React, Vite, TanStack Router + Query, Tailwi
 sdk/js                   @openconsentry/node (server), @openconsentry/react,
                          @openconsentry/react-native
 sdk/go                   Go client
+sdk/kotlin               Kotlin/JVM client (servers and Android apps)
 examples/                demo application
 ```
 

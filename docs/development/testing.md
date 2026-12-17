@@ -46,6 +46,16 @@ cd sdk/go && go vet ./... && go test -race -count=1 ./...
 
 They use a fake HTTP server and need no database.
 
+## Kotlin SDK tests
+
+`sdk/kotlin` is a separate Gradle build. It needs JDK 17 or newer to build; the library itself targets Java 11:
+
+```sh
+cd sdk/kotlin && ./gradlew build
+```
+
+The tests run against a local stub HTTP server and need no database. They cover request shapes, retries, timeouts, the client token refresh, and use from Java. `E2eTest` talks to a real server and is **skipped** unless `OC_E2E_URL` and `OC_E2E_KEY` are set, like the Node test below.
+
 ## JavaScript tests
 
 ```sh
@@ -80,6 +90,7 @@ Playwright starts the example backend (port 5198) and Vite (port 5199) itself. I
 | `go` | PostgreSQL 17 service, `go vet ./...`, `gofmt` check, `go test -race -count=1 ./...`, then vet and test in `sdk/go` |
 | `js` | Node 24, `npm ci`, `npx tsc -b web`, build the panel, test the Node, React and React Native SDKs |
 | `image` | `docker build` of the image |
+| `kotlin` | Temurin 21, `./gradlew build test` in `sdk/kotlin` |
 
 Run `make check` and `make test` before you push; they cover the same ground.
 
