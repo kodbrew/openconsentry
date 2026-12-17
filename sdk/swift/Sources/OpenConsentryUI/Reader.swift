@@ -31,6 +31,7 @@ struct Reader: View {
     /// Test hook: the reading progress to start from (0 to 1).
     var initialProgress: Double = 0
     @Environment(\.ocResolved) private var theme
+    @Environment(\.ocReaderModal) private var modal
     @State private var progress: Double?
     @State private var atEnd = false
     @ScaledMetric(relativeTo: .body) private var bodySize: CGFloat = 16
@@ -149,12 +150,17 @@ struct Reader: View {
 
     private func footer(_ gate: ReaderGateOptions) -> some View {
         let canAccept = !gate.scrollRequired || atEnd
-        return PrimaryButton(label: canAccept ? labels.acceptAndClose : labels.scrollToEnd,
-                             icon: canAccept ? "checkmark" : nil, disabled: !canAccept, action: gate.onAccept)
-            .padding(.horizontal, 20)
-            .padding(.vertical, 12)
-            .background(theme.surface.ignoresSafeArea(edges: .bottom))
-            .overlay(alignment: .top) { Rectangle().fill(theme.divider.color).frame(height: 1) }
+        // Full width on phones; in the modal, label-sized on the right.
+        return HStack(spacing: 0) {
+            if modal { Spacer(minLength: 0) }
+            PrimaryButton(label: canAccept ? labels.acceptAndClose : labels.scrollToEnd,
+                          icon: canAccept ? "checkmark" : nil, disabled: !canAccept, fullWidth: !modal,
+                          minWidth: modal ? 220 : 0, action: gate.onAccept)
+        }
+        .padding(.horizontal, modal ? 28 : 20)
+        .padding(.vertical, modal ? 16 : 12)
+        .background(theme.surface.ignoresSafeArea(edges: .bottom))
+        .overlay(alignment: .top) { Rectangle().fill(theme.divider.color).frame(height: 1) }
     }
 }
 
@@ -165,13 +171,14 @@ struct ReaderFrame<Content: View>: View {
 
     var body: some View {
         #if os(macOS)
-        content
+        content.environment(\.ocReaderModal, true)
         #else
         GeometryReader { g in
             if isWide(g.size.width) {
                 ZStack {
                     theme.scrim.color.opacity(theme.scrimAlpha).ignoresSafeArea()
                     content
+                        .environment(\.ocReaderModal, true)
                         .frame(width: min(760, g.size.width - 48), height: max(320, g.size.height * 0.9))
                         .clipShape(RoundedRectangle(cornerRadius: theme.modalRadius))
                         .overlay(RoundedRectangle(cornerRadius: theme.modalRadius).strokeBorder(theme.divider.color, lineWidth: 1))
@@ -217,6 +224,18 @@ extension View {
         #else
         self
         #endif
+    }
+}
+
+private struct ReaderModalKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    /// True when the reader is drawn as a modal (wide screens and macOS) rather than full screen.
+    var ocReaderModal: Bool {
+        get { self[ReaderModalKey.self] }
+        set { self[ReaderModalKey.self] = newValue }
     }
 }
 

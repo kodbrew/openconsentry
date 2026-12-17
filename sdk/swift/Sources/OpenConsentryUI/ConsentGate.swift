@@ -285,7 +285,7 @@ struct GatePage<Main: View, Footer: View>: View {
                     theme.background.ignoresSafeArea()
                     theme.scrim.color.opacity(theme.scrimAlpha).ignoresSafeArea()
                     panel(wide: true)
-                        .frame(width: min(560, g.size.width - 48), height: max(320, g.size.height * 0.9))
+                        .frame(width: min(560, g.size.width - 48))
                         .background(theme.background)
                         .clipShape(RoundedRectangle(cornerRadius: theme.modalRadius))
                         .overlay(RoundedRectangle(cornerRadius: theme.modalRadius).strokeBorder(theme.divider.color, lineWidth: 1))
@@ -295,6 +295,8 @@ struct GatePage<Main: View, Footer: View>: View {
                                 .shadow(color: Color(red: 14 / 255, green: 18 / 255, blue: 34 / 255).opacity(0.45), radius: 30, y: 24)
                         )
                         .accessibilityAddTraits(.isModal)
+                        // The modal hugs its content and stops at 90 % of the height.
+                        .frame(maxHeight: max(320, g.size.height * 0.9))
                 }
                 .frame(width: g.size.width, height: g.size.height)
             } else {
@@ -305,33 +307,68 @@ struct GatePage<Main: View, Footer: View>: View {
     }
 
     @ViewBuilder private func panel(wide: Bool) -> some View {
-        let pad: CGFloat = wide ? 28 : 20
         if header {
-            Scroller(isStatic: staticLayout) {
-                VStack(alignment: .leading, spacing: 0) {
-                    OCText(labels.title, .gateTitle, color: theme.text)
-                        .accessibilityAddTraits(.isHeader)
-                    OCText(labels.intro, .intro, color: theme.secondaryText)
-                        .padding(.top, 6)
-                    main.padding(.top, 20)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, pad)
-                .padding(.top, wide ? 28 : 24)
-                .padding(.bottom, 20)
+            if wide {
+                modal
+            } else {
+                Scroller(isStatic: staticLayout) { content(wide: false) }
+                    .safeAreaInset(edge: .bottom, spacing: 0) { footerBar(wide: false) }
             }
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                if let footer {
-                    footer(wide)
-                        .padding(.horizontal, pad)
-                        .padding(.vertical, wide ? 16 : 12)
-                        .frame(maxWidth: .infinity)
-                        .background(theme.surface.ignoresSafeArea(edges: .bottom))
-                        .overlay(alignment: .top) { Rectangle().fill(theme.divider.color).frame(height: 1) }
-                }
-            }
+        } else if wide {
+            main.fixedSize(horizontal: false, vertical: true)
         } else {
             main
+        }
+    }
+
+    /// The wide layout: the content and the footer at their own height, or, when that is taller than the
+    /// space, the content scrolling above the footer.
+    private var modal: AnyView {
+        if #available(iOS 16, macOS 13, tvOS 16, watchOS 9, *) {
+            return AnyView(ViewThatFits(in: .vertical) {
+                fitting
+                scrolling
+            })
+        }
+        return AnyView(scrolling)
+    }
+
+    private var fitting: some View {
+        VStack(spacing: 0) {
+            content(wide: true)
+            footerBar(wide: true)
+        }
+    }
+
+    private var scrolling: some View {
+        VStack(spacing: 0) {
+            Scroller(isStatic: staticLayout) { content(wide: true) }
+            footerBar(wide: true)
+        }
+    }
+
+    private func content(wide: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            OCText(labels.title, .gateTitle, color: theme.text)
+                .accessibilityAddTraits(.isHeader)
+            OCText(labels.intro, .intro, color: theme.secondaryText)
+                .padding(.top, 6)
+            main.padding(.top, 20)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, wide ? 28 : 20)
+        .padding(.top, wide ? 28 : 24)
+        .padding(.bottom, 20)
+    }
+
+    @ViewBuilder private func footerBar(wide: Bool) -> some View {
+        if let footer {
+            footer(wide)
+                .padding(.horizontal, wide ? 28 : 20)
+                .padding(.vertical, wide ? 16 : 12)
+                .frame(maxWidth: .infinity)
+                .background(theme.surface.ignoresSafeArea(edges: .bottom))
+                .overlay(alignment: .top) { Rectangle().fill(theme.divider.color).frame(height: 1) }
         }
     }
 }
