@@ -179,7 +179,7 @@ export function makeStyles(r: ResolvedTheme, platform: string) {
     buttonTextPlain: { color: t.text },
     focusRing: { position: 'absolute', top: -4, left: -4, right: -4, bottom: -4, borderWidth: 2, borderColor: d.accentLine, borderRadius: r.radius + 4 },
     skeletonCard: { backgroundColor: t.surface, borderWidth: 1, borderColor: d.divider, borderRadius: r.radius, padding: 16, gap: 10 },
-    skeleton: { backgroundColor: d.subtleFill, borderRadius: 4 },
+    skeleton: { backgroundColor: d.subtleFill, borderRadius: 8 },
     state: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 32, paddingVertical: 48 },
     stateIcon: { width: 56, height: 56, borderRadius: 28, alignItems: 'center', justifyContent: 'center', marginBottom: 16, backgroundColor: d.subtleFill, borderWidth: 1, borderColor: d.divider },
     stateIconError: { backgroundColor: d.errorSurface, borderColor: t.error },

@@ -64,6 +64,19 @@ async function keyboardFocus(page, locator) {
   await expect(locator).toBeFocused()
 }
 
+/** Desktop: the frame stays inside the viewport (90 % high at most), the list scrolls and the footer closes the frame. */
+async function frameFits(page) {
+  const vh = page.viewportSize().height
+  const gate = await page.locator('.oc-gate').boundingBox()
+  const foot = await page.locator('.oc-gate__footer').boundingBox()
+  expect(gate.y + gate.height).toBeLessThanOrEqual(vh)
+  expect(gate.height).toBeLessThanOrEqual(Math.ceil(vh * 0.9))
+  expect(Math.abs(foot.y + foot.height - (gate.y + gate.height - 1))).toBeLessThanOrEqual(1)
+  const docs = await page.locator('.oc-gate__docs').evaluate((el) => [el.scrollHeight > el.clientHeight, getComputedStyle(el).overflowY])
+  expect(docs[1]).toBe('auto')
+  return docs[0]
+}
+
 async function shot(page, name) {
   await page.mouse.move(0, 0)
   await page.screenshot({ path: join(OUT, `${name}.png`) })
@@ -92,6 +105,9 @@ for (const [name, query, state, opts] of gateShots) {
   test(name, async ({ page }) => {
     await open(page, query, opts)
     await states[state](page)
+    if (opts?.size === DESKTOP) await frameFits(page)
+    // Phone: the footer is pinned to the bottom edge, with no Paper strip under it.
+    else expect(Math.round((await page.locator('.oc-gate__footer').boundingBox()).y + (await page.locator('.oc-gate__footer').boundingBox()).height)).toBe(PHONE.height)
     await shot(page, name)
   })
 }
@@ -99,6 +115,7 @@ for (const [name, query, state, opts] of gateShots) {
 test('gate-light-desktop-focus (checkbox) and gate-dark-desktop-focus (Read button)', async ({ page }) => {
   await open(page, 's=gate', { size: DESKTOP })
   await states.partial(page)
+  expect(await frameFits(page)).toBe(true)
   await keyboardFocus(page, box(page, 1))
   await shot(page, 'gate-light-desktop-focus')
   const ring = await page.locator('.oc-gate__doc').nth(1).locator('.oc-gate__box').evaluate((el) => {
@@ -132,8 +149,13 @@ test('gate-custom-accent-amber-focus-desktop: focus on Continue, and the amber e
 test('gate-light-phone-submitting and gate-light-phone-save-error', async ({ page }) => {
   await open(page, 's=gate&rec=hang')
   await states.ready(page)
+  const fill = (el) => [getComputedStyle(el).backgroundColor, getComputedStyle(el).color]
+  const ready = await page.locator('.oc-gate__submit').evaluate(fill)
   await page.locator('.oc-gate__submit').click()
   await expect(page.locator('.oc-gate__submit')).toHaveText(/Saving…/)
+  await expect(page.locator('.oc-gate__submit')).toHaveAttribute('aria-busy', 'true')
+  // Busy keeps the primary fill and label; it does not fall back to the grey disabled look.
+  expect(await page.locator('.oc-gate__submit').evaluate(fill)).toEqual(ready)
   await shot(page, 'gate-light-phone-submitting')
 
   await open(page, 's=gate&rec=fail')
