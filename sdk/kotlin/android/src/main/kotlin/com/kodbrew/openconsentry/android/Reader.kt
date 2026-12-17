@@ -54,6 +54,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -78,6 +79,10 @@ internal class ReaderAccept(
     val onEnd: () -> Unit,
     val onAccept: () -> Unit,
 )
+
+/** Test tags of the reader's text and its reading-progress bar. */
+internal const val READER_TEXT_TAG = "oc-reader-text"
+internal const val READER_PROGRESS_TAG = "oc-reader-progress"
 
 /** What the reader shows. */
 internal sealed interface ReaderContent {
@@ -217,7 +222,7 @@ internal fun ColumnScope.ReaderBody(
                     },
                     // The WebView's own ground, so no other colour shows before the page paints.
                     background = 0xFF000000.toInt() or t.colors.tokens.surface,
-                    modifier = Modifier.fillMaxSize().clipToBounds(),
+                    modifier = Modifier.fillMaxSize().clipToBounds().testTag(READER_TEXT_TAG),
                     onEnd = reachedEnd,
                     onProgress = { if (!atEnd) progress = it },
                 )
@@ -280,7 +285,8 @@ private fun ReaderHeader(doc: ConsentDocument?, labels: ConsentLabels, onClose: 
                     .align(Alignment.BottomStart)
                     .fillMaxWidth(progress.coerceIn(0f, 1f))
                     .height(3.dp)
-                    .background(t.accentLine),
+                    .background(t.accentLine)
+                    .testTag(READER_PROGRESS_TAG),
             )
         }
     }
