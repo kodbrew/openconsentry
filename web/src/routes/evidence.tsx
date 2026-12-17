@@ -170,7 +170,10 @@ export function EvidencePage() {
                       {e.document_name || e.document} <span className="text-muted">v{e.version}</span>
                     </Td>
                     <Td>
-                      <ActionBadge action={e.action} />
+                      <span className="inline-flex items-center gap-1.5">
+                        <ActionBadge action={e.action} />
+                        {e.presentation_method === 'clickwrap' && <Badge tone="neutral">{t('evidence.clickwrap')}</Badge>}
+                      </span>
                     </Td>
                     <Td className="text-muted">{t(`evidence.source.${e.source}`)}</Td>
                     <Td className="text-right whitespace-nowrap text-muted">{dateTime(e.occurred_at)}</Td>
@@ -251,6 +254,33 @@ function ChainCheck() {
 }
 
 /** Everything recorded for one decision, including what makes it verifiable. */
+// Presentation says how the decision was asked for: the method, the button's
+// words and place, whether the documents were linked and whether this one was opened.
+function Presentation({ event: e }: { event: ConsentEvent }) {
+  const { t } = useI18n()
+  const name = e.document_name || e.document
+  return (
+    <span className="block space-y-0.5">
+      <span className="block font-medium">
+        {e.presentation_method === 'clickwrap' ? t('evidence.presentation.clickwrap') : t('evidence.presentation.explicit')}
+      </span>
+      {e.action_label && (
+        <span className="block">
+          {e.surface
+            ? t('evidence.presentation.labelOn', { label: e.action_label, surface: e.surface })
+            : t('evidence.presentation.label', { label: e.action_label })}
+        </span>
+      )}
+      {!e.action_label && e.surface && <span className="block">{t('evidence.presentation.surface', { surface: e.surface })}</span>}
+      {e.document_opened !== undefined && (
+        <span className="block">
+          {e.document_opened ? t('evidence.presentation.opened', { name }) : t('evidence.presentation.notOpened', { name })}
+        </span>
+      )}
+    </span>
+  )
+}
+
 export function EventDetail({ event: e }: { event: ConsentEvent }) {
   const { t, dateTime, locale } = useI18n()
   const row = (label: string, value: React.ReactNode, hint?: string) => (
@@ -297,6 +327,7 @@ export function EventDetail({ event: e }: { event: ConsentEvent }) {
             t(`evidence.source.${e.source}`)
           ),
         )}
+        {e.presentation_method && row(t('evidence.presentation'), <Presentation event={e} />, t('evidence.presentationHint'))}
         {row(t('evidence.occurred'), dateTime(e.occurred_at))}
         {row(t('evidence.recorded'), dateTime(e.recorded_at))}
         {row(

@@ -143,6 +143,61 @@ func ClientIP(r *http.Request, cfg ClientIPConfig) string {
 	return client.Unmap().String()
 }
 
+// fromTrusted reports whether the request's peer is one of the trusted proxies.
+func fromTrusted(r *http.Request, trusted []netip.Prefix) bool {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	a, err := netip.ParseAddr(host)
+	if err != nil {
+		return false
+	}
+	a = a.Unmap()
+	for _, p := range trusted {
+		if p.Contains(a) {
+			return true
+		}
+	}
+	return false
+}
+
+func firstValue(h string) string {
+	v, _, _ := strings.Cut(h, ",")
+	return strings.TrimSpace(v)
+}
+
+// RequestOrigin is the origin the client used: the request's own scheme (TLS
+// or not) and Host, or, from a trusted proxy, its X-Forwarded-Proto and
+// X-Forwarded-Host. Forwarded headers from any other peer are ignored.
+func RequestOrigin(r *http.Request, trusted []netip.Prefix) string {
+	scheme, host := "http", r.Host
+	if r.TLS != nil {
+		scheme = "https"
+	}
+	if fromTrusted(r, trusted) {
+		if p := strings.ToLower(firstValue(r.Header.Get("X-Forwarded-Proto"))); p == "http" || p == "https" {
+			scheme = p
+		}
+		if h := firstValue(r.Header.Get("X-Forwarded-Host")); h != "" {
+			host = h
+		}
+	}
+	return scheme + "://" + strings.ToLower(host)
+}
+
+// PublicOrigin is the base of the links inside a public document page (other
+// versions, languages, the printed address): publicURL (OC_PUBLIC_URL) when
+// set, else the origin the visitor used to reach the page. It is never used
+// for public_url in API or panel responses: those are handed to end users by
+// someone else, so they come only from OC_PUBLIC_URL.
+func PublicOrigin(publicURL string, r *http.Request, trusted []netip.Prefix) string {
+	if publicURL != "" {
+		return publicURL
+	}
+	return RequestOrigin(r, trusted)
+}
+
 // SecurityHeaders sets common response headers.
 func SecurityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -1,8 +1,9 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { Link, Outlet, useNavigate, useParams, useRouterState } from '@tanstack/react-router'
-import { useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Dialog as D } from 'radix-ui'
 import {
+  ArrowRight,
   Building2,
   Check,
   ChevronsUpDown,
@@ -18,14 +19,15 @@ import {
   Settings,
   ShieldCheck,
   Sun,
+  Tags,
   UserRound,
   Users,
   UsersRound,
   X,
 } from 'lucide-react'
-import { post } from '@/lib/api'
+import { get, post } from '@/lib/api'
 import { WorkspaceContext, useMe, type WorkspaceCtx } from '@/lib/session'
-import type { Me, Mode, Workspace } from '@/lib/types'
+import type { DocumentSummary, Me, Mode, Workspace } from '@/lib/types'
 import { useI18n } from '@/i18n'
 import { cn } from '@/lib/utils'
 import { Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger } from './ui/menu'
@@ -219,6 +221,41 @@ function Sidebar({ me, ws }: { me: Me; ws?: Workspace }) {
   )
 }
 
+/**
+ * Shown while an active document still has the category it was given by
+ * default: until someone marks contracts and notices, every document counts
+ * as consent and cannot be accepted with clickwrap.
+ */
+function CategoryBanner({ ws }: { ws: Workspace }) {
+  const { t } = useI18n()
+  const path = useRouterState({ select: (s) => s.location.pathname })
+  const q = useQuery({
+    queryKey: ['documents', ws.slug, 'active'],
+    queryFn: () => get<{ documents: DocumentSummary[] }>(`/api/w/${encodeURIComponent(ws.slug)}/documents`),
+    staleTime: 30_000,
+  })
+  const n = q.data?.documents.filter((d) => !d.category_confirmed_at).length ?? 0
+  if (n === 0 || ws.archived_at) return null
+  const onList = path === `/w/${ws.slug}/documents`
+  return (
+    <div className="mb-6 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border border-amber/30 bg-amber-wash px-4 py-3 text-[13.5px] text-ink">
+      <Tags className="size-4 shrink-0 text-amber" />
+      <p className="min-w-0 flex-1">{t('category.banner')}</p>
+      {!onList && (
+        <Link
+          to="/w/$ws/documents"
+          params={{ ws: ws.slug }}
+          search={{ category: 'unconfirmed' }}
+          className="inline-flex items-center gap-1 font-medium whitespace-nowrap text-amber hover:underline"
+        >
+          {t('category.bannerAction', { n })}
+          <ArrowRight className="size-3.5" />
+        </Link>
+      )}
+    </div>
+  )
+}
+
 function readMode(slug: string): Mode {
   try {
     return localStorage.getItem('oc.mode.' + slug) === 'test' ? 'test' : 'live'
@@ -302,6 +339,7 @@ export function AppShell({ me }: { me: Me }) {
         <main className="mx-auto w-full max-w-[1180px] px-4 py-6 lg:px-8 lg:py-8">
           {ctx ? (
             <WorkspaceContext.Provider value={ctx}>
+              <CategoryBanner ws={ctx.ws} />
               <Outlet />
             </WorkspaceContext.Provider>
           ) : params.ws ? (

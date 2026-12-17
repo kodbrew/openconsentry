@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="{{.Lang}}" dir="{{.Dir}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="color-scheme" content="light dark">
+<title>{{.Title}} · {{.Publisher}}</title>
+<link rel="stylesheet" href="{{.CSS}}">
+<link rel="icon" type="image/svg+xml" href="{{.Icon}}">
+</head>
+<body>
+<header class="bar">
+  <div class="bar-in">
+    <span class="publisher">{{.Publisher}}</span>
+    {{if gt (len .Languages) 1}}
+    <nav class="langs" aria-label="{{.L.Language}}">
+      {{range .Languages}}<a href="{{.Href}}" hreflang="{{.Code}}" lang="{{.Code}}"{{if .Active}} aria-current="true"{{end}}>{{.Name}}</a>{{end}}
+    </nav>
+    {{end}}
+  </div>
+</header>
+<div class="print-head">{{.L.PrintedFrom}}: {{.PrintURL}} · {{.L.Version}} {{.Version}} · {{.L.EffectiveSince}} {{.EffectiveAt}}</div>
+<main class="wrap">
+  <article class="doc">
+    <header class="doc-head">
+      {{if .ShowDocName}}<p class="eyebrow">{{.DocName}}</p>{{end}}
+      <h1>{{.Title}}</h1>
+      <dl class="meta">
+        <div><dt>{{.L.Version}}</dt><dd><span class="vnum">{{.Version}}</span>{{if .IsCurrent}} <span class="pill">{{.L.Current}}</span>{{end}}</dd></div>
+        <div><dt>{{.L.EffectiveSince}}</dt><dd><time datetime="{{.ISO}}" title="{{.EffectiveAt}}">{{.Effective}}</time></dd></div>
+        <div><dt>{{.L.PublishedBy}}</dt><dd>{{.Publisher}}</dd></div>
+      </dl>
+      {{if not .IsCurrent}}
+      <p class="earlier" role="note">{{.L.Earlier}} <a href="{{.CurrentHref}}">{{.L.ReadCurrent}} →</a></p>
+      {{end}}
+    </header>
+    <div class="legal">
+{{.Body}}
+    </div>
+  </article>
+  <aside class="history" aria-labelledby="history-title">
+    <h2 id="history-title">{{.L.History}}</h2>
+    <p class="hint">{{.L.HistoryHint}}</p>
+    <ol>
+      {{range .History}}<li><a href="{{.Href}}"{{if .Active}} aria-current="page"{{end}}><span class="hv">v{{.Version}}</span><time datetime="{{.ISO}}">{{.Date}}</time>{{if .Current}}<span class="pill">{{$.L.Current}}</span>{{end}}</a></li>
+      {{end}}
+    </ol>
+  </aside>
+</main>
+<footer class="foot">
+  <div class="foot-in">
+    <span>{{.L.PublishedBy}} {{.Publisher}}</span>
+    <a class="powered" href="{{.SiteURL}}" rel="noopener">
+      <svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><path class="mk-a" d="M29.672 23A9.9 9.9 0 0 1 13.551 12.15L17.052 13.628A6.1 6.1 0 0 0 26.985 20.313A1.9 1.9 0 0 1 29.672 23Z"/><path class="mk-a" d="M19.326 6.683A9.9 9.9 0 0 1 29.672 9A1.9 1.9 0 0 1 26.985 11.687A6.1 6.1 0 0 0 20.61 10.259Z"/><path class="mk-b" d="M15.017 25.317A9.9 9.9 0 1 1 20.792 19.85L17.291 18.372A6.1 6.1 0 1 0 13.733 21.741Z"/></svg>
+      Powered by OpenConsentry
+    </a>
+  </div>
+</footer>
+</body>
+</html>

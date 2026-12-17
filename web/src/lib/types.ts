@@ -64,6 +64,9 @@ export interface Content {
   sha256?: string
 }
 
+/** consent: explicit consent, never clickwrap. contract and notice: may be accepted with clickwrap. */
+export type Category = 'consent' | 'contract' | 'notice'
+
 export interface Document {
   id: string
   workspace_id: string
@@ -71,6 +74,15 @@ export interface Document {
   name: string
   kind: string
   description: string
+  category: Category
+  /** When an administrator last saved the category; null while it is the default it was given. */
+  category_confirmed_at: string | null
+  /** The public page's absolute address; null while the public link is off. */
+  public_url: string | null
+  /** The document's part of the public address, /doc/{workspace}/{slug}; null until the link is first turned on. */
+  public_slug: string | null
+  /** Whether the public page is on. */
+  public_enabled: boolean
   created_at: string
   archived_at: string | null
 }
@@ -174,6 +186,16 @@ export interface ConsentEvent {
   import_id?: string
   /** HMAC of the source system and id, keyed with the customer's salt: what the chain holds. */
   import_ref?: string
+  /** How the decision was presented; absent on events recorded without it. */
+  presentation_method?: 'explicit' | 'clickwrap'
+  /** The button's words, exactly as shown (clickwrap). */
+  action_label?: string
+  /** Where in the app the decision was made, e.g. "paywall". */
+  surface?: string
+  /** Whether this event's document was opened before the decision. */
+  document_opened?: boolean
+  /** The same in one English sentence, as the export shows it. */
+  presentation_text?: string
   ip: string
   user_agent: string
   metadata: Record<string, unknown> | null
@@ -254,6 +276,7 @@ export interface DocumentView {
   document_id: string
   name: string
   kind: string
+  category: Category
   required: boolean
   status: 'accepted' | 'missing' | 'outdated' | 'declined' | 'withdrawn'
   version_id: string
@@ -266,6 +289,8 @@ export interface DocumentView {
   body_html?: string
   sha256: string
   accepted_version?: number
+  /** The document's public page, or null while its public link is off. */
+  public_url: string | null
 }
 
 export interface GateResult {

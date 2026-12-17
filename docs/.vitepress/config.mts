@@ -72,6 +72,7 @@ export default defineConfig({
           { text: 'Kotlin and Java services', link: '/integrate/kotlin' },
           { text: 'Any language (HTTP)', link: '/integrate/http' },
           { text: 'Your own consent screen', link: '/integrate/custom-ui' },
+          { text: 'Clickwrap', link: '/integrate/clickwrap' },
           { text: 'Common tasks', link: '/integrate/recipes' },
           { text: 'Testing', link: '/integrate/testing' },
         ],
@@ -94,6 +95,7 @@ export default defineConfig({
           { text: 'Other OIDC providers', link: '/self-hosting/oidc' },
           { text: 'Backups and upgrades', link: '/self-hosting/operations' },
           { text: 'Logs, metrics and traces', link: '/self-hosting/observability' },
+          { text: 'Troubleshooting and recovery', link: '/self-hosting/troubleshooting' },
         ],
       },
       {

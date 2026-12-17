@@ -50,7 +50,7 @@ expect(isAllowed(receipt.gate)).toBe(true)
 await oc.eraseCustomer(customer)
 ```
 
-In CI, start PostgreSQL and the server as a service or with Docker, apply migrations with `OC_AUTO_MIGRATE=true` (fine for a throwaway database), create the first user with `openconsentry user create`, and then create the workspace, gate and key. Setup is done in the panel, so many teams keep a long-lived test instance and run CI against it with a test key.
+In CI, start PostgreSQL and the server as a service or with Docker, apply migrations with `OC_AUTO_MIGRATE=true` (fine for a throwaway database), create the first administrator on the panel's first-run screen (within 15 minutes of the start; a script can post to `POST /api/auth/first-run` from `127.0.0.1`), and then create the workspace, gate and key. Setup is done in the panel, so many teams keep a long-lived test instance and run CI against it with a test key.
 
 ## Browser tests: the Playwright example
 

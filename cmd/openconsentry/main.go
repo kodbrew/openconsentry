@@ -2,7 +2,6 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -18,7 +17,6 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"golang.org/x/term"
 
 	"github.com/kodbrew/openconsentry/internal/auth"
 	"github.com/kodbrew/openconsentry/internal/config"
@@ -36,8 +34,7 @@ const usage = `OpenConsentry — consent and legal document service
 Usage:
   openconsentry serve                     run the HTTP server
   openconsentry migrate                   apply database migrations
-  openconsentry user create --email E [--name N] [--superadmin] [--password-link]
-  openconsentry user password-link --email E
+  openconsentry user password-link --email E   print a one-time password link (recovery)
   openconsentry verify --workspace SLUG [--mode live|test]
   openconsentry tombstone-key replace --confirm
   openconsentry healthcheck [--url http://127.0.0.1:8080/readyz]
@@ -230,15 +227,14 @@ func serve() error {
 	return srv.Shutdown(sctx)
 }
 
+// userCmd holds the recovery command: a one-time password link for an existing user, for an instance whose only
+// administrator is locked out. The first administrator is created on the panel's first-run setup screen, not here.
 func userCmd(args []string) error {
-	if len(args) == 0 {
-		return errors.New("usage: openconsentry user create|password-link …")
+	if len(args) == 0 || args[0] != "password-link" {
+		return errors.New("usage: openconsentry user password-link --email E")
 	}
-	fs := flag.NewFlagSet("user", flag.ContinueOnError)
-	email := fs.String("email", "", "email address")
-	name := fs.String("name", "", "display name")
-	super := fs.Bool("superadmin", false, "grant instance administrator rights")
-	link := fs.Bool("password-link", false, "print a one-time link instead of prompting for a password")
+	fs := flag.NewFlagSet("user password-link", flag.ContinueOnError)
+	email := fs.String("email", "", "email address of the user")
 	if err := fs.Parse(args[1:]); err != nil {
 		return err
 	}
@@ -256,9 +252,13 @@ func userCmd(args []string) error {
 	}
 	defer pool.Close()
 	st := store.New(pool)
-	makeLink := func(tx pgx.Tx, u store.User, purpose string) error {
+	return st.Tx(ctx, func(tx pgx.Tx) error {
+		u, err := st.UserByEmail(ctx, tx, *email)
+		if err != nil {
+			return err
+		}
 		tok := auth.RandomToken(32)
-		if err := st.CreateUserToken(ctx, tx, auth.HashToken(tok), u.ID, purpose, nil, 7*24*time.Hour); err != nil {
+		if err := st.CreateUserToken(ctx, tx, auth.HashToken(tok), u.ID, "reset", nil, 7*24*time.Hour); err != nil {
 			return err
 		}
 		if cfg.PublicURL != "" {
@@ -267,74 +267,7 @@ func userCmd(args []string) error {
 			fmt.Printf("One-time link (valid 7 days): open <your panel address>/setup#%s\n", tok)
 		}
 		return nil
-	}
-	switch args[0] {
-	case "create":
-		var pw string
-		if !*link {
-			if pw, err = readPassword(); err != nil {
-				return err
-			}
-		}
-		return st.Tx(ctx, func(tx pgx.Tx) error {
-			hash := ""
-			if pw != "" {
-				hash = auth.HashPassword(pw)
-			}
-			u, err := st.CreateUser(ctx, tx, *email, *name, hash, *super)
-			if err != nil {
-				return err
-			}
-			if err := st.Audit(ctx, tx, nil, nil, "user.created", u.Email, map[string]any{"superadmin": *super, "via": "cli"}); err != nil {
-				return err
-			}
-			fmt.Printf("created user %s (superadmin=%v)\n", u.Email, u.IsSuperadmin)
-			if *link {
-				return makeLink(tx, u, "setup")
-			}
-			return nil
-		})
-	case "password-link":
-		return st.Tx(ctx, func(tx pgx.Tx) error {
-			u, err := st.UserByEmail(ctx, tx, *email)
-			if err != nil {
-				return err
-			}
-			return makeLink(tx, u, "reset")
-		})
-	default:
-		return fmt.Errorf("unknown user command %q", args[0])
-	}
-}
-
-func readPassword() (string, error) {
-	read := func(prompt string) (string, error) {
-		fmt.Fprint(os.Stderr, prompt)
-		if term.IsTerminal(int(os.Stdin.Fd())) {
-			b, err := term.ReadPassword(int(os.Stdin.Fd()))
-			fmt.Fprintln(os.Stderr)
-			return string(b), err
-		}
-		line, err := bufio.NewReader(os.Stdin).ReadString('\n')
-		return strings.TrimRight(line, "\r\n"), err
-	}
-	pw, err := read("Password: ")
-	if err != nil {
-		return "", err
-	}
-	if err := auth.CheckPasswordPolicy(pw); err != nil {
-		return "", err
-	}
-	if term.IsTerminal(int(os.Stdin.Fd())) {
-		again, err := read("Repeat password: ")
-		if err != nil {
-			return "", err
-		}
-		if again != pw {
-			return "", errors.New("passwords do not match")
-		}
-	}
-	return pw, nil
+	})
 }
 
 func verifyCmd(args []string) error {

@@ -1,59 +1,22 @@
 package panel
 
 import (
-	"net"
 	"net/http"
-	"net/netip"
 	"strings"
 	"time"
 
 	"github.com/kodbrew/openconsentry/internal/auth"
+	"github.com/kodbrew/openconsentry/internal/httpx"
 )
 
 // The panel needs no configured origin: it serves whatever scheme and host the browser used (an IP address, or a
 // domain behind a reverse proxy), checks Origin against that, and binds each session to it. OC_PUBLIC_URL is needed
 // only for single sign-on, whose redirect URI must be exact.
 
-// fromTrustedProxy reports whether the request's peer is one of OC_TRUSTED_PROXIES.
-func (s *Server) fromTrustedProxy(r *http.Request) bool {
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		host = r.RemoteAddr
-	}
-	a, err := netip.ParseAddr(host)
-	if err != nil {
-		return false
-	}
-	a = a.Unmap()
-	for _, p := range s.Cfg.TrustedProxies {
-		if p.Contains(a) {
-			return true
-		}
-	}
-	return false
-}
-
-func firstValue(h string) string {
-	v, _, _ := strings.Cut(h, ",")
-	return strings.TrimSpace(v)
-}
-
 // requestOrigin is the origin the browser used: the request's own scheme (TLS or not) and Host, or, from a trusted
 // proxy, its X-Forwarded-Proto and X-Forwarded-Host. Forwarded headers from any other peer are ignored.
 func (s *Server) requestOrigin(r *http.Request) string {
-	scheme, host := "http", r.Host
-	if r.TLS != nil {
-		scheme = "https"
-	}
-	if s.fromTrustedProxy(r) {
-		if p := strings.ToLower(firstValue(r.Header.Get("X-Forwarded-Proto"))); p == "http" || p == "https" {
-			scheme = p
-		}
-		if h := firstValue(r.Header.Get("X-Forwarded-Host")); h != "" {
-			host = h
-		}
-	}
-	return scheme + "://" + strings.ToLower(host)
+	return httpx.RequestOrigin(r, s.Cfg.TrustedProxies)
 }
 
 // secure reports whether the browser reached the panel over https, directly or through a trusted proxy.
