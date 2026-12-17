@@ -87,20 +87,14 @@ Restart the server. The login page now shows the SSO button.
 
 How the first person gets in:
 
-1. Create the account from the command line, with the email address Authentik will send:
-
-   ```sh
-   openconsentry user create --email you@example.com --superadmin --password-link
-   ```
-2. Sign in with SSO using that email. The first SSO sign-in with that **verified** email claims the account. (Open the printed link instead if you want a password.)
-
-With `OC_OIDC_ADMIN_GROUP` set you can skip step 1: a member of the admin group who signs in for the first time is created as a superadmin automatically, even without `OC_OIDC_AUTO_CREATE`.
+- **With `OC_OIDC_ADMIN_GROUP` set:** a member of the admin group who signs in for the first time is created as a superadmin automatically, even without `OC_OIDC_AUTO_CREATE`. Nothing else to do.
+- **Without it:** leave password sign-in on (`OC_AUTH_LOCAL=true`, the default) for the first start and create the administrator on the panel's [first-run setup screen](./production#first-administrator). Then, under **Instance administration**, add an account with the email address Authentik will send and make it an instance administrator. Sign out and sign in with SSO using that email: the first SSO sign-in with that **verified** email claims the account. If you want single sign-on only, set `OC_AUTH_LOCAL=false` afterwards and restart.
 
 Other people are invited in the panel (**Team**) and claim their account the same way. Without `OC_OIDC_AUTO_CREATE`, an unknown identity is refused with "ask an administrator to invite you".
 
 Rules to know:
 
-- **The admin group is authoritative.** When `OC_OIDC_ADMIN_GROUP` is set, members of the group are superadmins and nobody else is. It is checked at every sign-in, so removing someone from the group removes the rights at their next sign-in, and a superadmin created from the command line who is not in the group loses the role the first time they sign in with SSO.
+- **The admin group is authoritative.** When `OC_OIDC_ADMIN_GROUP` is set, members of the group are superadmins and nobody else is. It is checked at every sign-in, so removing someone from the group removes the rights at their next sign-in, and a superadmin created on the setup screen or in the panel who is not in the group loses the role the first time they sign in with SSO.
 - **Linking an existing account.** An identity may claim an account by email only if that account has no password and has never signed in. To let SSO take over an account that already signs in with a password, set `OC_OIDC_LINK_EXISTING=true`; linking removes the password.
 
 ## Turning off local sign-in

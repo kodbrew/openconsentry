@@ -51,19 +51,7 @@ OC_TOMBSTONE_KEY=local-development-tombstone-key-not-secret
 
 Everything else is the default: it listens on `:8080`. Open http://localhost:8080.
 
-Create the first superadmin in another terminal:
-
-```sh
-./bin/openconsentry user create --email you@example.com --superadmin --password-link
-```
-
-The command needs the same `OC_DATABASE_URL` in its environment:
-
-```sh
-export OC_DATABASE_URL='postgres://openconsentry:openconsentry@127.0.0.1:5453/openconsentry?sslmode=disable'
-```
-
-Open the printed link and choose a password.
+A fresh database has no users, so the panel opens on **Create the first administrator**. Create your account there within 15 minutes of starting the server; after that, restart `make run` to open the screen again.
 
 Other targets: `make build` builds `bin/openconsentry` only, `make image` builds the Docker image `openconsentry:$VERSION`, `make clean` removes the binary. `make help` lists them.
 

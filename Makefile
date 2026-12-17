@@ -41,6 +41,7 @@ test-go:
 	cd sdk/go && go test -race -count=1 ./...
 
 test-js: node_modules
+	npm test --workspace openconsentry-panel
 	npm test --workspace @openconsentry/node
 	npm test --workspace @openconsentry/react
 	npm test --workspace @openconsentry/react-native
