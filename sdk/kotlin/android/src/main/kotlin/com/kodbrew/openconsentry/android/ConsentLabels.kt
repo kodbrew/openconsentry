@@ -15,7 +15,7 @@ package com.kodbrew.openconsentry.android
  * @property error The title when the gate's documents cannot be loaded; [errorDetail] goes below it.
  * @property readDone The "✓ Read" mark next to [reread].
  * @property progress The gate's progress line, for example "1 of 2 required accepted".
- * @property allAccepted The progress line once every required box is ticked.
+ * @property allAccepted The progress line once every required box is ticked, for example "2 of 2 required accepted".
  * @property loadingDocuments The gate while it checks.
  * @property saveError The banner above Continue when the answers could not be saved.
  * @property version The version line of a document; [acceptedVersion] follows it when an earlier
@@ -42,7 +42,7 @@ public data class ConsentLabels(
     val retry: String,
     val readDone: String = "Read",
     val progress: String = "{accepted} of {required} required accepted",
-    val allAccepted: String = "All {required} required accepted",
+    val allAccepted: String = "{accepted} of {required} required accepted",
     val loadingDocuments: String = "Loading documents…",
     val errorDetail: String = "Check your connection and try again.",
     val saveError: String = "Your answers were not saved. Try again.",
@@ -88,14 +88,14 @@ public data class ConsentLabels(
         @JvmField
         public val Tr: ConsentLabels = ConsentLabels(
             title = "Devam etmeden önce",
-            intro = "Lütfen aşağıdaki metinleri okuyup onaylayın.",
+            intro = "Lütfen aşağıdaki metinleri okuyup kabul edin.",
             read = "Oku",
             reread = "Tekrar oku",
             readFirst = "Kabul etmek için metni açıp okuyun.",
             agree = "Okudum, kabul ediyorum.",
             optional = "İsteğe bağlı",
             acceptAndClose = "Kabul ediyorum",
-            scrollToEnd = "Onaylamak için sonuna kadar kaydırın",
+            scrollToEnd = "Kabul etmek için sonuna kadar kaydırın",
             close = "Kapat",
             submit = "Devam",
             submitting = "Kaydediliyor…",
@@ -104,14 +104,14 @@ public data class ConsentLabels(
             retry = "Tekrar dene",
             readDone = "Okundu",
             progress = "{required} zorunlu metinden {accepted} tanesi kabul edildi",
-            allAccepted = "{required} zorunlu metnin hepsi kabul edildi",
+            allAccepted = "{required} zorunlu metinden {accepted} tanesi kabul edildi",
             loadingDocuments = "Metinler yükleniyor…",
             errorDetail = "Bağlantınızı kontrol edip tekrar deneyin.",
             saveError = "Yanıtlarınız kaydedilemedi. Tekrar deneyin.",
             version = "Sürüm {version}",
-            acceptedVersion = "v{version} onaylanmıştı",
-            emptyTitle = "Onaylanacak metin yok",
-            emptyDetail = "Bu adımdaki bütün metinleri zaten onayladınız.",
+            acceptedVersion = "v{version} kabul edilmişti",
+            emptyTitle = "Kabul edilecek metin yok",
+            emptyDetail = "Bu adımdaki bütün metinleri zaten kabul ettiniz.",
             documentError = "Bu metin yüklenemedi.",
             documentEmpty = "Bu metin henüz eklenmedi.",
             documentEmptyDetail = "Yayıncı bu dil için metin eklemedi.",
