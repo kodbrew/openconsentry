@@ -47,7 +47,7 @@ Props:
 - **`labels`**: `labelsEn` (default), `labelsTr`, or your own override.
 - **`theme`** and **`colorScheme`**: see Theming below.
 - **`requireScrollToEnd`**: overrides the gate's "Require reading to the end" setting for this screen.
-- **`accentColor`**: deprecated; use `theme={{ light: { accent }, dark: { accent } }}`.
+- **`accentColor`**: deprecated; set `light.accent` and `dark.accent` in `theme` instead.
 - **`loading`**: what to show while checking (default: skeleton cards after 150 ms).
 - **`onAllow`** and **`onError`**: callbacks.
 - **`metadata`**: stored with the decisions.

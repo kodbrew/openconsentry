@@ -115,7 +115,7 @@ Earlier versions showed each text in an inline scroll box. The gate now uses the
 
 ## Theming
 
-The gate and the reader take each colour, the corner radius and the font from the first place that sets it: the `theme` prop, then the workspace's **Appearance** in the panel (Settings), then the OpenConsentry defaults. The [theming guide](./theming) lists every token and the contrast rules.
+The gate and the reader take each colour, the corner radius and the font from the first place that sets it: the `theme` prop, then the workspace's **Appearance** in the panel (Settings), then the OpenConsentry defaults.
 
 ```tsx
 <ConsentGate
