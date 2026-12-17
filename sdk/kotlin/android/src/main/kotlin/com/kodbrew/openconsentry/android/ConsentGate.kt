@@ -46,12 +46,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
@@ -543,8 +545,17 @@ private fun CheckRow(unlocked: Boolean, agreed: Boolean, labels: ConsentLabels, 
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.Top,
         ) {
-            CheckBox(checked = agreed, locked = !unlocked, focused = focused)
-            Text(labels.agree, style = t.style(16.sp, 24.sp, if (unlocked) t.text else t.secondaryText))
+            // The box sits on the label's first line: the line box is centred on its text, and when
+            // a larger system text size makes the line taller than the box, the box moves down by half.
+            val line = with(LocalDensity.current) { 24.sp.toDp() }
+            Box(Modifier.padding(top = ((line - 24.dp) / 2).coerceAtLeast(0.dp))) {
+                CheckBox(checked = agreed, locked = !unlocked, focused = focused)
+            }
+            Text(
+                labels.agree,
+                style = t.style(16.sp, 24.sp, if (unlocked) t.text else t.secondaryText)
+                    .copy(lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.None)),
+            )
         }
         if (!unlocked) {
             Row(

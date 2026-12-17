@@ -285,7 +285,7 @@ internal fun Badge(label: String, language: String?) {
 
 /** A grey block standing in for text while loading. */
 @Composable
-internal fun Skeleton(height: Dp, fraction: Float, modifier: Modifier = Modifier, radius: Dp = 4.dp) {
+internal fun Skeleton(height: Dp, fraction: Float, modifier: Modifier = Modifier, radius: Dp = 8.dp) {
     val t = LocalOcTheme.current
     Box(
         modifier
