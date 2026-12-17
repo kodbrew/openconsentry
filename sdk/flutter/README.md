@@ -100,7 +100,7 @@ final client = ConsentClient.withTokenProvider(
 
 A token lasts 15 minutes. With a provider, an expired token is replaced once and the call retried, so you do not refresh anything yourself. You can also pass a fixed token: `ConsentClient(baseUrl: ..., token: ...)`.
 
-**No backend?** Without one there is nothing to hold the secret key or to say who the user is, so the app cannot record acceptance: a recorded decision must be tied to a verified user. What you can do is show a document read-only. Turn on **Public link** for the document in the panel, then link to its public page (`https://<your server>/doc/<workspace>/<document>`, the `public_url` the API returns). Anyone can open that page without a token. `client.documentUrl('terms')` returns that address.
+**No backend?** Without one there is nothing to hold the secret key or to say who the user is, so the app cannot record acceptance: a recorded decision must be tied to a verified user. What you can do is show a document read-only. Turn on **Public link** for the document in the panel, then link to its public page (`https://<your server>/doc/<workspace>/<document>`, the `public_url` the API returns). Anyone can open that page without a token. Copy that address from the panel. (`client.documentUrl('terms')` returns it too, but it needs a client token, so it is for apps that have a backend.)
 
 The base URL must use `https`: the constructor throws an `ArgumentError` for plain `http` unless the host is `localhost`, `127.0.0.1` or `::1`, or you pass `allowInsecureHttp: true`. Redirects are never followed: a 3xx answer fails as a `ConsentError`, so the token is never sent to another URL.
 
