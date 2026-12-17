@@ -1,6 +1,6 @@
 # Kotlin and Java services
 
-How to check gates, record decisions and issue client tokens from a Kotlin or Java backend with `com.kodbrew:openconsentry`. It is for backend developers; the full call list is on the [Kotlin and Java SDK](../sdk/kotlin) page.
+How to check gates, record decisions and issue client tokens from a Kotlin or Java backend with `com.kodbrew:openconsentry`. It is for backend developers; the full call list is on the [Kotlin and Java SDK](../sdk/kotlin) page. For a consent screen in an Android app, see [Android apps](./android).
 
 ## Install
 
@@ -117,7 +117,7 @@ ResponseEntity<Map<String, String>> consentToken(@AuthenticationPrincipal AppUse
 }
 ```
 
-The token names one customer, so take the customer from your session, never from the request. Mobile apps send no browser origin, so the workspace's allowed origins do not limit them: the token is the limit. See [Mobile apps](./mobile) for how an app fetches and uses the token.
+The token names one customer, so take the customer from your session, never from the request. Mobile apps send no browser origin, so the workspace's allowed origins do not limit them: the token is the limit. See [Android apps](./android) for how an app fetches and uses the token.
 
 ## In an app
 
@@ -137,7 +137,7 @@ when {
 }
 ```
 
-It has `checkGate`, `record`, `withdraw`, `status`, `getDocument`, `documentUrl` and `recordClickwrap`. From Java, use `ConsentClient.withTokenSupplier(baseUrl, () -> backend.fetchConsentToken()).blocking()`; the supplier runs on a background thread and may block.
+It has `checkGate`, `record`, `withdraw`, `status`, `getDocument`, `documentUrl` and `recordClickwrap`. From Java, use `ConsentClient.withTokenSupplier(baseUrl, () -> backend.fetchConsentToken()).blocking()`; the supplier runs on a background thread and may block. For a ready-made screen, use the [Compose gate](./android).
 
 ## Open a single document
 
@@ -151,7 +151,7 @@ terms.versions?.forEach { println("v${it.version} from ${it.effectiveAt}: ${it.l
 val url: String? = client.documentUrl("terms")
 ```
 
-On Android, the Android SDK (`openconsentry-android`) shows the document in its reader: get a `DocumentReader` with `rememberDocumentReader(client)`, put `DocumentReaderSheet(reader)` on the screen and call `reader.openDocument("terms")`. The reader also remembers that the customer opened it.
+On Android, the [Android SDK](./android#open-a-single-document) (`openconsentry-android`) shows the document in its reader: get a `DocumentReader` with `rememberDocumentReader(client)`, put `DocumentReaderSheet(reader)` on the screen and call `reader.openDocument("terms")`. The reader also remembers that the customer opened it.
 
 ## Purchase buttons (clickwrap)
 
@@ -214,4 +214,5 @@ Each attempt times out after `timeoutMillis` (default 5000), a constructor argum
 ## Related
 
 - [Kotlin and Java SDK](../sdk/kotlin) for every call and field.
+- [Android apps](./android) for the Compose `ConsentGate`.
 - [Any language (HTTP)](./http) for the raw requests.
