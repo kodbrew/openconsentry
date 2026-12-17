@@ -80,7 +80,7 @@ Props:
 | `labels` | `labelsEn` (default), `labelsTr`, or a partial override |
 | `theme`, `colorScheme` | Colours, corner radius and font; see [Theming](#theming) |
 | `requireScrollToEnd` | Overrides the gate's "Require reading to the end" setting for this screen |
-| `accentColor` | Deprecated: use `theme={{ light: { accent }, dark: { accent } }}` |
+| `accentColor` | Deprecated: set `light.accent` and `dark.accent` in `theme` instead |
 | `loading` | What to show while checking (default: skeleton cards after 150 ms) |
 | `onAllow(res, receipt?)`, `onError(err)` | Callbacks |
 | `metadata` | Stored with the decisions |
