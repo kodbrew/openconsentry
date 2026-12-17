@@ -221,6 +221,23 @@ class ConsentGateModelTest {
         assertNull(m.ui.open)
     }
 
+    /** DocumentCard shows "Read again" and "✓ Read" from the same `unlocked` as the box, so a partial read leaves the card on Read, as on every platform. */
+    @Test
+    fun aPartialReadLeavesTheDocumentLockedSoTheCardStillSaysRead() = runTest {
+        val m = model(FakeApi(check = { gate(GateResult.CONSENT_REQUIRED, listOf(terms)).copy(requireScrollToEnd = true) }))
+        m.check()
+        val d = m.ui.documents.first()
+        m.open(d)
+        m.markOpened(d)
+        m.close()
+        assertFalse("a partial read: still Read", m.ui.unlocked(d))
+        m.open(d)
+        m.markOpened(d)
+        m.markScrolled(d)
+        m.close()
+        assertTrue("read to the end: Read again", m.ui.unlocked(d))
+    }
+
     @Test
     fun theAppOverridesTheGateSettingBothWays() = runTest {
         var required = true

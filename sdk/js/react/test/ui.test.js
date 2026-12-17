@@ -160,6 +160,39 @@ test('scroll rule on: Accept waits for the end of the text, then unlocks', async
   assert.equal(within(dialog()).getByRole('button', { name: 'Scroll to the end to accept' }).disabled, true)
 })
 
+test('the card says Read again and ✓ Read only once its box unlocks, the same on every platform', async () => {
+  await show({ requireScrollToEnd: true })
+  const read = () => within(card('Terms of Use')).getByRole('button', { name: /^Read/ })
+  const mark = () => card('Terms of Use').querySelector('.oc-gate__readmark')
+  const body = () => dialog().querySelector('.oc-reader__body')
+  await act(async () => fireEvent.click(read()))
+  await act(async () => {
+    const b = body()
+    Object.defineProperty(b, 'clientHeight', { configurable: true, value: 100 })
+    Object.defineProperty(b, 'scrollHeight', { configurable: true, value: 1100 })
+    b.scrollTop = 500
+    fireEvent.scroll(b)
+  })
+  await act(async () => fireEvent.click(within(dialog()).getByRole('button', { name: 'Close' })))
+  assert.equal(within(card('Terms of Use')).getByRole('checkbox').disabled, true, 'half read: still locked')
+  assert.match(read().textContent, /^Read$/, 'half read: the card still says Read')
+  assert.equal(mark(), null, 'half read: no ✓ Read')
+  await act(async () => fireEvent.click(read()))
+  await act(async () => reachEnd())
+  await act(async () => fireEvent.click(within(dialog()).getByRole('button', { name: 'Close' })))
+  assert.equal(within(card('Terms of Use')).getByRole('checkbox').disabled, false)
+  assert.match(read().textContent, /^Read again$/, 'read to the end: Read again')
+  assert.notEqual(mark(), null, 'read to the end: ✓ Read')
+})
+
+test('without the scroll rule, opening unlocks the box and the card says Read again', async () => {
+  await show({ requireScrollToEnd: false })
+  await act(async () => fireEvent.click(within(card('Terms of Use')).getByRole('button', { name: /^Read/ })))
+  await act(async () => fireEvent.click(within(dialog()).getByRole('button', { name: 'Close' })))
+  assert.equal(within(card('Terms of Use')).getByRole('checkbox').disabled, false)
+  assert.ok(within(card('Terms of Use')).getByRole('button', { name: /^Read again/ }))
+})
+
 test('every open of the reader starts at the top with no progress and Accept locked', async () => {
   const client = fakeClient({ check: async () => gateRes({ optional_pending: [] }) })
   await show({ client, requireScrollToEnd: true })
