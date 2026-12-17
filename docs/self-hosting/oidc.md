@@ -54,7 +54,7 @@ Google sign-in works for panel accounts, with these limits:
    ```
 3. Google sends `email` and `email_verified` with the default scopes.
 
-**Google has no groups claim**, so `OC_OIDC_ADMIN_GROUP` does not apply. Leave it unset. Create the first superadmin with `openconsentry user create --email you@example.com --superadmin --password-link` and let them sign in with Google using that address; invite everyone else from the panel. Because anyone with a Google account can reach the sign-in, keep `OC_OIDC_AUTO_CREATE=false`, so that only invited people get in.
+**Google has no groups claim**, so `OC_OIDC_ADMIN_GROUP` does not apply. Leave it unset. Create the first administrator on the panel's [first-run setup screen](./production#first-administrator) (password sign-in stays on for it), add an instance administrator account for your Google address under **Instance administration**, and sign in with Google using that address: the first sign-in claims the account. Invite everyone else from the panel. Because anyone with a Google account can reach the sign-in, keep `OC_OIDC_AUTO_CREATE=false`, so that only invited people get in.
 
 ## Any other OIDC provider
 

@@ -5,7 +5,7 @@ How OpenConsentry's pieces are released: the Docker image, the Go SDK, the npm p
 | Piece | How it is released |
 |---|---|
 | Server (Docker image) | A git tag `vX.Y.Z`, handled by the `Release image` workflow |
-| Go SDK | A git tag `sdk/go/vX.Y.Z` |
+| Go SDK | A git tag `sdk/go/vX.Y.Z`, checked by the `Release Go SDK` workflow |
 | JavaScript SDKs | A git tag `sdk-js-vX.Y.Z`, handled by the `Release npm packages` workflow |
 | Documentation | The `Docs` workflow on pushes to `master` |
 
@@ -49,7 +49,9 @@ git tag sdk/go/v0.1.0
 git push origin sdk/go/v0.1.0
 ```
 
-Users then run `go get github.com/kodbrew/openconsentry/sdk/go@v0.1.0`. No workflow is involved; a tag is the release. Do not move or delete a tag after the Go proxy has seen it. If a release is wrong, publish a new version.
+Users then run `go get github.com/kodbrew/openconsentry/sdk/go@v0.1.0`. The tag is the release; there is nothing to upload. The workflow `.github/workflows/release-go.yml` runs on tags matching `sdk/go/v*`. It checks that `sdk/go/go.mod` names the module the tag is for, runs `go vet` and the tests at the tag, asks the Go module proxy (`proxy.golang.org`) for the new version so it is cached at once, and checks that the [pkg.go.dev page](https://pkg.go.dev/github.com/kodbrew/openconsentry/sdk/go) shows it with its license and README. It needs no secret. To repeat a failed run, choose **Run workflow** and enter the existing tag.
+
+Do not move or delete a tag after the Go proxy has seen it: the proxy keeps the first content it saw for good. If a release is wrong, publish a new version.
 
 ## npm packages
 
@@ -106,7 +108,7 @@ Both jobs have the condition `vars.NPM_PUBLISH_ENABLED == 'true'`. Until the rep
 
 ## Documentation
 
-`.github/workflows/docs.yml` builds this site and publishes it to GitHub Pages (`https://kodbrew.github.io/openconsentry/`). It runs on pushes to `master` that touch `docs/**`, `sdk/**/README.md` or the workflow itself, and manually (`workflow_dispatch`). It:
+`.github/workflows/docs.yml` builds this site and publishes it to GitHub Pages (`https://kodbrew.github.io/openconsentry/`). The site always describes the latest server release, so it deploys only from a release tag: on the push of a `v*` tag, or manually (`workflow_dispatch`) with that tag picked as the ref. A merge to `master` does not change the site. Pull requests that touch `docs/**`, `sdk/**/README.md` or the workflow only build it, so a dead link shows up before the release. It:
 
 1. in the `build` job, which has only `contents: read`: checks out, sets up Node 24, runs `npm ci`;
 2. runs `npm run build --workspace docs` (VitePress fails on dead internal links);
