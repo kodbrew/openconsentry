@@ -1,6 +1,6 @@
 /// The texts of `ConsentGate` and the document reader. Start from
 /// [ConsentLabels.en] or [ConsentLabels.tr] and change what you need with
-/// [copyWith]. [progress], [allAccepted], [version] and [acceptedVersion] hold
+/// [copyWith]. [progress], [version] and [acceptedVersion] hold
 /// placeholders in braces.
 final class ConsentLabels {
   const ConsentLabels({
@@ -19,7 +19,6 @@ final class ConsentLabels {
     required this.submit,
     required this.submitting,
     required this.progress,
-    required this.allAccepted,
     required this.version,
     required this.acceptedVersion,
     required this.loading,
@@ -74,9 +73,6 @@ final class ConsentLabels {
   /// The progress line: `{accepted}` of `{required}`.
   final String progress;
 
-  /// The progress line once every required document is accepted: `{required}`.
-  final String allAccepted;
-
   /// The version line: `{version}`.
   final String version;
 
@@ -126,7 +122,6 @@ final class ConsentLabels {
     submit: 'Continue',
     submitting: 'Saving…',
     progress: '{accepted} of {required} required accepted',
-    allAccepted: 'All {required} required accepted',
     version: 'Version {version}',
     acceptedVersion: 'You accepted v{version}',
     loading: 'Loading documents…',
@@ -146,7 +141,7 @@ final class ConsentLabels {
   static const tr = ConsentLabels(
     locale: 'tr',
     title: 'Devam etmeden önce',
-    intro: 'Lütfen aşağıdaki metinleri okuyup onaylayın.',
+    intro: 'Lütfen aşağıdaki metinleri okuyup kabul edin.',
     read: 'Oku',
     reread: 'Tekrar oku',
     readDone: 'Okundu',
@@ -154,14 +149,13 @@ final class ConsentLabels {
     agree: 'Okudum, kabul ediyorum.',
     optional: 'İsteğe bağlı',
     acceptAndClose: 'Kabul ediyorum',
-    scrollToEnd: 'Onaylamak için sonuna kadar kaydırın',
+    scrollToEnd: 'Kabul etmek için sonuna kadar kaydırın',
     close: 'Kapat',
     submit: 'Devam',
     submitting: 'Kaydediliyor…',
     progress: '{required} zorunlu metinden {accepted} tanesi kabul edildi',
-    allAccepted: '{required} zorunlu metnin hepsi kabul edildi',
     version: 'Sürüm {version}',
-    acceptedVersion: 'v{version} onaylanmıştı',
+    acceptedVersion: 'v{version} kabul edilmişti',
     loading: 'Metinler yükleniyor…',
     loadingDocument: 'Yükleniyor…',
     errorTitle: 'Metinler yüklenemedi.',
@@ -169,8 +163,8 @@ final class ConsentLabels {
     documentErrorTitle: 'Bu metin yüklenemedi.',
     retry: 'Tekrar dene',
     saveError: 'Yanıtlarınız kaydedilemedi. Tekrar deneyin.',
-    emptyTitle: 'Onaylanacak metin yok',
-    emptyMessage: 'Bu adımdaki bütün metinleri zaten onayladınız.',
+    emptyTitle: 'Kabul edilecek metin yok',
+    emptyMessage: 'Bu adımdaki bütün metinleri zaten kabul ettiniz.',
     documentEmptyTitle: 'Bu metin henüz eklenmedi.',
     documentEmptyMessage: 'Yayıncı bu dil için metin eklemedi.',
   );
@@ -192,7 +186,6 @@ final class ConsentLabels {
     String? submit,
     String? submitting,
     String? progress,
-    String? allAccepted,
     String? version,
     String? acceptedVersion,
     String? loading,
@@ -222,7 +215,6 @@ final class ConsentLabels {
     submit: submit ?? this.submit,
     submitting: submitting ?? this.submitting,
     progress: progress ?? this.progress,
-    allAccepted: allAccepted ?? this.allAccepted,
     version: version ?? this.version,
     acceptedVersion: acceptedVersion ?? this.acceptedVersion,
     loading: loading ?? this.loading,
@@ -243,12 +235,10 @@ final class ConsentLabels {
       ? s.replaceAll('i', 'İ').replaceAll('ı', 'I').toUpperCase()
       : s.toUpperCase();
 
-  /// "1 of 2 required accepted", or "All 2 required accepted".
-  String progressLine(int accepted, int required) => accepted >= required
-      ? allAccepted.replaceAll('{required}', '$required')
-      : progress
-            .replaceAll('{accepted}', '$accepted')
-            .replaceAll('{required}', '$required');
+  /// "1 of 2 required accepted", and "2 of 2 required accepted" once all are.
+  String progressLine(int accepted, int required) => progress
+      .replaceAll('{accepted}', '$accepted')
+      .replaceAll('{required}', '$required');
 
   /// "VERSION 4 · YOU ACCEPTED V3", upper-cased for the label style.
   String versionLine(int version, int? accepted) {
