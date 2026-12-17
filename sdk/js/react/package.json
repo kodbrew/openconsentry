@@ -1,6 +1,6 @@
 {
   "name": "@openconsentry/react",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "React consent gate for OpenConsentry: shows required documents and blocks until they are accepted.",
   "license": "Apache-2.0",
   "keywords": [
@@ -31,6 +31,14 @@
     "./client": {
       "types": "./dist/client.d.ts",
       "default": "./dist/client.js"
+    },
+    "./theme": {
+      "types": "./dist/theme.d.ts",
+      "default": "./dist/theme.js"
+    },
+    "./labels": {
+      "types": "./dist/labels.d.ts",
+      "default": "./dist/labels.js"
     }
   },
   "files": [
@@ -40,16 +48,23 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "test": "npm run build && node --test test/*.test.js",
-    "prepublishOnly": "npm run build"
+    "prepublishOnly": "npm run build",
+    "test:visual": "npm run build && playwright test -c test/visual"
   },
   "peerDependencies": {
     "react": ">=18"
   },
   "devDependencies": {
+    "@playwright/test": "1.66.0",
+    "@testing-library/dom": "10.4.2",
+    "@testing-library/react": "16.3.3",
     "@types/react": "19.3.4",
+    "happy-dom": "21.0.4",
     "react": "19.3.1",
+    "react-dom": "19.3.1",
     "react-test-renderer": "19.3.1",
-    "typescript": "7.0.2"
+    "typescript": "7.0.2",
+    "vite": "8.4.4"
   },
   "publishConfig": {
     "access": "public",

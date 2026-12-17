@@ -35,7 +35,7 @@ await oc.record({ customer: user.id, gate: 'checkout', decisions: res.pending.ma
 | Method | |
 |---|---|
 | `checkGate(gate, { customer, language? })` | `allow` or `consent_required`, with the pending documents and their text |
-| `record({ customer, decisions, gate?, language?, ip?, user_agent?, metadata?, idempotency_key? })` | Store accept/decline decisions. An idempotency key is generated when omitted. |
+| `record({ customer, decisions, gate?, language?, ip?, user_agent?, metadata?, idempotency_key?, presentation? })` | Store accept/decline decisions. An idempotency key is generated when omitted. `presentation` says how they were asked for (see below). |
 | `withdraw({ customer, document })` | Withdraw the latest acceptance |
 | `customer(id)` | Which version of each document they accepted, and whether it is current |
 | `updateCustomer(id, { display_name?, email? })` | Display data for the panel |
@@ -45,7 +45,27 @@ await oc.record({ customer: user.id, gate: 'checkout', decisions: res.pending.ma
 | `documents(lang?)` / `document(key, lang?)` / `documentVersion(key, n, lang?)` | Published texts |
 | `importEvents({ system, events })` | Bring in decisions from a previous system (needs an import key) |
 
-Failures throw `OpenConsentryError`, with `status`, `code` and `message`; `code` matches the [API error codes](https://kodbrew.github.io/openconsentry/api#errors).
+Failures throw `OpenConsentryError`, with `status`, `code`, `message` and `details`; `code` matches the [API error codes](https://kodbrew.github.io/openconsentry/api#errors).
+
+Documents carry `category` (`consent`, `contract` or `notice`; constants in `DocumentCategory`, and none counts as consent) and `public_url` (the public page, or `null`).
+
+## Presentation and clickwrap
+
+`record` takes an optional `presentation`, stored with each event as evidence. Without it, none is sent.
+
+```ts
+await oc.record({
+  customer: user.id,
+  gate: 'checkout',
+  decisions: contractsAndNotices.map(accepting),
+  presentation: { method: 'clickwrap', action_label: 'Satın al', surface: 'checkout', opened_documents: ['terms'] },
+})
+```
+
+- `method` is `explicit` or `clickwrap`; `action_label` (at most 80 characters) is required for clickwrap; `surface` is at most 40 characters of `a-z`, `0-9`, `_` and `-`; `opened_documents` is sent as `[]` when omitted.
+- Clickwrap accepts only `contract` and `notice` documents. A consent document is refused with `422 consent_requires_explicit`, thrown as `ConsentRequiresExplicitError` with `documents`, the keys to ask about explicitly. Nothing is recorded then.
+
+See the [clickwrap guide](https://kodbrew.github.io/openconsentry/integrate/clickwrap).
 
 ## Timeouts
 

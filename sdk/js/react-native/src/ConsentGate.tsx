@@ -1,63 +1,27 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
-import { ActivityIndicator, Linking, Modal, Pressable, SafeAreaView, ScrollView, StyleSheet, Text, View, type ViewStyle } from 'react-native'
-import { WebView } from 'react-native-webview'
-import { isAllowed, type BrowserClient, type ConsentDocument, type DecisionInput, type GateResult, type Receipt } from '@openconsentry/react/client'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { ActivityIndicator, Platform, Pressable, SafeAreaView, ScrollView, Text, View, useWindowDimensions, type ViewStyle } from 'react-native'
+import {
+  ConsentError,
+  attachDocumentReader,
+  isAllowed,
+  type BrowserClient,
+  type ClientDocument,
+  type ConsentDocument,
+  type DecisionInput,
+  type DocumentReaderHost,
+  type GateResult,
+  type Presentation,
+  type Receipt,
+} from '@openconsentry/react/client'
+import { labelsEn, labelsTr, upper, versionLine, type ConsentLabels } from '@openconsentry/react/labels'
+import { Reader, type ReaderContent } from './Reader.js'
+import { makeStyles, useResolvedTheme, type Styles, type ThemeProps } from './theme.js'
+import { Button, Glyph, StateView, useFocusRing } from './ui.js'
 
-export interface ConsentLabels {
-  title: string
-  intro: string
-  read: string
-  reread: string
-  readFirst: string
-  agree: string
-  optional: string
-  acceptAndClose: string
-  scrollToEnd: string
-  close: string
-  submit: string
-  submitting: string
-  loading: string
-  error: string
-  retry: string
-}
+export { labelsEn, labelsTr }
+export type { ConsentLabels }
 
-export const labelsEn: ConsentLabels = {
-  title: 'Before you continue',
-  intro: 'Please read and accept the following.',
-  read: 'Read',
-  reread: 'Read again',
-  readFirst: 'Open and read the text to accept it.',
-  agree: 'I have read and accept this.',
-  optional: 'Optional',
-  acceptAndClose: 'Accept',
-  scrollToEnd: 'Scroll to the end to accept',
-  close: 'Close',
-  submit: 'Continue',
-  submitting: 'Saving…',
-  loading: 'Loading…',
-  error: 'We could not load the documents. Check your connection and try again.',
-  retry: 'Try again',
-}
-
-export const labelsTr: ConsentLabels = {
-  title: 'Devam etmeden önce',
-  intro: 'Lütfen aşağıdaki metinleri okuyup onaylayın.',
-  read: 'Oku',
-  reread: 'Tekrar oku',
-  readFirst: 'Onaylamak için metni açıp okuyun.',
-  agree: 'Okudum, kabul ediyorum.',
-  optional: 'İsteğe bağlı',
-  acceptAndClose: 'Kabul ediyorum',
-  scrollToEnd: 'Onaylamak için sonuna kadar kaydırın',
-  close: 'Kapat',
-  submit: 'Devam et',
-  submitting: 'Kaydediliyor…',
-  loading: 'Yükleniyor…',
-  error: 'Metinler yüklenemedi. Bağlantınızı kontrol edip tekrar deneyin.',
-  retry: 'Tekrar dene',
-}
-
-export interface ConsentGateProps {
+export interface ConsentGateProps extends ThemeProps {
   client: BrowserClient
   /** Gate key, e.g. "signup". */
   gate: string
@@ -65,7 +29,7 @@ export interface ConsentGateProps {
   /** Rendered only after the server answers allow. */
   children: ReactNode
   labels?: Partial<ConsentLabels>
-  /** Shown while checking (default: a spinner). */
+  /** Shown while checking, instead of the gate's own loading state. */
   loading?: ReactNode
   /** Called once the gate allows, with the receipt when decisions were just recorded. */
   onAllow?: (res: GateResult, receipt?: Receipt) => void
@@ -75,8 +39,12 @@ export interface ConsentGateProps {
   offerOptional?: boolean
   /** Stored with the decisions, e.g. { screen: 'signup' }. */
   metadata?: Record<string, unknown>
-  /** Colour of buttons and ticked boxes (default #1f4fd1). */
-  accentColor?: string
+  /**
+   * Whether a box unlocks only once its text was read to the end (true) or
+   * once it was opened (false). Overrides the gate's "Require reading to the
+   * end" setting from the panel, for this screen.
+   */
+  requireScrollToEnd?: boolean
   style?: ViewStyle
 }
 
@@ -93,27 +61,25 @@ type State = { kind: 'loading' } | { kind: 'allowed'; key: Key } | { kind: 'erro
 const sameKey = (a: Key, b: Key) =>
   a.client === b.client && a.gate === b.gate && a.language === b.language && a.offerOptional === b.offerOptional
 
+/** A recording failure worth retrying as it is; anything else means the server's state changed. */
+const retryable = (e: unknown) => !(e instanceof ConsentError) || e.status >= 500 || e.status === 408 || e.status === 429
+
+/** Styles for the theme, recomputed only when it changes. */
+function useStyles(props: ThemeProps, server?: GateResult['theme']) {
+  const theme = useResolvedTheme(props, server)
+  const s = useMemo(() => makeStyles(theme, Platform.OS), [theme])
+  return { theme, s }
+}
+
 /**
  * Shows the gate's pending documents and renders its children only after the
- * server answers allow. Each document opens in a reader; its box unlocks once
- * the text was scrolled to the end. Optional documents are unticked boxes that
- * never block; an unticked one is recorded as declined. Errors keep the gate
- * closed.
+ * server answers allow. Each document has a Read button that opens it in the
+ * reader; its box unlocks once it was opened, or once it was read to the end
+ * when that is required. Optional documents are unticked boxes that never
+ * block; an unticked one is recorded as declined. Errors keep the gate closed.
  */
-export function ConsentGate({
-  client,
-  gate,
-  language,
-  children,
-  labels: custom,
-  loading,
-  onAllow,
-  onError,
-  offerOptional,
-  metadata,
-  accentColor = '#1f4fd1',
-  style,
-}: ConsentGateProps) {
+export function ConsentGate(props: ConsentGateProps) {
+  const { client, gate, language, children, labels: custom, loading, onAllow, onError, offerOptional, metadata, requireScrollToEnd, style } = props
   const labels = { ...labelsEn, ...custom }
   const [stored, setState] = useState<State>({ kind: 'loading' })
   // After the client, gate, language or offerOptional changes, the old state
@@ -121,6 +87,7 @@ export function ConsentGate({
   // one frame before the new check starts: it counts as loading.
   const key: Key = { client, gate, language, offerOptional: !!offerOptional }
   const state: State = stored.kind === 'loading' || sameKey(stored.key, key) ? stored : { kind: 'loading' }
+  const { theme, s } = useStyles(props, state.kind === 'consent' ? state.res.theme : undefined)
   // Answers that arrive after the client or gate changed, after a newer
   // check, or after unmount are dropped: each check and submit remembers the
   // run it started in and the client and gate it asked about.
@@ -161,40 +128,46 @@ export function ConsentGate({
   }, [check])
 
   if (state.kind === 'allowed') return <>{children}</>
-  if (state.kind === 'loading')
-    return <>{loading ?? <View style={[s.center, style]}><ActivityIndicator accessibilityLabel={labels.loading} /></View>}</>
+  if (state.kind === 'loading') return <>{loading ?? <GateLoading s={s} theme={theme} labels={labels} style={style} />}</>
   if (state.kind === 'error')
     return (
-      <View style={[s.center, style]} accessibilityRole="alert">
-        <Text style={s.body}>{labels.error}</Text>
-        <Button label={labels.retry} color={accentColor} onPress={() => void check()} />
-      </View>
+      <SafeAreaView style={[s.screen, style]}>
+        <StateView s={s} error title={labels.error} text={labels.errorMessage} action={{ label: labels.retry, glyph: 'reload', onPress: () => void check() }} />
+      </SafeAreaView>
     )
   return (
     <ConsentForm
+      key={state.res.checked_at + state.res.pending.map((d) => d.version_id).join()}
       res={state.res}
       labels={labels}
-      color={accentColor}
+      s={s}
+      theme={theme}
       style={style}
-      onSubmit={async (decisions) => {
+      requireScrollToEnd={requireScrollToEnd ?? !!state.res.require_scroll_to_end}
+      onOpened={(d) => client.markDocumentOpened?.(d.document)}
+      onEmpty={() => void check()}
+      onSubmit={async (decisions, presentation) => {
         const mine = run.current
         const shown = state.res
+        let receipt: Receipt
         try {
-          const receipt = await client.record({ gate, language: shown.language, decisions, metadata })
-          if (isStale(mine)) return
-          if (receipt.gate && (receipt.gate.gate !== gate || receipt.gate.customer !== shown.customer)) {
-            await check() // the receipt is for another gate or customer: ask again
-          } else if (receipt.gate && isAllowed(receipt.gate)) {
-            setState({ kind: 'allowed', key })
-            onAllow?.(receipt.gate, receipt)
-          } else if (receipt.gate?.decision === 'consent_required') {
-            setState({ kind: 'consent', res: receipt.gate, key }) // a newer version appeared meanwhile
-          } else {
-            await check()
-          }
+          receipt = await client.record({ gate, language: shown.language, decisions, metadata, presentation })
         } catch (e) {
           if (isStale(mine)) return
           onError?.(e)
+          if (retryable(e)) throw e // the form shows "not saved" and keeps the answers
+          await check()
+          return
+        }
+        if (isStale(mine)) return
+        if (receipt.gate && (receipt.gate.gate !== gate || receipt.gate.customer !== shown.customer)) {
+          await check() // the receipt is for another gate or customer: ask again
+        } else if (receipt.gate && isAllowed(receipt.gate)) {
+          setState({ kind: 'allowed', key })
+          onAllow?.(receipt.gate, receipt)
+        } else if (receipt.gate?.decision === 'consent_required') {
+          setState({ kind: 'consent', res: receipt.gate, key }) // a newer version appeared meanwhile
+        } else {
           await check()
         }
       }}
@@ -202,205 +175,386 @@ export function ConsentGate({
   )
 }
 
+type Theme = ReturnType<typeof useResolvedTheme>
+
+/** The title and intro, two skeleton cards and a disabled Continue; nothing for the first 150 ms. */
+function GateLoading({ s, theme, labels, style }: { s: Styles; theme: Theme; labels: ConsentLabels; style?: ViewStyle }) {
+  const late = useLate()
+  const wide = useWindowDimensions().width >= 600
+  if (!late) return null
+  return (
+    <SafeAreaView style={[s.screen, style]} accessibilityState={{ busy: true }}>
+      <View style={[s.panel, wide && s.panelWide]}>
+        <ScrollView style={s.flex} contentContainerStyle={[s.main, wide && s.mainWide]}>
+          <Text style={s.title} accessibilityRole="header">
+            {labels.title}
+          </Text>
+          <Text style={s.intro}>{labels.intro}</Text>
+          <View style={s.docs} importantForAccessibility="no-hide-descendants">
+            {[62, 48].map((w) => (
+              <View key={w} style={s.skeletonCard}>
+                <View style={[s.skeleton, { height: 18, width: `${w}%` }]} />
+                <View style={[s.skeleton, { height: 12, width: '26%' }]} />
+                <View style={[s.skeleton, { height: 48, marginTop: 6, borderRadius: theme.radius }]} />
+                <View style={[s.skeleton, { height: 20, width: '70%', marginTop: 6 }]} />
+              </View>
+            ))}
+          </View>
+        </ScrollView>
+        <View style={[s.footer, wide && s.footerWide]}>
+          <View style={[s.progress, wide && s.progressWide]} accessibilityRole="progressbar">
+            <ActivityIndicator size="small" color={theme.tokens.secondaryText} />
+            <Text style={s.progressText}>{labels.loading}</Text>
+          </View>
+          <Button s={s} variant="disabled" wide={wide} label={labels.submit} onPress={() => {}} />
+        </View>
+      </View>
+    </SafeAreaView>
+  )
+}
+
 function ConsentForm({
   res,
   labels,
-  color,
+  s,
+  theme,
   style,
+  requireScrollToEnd,
+  onOpened,
+  onEmpty,
   onSubmit,
 }: {
   res: GateResult
   labels: ConsentLabels
-  color: string
+  s: Styles
+  theme: Theme
   style?: ViewStyle
-  onSubmit: (d: DecisionInput[]) => Promise<void>
+  requireScrollToEnd: boolean
+  onOpened: (d: ConsentDocument) => void
+  onEmpty: () => void
+  onSubmit: (d: DecisionInput[], p: Presentation) => Promise<void>
 }) {
   const docs = [...res.pending, ...res.optional_pending]
-  const [read, setRead] = useState<Record<string, boolean>>({})
+  const [opened, setOpened] = useState<Record<string, boolean>>({})
+  const [ended, setEnded] = useState<Record<string, boolean>>({})
   const [agreed, setAgreed] = useState<Record<string, boolean>>({})
-  const [open, setOpen] = useState<ConsentDocument | null>(null)
+  const [reading, setReading] = useState<ConsentDocument | null>(null)
   const [busy, setBusy] = useState(false)
-  const ready = res.pending.every((d) => agreed[d.version_id])
+  const [saveError, setSaveError] = useState(false)
+  const wide = useWindowDimensions().width >= 600
+  const required = res.pending.length
+  const accepted = res.pending.filter((d) => agreed[d.version_id]).length
+  const ready = accepted === required
+  const unlocked = (d: ConsentDocument) => (requireScrollToEnd ? !!ended[d.version_id] : !!opened[d.version_id])
+
+  // The reader is on screen once the modal reports it (onShow); a document
+  // that replaces another while it is up is on screen at once.
+  const shownDoc = useRef<string | null>(null)
+  const markShown = (d: ConsentDocument) => {
+    if (shownDoc.current === d.version_id) return
+    shownDoc.current = d.version_id
+    setOpened((x) => ({ ...x, [d.version_id]: true }))
+    onOpened(d)
+  }
 
   const submit = async () => {
     if (!ready || busy) return
     setBusy(true)
+    setSaveError(false)
+    const keys = (set: Record<string, boolean>) => docs.filter((d) => opened[d.version_id] && set[d.version_id]).map((d) => d.document)
     try {
       await onSubmit(
         docs.map((d) => ({ document: d.document, version_id: d.version_id, sha256: d.sha256, action: agreed[d.version_id] ? 'accept' : 'decline' })),
+        { method: 'explicit', opened_documents: keys(opened), scrolled_documents: keys(ended), scroll_required: requireScrollToEnd },
       )
+    } catch {
+      setSaveError(true)
     } finally {
       setBusy(false)
     }
   }
 
+  if (docs.length === 0)
+    return (
+      <SafeAreaView style={[s.screen, style]}>
+        <StateView s={s} title={labels.emptyTitle} text={labels.emptyMessage} action={{ label: labels.submit, onPress: onEmpty }} />
+      </SafeAreaView>
+    )
+
+  const close = () => {
+    shownDoc.current = null
+    setReading(null)
+  }
+
   return (
-    <ScrollView style={style} contentContainerStyle={s.form}>
-      <Text style={s.title} accessibilityRole="header">
-        {labels.title}
-      </Text>
-      <Text style={s.body}>{labels.intro}</Text>
-      {docs.map((d) => {
-        const isRead = !!read[d.version_id]
-        const isAgreed = !!agreed[d.version_id]
-        return (
-          <View key={d.version_id} style={s.card}>
-            <View style={s.cardHead}>
-              <Text style={s.docTitle}>{d.title}</Text>
-              {!d.required && <Text style={s.tag}>{labels.optional}</Text>}
-            </View>
-            <Pressable accessibilityRole="button" onPress={() => setOpen(d)} style={s.link}>
-              <Text style={[s.linkText, { color }]}>{isRead ? labels.reread : labels.read}</Text>
-            </Pressable>
-            <Pressable
-              accessibilityRole="checkbox"
-              accessibilityState={{ checked: isAgreed, disabled: !isRead }}
-              disabled={!isRead}
-              onPress={() => setAgreed((a) => ({ ...a, [d.version_id]: !isAgreed }))}
-              style={[s.check, !isRead && s.disabled]}
-            >
-              <View style={[s.box, isAgreed && { backgroundColor: color, borderColor: color }]}>{isAgreed && <Text style={s.tick}>✓</Text>}</View>
-              <Text style={s.body}>{isRead ? labels.agree : labels.readFirst}</Text>
-            </Pressable>
+    <SafeAreaView style={[s.screen, style]}>
+      <View style={[s.panel, wide && s.panelWide]}>
+        <ScrollView style={s.flex} contentContainerStyle={[s.main, wide && s.mainWide]}>
+          <Text style={s.title} accessibilityRole="header">
+            {labels.title}
+          </Text>
+          <Text style={s.intro}>{labels.intro}</Text>
+          <View style={s.docs}>
+            {docs.map((d) => (
+              <DocumentCard
+                key={d.version_id}
+                doc={d}
+                labels={labels}
+                s={s}
+                read={!!opened[d.version_id]}
+                unlocked={unlocked(d)}
+                agreed={!!agreed[d.version_id]}
+                onRead={() => !busy && setReading(d)}
+                onAgree={() => !busy && setAgreed((a) => ({ ...a, [d.version_id]: !a[d.version_id] }))}
+              />
+            ))}
           </View>
-        )
-      })}
-      <Button label={busy ? labels.submitting : labels.submit} color={color} disabled={!ready || busy} onPress={() => void submit()} />
+        </ScrollView>
+        <View style={[s.footer, wide && s.footerWide]}>
+          {saveError ? (
+            <View style={[s.banner, wide && s.bannerWide]} accessibilityRole="alert" accessibilityLiveRegion="assertive">
+              <Glyph name="alert" color={theme.tokens.error} />
+              <Text style={s.bannerText}>{labels.saveError}</Text>
+            </View>
+          ) : (
+            required > 0 && (
+              <View style={[s.progress, wide && s.progressWide]} accessibilityLiveRegion="polite">
+                <Glyph name={ready ? 'done' : 'pending'} color={theme.tokens.secondaryText} size={16} />
+                <Text style={s.progressText}>{ready ? labels.allAccepted(required) : labels.progress(accepted, required)}</Text>
+              </View>
+            )
+          )}
+          <Button
+            s={s}
+            variant={busy || ready ? 'primary' : 'disabled'}
+            busy={busy}
+            wide={wide}
+            label={busy ? labels.submitting : labels.submit}
+            onPress={() => void submit()}
+          />
+        </View>
+      </View>
       <Reader
-        doc={open}
+        content={reading ? { kind: 'doc', doc: reading } : null}
+        contentKey={reading?.version_id}
         labels={labels}
-        color={color}
-        onClose={() => setOpen(null)}
-        onEnd={(d) => setRead((r) => ({ ...r, [d.version_id]: true }))}
-        onAccept={(d) => {
-          setRead((r) => ({ ...r, [d.version_id]: true }))
-          setAgreed((a) => ({ ...a, [d.version_id]: true }))
-          setOpen(null)
-        }}
+        theme={theme}
+        s={s}
+        gate={
+          reading
+            ? {
+                requireScrollToEnd,
+                onEnd: () => setEnded((x) => ({ ...x, [reading.version_id]: true })),
+                onAccept: () => {
+                  markShown(reading) // Accept was pressed, so the reader was on screen
+                  setAgreed((a) => ({ ...a, [reading.version_id]: true }))
+                  close()
+                },
+              }
+            : undefined
+        }
+        onShow={() => reading && markShown(reading)}
+        onClose={close}
       />
-    </ScrollView>
+    </SafeAreaView>
   )
 }
 
-function Reader({
+function DocumentCard({
   doc,
   labels,
-  color,
-  onClose,
-  onEnd,
-  onAccept,
+  s,
+  read,
+  unlocked,
+  agreed,
+  onRead,
+  onAgree,
 }: {
-  doc: ConsentDocument | null
+  doc: ConsentDocument
   labels: ConsentLabels
-  color: string
-  onClose: () => void
-  onEnd: (d: ConsentDocument) => void
-  onAccept: (d: ConsentDocument) => void
+  s: Styles
+  read: boolean
+  unlocked: boolean
+  agreed: boolean
+  onRead: () => void
+  onAgree: () => void
 }) {
-  const [atEnd, setAtEnd] = useState(false)
-  useEffect(() => setAtEnd(false), [doc?.version_id])
+  const readRing = useFocusRing()
+  const boxRing = useFocusRing()
+  const secondary = s.readMark.color as string
   return (
-    <Modal visible={!!doc} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
-      {doc && (
-        <SafeAreaView style={s.reader}>
-          <View style={s.readerHead}>
-            <Text style={[s.docTitle, s.flex]} numberOfLines={2}>
-              {doc.title}
-            </Text>
-            <Pressable accessibilityRole="button" onPress={onClose} hitSlop={12}>
-              <Text style={[s.linkText, { color }]}>{labels.close}</Text>
-            </Pressable>
+    <View style={s.card} accessibilityLabel={doc.title} accessible={false}>
+      <View style={s.cardHead}>
+        <View style={s.cardHeadText}>
+          <Text style={s.docTitle} accessibilityRole="header">
+            {doc.title}
+          </Text>
+          <Text style={s.meta}>{versionLine(labels, doc.version, doc.accepted_version)}</Text>
+        </View>
+        {!doc.required && (
+          <View style={s.badge}>
+            <Text style={s.badgeText}>{upper(labels, labels.optional)}</Text>
           </View>
-          <WebView
-            style={s.flex}
-            originWhitelist={['*']}
-            source={{ html: page(doc) }}
-            onMessage={(e) => {
-              if (e.nativeEvent.data === 'end' && !atEnd) {
-                setAtEnd(true)
-                onEnd(doc)
-              }
-            }}
-            onShouldStartLoadWithRequest={(req) => readerNavigation(req.url)}
-            onOpenWindow={(e) => {
-              readerNavigation(e.nativeEvent.targetUrl)
-            }}
-            javaScriptCanOpenWindowsAutomatically={false}
-            allowFileAccess={false}
-          />
-          <View style={s.readerFoot}>
-            <Button label={atEnd ? labels.acceptAndClose : labels.scrollToEnd} color={color} disabled={!atEnd} onPress={() => onAccept(doc)} />
-          </View>
-        </SafeAreaView>
+        )}
+      </View>
+      <View style={s.readRow}>
+        {read ? (
+          <Pressable accessibilityRole="button" accessibilityLabel={`${labels.reread}, ${doc.title}`} onPress={onRead} {...readRing.handlers} style={s.rereadButton}>
+            <Glyph name="doc" color={s.rereadLabel.color as string} size={16} />
+            <Text style={s.rereadLabel}>{labels.reread}</Text>
+            {readRing.focused && <View pointerEvents="none" style={s.focusRing} />}
+          </Pressable>
+        ) : (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`${labels.read}, ${doc.title}`}
+            onPress={onRead}
+            {...readRing.handlers}
+            style={({ pressed }) => [s.readButton, pressed && s.readButtonPressed]}
+          >
+            <Glyph name="doc" color={s.readLabel.color as string} />
+            <Text style={s.readLabel}>{labels.read}</Text>
+            <Glyph name="chevron" color={secondary} />
+            {readRing.focused && <View pointerEvents="none" style={s.focusRing} />}
+          </Pressable>
+        )}
+        {read && (
+          <Text style={s.readMark} accessibilityLabel={labels.readDone}>
+            ✓ {labels.readDone}
+          </Text>
+        )}
+      </View>
+      <View style={s.sep} />
+      <Pressable
+        accessibilityRole="checkbox"
+        accessibilityLabel={labels.agree}
+        accessibilityHint={unlocked ? undefined : labels.readFirst}
+        accessibilityState={{ checked: agreed, disabled: !unlocked }}
+        disabled={!unlocked}
+        onPress={onAgree}
+        {...boxRing.handlers}
+        style={s.agreeRow}
+      >
+        <View style={[s.box, !unlocked && s.boxLocked, agreed && s.boxOn]}>
+          {!unlocked ? <Glyph name="lock" color={secondary} size={13} /> : agreed ? <Text style={s.tick}>✓</Text> : null}
+          {boxRing.focused && <View pointerEvents="none" style={[s.focusRing, { top: -5, left: -5, right: -5, bottom: -5 }]} />}
+        </View>
+        <Text style={[s.agreeLabel, !unlocked && s.agreeLabelLocked]}>{labels.agree}</Text>
+      </Pressable>
+      {!unlocked && (
+        <View style={s.hint} importantForAccessibility="no-hide-descendants">
+          <Glyph name="info" color={secondary} size={16} />
+          <Text style={s.hintText}>{labels.readFirst}</Text>
+        </View>
       )}
-    </Modal>
+    </View>
   )
 }
 
-function Button({ label, color, disabled, onPress }: { label: string; color: string; disabled?: boolean; onPress: () => void }) {
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityState={{ disabled: !!disabled }}
-      disabled={disabled}
-      onPress={onPress}
-      style={({ pressed }) => [s.button, { backgroundColor: color }, (disabled || pressed) && s.disabled]}
-    >
-      <Text style={s.buttonText}>{label}</Text>
-    </Pressable>
-  )
+/** True after 150 ms: the loading state appears only for a check that takes a while. */
+function useLate(ms = 150): boolean {
+  const [late, setLate] = useState(false)
+  useEffect(() => {
+    const t = setTimeout(() => setLate(true), ms)
+    return () => clearTimeout(t)
+  }, [ms])
+  return late
 }
+
+export interface DocumentReaderProps extends ThemeProps {
+  /** The client whose `openDocument` shows documents here. */
+  client: BrowserClient
+  /** The reader uses `close`, `locale`, `version`, `loadingDocument`, `documentErrorTitle`, `errorMessage`, `retry` and the empty texts. */
+  labels?: Partial<ConsentLabels>
+}
+
+type Opened = { n: number } & (
+  | { kind: 'loading'; key: string }
+  | { kind: 'error'; key: string; retry: () => void }
+  | { kind: 'doc'; doc: ClientDocument; shown: () => void; done: () => void }
+)
+
+let seq = 0
 
 /**
- * The reader shows one generated page and never navigates. It allows only that
- * page's own load (about:blank, plus in-page anchors on iOS; Android does not
- * ask for the first load). Web, mail and phone links open outside the app;
- * every other scheme (javascript:, data:, file:, intent:, app links) is
- * blocked. Returns whether the WebView may load the URL.
+ * The reader that `client.openDocument(key)` shows a document in: the gate's
+ * reader (full screen on phones, a modal on tablets) with the title, Close
+ * and the text, and no accept button. Mount one once, for example next to
+ * your navigator; it renders nothing until a document is opened. It shows the
+ * loading and a failed load itself, with Try again. The key is added to
+ * `client.openedDocuments` once the reader is on screen.
  */
-function readerNavigation(url: string): boolean {
-  if (url === 'about:blank' || url.startsWith('about:blank#')) return true
-  if (/^(https?|mailto|tel):/i.test(url)) void Linking.openURL(url)
-  return false
+export function DocumentReader(props: DocumentReaderProps) {
+  const { client, labels: custom } = props
+  const labels = { ...labelsEn, ...custom }
+  const [open, setOpen] = useState<Opened | null>(null)
+  const { theme, s } = useStyles(props, open?.kind === 'doc' ? open.doc.theme : undefined)
+
+  useEffect(() => {
+    const host: DocumentReaderHost = (doc, shown) =>
+      new Promise<void>((done) => {
+        setOpen((prev) => {
+          if (prev?.kind === 'doc') prev.done() // a newer document replaces the one on screen
+          return { n: ++seq, kind: 'doc', doc, shown, done }
+        })
+      })
+    host.loading = (key, retry) => {
+      setOpen((prev) => {
+        if (prev?.kind === 'doc') prev.done()
+        return { n: ++seq, kind: 'loading', key }
+      })
+      return (error) =>
+        setOpen((prev) => {
+          if (prev?.kind !== 'loading' || prev.key !== key) return prev
+          return error === undefined ? null : { n: ++seq, kind: 'error', key, retry }
+        })
+    }
+    return attachDocumentReader(client, host)
+  }, [client])
+
+  // A reader that goes away settles the document it was showing.
+  const current = useRef<Opened | null>(null)
+  current.current = open
+  useEffect(
+    () => () => {
+      const o = current.current
+      if (o?.kind === 'doc') o.done()
+    },
+    [],
+  )
+
+  // The modal reports when it is on screen (onShow); a document that replaces
+  // a loading state or another document while it is up is on screen at once.
+  const visible = useRef(false)
+  useEffect(() => {
+    if (!open) visible.current = false
+    else if (open.kind === 'doc' && visible.current) open.shown()
+  }, [open])
+
+  const content: ReaderContent = !open
+    ? null
+    : open.kind === 'doc'
+      ? { kind: 'doc', doc: open.doc }
+      : open.kind === 'error'
+        ? { kind: 'error', retry: open.retry }
+        : { kind: 'loading' }
+  return (
+    <Reader
+      content={content}
+      contentKey={open?.n}
+      labels={labels}
+      theme={theme}
+      s={s}
+      onShow={() => {
+        visible.current = true
+        const o = current.current
+        if (o?.kind === 'doc') o.shown()
+      }}
+      onClose={() => {
+        visible.current = false
+        if (open?.kind === 'doc') open.done()
+        setOpen((o) => (o === open ? null : o))
+      }}
+    />
+  )
 }
-
-const esc = (t: string) => t.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!)
-
-// The text is sanitized by the server when it is saved; the reader only adds
-// styling and a script that reports when the end has been reached.
-function page(d: ConsentDocument): string {
-  return `<!doctype html><html lang="${esc(d.language)}"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<style>
-body{font:16px/1.6 -apple-system,system-ui,Roboto,sans-serif;color:#1d1d1f;margin:0;padding:16px 20px 40px;-webkit-text-size-adjust:100%}
-h1,h2,h3{line-height:1.3}a{color:#1f4fd1}table{border-collapse:collapse}td,th{border:1px solid #ddd;padding:4px 8px}
-@media (prefers-color-scheme:dark){body{background:#111;color:#eee}a{color:#8fb0ff}td,th{border-color:#444}}
-</style></head><body><h1>${esc(d.title)}</h1>${d.body_html ?? ''}
-<script>(function(){var sent=false;function check(){if(sent)return;var e=document.scrollingElement||document.documentElement;
-if(e.scrollTop+window.innerHeight>=e.scrollHeight-24){sent=true;window.ReactNativeWebView.postMessage('end');}}
-window.addEventListener('scroll',check,{passive:true});window.addEventListener('load',check);setTimeout(check,300);})();</script>
-</body></html>`
-}
-
-const s = StyleSheet.create({
-  flex: { flex: 1 },
-  center: { padding: 24, alignItems: 'center', justifyContent: 'center', gap: 12 },
-  form: { padding: 20, gap: 12 },
-  title: { fontSize: 22, fontWeight: '600' },
-  body: { fontSize: 15, lineHeight: 21, flexShrink: 1 },
-  card: { borderWidth: StyleSheet.hairlineWidth, borderColor: '#c7c7cc', borderRadius: 10, padding: 14, gap: 8 },
-  cardHead: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  docTitle: { fontSize: 17, fontWeight: '600', flexShrink: 1 },
-  tag: { fontSize: 12, color: '#6e6e73', borderWidth: StyleSheet.hairlineWidth, borderColor: '#c7c7cc', borderRadius: 4, paddingHorizontal: 6, paddingVertical: 1 },
-  link: { alignSelf: 'flex-start', paddingVertical: 4 },
-  linkText: { fontSize: 15, fontWeight: '600' },
-  check: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 4 },
-  box: { width: 22, height: 22, borderRadius: 5, borderWidth: 1.5, borderColor: '#8e8e93', alignItems: 'center', justifyContent: 'center' },
-  tick: { color: '#fff', fontSize: 14, fontWeight: '700' },
-  disabled: { opacity: 0.5 },
-  button: { borderRadius: 10, paddingVertical: 14, paddingHorizontal: 20, alignItems: 'center', marginTop: 8 },
-  buttonText: { color: '#fff', fontSize: 16, fontWeight: '600' },
-  reader: { flex: 1 },
-  readerHead: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 20, paddingVertical: 14 },
-  readerFoot: { paddingHorizontal: 20, paddingBottom: 12 },
-})
