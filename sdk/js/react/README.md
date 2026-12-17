@@ -35,7 +35,7 @@ Add your site's origin to the workspace's allowed origins in the panel.
 - **Optional documents only appear with a required one.** They show only while a required document is pending. Pass `offerOptional` to also offer them when the gate already allows.
 - **Errors keep the gate closed.** A failed check shows an error with Try again, and the children stay hidden. A failed save keeps the answers and shows "Your answers were not saved. Try again." above Continue.
 - **New versions are caught.** If a newer version is published while the form is open, the gate shows it instead of passing.
-- **Evidence.** The gate records with `presentation: { method: 'explicit', opened_documents, scrolled_documents, scroll_required }`: which documents were opened, which were read to the end, and whether that was required.
+- **Evidence.** The gate records with `presentation: { method: 'explicit', opened_documents, scrolled_documents, scroll_required }`: which documents were opened, which were read to the end, and whether that was required. Scroll evidence belongs to one gate session: reaching the end earlier in the same session still counts after the reader is reopened and closed early, and it never carries over a new gate, a reload or an app restart.
 
 Props:
 - **`labels`**: `labelsEn` (default), `labelsTr`, or your own partial override.

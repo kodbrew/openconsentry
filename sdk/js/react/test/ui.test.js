@@ -224,6 +224,56 @@ test('every open of the reader starts at the top with no progress and Accept loc
   })
 })
 
+test('the end reached in this gate session survives a reopen closed early: the box stays unlocked and the document is scrolled', async () => {
+  const client = fakeClient({ check: async () => gateRes({ optional_pending: [] }) })
+  await show({ client, requireScrollToEnd: true })
+  const box = () => within(card('Terms of Use')).getByRole('checkbox')
+  await act(async () => fireEvent.click(within(card('Terms of Use')).getByRole('button', { name: /^Read/ })))
+  await act(async () => reachEnd())
+  await act(async () => fireEvent.click(within(dialog()).getByRole('button', { name: 'Close' })))
+  assert.equal(box().disabled, false)
+  // Reopened (locked again inside the reader) and closed before the end.
+  await act(async () => fireEvent.click(within(card('Terms of Use')).getByRole('button', { name: /^Read again/ })))
+  assert.equal(within(dialog()).getByRole('button', { name: 'Scroll to the end to accept' }).disabled, true)
+  await act(async () => fireEvent.click(within(dialog()).getByRole('button', { name: 'Close' })))
+  assert.equal(box().disabled, false, 'the earlier end still counts in this session')
+  await act(async () => fireEvent.click(box()))
+  await act(async () => fireEvent.click(within(card('Privacy Notice')).getByRole('button', { name: /^Read/ })))
+  await act(async () => reachEnd())
+  await act(async () => fireEvent.click(within(dialog()).getByRole('button', { name: 'Accept' })))
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Continue' })))
+  assert.deepEqual(client.calls.record[0].presentation.scrolled_documents, ['terms', 'privacy'])
+})
+
+test('a new gate session starts with no scroll evidence', async () => {
+  // Gate A: the first document read to the end, then the gate goes away.
+  const a = await show({ requireScrollToEnd: true })
+  await act(async () => fireEvent.click(within(card('Terms of Use')).getByRole('button', { name: /^Read/ })))
+  await act(async () => reachEnd())
+  assert.equal(within(card('Terms of Use')).getByRole('checkbox').disabled, false)
+  a.unmount()
+  cleanup()
+
+  // Gate B, same documents, scroll rule on: nothing is unlocked.
+  const clientB = fakeClient()
+  const b = await show({ client: clientB, requireScrollToEnd: true })
+  assert.equal(within(card('Terms of Use')).getByRole('checkbox').disabled, true, 'locked in a new gate')
+  assert.equal(within(card('Privacy Notice')).getByRole('checkbox').disabled, true)
+  await act(async () => fireEvent.click(within(card('Terms of Use')).getByRole('button', { name: /^Read/ })))
+  assert.equal(within(dialog()).getByRole('button', { name: 'Scroll to the end to accept' }).disabled, true, 'the reader starts locked')
+  assert.equal(within(card('Terms of Use')).getByRole('checkbox').disabled, true)
+  b.unmount()
+  cleanup()
+
+  // Gate C accepts by another allowed path (rule off, opened only): no scrolled documents.
+  const clientC = fakeClient({ check: async () => gateRes({ optional_pending: [] }) })
+  await show({ client: clientC, requireScrollToEnd: false })
+  await readAndAccept('Terms of Use')
+  await readAndAccept('Privacy Notice')
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Continue' })))
+  assert.deepEqual(clientC.calls.record[0].presentation.scrolled_documents ?? [], [])
+})
+
 test("the server's require_scroll_to_end applies, and the prop overrides it", async () => {
   const client = fakeClient({ check: async () => gateRes({ require_scroll_to_end: true }) })
   await show({ client })

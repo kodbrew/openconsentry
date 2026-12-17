@@ -252,6 +252,58 @@ test('every open of the reader starts at the top with no progress and Accept loc
   })
 })
 
+test('the end reached in this gate session survives a reopen closed early: the box stays unlocked and the document is scrolled', async () => {
+  const client = fakeClient({ check: async () => result({ pending: [terms, privacy], documents: [terms, privacy] }) })
+  const r = await gate({ client, requireScrollToEnd: true })
+  await open(r, 'Terms of Use')
+  await message(r, 'end')
+  await press(button(r, 'Close'))
+  assert.equal(boxes(r)[0].props.disabled, false)
+  // Reopened (locked again inside the reader) and closed before the end.
+  await open(r, 'Terms of Use', 'Read again')
+  assert.equal(button(r, 'Scroll to the end to accept').props.disabled, true)
+  await press(button(r, 'Close'))
+  assert.equal(boxes(r)[0].props.disabled, false, 'the earlier end still counts in this session')
+  await press(boxes(r)[0])
+  await open(r, 'Privacy Notice')
+  await message(r, 'end')
+  await press(button(r, 'Accept'))
+  await press(button(r, 'Continue'))
+  await act(async () => wait(0))
+  assert.deepEqual(client.calls.records[0].presentation.scrolled_documents, ['terms', 'privacy'])
+})
+
+test('a new gate session starts with no scroll evidence', async () => {
+  const check = async () => result({ pending: [terms, privacy], documents: [terms, privacy] })
+  // Gate A: the first document read to the end, then the gate goes away.
+  const a = await gate({ client: fakeClient({ check }), requireScrollToEnd: true })
+  await open(a, 'Terms of Use')
+  await message(a, 'end')
+  await press(button(a, 'Close'))
+  assert.equal(boxes(a)[0].props.disabled, false)
+  await act(async () => a.unmount())
+
+  // Gate B, same documents, scroll rule on: nothing is unlocked.
+  const b = await gate({ client: fakeClient({ check }), requireScrollToEnd: true })
+  assert.deepEqual(boxes(b).map((x) => x.props.disabled), [true, true], 'locked in a new gate')
+  await open(b, 'Terms of Use')
+  assert.equal(button(b, 'Scroll to the end to accept').props.disabled, true, 'the reader starts locked')
+  await press(button(b, 'Close'))
+  assert.equal(boxes(b)[0].props.disabled, true)
+  await act(async () => b.unmount())
+
+  // Gate C accepts by another allowed path (rule off, opened only): no scrolled documents.
+  const clientC = fakeClient({ check })
+  const c = await gate({ client: clientC, requireScrollToEnd: false })
+  for (const t of ['Terms of Use', 'Privacy Notice']) {
+    await open(c, t)
+    await press(button(c, 'Accept'))
+  }
+  await press(button(c, 'Continue'))
+  await act(async () => wait(0))
+  assert.deepEqual(clientC.calls.records[0].presentation.scrolled_documents ?? [], [])
+})
+
 test('the requireScrollToEnd prop wins over the server', async () => {
   const off = await gate({ client: fakeClient({ check: async () => result({ require_scroll_to_end: true }) }), requireScrollToEnd: false })
   await open(off, 'Terms of Use')
