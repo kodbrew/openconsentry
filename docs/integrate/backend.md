@@ -170,6 +170,34 @@ try {
 }
 ```
 
+### How the decision was asked for
+
+`record` takes an optional `presentation`, stored with each event as evidence. Send it when your own screen recorded a purchase-button acceptance ([clickwrap](./clickwrap)), or to note which documents an explicit form had opened:
+
+```ts
+import { ConsentRequiresExplicitError } from '@openconsentry/node'
+
+try {
+  await oc.record({
+    customer: user.id,
+    gate: 'checkout',
+    decisions: res.pending.filter((d) => d.category === 'contract' || d.category === 'notice').map(accepting),
+    presentation: { method: 'clickwrap', action_label: 'Satın al', surface: 'checkout', opened_documents: ['terms'] },
+    idempotency_key: `order-${order.id}`,
+  })
+} catch (e) {
+  if (e instanceof ConsentRequiresExplicitError) {
+    // e.documents need their own explicit choice; nothing was recorded
+  } else {
+    throw e
+  }
+}
+```
+
+- `action_label` is the button's words exactly as shown (at most 80 characters); `surface` is at most 40 characters of `a-z`, `0-9`, `_` and `-`; `opened_documents` must be among the request's documents and is sent as `[]` when omitted.
+- With `method: 'clickwrap'` every decision must be an accept, and every document a `contract` or `notice` (see `category`; a document without one counts as consent). Otherwise the server answers `422 consent_requires_explicit`, thrown as `ConsentRequiresExplicitError` with `documents`.
+- Without `presentation`, none is sent and the events are recorded as before.
+
 ## Withdrawing
 
 ```ts

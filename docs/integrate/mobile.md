@@ -51,22 +51,24 @@ const client = createClient({
 
 export function SignupScreen() {
   return (
-    <ConsentGate client={client} gate="signup" language="en" labels={labelsEn} accentColor="#1f4fd1">
+    <ConsentGate client={client} gate="signup" language="en" labels={labelsEn}>
       <SignupForm />
     </ConsentGate>
   )
 }
 ```
 
-`createClient` is `createBrowserClient` from `@openconsentry/react`, re-exported. When `token` is a function, an expired token is replaced once and the call retried.
+`createClient` is `createBrowserClient` from `@openconsentry/react`, re-exported. When `token` is a function, an expired token is replaced once and the call retried. An error your function throws is passed on; it is retried once only when it is a network error or a timeout.
 
 ### How it behaves
 
-- Each pending document is a card with **Read**. The reader opens the text in a full-screen modal with a WebView. At the end of the text, **Accept** ticks the box. A box can only be ticked after reading.
+- Each pending document is a card with **Read**. The reader shows the text in a WebView: full screen on phones, a 760-point modal on tablets (600 points wide and up), with a reading-progress bar.
+- A document's box unlocks once the document was opened. When the gate requires reading to the end (a per-gate setting in the panel, or the `requireScrollToEnd` prop), it unlocks once the reader reached the end of the text instead; the reader's button reads "Scroll to the end to accept" until then. A screen reader that moves to the last element of the text reaches the end too, and hears that Accept is available.
+- The reader's **Accept** ticks the box and closes; the card then shows "Read again" and a "✓ Read" mark.
 - Optional documents are unticked boxes that never block; an unticked one is recorded as declined.
-- **Continue** is enabled once every required box is ticked, and saves the decisions.
+- **Continue** is enabled once every required box is ticked, and saves the decisions. Every save carries `presentation: { method: 'explicit', opened_documents, scrolled_documents, scroll_required }`.
 - Links in a text open in the system browser.
-- A failed check or save shows an error and **Try again**; the children stay hidden.
+- A failed check shows an error and **Try again**; the children stay hidden. A failed save keeps the answers and shows a banner above Continue.
 - If a newer version took effect meanwhile, the gate shows it instead of passing.
 
 Props:
@@ -76,12 +78,54 @@ Props:
 | `client`, `gate` | Required |
 | `language` | Language of the texts; the workspace default when omitted |
 | `labels` | `labelsEn` (default), `labelsTr`, or a partial override |
-| `accentColor` | Colour of buttons and ticked boxes |
-| `loading` | What to show while checking |
+| `theme`, `colorScheme` | Colours, corner radius and font; see [Theming](#theming) |
+| `requireScrollToEnd` | Overrides the gate's "Require reading to the end" setting for this screen |
+| `accentColor` | Deprecated: set `light.accent` and `dark.accent` in `theme` instead |
+| `loading` | What to show while checking (default: skeleton cards after 150 ms) |
 | `onAllow(res, receipt?)`, `onError(err)` | Callbacks |
 | `metadata` | Stored with the decisions |
 | `offerOptional` | Also offer optional documents when the gate already allows |
 | `style` | Style for the form |
+
+::: warning Changed in 0.2.0
+Reading to the end used to be required for every document. It now follows the gate's setting in the panel (off by default), or the `requireScrollToEnd` prop; pass `requireScrollToEnd` to keep the old behaviour. The `error` label is now a title, with the hint in `errorMessage`. The Turkish Continue button now reads "Devam". `accentColor` still works but is deprecated.
+:::
+
+## Theming
+
+The gate and the reader take each colour, the corner radius and the font from the first place that sets it: the `theme` prop, then a `ConsentThemeProvider` around them, then the workspace's **Appearance** in the panel (Settings), then the OpenConsentry defaults.
+
+```tsx
+import { ConsentGate, ConsentThemeProvider, DocumentReader } from '@openconsentry/react-native'
+
+const theme = {
+  light: { accent: '#2563EB' },
+  dark: { accent: '#4C7EED' },
+  cornerRadius: 12,
+  fontFamily: 'Inter', // must be a font your app already bundles
+}
+
+export function App() {
+  return (
+    <ConsentThemeProvider theme={theme} colorScheme="auto">
+      <DocumentReader client={client} />
+      <Navigator />
+    </ConsentThemeProvider>
+  )
+}
+
+// One screen that requires reading to the end, whatever the gate's setting:
+<ConsentGate client={client} gate="checkout" requireScrollToEnd>
+  <PayButton />
+</ConsentGate>
+```
+
+- Colour tokens per mode (`#RRGGBB`): `accent`, `accentForeground`, `background`, `surface`, `text`, `secondaryText`, `border`, `error`. Set any subset; the rest fall through. With only `accent`, the label colour on it is chosen for you.
+- `accent` and `accentForeground` go as a pair: the foreground is taken only from the place that set the accent in effect, or a higher one. If you set only `accent`, the Appearance's foreground is ignored and the label colour is chosen for your accent; if you set only `accentForeground`, it is used on the accent in effect.
+- Link, focus-ring, pressed and disabled colours are derived from the tokens so they keep their contrast; your colours are never changed.
+- `colorScheme` is `auto` (the system setting, `useColorScheme`), `light` or `dark`. A nested provider, or a `theme` prop on a component, wins token by token.
+- OpenConsentry never downloads fonts. Use a font your app has loaded (for example with `expo-font`); React Native cannot tell whether a font exists, so the SDK does not check it.
+- In development builds (`__DEV__`) each failed contrast check logs one `console.warn`; release builds stay silent. To assert it in your own tests: `expect(validateTheme(theme)).toEqual([])`.
 
 ## No origin on mobile
 
@@ -96,6 +140,96 @@ const res = await oc.checkGate('signup', { customer: user.id }).catch(() => null
 if (!isAllowed(res)) return reply.code(409).send({ error: 'consent_required' })
 ```
 
+## Open a single document
+
+To show one document anywhere in the app, for example the terms from a settings screen, mount a `<DocumentReader>` once and call `client.openDocument`:
+
+```tsx
+import { DocumentReader, labelsTr } from '@openconsentry/react-native'
+
+// Once, next to your navigator:
+<DocumentReader client={client} labels={labelsTr} />
+
+// Anywhere:
+<Pressable onPress={() => client.openDocument('terms').catch(showError)}>
+  <Text>Kullanım koşulları</Text>
+</Pressable>
+```
+
+`openDocument(key, { version?, language? })` fetches the document with `getDocument` and shows it in the gate's reader (full screen on phones, a modal on tablets): the title, **Close** (`labels.close`) and the text, with no accept button. While it fetches, the reader shows a loading state; a failed fetch shows an error with Try again. The call rejects when the fetch fails or when no `<DocumentReader>` for this client is mounted, and resolves when the reader closes. Once the reader is on screen, the key is added to `client.openedDocuments`, which [clickwrap](#purchase-buttons-clickwrap) reports.
+
+Without the reader, `getDocument` returns the document as the customer would read it: `body_html`, `category`, `public_url`, and `versions` (every version in effect, newest first, with its languages):
+
+```ts
+const terms = await client.getDocument('terms', { language: 'en' })
+const url = await client.documentUrl('terms') // the public web page, or null
+```
+
+`documentUrl` is `null` while the document's public link is off or the server has no `OC_PUBLIC_URL`.
+
+## Purchase buttons (clickwrap)
+
+Each document has a `category`: `consent`, `contract` or `notice` (constants in `DocumentCategory`). Contracts (terms of use, a sales contract) and notices (a privacy notice) may be accepted by tapping a purchase button with the documents named next to it. Consent (for example marketing, KVKK explicit consent) never may: ask for it with `ConsentGate`. A document without a category counts as consent. The [clickwrap guide](./clickwrap) explains when to use it and what the evidence shows.
+
+Your app draws the sentence next to the button, from the gate's pending contracts and notices, with each name as a link:
+
+```tsx
+import { clickwrapDocuments, ConsentRequiresExplicitError, type GateResult } from '@openconsentry/react-native'
+import { Pressable, Text, View } from 'react-native'
+
+function Paywall({ res }: { res: GateResult }) {
+  // res is client.checkGate('paywall'); these are the documents the button accepts.
+  const docs = clickwrapDocuments(res)
+
+  async function subscribe() {
+    try {
+      await client.recordClickwrap(res, { actionLabel: 'Subscribe', surface: 'paywall' })
+    } catch (e) {
+      // e.documents need explicit consent: show them with ConsentGate, then check again.
+      if (e instanceof ConsentRequiresExplicitError) return askForConsent(e.documents)
+      throw e
+    }
+    await startPurchase()
+  }
+
+  return (
+    <View>
+      <Pressable accessibilityRole="button" onPress={() => void subscribe()}>
+        <Text>Subscribe</Text>
+      </Pressable>
+      {docs.length > 0 && (
+        <Text style={{ fontSize: 13 }}>
+          By tapping Subscribe you agree to{' '}
+          {docs.map((d, i) => (
+            <Text key={d.document}>
+              {i > 0 && (i === docs.length - 1 ? ' and ' : ', ')}
+              <Text
+                accessibilityRole="link"
+                style={{ textDecorationLine: 'underline' }}
+                // The exact text being accepted: the pending version, in its language.
+                onPress={() => void client.openDocument(d.document, { version: d.version, language: d.language })}
+              >
+                {d.title}
+              </Text>
+            </Text>
+          ))}
+          .
+        </Text>
+      )}
+    </View>
+  )
+}
+```
+
+To open the public page in the browser instead, use `Linking.openURL(d.public_url)` when it is not `null`; only the SDK's reader counts the document as opened.
+
+`recordClickwrap(res, { actionLabel, surface, language?, idempotencyKey?, metadata? })`:
+- accepts the gate's pending contracts and notices (`clickwrapDocuments(res)`) and sends a `presentation`: `method: 'clickwrap'`, the button's `action_label` (at most 80 characters, exactly as shown), the `surface` (at most 40 characters of `a-z`, `0-9`, `_` and `-`) and `opened_documents`;
+- with nothing to accept, sends nothing and returns an empty receipt;
+- throws `ConsentRequiresExplicitError` (with `documents`, the keys) before sending anything when the gate also has pending consent documents (`explicitDocuments(res)`). The server's `422 consent_requires_explicit` is thrown as the same error.
+
+`opened_documents` comes from `client.openedDocuments`: the documents opened with `openDocument` on this client object, in the order first opened. Only keys among the accepted documents are sent. If you show documents in your own reader, call `client.markDocumentOpened(key)` once one is on screen; `client.resetOpenedDocuments()` forgets them, for example when another person signs in.
+
 ## Without the component
 
-`createClient` also gives you `checkGate`, `record`, `withdraw` and `status`, so you can build your own screens. See [Your own consent screen](./custom-ui). Note that the HTML in `body_html` is sanitized by the server, but a React Native `Text` cannot render it; use a `WebView` as the package does.
+`createClient` also gives you `checkGate`, `record`, `withdraw`, `status`, `getDocument` and `documentUrl`, so you can build your own screens. See [Your own consent screen](./custom-ui). Note that the HTML in `body_html` is sanitized by the server, but a React Native `Text` cannot render it; use a `WebView` as the package does.

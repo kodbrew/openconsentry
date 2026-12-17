@@ -17,7 +17,9 @@ cat > "$dir/web/consumer.mts" <<'TS'
 import * as node from '@openconsentry/node'
 import * as react from '@openconsentry/react'
 import * as reactClient from '@openconsentry/react/client'
-export const all = [node, react, reactClient]
+import * as reactTheme from '@openconsentry/react/theme'
+import * as reactLabels from '@openconsentry/react/labels'
+export const all = [node, react, reactClient, reactTheme, reactLabels]
 TS
 cat > "$dir/native/consumer.mts" <<'TS'
 import * as native from '@openconsentry/react-native'

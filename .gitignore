@@ -14,3 +14,4 @@ playwright-report/
 sdk/js/*/dist/
 docs/.vitepress/cache/
 docs/.vitepress/dist/
+sdk/js/react/test/visual/out/
