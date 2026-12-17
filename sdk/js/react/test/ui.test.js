@@ -191,7 +191,7 @@ test('Continue records explicit decisions with the presentation', async () => {
   // Marketing opened but neither read to the end nor ticked.
   await act(async () => fireEvent.click(within(card('Marketing emails')).getByRole('button', { name: /^Read/ })))
   await act(async () => fireEvent.click(within(dialog()).getByRole('button', { name: 'Close' })))
-  assert.equal(document.querySelector('.oc-gate__progress').textContent, 'All 2 required accepted')
+  assert.equal(document.querySelector('.oc-gate__progress').textContent, '2 of 2 required accepted')
   const cont = screen.getByRole('button', { name: 'Continue' })
   assert.equal(cont.getAttribute('aria-disabled'), null)
   await act(async () => fireEvent.click(cont))
@@ -238,6 +238,13 @@ test('submitting shows Saving…; a failed save keeps the answers and shows the 
   await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Continue' })))
   const busy = screen.getByRole('button', { name: 'Saving…' })
   assert.equal(busy.getAttribute('aria-disabled'), 'true')
+  // Busy keeps the accent fill and its label: aria-busy, not the grey disabled look.
+  assert.equal(busy.getAttribute('aria-busy'), 'true')
+  assert.equal(busy.disabled, false)
+  assert.ok(busy.classList.contains('oc-button--primary'))
+  const greyRule = [...document.querySelectorAll('style')].map((s) => s.textContent).join('').match(/[^}]*\{background:var\(--oc-disabled\)[^}]*\}/)[0]
+  assert.match(greyRule, /\.oc-button\[aria-disabled=true\]:not\(\[aria-busy=true\]\)/)
+  assert.doesNotMatch(greyRule, /\.oc-button\[aria-disabled=true\](?!:not\(\[aria-busy=true\]\))/)
   assert.equal(document.querySelector('form').getAttribute('aria-busy'), 'true')
   await act(async () => release())
   assert.equal(screen.getByRole('alert').textContent, 'Your answers were not saved. Try again.')
@@ -298,8 +305,9 @@ test('Turkish labels', async () => {
   assert.ok(within(card('Terms of Use')).getByRole('checkbox', { name: 'Okudum, kabul ediyorum.' }))
   assert.equal(card('Terms of Use').querySelector('.oc-gate__hint').textContent, 'Kabul etmek için metni açıp okuyun.')
   assert.equal(card('Marketing emails').querySelector('.oc-gate__optional').textContent, 'İSTEĞE BAĞLI')
-  assert.equal(card('Privacy Notice').querySelector('.oc-gate__meta').textContent, 'SÜRÜM 4 · V3 ONAYLANMIŞTI')
+  assert.equal(card('Privacy Notice').querySelector('.oc-gate__meta').textContent, 'SÜRÜM 4 · V3 KABUL EDİLMİŞTİ')
   assert.equal(document.querySelector('.oc-gate__progress').textContent, '2 zorunlu metinden 0 tanesi kabul edildi')
+  assert.equal(document.querySelector('.oc-gate__intro').textContent, 'Lütfen aşağıdaki metinleri okuyup kabul edin.')
   assert.ok(screen.getByRole('button', { name: 'Devam' }))
   assert.equal(document.querySelector('.oc-gate').getAttribute('lang'), 'tr')
 })

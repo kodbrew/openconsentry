@@ -164,7 +164,7 @@ test('reading and accepting in the reader ticks the box; Continue records and op
   await press(button(r, 'Close'))
   assert.equal(boxes(r)[1].props.disabled, false)
   await press(boxes(r)[1])
-  assert.ok(hasText(r, 'All 2 required accepted'))
+  assert.ok(hasText(r, '2 of 2 required accepted'))
   await press(button(r, 'Continue'))
   await act(async () => wait(0))
   assert.equal(allows.length, 1)

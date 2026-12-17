@@ -20,8 +20,8 @@ export const labelsEn: ConsentLabels = {
 
 export const labelsTr: ConsentLabels = {
   ...coreTr,
-  updated: (from, to) => `Güncellendi: ${from}. sürümü onaylamıştınız, bu ${to}. sürüm.`,
-  scrollHint: 'Onaylamak için sonuna kadar kaydırın.',
+  updated: (from, to) => `Güncellendi: ${from}. sürümü kabul etmiştiniz, bu ${to}. sürüm.`,
+  scrollHint: 'Kabul etmek için sonuna kadar kaydırın.',
 }
 
 export interface ConsentGateProps extends ThemeProps {
@@ -333,7 +333,7 @@ function ConsentForm({
             )
           )}
           {busy ? (
-            <button type="submit" className="oc-button oc-button--primary oc-button--busy oc-gate__submit" aria-disabled="true">
+            <button type="submit" className="oc-button oc-button--primary oc-button--busy oc-gate__submit" aria-disabled="true" aria-busy="true">
               {Icon.spinner()}
               {labels.submitting}
             </button>

@@ -30,7 +30,7 @@ export interface ConsentLabels {
   submitting: string
   /** The progress line: "1 of 2 required accepted". */
   progress: (accepted: number, required: number) => string
-  /** The progress line once every required document is accepted. */
+  /** The progress line once every required document is accepted: "2 of 2 required accepted". */
   allAccepted: (required: number) => string
   /** The version line: "Version 4". */
   version: (version: number) => string
@@ -71,7 +71,7 @@ export const labelsEn: ConsentLabels = {
   submit: 'Continue',
   submitting: 'Saving…',
   progress: (n, m) => `${n} of ${m} required accepted`,
-  allAccepted: (m) => `All ${m} required accepted`,
+  allAccepted: (m) => `${m} of ${m} required accepted`,
   version: (v) => `Version ${v}`,
   acceptedVersion: (v) => `You accepted v${v}`,
   loading: 'Loading documents…',
@@ -90,7 +90,7 @@ export const labelsEn: ConsentLabels = {
 export const labelsTr: ConsentLabels = {
   locale: 'tr',
   title: 'Devam etmeden önce',
-  intro: 'Lütfen aşağıdaki metinleri okuyup onaylayın.',
+  intro: 'Lütfen aşağıdaki metinleri okuyup kabul edin.',
   read: 'Oku',
   reread: 'Tekrar oku',
   readDone: 'Okundu',
@@ -98,14 +98,14 @@ export const labelsTr: ConsentLabels = {
   agree: 'Okudum, kabul ediyorum.',
   optional: 'İsteğe bağlı',
   acceptAndClose: 'Kabul ediyorum',
-  scrollToEnd: 'Onaylamak için sonuna kadar kaydırın',
+  scrollToEnd: 'Kabul etmek için sonuna kadar kaydırın',
   close: 'Kapat',
   submit: 'Devam',
   submitting: 'Kaydediliyor…',
   progress: (n, m) => `${m} zorunlu metinden ${n} tanesi kabul edildi`,
-  allAccepted: (m) => `${m} zorunlu metnin hepsi kabul edildi`,
+  allAccepted: (m) => `${m} zorunlu metinden ${m} tanesi kabul edildi`,
   version: (v) => `Sürüm ${v}`,
-  acceptedVersion: (v) => `v${v} onaylanmıştı`,
+  acceptedVersion: (v) => `v${v} kabul edilmişti`,
   loading: 'Metinler yükleniyor…',
   loadingDocument: 'Yükleniyor…',
   error: 'Metinler yüklenemedi.',
@@ -113,8 +113,8 @@ export const labelsTr: ConsentLabels = {
   documentErrorTitle: 'Bu metin yüklenemedi.',
   retry: 'Tekrar dene',
   saveError: 'Yanıtlarınız kaydedilemedi. Tekrar deneyin.',
-  emptyTitle: 'Onaylanacak metin yok',
-  emptyMessage: 'Bu adımdaki bütün metinleri zaten onayladınız.',
+  emptyTitle: 'Kabul edilecek metin yok',
+  emptyMessage: 'Bu adımdaki bütün metinleri zaten kabul ettiniz.',
   documentEmptyTitle: 'Bu metin henüz eklenmedi.',
   documentEmptyMessage: 'Yayıncı bu dil için metin eklemedi.',
 }
