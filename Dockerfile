@@ -12,6 +12,8 @@ COPY examples/signup/package.json examples/signup/
 COPY docs/package.json docs/
 RUN npm ci --workspace web --include-workspace-root=false --no-audit --no-fund
 COPY web/ web/
+# The panel's theme tests read the shared contrast vectors; tsc -b type-checks them.
+COPY sdk/theme-vectors.json sdk/
 RUN mkdir -p internal/panel/ui && npm run build --workspace web
 
 # Server build with the panel embedded.
