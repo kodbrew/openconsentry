@@ -36,6 +36,9 @@ Usage:
   openconsentry migrate                   apply database migrations
   openconsentry user password-link --email E   print a one-time password link (recovery)
   openconsentry verify --workspace SLUG [--mode live|test]
+  openconsentry token create (--instance | --workspace SLUG) --name N --scopes S1,S2 [--expires-in 90d]
+  openconsentry token list [--workspace SLUG]
+  openconsentry token revoke --id ID
   openconsentry tombstone-key replace --confirm
   openconsentry healthcheck [--url http://127.0.0.1:8080/readyz]
   openconsentry version
@@ -58,6 +61,8 @@ func main() {
 		err = userCmd(os.Args[2:])
 	case "verify":
 		err = verifyCmd(os.Args[2:])
+	case "token":
+		err = tokenCmd(os.Args[2:])
 	case "tombstone-key":
 		err = tombstoneKeyCmd(os.Args[2:])
 	case "healthcheck":

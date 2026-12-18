@@ -34,6 +34,11 @@ func newEnv(t *testing.T) *env { return newEnvWith(t, nil) }
 
 // newEnvWith lets a test adjust the configuration before the server starts.
 func newEnvWith(t *testing.T, adjust func(*config.Config)) *env {
+	return newEnvLog(t, adjust, io.Discard, "error")
+}
+
+// newEnvLog is newEnvWith with the server's log written to w at level.
+func newEnvLog(t *testing.T, adjust func(*config.Config), w io.Writer, level string) *env {
 	pool := testdb.New(t)
 	st := store.New(pool)
 	sum := sha256.Sum256([]byte("openconsentry-test-tombstone|" + t.Name()))
@@ -45,7 +50,7 @@ func newEnvWith(t *testing.T, adjust func(*config.Config)) *env {
 	if adjust != nil {
 		adjust(&cfg)
 	}
-	e.srv.Config.Handler = server.New(cfg, pool, obs.NewLogger(io.Discard, "error"), st)
+	e.srv.Config.Handler = server.New(cfg, pool, obs.NewLogger(w, level), st)
 	t.Cleanup(e.srv.Close)
 	return e
 }

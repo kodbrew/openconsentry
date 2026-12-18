@@ -49,8 +49,21 @@ func (s *Server) resetWorkspacePassword(r *http.Request, tx pgx.Tx, u store.User
 	return s.passwordLink(r, tx, u, "reset", "instance")
 }
 
+// adminListWorkspaces lists every workspace to a superadmin. An instance
+// token sees the workspaces it created, a workspace token its own.
 func (s *Server) adminListWorkspaces(w http.ResponseWriter, r *http.Request) error {
-	wss, err := s.Store.ListWorkspaces(r.Context(), s.Store.Pool)
+	var wss []store.WorkspaceWithRole
+	var err error
+	if t, ok := currentToken(r); !ok {
+		wss, err = s.Store.ListWorkspaces(r.Context(), s.Store.Pool)
+	} else if t.WorkspaceID == nil {
+		wss, err = s.Store.WorkspacesCreatedByToken(r.Context(), s.Store.Pool, t.ID)
+	} else {
+		var ws store.Workspace
+		if ws, err = s.Store.WorkspaceByID(r.Context(), s.Store.Pool, *t.WorkspaceID); err == nil {
+			wss = []store.WorkspaceWithRole{{Workspace: ws}}
+		}
+	}
 	if err != nil {
 		return err
 	}
@@ -69,13 +82,17 @@ func (s *Server) adminCreateWorkspace(w http.ResponseWriter, r *http.Request) er
 	var ws store.Workspace
 	err := s.tx(r, func(tx pgx.Tx) error {
 		var err error
-		if ws, err = s.Store.CreateWorkspace(r.Context(), tx, in); err != nil {
+		if ws, err = s.Store.CreateWorkspace(r.Context(), tx, in, actorRef(r)); err != nil {
 			return err
 		}
-		if err := s.Store.SetMember(r.Context(), tx, ws.ID, currentUser(r).ID, "admin"); err != nil {
-			return err
+		// A person who creates a workspace becomes its admin. A token gets no
+		// membership: an instance token reaches the workspaces it created.
+		if _, isToken := currentToken(r); !isToken {
+			if err := s.Store.SetMember(r.Context(), tx, ws.ID, currentUser(r).ID, "admin"); err != nil {
+				return err
+			}
 		}
-		return s.Store.Audit(r.Context(), tx, &ws.ID, userID(r), "workspace.created", ws.Slug, nil)
+		return s.Store.Audit(r.Context(), tx, &ws.ID, actorOf(r), "workspace.created", ws.Slug, nil)
 	})
 	if err != nil {
 		return err
@@ -103,7 +120,7 @@ func (s *Server) adminArchiveWorkspace(w http.ResponseWriter, r *http.Request) e
 		if b.Archived {
 			action = "workspace.archived"
 		}
-		return s.Store.Audit(r.Context(), tx, &ws.ID, userID(r), action, ws.Slug, nil)
+		return s.Store.Audit(r.Context(), tx, &ws.ID, actorOf(r), action, ws.Slug, nil)
 	})
 	if err != nil {
 		return err
@@ -143,7 +160,7 @@ func (s *Server) adminCreateUser(w http.ResponseWriter, r *http.Request) error {
 		if link, err = s.passwordLink(r, tx, u, "setup", "instance"); err != nil {
 			return err
 		}
-		return s.Store.Audit(r.Context(), tx, nil, userID(r), "user.created", u.Email, map[string]any{"superadmin": b.Superadmin})
+		return s.Store.Audit(r.Context(), tx, nil, actorOf(r), "user.created", u.Email, map[string]any{"superadmin": b.Superadmin})
 	})
 	if err != nil {
 		return err
@@ -188,7 +205,7 @@ func (s *Server) adminUpdateUser(w http.ResponseWriter, r *http.Request) error {
 			if err := s.Store.SetSuperadmin(r.Context(), tx, id, *b.Superadmin); err != nil {
 				return err
 			}
-			if err := s.Store.Audit(r.Context(), tx, nil, userID(r), "user.superadmin_changed", u.Email,
+			if err := s.Store.Audit(r.Context(), tx, nil, actorOf(r), "user.superadmin_changed", u.Email,
 				map[string]any{"superadmin": *b.Superadmin, "via": "panel"}); err != nil {
 				return err
 			}
@@ -210,7 +227,7 @@ func (s *Server) adminUpdateUser(w http.ResponseWriter, r *http.Request) error {
 			}
 			link = ""
 		}
-		return s.Store.Audit(r.Context(), tx, nil, userID(r), "user.updated", u.Email,
+		return s.Store.Audit(r.Context(), tx, nil, actorOf(r), "user.updated", u.Email,
 			map[string]any{"superadmin": b.Superadmin, "disabled": b.Disabled})
 	})
 	if err != nil {
@@ -240,7 +257,7 @@ func (s *Server) adminPasswordLink(w http.ResponseWriter, r *http.Request) error
 		if link, err = s.passwordLink(r, tx, u, "reset", "instance"); err != nil {
 			return err
 		}
-		return s.Store.Audit(r.Context(), tx, nil, userID(r), "user.password_link", u.Email, nil)
+		return s.Store.Audit(r.Context(), tx, nil, actorOf(r), "user.password_link", u.Email, nil)
 	})
 	if err != nil {
 		return err

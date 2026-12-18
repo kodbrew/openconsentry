@@ -229,7 +229,7 @@ func (s *Service) Import(ctx context.Context, sc Scope, in ImportInput) (ImportR
 		if keyID != nil {
 			target = keyID.String()
 		}
-		return s.Store.Audit(ctx, tx, &sc.Workspace.ID, nil, "events.imported", target, map[string]any{
+		return s.Store.Audit(ctx, tx, &sc.Workspace.ID, store.Actor{Via: store.ViaAPI}, "events.imported", target, map[string]any{
 			"system": in.System, "mode": sc.Mode, "imported": res.Imported, "existing": res.Existing,
 			"first_seq": evs[0].Seq, "last_seq": evs[len(evs)-1].Seq,
 		})

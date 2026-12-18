@@ -81,6 +81,9 @@ func TestManagementRoutesAndAliases(t *testing.T) {
 	}
 	for _, rt := range routes {
 		v1, old := routePath(panel.APIPrefix+rt.Path), routePath(rt.Alias)
+		if rt.Alias == "" {
+			old = v1 // a route added with /api/v1: no old path to compare with
+		}
 		write := rt.Method != http.MethodGet
 		both := func(who string, c *client, csrf, origin string, want int) {
 			t.Helper()
@@ -101,6 +104,11 @@ func TestManagementRoutesAndAliases(t *testing.T) {
 
 		both("anonymous", e.anon(), "", "", http.StatusUnauthorized)
 
+		if rt.Auth&panel.AuthCookie == 0 {
+			// A route for management tokens only: no session opens it.
+			both("root", root, root.csrf, "", http.StatusUnauthorized)
+			continue
+		}
 		for role, c := range members {
 			if rt.MinRole == panel.RoleSuperadmin || !store.RoleAtLeast(role, rt.MinRole) {
 				both(role, c, c.csrf, "", http.StatusForbidden)

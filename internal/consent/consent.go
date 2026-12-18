@@ -818,5 +818,9 @@ func (s *Service) EraseTx(ctx context.Context, tx pgx.Tx, sc Scope, customerID u
 	if err := s.Store.EraseCustomer(ctx, tx, sc.Workspace.ID, c.ID); err != nil {
 		return err
 	}
-	return s.Store.Audit(ctx, tx, &sc.Workspace.ID, actor, "customer.erased", c.ID.String(), map[string]any{"mode": c.Mode, "via": via})
+	by := store.Actor{UserID: actor, Via: store.ViaSystem}
+	if via == store.ViaPanel || via == store.ViaAPI {
+		by.Via = via
+	}
+	return s.Store.Audit(ctx, tx, &sc.Workspace.ID, by, "customer.erased", c.ID.String(), map[string]any{"mode": c.Mode, "via": via})
 }

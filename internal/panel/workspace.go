@@ -46,6 +46,11 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	// Events carry customer data, which management tokens never see.
+	if _, isToken := currentToken(r); isToken {
+		httpx.JSON(w, 200, map[string]any{"stats": st, "role": currentRole(r)})
+		return nil
+	}
 	evs, err := s.Store.ListEvents(r.Context(), s.Store.Pool, currentWS(r).ID, store.EventFilter{Mode: mode, Limit: 8})
 	if err != nil {
 		return err
@@ -129,6 +134,11 @@ func (s *Server) listDocuments(w http.ResponseWriter, r *http.Request) error {
 	base := s.Cfg.PublicURL // never the request's origin: the link is for end users
 	for i := range docs {
 		docs[i].SetPublicURL(base, currentWS(r).Slug)
+		for _, v := range []*store.Version{docs[i].Current, docs[i].Draft, docs[i].Scheduled} {
+			if v != nil {
+				redactVersion(r, v)
+			}
+		}
 	}
 	httpx.JSON(w, 200, map[string]any{"documents": docs})
 	return nil
@@ -142,12 +152,12 @@ func (s *Server) createDocument(w http.ResponseWriter, r *http.Request) error {
 	var d store.Document
 	err := s.tx(r, func(tx pgx.Tx) error {
 		if in.Category != nil {
-			if err := s.needRoleTx(r, tx, "publisher", "setting a document's category"); err != nil {
+			if err := s.needRoleTx(r, tx, "publisher", store.ScopeDocumentsPublish, "setting a document's category"); err != nil {
 				return err
 			}
 		}
 		var err error
-		if d, err = s.Store.CreateDocument(r.Context(), tx, currentWS(r), in, userID(r)); err != nil {
+		if d, err = s.Store.CreateDocument(r.Context(), tx, currentWS(r), in, actorRef(r)); err != nil {
 			return err
 		}
 		if err := s.audit(r, tx, "document.created", d.Key, map[string]any{"category": d.Category}); err != nil {
@@ -238,6 +248,9 @@ func (s *Server) getDocument(w http.ResponseWriter, r *http.Request) error {
 	if vs == nil {
 		vs = []store.Version{}
 	}
+	for i := range vs {
+		redactVersion(r, &vs[i])
+	}
 	d.SetPublicURL(s.Cfg.PublicURL, currentWS(r).Slug)
 	httpx.JSON(w, 200, map[string]any{"document": d, "versions": vs, "current_version_id": curID, "gates": uses,
 		"stats": stats, "role": currentRole(r)})
@@ -266,7 +279,7 @@ func (s *Server) updateDocument(w http.ResponseWriter, r *http.Request) error {
 			in.Category = nil
 		}
 		if in.Category != nil {
-			if err := s.needRoleTx(r, tx, "publisher", "changing a document's category"); err != nil {
+			if err := s.needRoleTx(r, tx, "publisher", store.ScopeDocumentsPublish, "changing a document's category"); err != nil {
 				return err
 			}
 		}
@@ -389,6 +402,7 @@ func (s *Server) getVersion(w http.ResponseWriter, r *http.Request) error {
 	if cs == nil {
 		cs = []store.Content{}
 	}
+	redactVersion(r, &v)
 	httpx.JSON(w, 200, map[string]any{"version": v, "contents": cs})
 	return nil
 }
@@ -400,13 +414,21 @@ func (s *Server) startDraft(w http.ResponseWriter, r *http.Request) error {
 	}
 	var v store.Version
 	err = s.tx(r, func(tx pgx.Tx) error {
+		var created bool
 		var err error
-		v, err = s.Store.StartDraft(r.Context(), tx, currentWS(r).ID, id, userID(r))
-		return err
+		if v, created, err = s.Store.OpenDraft(r.Context(), tx, currentWS(r).ID, id, actorRef(r)); err != nil || !created {
+			return err
+		}
+		d, err := s.Store.DocumentByID(r.Context(), tx, currentWS(r).ID, id)
+		if err != nil {
+			return err
+		}
+		return s.audit(r, tx, "draft.started", d.Key, map[string]any{"version": v.Number})
 	})
 	if err != nil {
 		return err
 	}
+	redactVersion(r, &v)
 	httpx.JSON(w, 200, v)
 	return nil
 }
@@ -424,15 +446,23 @@ func (s *Server) saveDraft(w http.ResponseWriter, r *http.Request) error {
 	var cs []store.Content
 	err = s.tx(r, func(tx pgx.Tx) error {
 		var err error
-		if v, err = s.Store.SaveDraft(r.Context(), tx, currentWS(r), id, in, userID(r)); err != nil {
+		if v, err = s.Store.SaveDraft(r.Context(), tx, currentWS(r), id, in, actorRef(r)); err != nil {
 			return err
 		}
-		cs, err = s.Store.Contents(r.Context(), tx, v.ID)
-		return err
+		if cs, err = s.Store.Contents(r.Context(), tx, v.ID); err != nil {
+			return err
+		}
+		d, err := s.Store.DocumentByID(r.Context(), tx, currentWS(r).ID, id)
+		if err != nil {
+			return err
+		}
+		return s.audit(r, tx, "draft.saved", d.Key, map[string]any{"version": v.Number, "revision": v.Revision,
+			"languages": v.Languages})
 	})
 	if err != nil {
 		return err
 	}
+	redactVersion(r, &v)
 	httpx.JSON(w, 200, map[string]any{"version": v, "contents": cs})
 	return nil
 }
@@ -474,7 +504,7 @@ func (s *Server) publishDraft(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return err
 		}
-		if v, err = s.Store.PublishDraft(r.Context(), tx, currentWS(r), id, in, userID(r)); err != nil {
+		if v, err = s.Store.PublishDraft(r.Context(), tx, currentWS(r), id, in, actorRef(r)); err != nil {
 			return err
 		}
 		return s.audit(r, tx, "version.published", d.Key, map[string]any{"version": v.Number, "effective_at": v.EffectiveAt,
@@ -485,6 +515,7 @@ func (s *Server) publishDraft(w http.ResponseWriter, r *http.Request) error {
 	}
 	s.Log.InfoContext(r.Context(), "document version published", "event", "document.published",
 		"workspace", currentWS(r).Slug, "version", v.Number)
+	redactVersion(r, &v)
 	httpx.JSON(w, 200, v)
 	return nil
 }
@@ -637,6 +668,10 @@ func (s *Server) previewGate(w http.ResponseWriter, r *http.Request) error {
 	}
 	if !b.Mode.Valid() {
 		return apperr.Invalid("mode must be live or test")
+	}
+	// A named customer's decisions are customer data: panel only.
+	if _, isToken := currentToken(r); isToken && b.Customer != "" {
+		return errCookieOnly("previewing a gate for a customer")
 	}
 	g, err := s.Store.GateByID(r.Context(), s.Store.Pool, currentWS(r).ID, id)
 	if err != nil {
@@ -865,6 +900,11 @@ func (s *Server) listKeys(w http.ResponseWriter, r *http.Request) error {
 	if ks == nil {
 		ks = []store.APIKey{}
 	}
+	if _, isToken := currentToken(r); isToken {
+		for i := range ks {
+			ks[i].CreatedBy = nil // people's ids are not for tokens
+		}
+	}
 	httpx.JSON(w, 200, map[string]any{"keys": ks})
 	return nil
 }
@@ -881,11 +921,19 @@ func (s *Server) createKey(w http.ResponseWriter, r *http.Request) error {
 	if !b.Mode.Valid() {
 		return apperr.Invalid("mode must be live or test")
 	}
+	// An import key writes decisions into the evidence chain; only a person
+	// in the panel may create one.
+	if _, isToken := currentToken(r); isToken && b.Purpose != "" && b.Purpose != store.KeyApp {
+		return errCookieOnly("creating an import key")
+	}
 	secret, prefix := auth.NewAPIKey(string(b.Mode))
 	var k store.APIKey
 	err := s.tx(r, func(tx pgx.Tx) error {
+		if err := s.mintQuota(w, r, tx); err != nil {
+			return err
+		}
 		var err error
-		if k, err = s.Store.CreateAPIKey(r.Context(), tx, currentWS(r).ID, b.Mode, b.Name, b.Purpose, prefix, auth.HashToken(secret), userID(r)); err != nil {
+		if k, err = s.Store.CreateAPIKey(r.Context(), tx, currentWS(r).ID, b.Mode, b.Name, b.Purpose, prefix, auth.HashToken(secret), actorRef(r)); err != nil {
 			return err
 		}
 		return s.audit(r, tx, "api_key.created", k.Prefix, map[string]any{"name": k.Name, "mode": k.Mode, "purpose": k.Purpose})
@@ -1153,6 +1201,11 @@ func (s *Server) listAudit(w http.ResponseWriter, r *http.Request) error {
 	if es == nil {
 		es = []store.AuditEntry{}
 	}
+	if _, isToken := currentToken(r); isToken {
+		for i := range es {
+			redactAudit(&es[i])
+		}
+	}
 	httpx.JSON(w, 200, map[string]any{"entries": es})
 	return nil
 }
@@ -1180,6 +1233,14 @@ func (s *Server) membersCreatedBy(w http.ResponseWriter, r *http.Request) error 
 	if keys == nil {
 		keys = []store.APIKey{}
 	}
-	httpx.JSON(w, 200, map[string]any{"accounts": us, "keys": keys})
+	// Management tokens survive their creator; offer them for review too.
+	tokens, err := s.Store.ActiveMgmtTokensCreatedBy(r.Context(), s.Store.Pool, currentWS(r).ID, uid)
+	if err != nil {
+		return err
+	}
+	if tokens == nil {
+		tokens = []store.MgmtToken{}
+	}
+	httpx.JSON(w, 200, map[string]any{"accounts": us, "keys": keys, "tokens": tokens})
 	return nil
 }

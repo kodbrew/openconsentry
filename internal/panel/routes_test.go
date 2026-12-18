@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/kodbrew/openconsentry/internal/obs"
+	"github.com/kodbrew/openconsentry/internal/store"
 )
 
 // legacyRoutes are the management routes as they were registered before
@@ -68,11 +69,22 @@ var legacyRoutes = []string{
 	"GET /api/w/{ws}/audit admin",
 }
 
+// newRoutes are the routes added with /api/v1; they have no old path.
+var newRoutes = []string{
+	"GET /api/v1/tokens",
+	"POST /api/v1/tokens",
+	"DELETE /api/v1/tokens/{id}",
+	"GET /api/v1/tokens/self",
+	"GET /api/v1/workspaces/{ws}/tokens",
+	"POST /api/v1/workspaces/{ws}/tokens",
+	"DELETE /api/v1/workspaces/{ws}/tokens/{id}",
+}
+
 func TestRouteTableKeepsLegacyRoutesAndRoles(t *testing.T) {
-	var got []string
+	var got, added []string
 	for _, rt := range ManagementRoutes() {
 		if rt.Alias == "" {
-			t.Errorf("%s has no alias", rt.Pattern())
+			added = append(added, rt.Pattern())
 			continue
 		}
 		got = append(got, rt.AliasPattern()+" "+rt.MinRole)
@@ -82,6 +94,9 @@ func TestRouteTableKeepsLegacyRoutesAndRoles(t *testing.T) {
 	sort.Strings(want)
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("aliases changed:\n got %q\nwant %q", got, want)
+	}
+	if strings.Join(added, "\n") != strings.Join(newRoutes, "\n") {
+		t.Fatalf("routes without an old path:\n got %q\nwant %q", added, newRoutes)
 	}
 }
 
@@ -95,6 +110,9 @@ func TestRouteTablePaths(t *testing.T) {
 			t.Errorf("duplicate route %s", rt.Pattern())
 		}
 		seen[rt.Pattern()] = true
+		if rt.Alias == "" {
+			continue
+		}
 		var want string
 		switch {
 		case strings.HasPrefix(rt.Alias, "/api/w/{ws}"):
@@ -113,13 +131,126 @@ func TestRouteTablePaths(t *testing.T) {
 		if rt.Path != want {
 			t.Errorf("%s %s: path %q, want %q", rt.Method, rt.Alias, rt.Path, want)
 		}
-		if rt.Auth != AuthCookie {
-			t.Errorf("%s: auth %v, want the session cookie only", rt.Pattern(), rt.Auth)
+	}
+}
+
+// cookieOnlyRoutes are closed to management tokens (403 cookie_only): users
+// and members (people's personal data), password links, customer data, and
+// token creation.
+var cookieOnlyRoutes = []string{
+	"GET /api/v1/users",
+	"POST /api/v1/users",
+	"PATCH /api/v1/users/{id}",
+	"POST /api/v1/users/{id}/password-link",
+	"GET /api/v1/tokens",
+	"POST /api/v1/tokens",
+	"GET /api/v1/workspaces/{ws}/customers",
+	"GET /api/v1/workspaces/{ws}/customers/{id}",
+	"GET /api/v1/workspaces/{ws}/customers/{id}/export",
+	"POST /api/v1/workspaces/{ws}/customers/{id}/erase",
+	"GET /api/v1/workspaces/{ws}/events",
+	"GET /api/v1/workspaces/{ws}/events/{id}",
+	"GET /api/v1/workspaces/{ws}/tokens",
+	"POST /api/v1/workspaces/{ws}/tokens",
+	"GET /api/v1/workspaces/{ws}/members",
+	"POST /api/v1/workspaces/{ws}/members",
+	"PATCH /api/v1/workspaces/{ws}/members/{user}",
+	"DELETE /api/v1/workspaces/{ws}/members/{user}",
+	"POST /api/v1/workspaces/{ws}/members/{user}/password-link",
+	"GET /api/v1/workspaces/{ws}/members/{user}/created",
+}
+
+// createRoutes accept an Idempotency-Key; the starred ones answer with a
+// secret.
+var createRoutes = []string{
+	"POST /api/v1/workspaces",
+	"POST /api/v1/tokens *",
+	"POST /api/v1/workspaces/{ws}/documents",
+	"POST /api/v1/workspaces/{ws}/gates",
+	"POST /api/v1/workspaces/{ws}/keys *",
+	"POST /api/v1/workspaces/{ws}/tokens *",
+}
+
+// TestRouteScopes checks the token side of the table: which routes are closed
+// to tokens, which accept an Idempotency-Key, and that every token scope
+// matches the route's minimum cookie role, so the two rights systems cannot
+// drift apart.
+func TestRouteScopes(t *testing.T) {
+	var closed, creates []string
+	for _, rt := range ManagementRoutes() {
+		p := rt.Pattern()
+		if rt.Create {
+			c := p
+			if rt.Secret {
+				c += " *"
+			}
+			creates = append(creates, c)
+			if rt.Method != http.MethodPost {
+				t.Errorf("%s: only a POST creates", p)
+			}
+		} else if rt.Secret {
+			t.Errorf("%s: a secret route must be a create route", p)
 		}
-		if rt.Scope != "" {
-			t.Errorf("%s: scopes are not used yet", rt.Pattern())
+		if rt.CookieOnly() {
+			closed = append(closed, p)
+			if rt.Scope != "" || rt.Auth != AuthCookie {
+				t.Errorf("%s: a cookie-only route has scope %q and auth %v", p, rt.Scope, rt.Auth)
+			}
+			continue
+		}
+		if rt.Auth&AuthToken == 0 {
+			t.Errorf("%s: scope %q without token auth", p, rt.Scope)
+		}
+		switch rt.Scope {
+		case ScopeSelf:
+			if rt.Method != http.MethodDelete || !strings.HasSuffix(rt.Path, "/tokens/{id}") {
+				t.Errorf("%s: only revoking a token is a self route", p)
+			}
+		case ScopeAnyToken:
+			if rt.Auth != AuthToken || rt.MinRole != "" {
+				t.Errorf("%s: an any-token route is for tokens only", p)
+			}
+		case store.ScopeRead:
+			if rt.MinRole != "viewer" && rt.MinRole != RoleSuperadmin {
+				t.Errorf("%s: read on a %s route", p, rt.MinRole)
+			}
+		case store.ScopeWorkspacesWrite:
+			if rt.MinRole != RoleSuperadmin {
+				t.Errorf("%s: workspaces:write on a workspace route", p)
+			}
+		default:
+			if store.ScopeRole(rt.Scope) == "" {
+				t.Errorf("%s: unknown scope %q", p, rt.Scope)
+			} else if store.ScopeRole(rt.Scope) != rt.MinRole {
+				t.Errorf("%s: scope %s is for %s, the route needs %s", p, rt.Scope, store.ScopeRole(rt.Scope), rt.MinRole)
+			}
 		}
 	}
+	if strings.Join(closed, "\n") != strings.Join(sorted(cookieOnlyRoutes, closed), "\n") {
+		t.Errorf("cookie-only routes:\n got %q\nwant %q", closed, cookieOnlyRoutes)
+	}
+	if strings.Join(creates, "\n") != strings.Join(sorted(createRoutes, creates), "\n") {
+		t.Errorf("create routes:\n got %q\nwant %q", creates, createRoutes)
+	}
+}
+
+// sorted returns want in the order its items appear in got, followed by the
+// items got lacks, so a comparison shows only real differences.
+func sorted(want, got []string) []string {
+	idx := map[string]int{}
+	for i, g := range got {
+		idx[g] = i
+	}
+	out := append([]string(nil), want...)
+	sort.SliceStable(out, func(i, j int) bool {
+		a, aok := idx[out[i]]
+		b, bok := idx[out[j]]
+		if aok != bok {
+			return aok
+		}
+		return a < b
+	})
+	return out
 }
 
 // fill puts example values into a path pattern.
@@ -153,7 +284,9 @@ func TestRoutesResolve(t *testing.T) {
 	}
 	for _, rt := range ManagementRoutes() {
 		check(rt.Method, fill(APIPrefix+rt.Path), rt.Pattern())
-		check(rt.Method, fill(rt.Alias), rt.AliasPattern())
+		if rt.Alias != "" {
+			check(rt.Method, fill(rt.Alias), rt.AliasPattern())
+		}
 	}
 	// Session plumbing keeps its unversioned paths.
 	for _, p := range []string{
@@ -191,6 +324,12 @@ func TestRoutesNeedASession(t *testing.T) {
 	}
 	for _, rt := range ManagementRoutes() {
 		st1, c1 := call(rt.Method, fill(APIPrefix+rt.Path))
+		if rt.Alias == "" {
+			if st1 != http.StatusUnauthorized {
+				t.Errorf("%s: %d %q; want 401", rt.Pattern(), st1, c1)
+			}
+			continue
+		}
 		st2, c2 := call(rt.Method, fill(rt.Alias))
 		if st1 != http.StatusUnauthorized || st1 != st2 || c1 != c2 {
 			t.Errorf("%s: /api/v1 %d %q, alias %d %q; want the same 401", rt.Pattern(), st1, c1, st2, c2)

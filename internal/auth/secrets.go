@@ -35,6 +35,16 @@ func NewAPIKey(mode string) (key, prefix string) {
 	return key, key[:len("oc_"+mode+"_")+6]
 }
 
+// MgmtTokenPrefix starts every management token.
+const MgmtTokenPrefix = "oc_mgmt_"
+
+// NewMgmtToken returns a new management token ("oc_mgmt_" and 256 random
+// bits) and its display prefix.
+func NewMgmtToken() (token, prefix string) {
+	token = MgmtTokenPrefix + RandomToken(32)
+	return token, token[:len(MgmtTokenPrefix)+6]
+}
+
 // NewClientToken returns a browser token.
 func NewClientToken() string { return "oc_ct_" + RandomToken(30) }
 
