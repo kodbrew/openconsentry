@@ -162,16 +162,28 @@ internal class ConsentGateModel(private val scope: CoroutineScope) {
     private var checkJob: Job? = null
     private var submitJob: Job? = null
 
-    // The idempotency key of the last recording and the request it was for.
-    // Continue after a failed save sends the same request with the same key,
-    // so a save that reached the server is never recorded twice; any change
-    // of the request (a box, an opened document, metadata, language, gate)
-    // takes a new key, so the server never sees one key with two bodies.
+    // The idempotency key of a save that got no answer and the request it was
+    // for. Continue sends the same request with the same key, so a save that
+    // reached the server is never recorded twice. A changed request (a box,
+    // an opened document, metadata, language, gate) cannot use that key, as
+    // the server refuses one key with two bodies: Continue first checks the
+    // gate, and an allowed gate means the lost save was recorded; otherwise
+    // it sends with a new key.
     private var recordKey: Pair<RecordRequest, String>? = null
 
     private fun keyFor(request: RecordRequest): String =
         recordKey?.takeIf { it.first == request }?.second
             ?: UUID.randomUUID().toString().also { recordKey = request to it }
+
+    /**
+     * The allowed gate when a save whose answer was lost, for another request
+     * than [request], was recorded after all; null otherwise.
+     */
+    private suspend fun lostSaveLanded(api: GateApi, request: RecordRequest): GateResult? {
+        if (recordKey == null || recordKey?.first == request) return null
+        val res = api.checkGate(request.gate, language)
+        return res.takeIf { isAllowed(it) && (!offerOptional || it.optionalPending.isEmpty()) }
+    }
 
     /**
      * Checks once per [key] (client, gate, language, offerOptional).
@@ -295,6 +307,14 @@ internal class ConsentGateModel(private val scope: CoroutineScope) {
             }
             val request = RecordRequest(decisions, asked, res.language, metadata, now.presentation())
             val receipt = try {
+                val landed = lostSaveLanded(api, request)
+                if (mine != generation) return
+                if (landed != null) {
+                    recordKey = null
+                    setState(GateState.Allowed, landed.theme)
+                    onAllow?.invoke(landed, null)
+                    return
+                }
                 api.record(request, keyFor(request))
             } catch (e: CancellationException) {
                 throw e
@@ -306,6 +326,7 @@ internal class ConsentGateModel(private val scope: CoroutineScope) {
                     ui.update { it.copy(saveError = true) }
                 } else {
                     // The server refused (for example a newer version): show what is in effect now.
+                    recordKey = null
                     check()
                 }
                 return

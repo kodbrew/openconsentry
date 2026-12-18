@@ -330,6 +330,26 @@ class ConsentGateModelTest {
         assertEquals(api.keys[0], api.keys[1])
         assertEquals(3, api.keys.distinct().size)
         assertEquals(listOf("terms", "news"), api.recorded[2].presentation.openedDocuments)
+        assertEquals("each changed request asks the gate first", 3, api.checks)
+    }
+
+    @Test
+    fun aChangedRequestAfterALostSaveOpensWhenTheSaveLanded() = runTest {
+        val api = FakeApi(
+            // The first save reached the server; its answer was lost.
+            check = { n -> if (n == 1) gate(GateResult.CONSENT_REQUIRED, listOf(terms), optional = listOf(news)) else allow },
+            record = { throw offline() },
+        )
+        val m = model(api)
+        m.check()
+        m.acceptInReader(terms)
+        m.submit()
+        m.open(news)
+        m.markOpened(news)
+        m.submit()
+        assertEquals(GateState.Allowed, m.ui.state)
+        assertEquals("nothing is recorded twice", 1, api.recorded.size)
+        assertEquals(allow to null, allowed.single())
     }
 
     @Test
