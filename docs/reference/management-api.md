@@ -41,6 +41,19 @@ openconsentry token revoke --id <token id>
 
 In the panel: instance tokens with `POST /api/v1/tokens` (instance administrators), workspace tokens with `POST /api/v1/workspaces/{ws}/tokens` (workspace admins). Body: `{"name": "…", "scopes": ["…"], "expires_at": "2027-01-01T00:00:00Z"}` (`expires_at` is optional). The answer holds the token under `secret`, once. `GET` on the same paths lists the tokens with who created them, how (`created_via`) and when each was last used.
 
+### From the panel
+
+- **Workspace tokens:** *Tokens* in the workspace menu, for workspace admins.
+- **Instance tokens:** *Instance administration*, under *Instance tokens*, for instance administrators. A token whose creator is no longer an instance administrator (or whose account is disabled) is marked there.
+
+The list shows each token's name, prefix, scopes, who created it (a person, or *CLI*), when it was created and last used, when it expires and whether it is active, expired or revoked.
+
+**New token** asks for a name, the scopes and an expiry. A role preset (viewer, editor, publisher, admin; on instance tokens also *instance admin*) fills the scope checkboxes, which you can then change. Only the scopes you may grant are offered: `workspaces:write` appears on instance tokens only. The expiry is optional and has no default; choosing *no expiry* shows a reminder to revoke the token when its job is gone.
+
+The token is shown once, with a copy button, and is gone when the dialog closes. **Revoke** asks for confirmation first.
+
+When a member is removed (*Team*, *Remove from workspace*), the dialog lists the tokens and API keys they created that still work, each with a revoke button. The *Activity* log names a token as `token: name (prefix)` and marks every entry with how it came (`panel`, `token`, `cli`, `api`, `system`).
+
 ### Lifetime and people leaving
 
 These are deliberate decisions:

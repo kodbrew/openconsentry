@@ -10,6 +10,7 @@ import { useI18n } from '@/i18n'
 import { PageHeader } from '@/components/shell'
 import { Table, TableSkeleton, Td, Th, Tr } from '@/components/table'
 import { SecretBox } from '@/components/copy'
+import { TokensPanel } from '@/components/tokens'
 import { Button } from '@/components/ui/button'
 import { Dialog } from '@/components/ui/dialog'
 import { Field, Input } from '@/components/ui/field'
@@ -29,6 +30,7 @@ export function AdminPage() {
       <PageHeader title={t('admin.title')} description={t('admin.description')} />
       <Workspaces />
       <Users onLink={(email, url) => url && setLink({ email, url })} />
+      <TokensPanel kind="instance" />
       <Dialog
         open={!!link}
         onOpenChange={(o) => !o && setLink(null)}

@@ -12,6 +12,7 @@ import { GatesPage, GatePage } from './routes/gates'
 import { CustomersPage, CustomerPage } from './routes/customers'
 import { EvidencePage } from './routes/evidence'
 import { DevelopersPage } from './routes/developers'
+import { TokensPage } from './routes/tokens'
 import { TeamPage } from './routes/team'
 import { SettingsPage } from './routes/settings'
 import { AppearancePage } from './routes/appearance'
@@ -77,6 +78,7 @@ const evidence = createRoute({
   component: EvidencePage,
 })
 const developers = createRoute({ getParentRoute: () => ws, path: '/developers', component: DevelopersPage })
+const tokens = createRoute({ getParentRoute: () => ws, path: '/tokens', component: TokensPage })
 const team = createRoute({ getParentRoute: () => ws, path: '/team', component: TeamPage })
 const settings = createRoute({ getParentRoute: () => ws, path: '/settings', component: SettingsPage })
 const appearance = createRoute({ getParentRoute: () => ws, path: '/settings/appearance', component: AppearancePage })
@@ -97,7 +99,7 @@ const tree = root.addChildren([
     home,
     account,
     admin,
-    ws.addChildren([overview, documents, document, gates, gate, customers, customer, evidence, developers, team, settings, appearance]),
+    ws.addChildren([overview, documents, document, gates, gate, customers, customer, evidence, developers, tokens, team, settings, appearance]),
   ]),
   notFound,
 ])

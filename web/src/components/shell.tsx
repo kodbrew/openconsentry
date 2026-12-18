@@ -18,6 +18,7 @@ import {
   Moon,
   Settings,
   ShieldCheck,
+  SquareTerminal,
   Sun,
   Tags,
   UserRound,
@@ -206,6 +207,11 @@ function Sidebar({ me, ws }: { me: Me; ws?: Workspace }) {
           <NavLink to={`${base}/developers`} icon={<KeyRound />}>
             {t('nav.developers')}
           </NavLink>
+          {ws.role === 'admin' && (
+            <NavLink to={`${base}/tokens`} icon={<SquareTerminal />}>
+              {t('nav.tokens')}
+            </NavLink>
+          )}
           <NavLink to={`${base}/team`} icon={<Users />}>
             {t('nav.team')}
           </NavLink>
