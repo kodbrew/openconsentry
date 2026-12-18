@@ -426,18 +426,34 @@ struct ResolvedTheme: Equatable {
 /// Debug-only theme warnings: each distinct message is logged once, at fault level so Xcode shows it.
 /// Release builds stay silent.
 enum ThemeWarnings {
-    private static let lock = NSLock()
-    private static var seen: Set<String> = []
+    /// The messages logged so far and the tests' sink, behind a lock: themes resolve on any thread.
+    private final class State: @unchecked Sendable {
+        let lock = NSLock()
+        var seen: Set<String> = []
+        var sink: ((String) -> Void)?
+    }
+
+    private static let state = State()
+
     /// Tests capture the messages here.
-    nonisolated(unsafe) static var sink: ((String) -> Void)?
+    static var sink: ((String) -> Void)? {
+        get {
+            state.lock.lock(); defer { state.lock.unlock() }
+            return state.sink
+        }
+        set {
+            state.lock.lock(); defer { state.lock.unlock() }
+            state.sink = newValue
+        }
+    }
 
     static func emit(_ message: String) {
         #if DEBUG
         let text = "[OpenConsentry] \(message)"
-        lock.lock()
-        let first = seen.insert(text).inserted
-        let sink = self.sink
-        lock.unlock()
+        state.lock.lock()
+        let first = state.seen.insert(text).inserted
+        let sink = state.sink
+        state.lock.unlock()
         if let sink {
             sink(text)
             return

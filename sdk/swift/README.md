@@ -8,7 +8,7 @@ Two libraries:
 - **`OpenConsentry`**: the client. Foundation only.
 - **`OpenConsentryUI`**: the SwiftUI `ConsentGate`.
 
-Requires iOS 15+ (or macOS 12+) and Swift 5.9+. No other dependencies.
+Requires iOS 15+ (or macOS 12+) and Swift 5.10+ (Xcode 15.3 or later). No other dependencies.
 
 ## Install
 

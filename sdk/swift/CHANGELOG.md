@@ -5,6 +5,7 @@ The Swift package is published from `https://github.com/kodbrew/openconsentry-sw
 ## Unreleased
 
 Breaking:
+- Swift 5.10 or later (Xcode 15.3): the package said 5.9, but did not build with it.
 - The deprecated `accentColor:` parameters of `ConsentGate` and `documentReaderSheet`, and `ConsentGateDefaults.accentColor` and `accentColorDark`, are gone. Set the accent with `.openConsentryTheme(OpenConsentryTheme(accent:))`.
 
 - One error type: the client throws only `ConsentError` (an error your token provider throws is passed on as it is). `ConsentRequiresExplicitError` is gone: `recordClickwrap`'s check and the server's 422 are both `ConsentError` `consent_requires_explicit`; catch it with `catch let e as ConsentError where e.requiresExplicitConsent` and read `e.documents`. A network error, a timeout, a success that cannot be read (also one over 16 MiB) and a bad base URL used to be `URLError` or `DecodingError`; now they are a `ConsentError` with status 0 and `network`, `timeout`, `bad_response` or `invalid_base_url`. A redirect is `redirect` with its 3xx status.
