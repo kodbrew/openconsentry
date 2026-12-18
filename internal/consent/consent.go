@@ -34,6 +34,8 @@ type Scope struct {
 	Mode      store.Mode
 	// APIKeyID is the server key behind the request (zero for client tokens).
 	APIKeyID uuid.UUID
+	// IssuingKeyID is, for a client token, the server key that issued it.
+	IssuingKeyID uuid.UUID
 }
 
 // Decision values.
@@ -372,6 +374,11 @@ type DecisionInput struct {
 	VersionID uuid.UUID `json:"version_id"`
 	SHA256    string    `json:"sha256"`
 	Action    string    `json:"action"` // accept | decline
+	// RenderID names the server render shown, for a version with
+	// placeholders. version_id and sha256 may then be left out; when sent,
+	// they must be the render's (sha256: its rendered_sha256). omitempty
+	// keeps the idempotency fingerprint of requests without it as it was.
+	RenderID string `json:"render_id,omitempty"`
 }
 
 // RecordInput records decisions for one customer.
@@ -641,6 +648,10 @@ func (s *Service) Record(ctx context.Context, sc Scope, in RecordInput, source s
 				return err
 			}
 		}
+		renders, err := s.lockRenders(ctx, tx, sc, in.Decisions)
+		if err != nil {
+			return err
+		}
 		// One time, taken after the locks, picks the versions in effect and
 		// is the events' recorded_at, so the evidence always names the
 		// version in effect when recorded.
@@ -652,15 +663,20 @@ func (s *Service) Record(ctx context.Context, sc Scope, in RecordInput, source s
 			if err != nil {
 				return err
 			}
-			if d.VersionID != r.version.ID {
+			var use *store.RenderUse
+			if d.RenderID != "" {
+				if r, use, err = s.bindRender(ctx, tx, doc, r, d, renders[d.RenderID], cust, at); err != nil {
+					return err
+				}
+			} else if d.VersionID != r.version.ID {
 				return apperr.Conflict("version_mismatch", "document %q has a newer version; show it again", doc.Key).
 					With("document", doc.Key).With("current_version_id", r.version.ID)
 			}
-			if !strings.EqualFold(d.SHA256, r.content.SHA256) {
+			if use == nil && !strings.EqualFold(d.SHA256, r.content.SHA256) {
 				return apperr.Conflict("version_mismatch", "the text of %q does not match what is in effect; show it again", doc.Key).
 					With("document", doc.Key).With("current_version_id", r.version.ID)
 			}
-			if !r.version.Placeholders.Empty() {
+			if use == nil && !r.version.Placeholders.Empty() {
 				return errRenderRequired(doc.Key)
 			}
 			sum, _ := hex.DecodeString(r.content.SHA256)
@@ -671,7 +687,7 @@ func (s *Service) Record(ctx context.Context, sc Scope, in RecordInput, source s
 			ne := store.NewEvent{
 				Customer: cust, DocumentID: doc.ID, DocumentKey: doc.Key, DocumentName: doc.Name, VersionID: r.version.ID, VersionNumber: r.version.Number,
 				Language: r.content.Language, SHA256: sum, Action: action, GateKey: in.Gate, Source: source,
-				IP: clipText(in.IP, 64), UserAgent: clipText(in.UserAgent, 512), Metadata: md,
+				IP: clipText(in.IP, 64), UserAgent: clipText(in.UserAgent, 512), Metadata: md, Render: use,
 			}
 			if p := in.Presentation; p != nil {
 				ne.Presentation = &store.Presentation{Method: p.Method, ActionLabel: p.ActionLabel, Surface: p.Surface,

@@ -10,6 +10,7 @@ Evidence must last, but personal data must be erasable. OpenConsentry gets both 
 | Display name, email (optional) | not in the chain | customers |
 | IP address, user agent | `ip_hash`, `ua_hash`: HMAC with a random key per event | event_personal |
 | Your metadata | `metadata_hash`: HMAC with the customer's salt | event_personal |
+| Placeholder values and the filled-in text (a buyer's name, a price) | `rendered_hash`, `values_hash`: HMAC with a random key per event | event_evidence; until used, document_renders (at most 4 days) |
 
 Idempotency keys and request fingerprints are also HMACs with the customer's salt.
 
@@ -21,6 +22,7 @@ Admins can erase a customer in the panel; your server can call `DELETE /v1/custo
 - the customer's salt, display name and email are deleted, and their id is replaced with `erased:<random>`;
 - every raw personal value of their events is deleted: customer id, IP, user agent, metadata, the per-event keys, and the source ids of their imported decisions;
 - each of those source ids leaves a tombstone (see below);
+- the filled-in texts and values of their decisions about documents with [placeholders](./evidence.md#filled-in-texts), and the keys of those decisions' `rendered_hash` and `values_hash`, are deleted, and so are the renders made for them;
 - their client tokens are revoked;
 - the erasure is written to the audit log.
 

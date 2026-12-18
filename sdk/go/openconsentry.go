@@ -148,12 +148,17 @@ func (c *Client) CheckGate(ctx context.Context, gate string, in CheckInput) (*Ga
 
 // Decision is a customer's answer to one document version. Copy VersionID and
 // SHA256 from the Document you showed; the server rejects a decision on text
-// the customer did not see.
+// the customer did not see. For a document with placeholders, set RenderID to
+// the Render you showed instead (see AcceptingRender).
 type Decision struct {
 	Document  string `json:"document"`
-	VersionID string `json:"version_id"`
-	SHA256    string `json:"sha256"`
+	VersionID string `json:"version_id,omitempty"`
+	SHA256    string `json:"sha256,omitempty"`
 	Action    string `json:"action"` // Accept or Decline
+	// RenderID names the server render shown. VersionID and SHA256 may then
+	// be left out; if set, they must be the render's (SHA256 is then its
+	// RenderedSHA256).
+	RenderID string `json:"render_id,omitempty"`
 }
 
 // Accepting returns an accept decision for a shown document.
@@ -164,6 +169,79 @@ func Accepting(d Document) Decision {
 // Declining returns a decline decision for a shown document.
 func Declining(d Document) Decision {
 	return Decision{Document: d.Document, VersionID: d.VersionID, SHA256: d.SHA256, Action: Decline}
+}
+
+// AcceptingRender returns an accept decision for a shown render.
+func AcceptingRender(r *Render) Decision {
+	return Decision{Document: r.Document, RenderID: r.RenderID, Action: Accept}
+}
+
+// DecliningRender returns a decline decision for a shown render.
+func DecliningRender(r *Render) Decision {
+	return Decision{Document: r.Document, RenderID: r.RenderID, Action: Decline}
+}
+
+// Money is the value of a money placeholder: an amount in minor units (kuruş,
+// cents) and an ISO 4217 currency code.
+type Money struct {
+	Minor    int64  `json:"minor"`
+	Currency string `json:"currency"`
+}
+
+// RenderOptions are the optional parts of a render request.
+type RenderOptions struct {
+	// Customer binds the render to a customer: a decision with it must be
+	// theirs. Documents whose values come only from the server (contracts,
+	// by default) need it.
+	Customer string
+	// Version is a version number that has taken effect; 0 is the version in
+	// effect now.
+	Version int
+	// IdempotencyKey makes retries safe: the same key with the same request
+	// returns the same render while it can be used. Generated when empty.
+	IdempotencyKey string
+}
+
+// Render is a document version filled in by the server. Show HTML exactly as
+// it is, byte for byte, then record the decision with AcceptingRender or
+// DecliningRender before ExpiresAt. A render is good for one decision.
+type Render struct {
+	RenderID       string    `json:"render_id"`
+	HTML           string    `json:"html"`
+	RenderedSHA256 string    `json:"rendered_sha256"` // hex SHA-256 of HTML's UTF-8 bytes
+	Document       string    `json:"document"`
+	VersionID      string    `json:"version_id"`
+	Version        int       `json:"version"`
+	Language       string    `json:"language"` // the content's language, after the fallback
+	ExpiresAt      time.Time `json:"expires_at"`
+}
+
+// Render fills the placeholders of a document's version with values (a map
+// or struct that encodes to a JSON object; use Money for money values) in
+// language, or the workspace default when that language has no text.
+func (c *Client) Render(ctx context.Context, key string, values any, language string, opts *RenderOptions) (*Render, error) {
+	var o RenderOptions
+	if opts != nil {
+		o = *opts
+	}
+	if o.IdempotencyKey == "" {
+		o.IdempotencyKey = newKey()
+	}
+	if values == nil {
+		values = map[string]any{}
+	}
+	body := struct {
+		Values   any    `json:"values"`
+		Language string `json:"language,omitempty"`
+		Version  int    `json:"version,omitempty"`
+		Customer string `json:"customer,omitempty"`
+	}{values, language, o.Version, o.Customer}
+	var out Render
+	if err := c.doWith(ctx, http.MethodPost, "/v1/documents/"+url.PathEscape(key)+"/render", body, &out,
+		map[string]string{"Idempotency-Key": o.IdempotencyKey}); err != nil {
+		return nil, err
+	}
+	return &out, nil
 }
 
 // RecordInput records a customer's decisions.
@@ -205,6 +283,9 @@ type Event struct {
 	Canonical    string          `json:"canonical"`
 	DocumentName string          `json:"document_name"`
 	GateName     string          `json:"gate_name"`
+	// RenderedHash and ValuesHash are set on decisions recorded with a render.
+	RenderedHash string `json:"rendered_hash,omitempty"`
+	ValuesHash   string `json:"values_hash,omitempty"`
 }
 
 // Receipt is the result of recording decisions.
@@ -432,6 +513,11 @@ func langQuery(l string) string {
 // timeout or an unavailable server. Writes carry an idempotency key, so a
 // retry never records twice.
 func (c *Client) do(ctx context.Context, method, path string, body, out any) error {
+	return c.doWith(ctx, method, path, body, out, nil)
+}
+
+// doWith is do with extra request headers.
+func (c *Client) doWith(ctx context.Context, method, path string, body, out any, headers map[string]string) error {
 	var payload []byte
 	if body != nil {
 		b, err := json.Marshal(body)
@@ -440,11 +526,11 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any) err
 		}
 		payload = b
 	}
-	err := c.once(ctx, method, path, payload, out)
+	err := c.once(ctx, method, path, payload, out, headers)
 	if err == nil || !retryable(err) || ctx.Err() != nil {
 		return err
 	}
-	return c.once(ctx, method, path, payload, out)
+	return c.once(ctx, method, path, payload, out, headers)
 }
 
 func retryable(err error) bool {
@@ -461,7 +547,7 @@ type decodeError struct{ err error }
 func (e *decodeError) Error() string { return e.err.Error() }
 func (e *decodeError) Unwrap() error { return e.err }
 
-func (c *Client) once(ctx context.Context, method, path string, payload []byte, out any) error {
+func (c *Client) once(ctx context.Context, method, path string, payload []byte, out any, headers map[string]string) error {
 	var rd io.Reader
 	if payload != nil {
 		rd = bytes.NewReader(payload)
@@ -472,6 +558,9 @@ func (c *Client) once(ctx context.Context, method, path string, payload []byte, 
 	}
 	req.Header.Set("Authorization", "Bearer "+c.key)
 	req.Header.Set("Accept", "application/json")
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
 	if rd != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}

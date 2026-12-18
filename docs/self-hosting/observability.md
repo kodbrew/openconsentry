@@ -33,10 +33,11 @@ Other fields depend on the event. Request lines carry `http.method`, `http.route
 | `consent.accepted`, `consent.declined`, `consent.withdrawn` | info | A decision was recorded (not for replays) | `workspace`, `mode`, `document`, `version`, `source` |
 | `customer.erased` | info | A customer was erased through the API | `workspace`, `mode` |
 | `document.published` | info | A version was published | `workspace`, `version` |
+| `document.rendered` | info | A text with placeholders was filled in (not for replays); values and text are never logged | `workspace`, `mode`, `document`, `version`, `language`, `source` |
 | `chain.anchor` | info | Hourly, once per chain | `workspace_id`, `mode`, `seq`, `head_hash` |
 | `evidence.chain_broken` | error | A verification failed | `workspace`, `mode`, `first_bad_seq` |
-| `job.finished` | info | The retention job erased network data | `job`, `count`, `duration_ms` |
-| `job.retention_failed`, `job.anchor_failed`, `job.purge_failed` | warn | An hourly job failed | `err` |
+| `job.finished` | info | An hourly job changed something: `retention` erased network data, `render_purge` deleted old renders | `job`, `count`, `duration_ms` |
+| `job.retention_failed`, `job.anchor_failed`, `job.purge_failed`, `job.render_purge_failed` | warn | An hourly job failed | `err` |
 
 ### No personal data in logs
 

@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/kodbrew/openconsentry/internal/apperr"
+	"github.com/kodbrew/openconsentry/internal/placeholder"
 )
 
 // Event is one stored consent decision. Personal fields (ExternalID, IP,
@@ -73,6 +74,12 @@ type Event struct {
 	DocumentOpened        *bool  `json:"document_opened,omitempty"`
 	DocumentScrolledToEnd *bool  `json:"document_scrolled_to_end,omitempty"`
 	ScrollRequired        *bool  `json:"scroll_required,omitempty"`
+	// For a decision recorded with a server render of a version with
+	// placeholders: HMAC-SHA256 with the event's render_key of the SHA-256 of
+	// the filled-in text, and of the canonical JSON of the values. The text,
+	// the values and the key are in event_evidence. Empty otherwise.
+	RenderedHash string `json:"rendered_hash,omitempty"`
+	ValuesHash   string `json:"values_hash,omitempty"`
 	// Display names, current at read time; not evidence.
 	DocumentName string `json:"document_name"`
 	GateName     string `json:"gate_name"`
@@ -191,6 +198,18 @@ type NewEvent struct {
 	// Presentation is how the decision was presented; nil when the request
 	// did not say.
 	Presentation *Presentation
+	// Render is the server render the decision was made on, for a version
+	// with placeholders; nil otherwise. The caller holds its row lock.
+	Render *RenderUse
+}
+
+// RenderUse names the render a decision uses: its id, the SHA-256 of its
+// text and its values in canonical JSON, as read under the row lock.
+// AppendEvents copies the stored render into event_evidence and marks it used.
+type RenderUse struct {
+	ID     uuid.UUID
+	SHA256 []byte
+	Values []byte
 }
 
 // canonicalV1 fixes field order for hashing. Do not reorder.
@@ -230,6 +249,10 @@ type canonicalV1 struct {
 	// without them hash as before.
 	DocumentScrolledToEnd *bool `json:"document_scrolled_to_end,omitempty"`
 	ScrollRequired        *bool `json:"scroll_required,omitempty"`
+	// Present only on events recorded with a server render, so other events
+	// hash as before.
+	RenderedHash string `json:"rendered_hash,omitempty"`
+	ValuesHash   string `json:"values_hash,omitempty"`
 }
 
 const tsLayout = "2006-01-02T15:04:05.000000Z"
@@ -245,7 +268,7 @@ func Canonical(e Event) []byte {
 		VersionID: e.VersionID.String(), Version: e.VersionNumber, Language: e.Language, SHA256: e.SHA256,
 		Action: e.Action, Gate: e.GateKey, Source: e.Source, IPHash: e.IPHash, UAHash: e.UAHash, MetadataHash: e.MetadataHash,
 		OccurredAt: e.OccurredAt.UTC().Format(tsLayout), RecordedAt: e.RecordedAt.UTC().Format(tsLayout), PrevHash: e.PrevHash,
-		ImportSystem: e.ImportSystem, ImportRef: e.ImportRef,
+		ImportSystem: e.ImportSystem, ImportRef: e.ImportRef, RenderedHash: e.RenderedHash, ValuesHash: e.ValuesHash,
 	}
 	if e.PresentationMethod != "" {
 		c.PresentationMethod, c.ActionLabel, c.Surface = e.PresentationMethod, e.ActionLabel, e.Surface
@@ -269,6 +292,13 @@ func PersonalHash(salt []byte, value string) []byte {
 	m := hmac.New(sha256.New, salt)
 	m.Write([]byte(value))
 	return m.Sum(nil)
+}
+
+// RenderHashes are the chain's rendered_hash and values_hash of a decision
+// recorded with a render: HMAC-SHA256 keyed with the event's render_key of
+// the raw SHA-256 of the filled-in text, and of the values in canonical JSON.
+func RenderHashes(key, textSHA256, canonicalValues []byte) (rendered, values string) {
+	return hex.EncodeToString(PersonalHash(key, string(textSHA256))), hex.EncodeToString(PersonalHash(key, string(canonicalValues)))
 }
 
 // ImportRef is the hex HMAC that stands in the chain for an imported
@@ -340,6 +370,14 @@ func (s *Store) AppendEventsAt(ctx context.Context, tx pgx.Tx, workspaceID uuid.
 			OccurredAt: occ.UTC().Truncate(time.Microsecond), RecordedAt: now, PrevHash: hex.EncodeToString(prev),
 			ImportSystem: n.ImportSystem, ImportRef: ref, ImportID: n.ImportID, DocumentName: n.DocumentName,
 		}
+		var renderKey []byte
+		if n.Render != nil {
+			renderKey = make([]byte, 32)
+			if _, err := rand.Read(renderKey); err != nil {
+				return nil, err
+			}
+			e.RenderedHash, e.ValuesHash = RenderHashes(renderKey, n.Render.SHA256, n.Render.Values)
+		}
 		if p := n.Presentation; p != nil {
 			opened := p.DocumentOpened
 			e.PresentationMethod, e.ActionLabel, e.Surface, e.DocumentOpened = p.Method, p.ActionLabel, p.Surface, &opened
@@ -352,13 +390,21 @@ func (s *Store) AppendEventsAt(ctx context.Context, tx pgx.Tx, workspaceID uuid.
 		if _, err := tx.Exec(ctx, `INSERT INTO consent_events (id, workspace_id, mode, seq, customer_id, subject_hash,
 			document_id, document_key, version_id, version_number, language, sha256, action, gate_key, source,
 			ip_hash, ua_hash, metadata_hash, occurred_at, recorded_at, prev_hash, hash, canonical, import_system, import_ref,
-			presentation_method, action_label, surface, document_opened, document_scrolled_to_end, scroll_required)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31)`,
+			presentation_method, action_label, surface, document_opened, document_scrolled_to_end, scroll_required,
+			rendered_hash, values_hash)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,
+				decode(nullif($32, ''), 'hex'), decode(nullif($33, ''), 'hex'))`,
 			e.ID, workspaceID, mode, seq, c.ID, subj, e.DocumentID, e.DocumentKey, e.VersionID, e.VersionNumber,
 			e.Language, n.SHA256, e.Action, e.GateKey, e.Source, iph, uah, mdh,
 			e.OccurredAt, e.RecordedAt, prev, h[:], e.Canonical, e.ImportSystem, e.ImportRef,
-			e.PresentationMethod, e.ActionLabel, e.Surface, e.DocumentOpened, e.DocumentScrolledToEnd, e.ScrollRequired); err != nil {
+			e.PresentationMethod, e.ActionLabel, e.Surface, e.DocumentOpened, e.DocumentScrolledToEnd, e.ScrollRequired,
+			e.RenderedHash, e.ValuesHash); err != nil {
 			return nil, err
+		}
+		if n.Render != nil {
+			if err := useRender(ctx, tx, e, n.Render, renderKey); err != nil {
+				return nil, err
+			}
 		}
 		if n.Source == "import" {
 			// The primary key refuses a source id that a concurrent import stored first.
@@ -408,7 +454,8 @@ const eventCols = `e.id, e.workspace_id, e.mode, e.seq, e.customer_id, coalesce(
 	p.network_erased_at, p.erased_at,
 	e.occurred_at, e.recorded_at, encode(e.prev_hash, 'hex'), encode(e.hash, 'hex'), e.canonical,
 	e.import_system, e.import_ref, coalesce(ir.import_id, ''), coalesce(dn.name, ''), coalesce(gn.name, ''),
-	e.presentation_method, e.action_label, e.surface, e.document_opened, e.document_scrolled_to_end, e.scroll_required`
+	e.presentation_method, e.action_label, e.surface, e.document_opened, e.document_scrolled_to_end, e.scroll_required,
+	coalesce(encode(e.rendered_hash, 'hex'), ''), coalesce(encode(e.values_hash, 'hex'), '')`
 
 // eventFrom also joins the current document and gate names for display; they
 // are not part of the evidence and are not hashed.
@@ -423,7 +470,8 @@ func scanEvent(r pgx.Row) (Event, error) {
 		&e.VersionID, &e.VersionNumber, &e.Language, &e.SHA256, &e.Action, &e.GateKey, &e.Source, &e.IP, &e.UserAgent,
 		&e.NetworkKey, &e.Metadata, &e.SubjectHash, &e.IPHash, &e.UAHash, &e.MetadataHash, &e.NetworkErased, &e.PersonalErased,
 		&e.OccurredAt, &e.RecordedAt, &e.PrevHash, &e.Hash, &e.Canonical, &e.ImportSystem, &e.ImportRef, &e.ImportID, &e.DocumentName, &e.GateName,
-		&e.PresentationMethod, &e.ActionLabel, &e.Surface, &e.DocumentOpened, &e.DocumentScrolledToEnd, &e.ScrollRequired)
+		&e.PresentationMethod, &e.ActionLabel, &e.Surface, &e.DocumentOpened, &e.DocumentScrolledToEnd, &e.ScrollRequired,
+		&e.RenderedHash, &e.ValuesHash)
 	e.PresentationText = DescribePresentation(e)
 	return e, err
 }
@@ -540,7 +588,10 @@ type ChainReport struct {
 	OK       bool   `json:"ok"`
 	FirstBad int64  `json:"first_bad_seq,omitempty"`
 	// PersonalChecked counts events whose raw personal values were checked against their HMACs.
-	PersonalChecked int64  `json:"personal_checked"`
+	PersonalChecked int64 `json:"personal_checked"`
+	// EvidenceChecked counts decisions recorded with a render whose stored
+	// text and values were checked against rendered_hash and values_hash.
+	EvidenceChecked int64  `json:"evidence_checked"`
 	Problem         string `json:"problem,omitempty"`
 	// StateCustomerID and StateDocument name the first customer and document
 	// whose stored current state differs from what the chain's events give.
@@ -579,9 +630,10 @@ type ChainLink struct {
 
 // publishedVersion is what VerifyChain needs to know of a published version.
 type publishedVersion struct {
-	id          uuid.UUID
-	number      int
-	effectiveAt time.Time
+	id           uuid.UUID
+	number       int
+	effectiveAt  time.Time
+	placeholders bool
 }
 
 // versionInEffectProblem checks that a decision recorded here (not imported)
@@ -615,6 +667,83 @@ func versionInEffectProblem(e Event, versions map[uuid.UUID][]publishedVersion) 
 			return "a newer version was in effect when the decision was recorded"
 		}
 	}
+	return ""
+}
+
+// eventEvidence is what verification reads of an event_evidence row.
+type eventEvidence struct {
+	versionID uuid.UUID
+	language  string
+	// key is nil, and textSHA and values are empty, once erased.
+	key     []byte
+	textSHA []byte // SHA-256 of rendered_html, computed by the database
+	values  []byte
+	erased  bool
+}
+
+// loadEvidence reads the evidence rows (alias v) that the SQL tail selects.
+func loadEvidence(ctx context.Context, q Q, tail string, args ...any) (map[uuid.UUID]eventEvidence, error) {
+	rows, err := q.Query(ctx, `SELECT v.event_id, v.version_id, v.language, v.render_key,
+		sha256(convert_to(v.rendered_html, 'UTF8')), coalesce(v.placeholder_values::text, ''), v.erased_at IS NOT NULL
+		FROM event_evidence v `+tail, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[uuid.UUID]eventEvidence{}
+	for rows.Next() {
+		var id uuid.UUID
+		var ev eventEvidence
+		var vals string
+		if err := rows.Scan(&id, &ev.versionID, &ev.language, &ev.key, &ev.textSHA, &vals, &ev.erased); err != nil {
+			return nil, err
+		}
+		ev.values = []byte(vals)
+		out[id] = ev
+	}
+	return out, rows.Err()
+}
+
+// evidenceProblem checks the evidence of a decision recorded with a render:
+// the evidence row exists and names the event's version and language, and,
+// until it is erased, its text and values match rendered_hash and
+// values_hash under its render_key. A decision recorded here (not imported,
+// not a withdrawal) on a version with placeholders must have one. It
+// returns a problem or "".
+func evidenceProblem(e Event, evidence map[uuid.UUID]eventEvidence, versions map[uuid.UUID][]publishedVersion, checked *int64) string {
+	ev, has := evidence[e.ID]
+	if e.RenderedHash == "" && e.ValuesHash == "" {
+		if has {
+			return "event has evidence of a render but no render hashes"
+		}
+		if e.Source == "import" || e.Action == "withdrawn" {
+			return ""
+		}
+		for _, v := range versions[e.DocumentID] {
+			if v.id == e.VersionID && v.placeholders {
+				return "decision on a version with placeholders has no render"
+			}
+		}
+		return ""
+	}
+	if !has {
+		return "evidence of the filled-in text is missing"
+	}
+	if ev.versionID != e.VersionID || ev.language != e.Language {
+		return "evidence names another version or language"
+	}
+	if ev.erased {
+		return ""
+	}
+	canon, err := placeholder.CanonicalValues(ev.values)
+	if err != nil {
+		return "evidence values are not a JSON object"
+	}
+	r, v := RenderHashes(ev.key, ev.textSHA, canon)
+	if r != e.RenderedHash || v != e.ValuesHash {
+		return "evidence does not match its hashes"
+	}
+	*checked++
 	return ""
 }
 
@@ -792,7 +921,7 @@ func (s *Store) VerifyChain(ctx context.Context, workspaceID uuid.UUID, mode Mod
 			return err
 		}
 		versions := map[uuid.UUID][]publishedVersion{}
-		vrows, err := tx.Query(ctx, `SELECT document_id, id, number, effective_at FROM document_versions
+		vrows, err := tx.Query(ctx, `SELECT document_id, id, number, effective_at, placeholders <> '{}' FROM document_versions
 			WHERE workspace_id = $1 AND status = 'published'`, workspaceID)
 		if err != nil {
 			return err
@@ -800,7 +929,7 @@ func (s *Store) VerifyChain(ctx context.Context, workspaceID uuid.UUID, mode Mod
 		for vrows.Next() {
 			var doc uuid.UUID
 			var v publishedVersion
-			if err := vrows.Scan(&doc, &v.id, &v.number, &v.effectiveAt); err != nil {
+			if err := vrows.Scan(&doc, &v.id, &v.number, &v.effectiveAt, &v.placeholders); err != nil {
 				vrows.Close()
 				return err
 			}
@@ -808,6 +937,11 @@ func (s *Store) VerifyChain(ctx context.Context, workspaceID uuid.UUID, mode Mod
 		}
 		vrows.Close()
 		if err := vrows.Err(); err != nil {
+			return err
+		}
+		evidence, err := loadEvidence(ctx, tx, `JOIN consent_events e ON e.id = v.event_id WHERE e.workspace_id = $1 AND e.mode = $2`,
+			workspaceID, mode)
+		if err != nil {
 			return err
 		}
 		rows, err := tx.Query(ctx, `SELECT `+eventCols+eventFrom+` WHERE e.workspace_id = $1 AND e.mode = $2 ORDER BY e.seq`, workspaceID, mode)
@@ -839,6 +973,9 @@ func (s *Store) VerifyChain(ctx context.Context, workspaceID uuid.UUID, mode Mod
 				fail(e.Seq, p)
 			}
 			if p := versionInEffectProblem(e, versions); p != "" {
+				fail(e.Seq, p)
+			}
+			if p := evidenceProblem(e, evidence, versions, &rep.EvidenceChecked); p != "" {
 				fail(e.Seq, p)
 			}
 			applyState(state, e)
@@ -958,6 +1095,14 @@ func (s *Store) VerifyCustomerEvents(ctx context.Context, q Q, workspaceID uuid.
 	if err != nil {
 		return rep, err
 	}
+	ids := make([]uuid.UUID, len(evs))
+	for i, e := range evs {
+		ids[i] = e.ID
+	}
+	evidence, err := loadEvidence(ctx, q, `WHERE v.event_id = ANY($1)`, ids)
+	if err != nil {
+		return rep, err
+	}
 	rep.Links = []ChainLink{}
 	for _, e := range evs {
 		rep.Events++
@@ -993,6 +1138,9 @@ func (s *Store) VerifyCustomerEvents(ctx context.Context, q Q, workspaceID uuid.
 		if p := versionInEffectProblem(e, versions); p != "" {
 			fail(e.Seq, p)
 		}
+		if p := evidenceProblem(e, evidence, versions, &rep.EvidenceChecked); p != "" {
+			fail(e.Seq, p)
+		}
 	}
 	rep.OK = rep.Problem == ""
 	return rep, nil
@@ -1012,7 +1160,7 @@ func (s *Store) publishedVersionsOf(ctx context.Context, q Q, evs []Event) (map[
 	if len(docs) == 0 {
 		return out, nil
 	}
-	rows, err := q.Query(ctx, `SELECT document_id, id, number, effective_at FROM document_versions
+	rows, err := q.Query(ctx, `SELECT document_id, id, number, effective_at, placeholders <> '{}' FROM document_versions
 		WHERE document_id = ANY($1) AND status = 'published'`, docs)
 	if err != nil {
 		return nil, err
@@ -1021,7 +1169,7 @@ func (s *Store) publishedVersionsOf(ctx context.Context, q Q, evs []Event) (map[
 	for rows.Next() {
 		var doc uuid.UUID
 		var v publishedVersion
-		if err := rows.Scan(&doc, &v.id, &v.number, &v.effectiveAt); err != nil {
+		if err := rows.Scan(&doc, &v.id, &v.number, &v.effectiveAt, &v.placeholders); err != nil {
 			return nil, err
 		}
 		out[doc] = append(out[doc], v)

@@ -33,6 +33,9 @@ type Server struct {
 	// public_url is null: the origin an application called the API at is
 	// often an internal address that end users cannot open.
 	PublicURL string
+
+	// Render budgets per server key and per client token's customer.
+	renderKeys, renderClients *buckets
 }
 
 // publicBase is the origin public_url values start with, or "" for none.
@@ -65,12 +68,15 @@ func scopeFrom(ctx context.Context) consent.Scope { return ctx.Value(scopeKey).(
 
 // Routes registers the API on mux.
 func (s *Server) Routes(mux *http.ServeMux) {
+	s.renderKeys = newBuckets(renderKeyRate, renderKeyBurst, limiterMaxKeys)
+	s.renderClients = newBuckets(renderClientRate, renderClientBurst, limiterMaxKeys)
 	key := func(h handler) http.Handler { return s.withKey(store.KeyApp, h) }
 	mux.HandleFunc("GET /v1/health", s.health)
 	mux.Handle("POST /v1/import/events", s.withKey(store.KeyImport, s.importEvents))
 	mux.Handle("GET /v1/documents", key(s.listDocuments))
 	mux.Handle("GET /v1/documents/{key}", key(s.getDocument))
 	mux.Handle("GET /v1/documents/{key}/versions/{n}", key(s.getDocumentVersion))
+	mux.Handle("POST /v1/documents/{key}/render", key(s.render))
 	mux.Handle("GET /v1/workspace", key(s.getWorkspace))
 	mux.Handle("GET /v1/gates", key(s.listGates))
 	mux.Handle("POST /v1/gates/{key}/check", key(s.checkGate))
@@ -90,6 +96,7 @@ func (s *Server) Routes(mux *http.ServeMux) {
 	mux.Handle("POST /v1/client/consents/withdraw", cl(s.clientWithdraw))
 	mux.Handle("GET /v1/client/status", cl(s.clientStatus))
 	mux.Handle("GET /v1/client/documents/{key}", cl(s.clientDocument))
+	mux.Handle("POST /v1/client/documents/{key}/render", cl(s.clientRender))
 
 	mux.Handle("/v1/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, r, s.Log, apperr.NotFound("route"))
@@ -197,7 +204,7 @@ func (s *Server) preflight(w http.ResponseWriter, r *http.Request) {
 	if o := r.Header.Get("Origin"); o != "" {
 		w.Header().Set("Access-Control-Allow-Origin", o)
 		w.Header().Set("Access-Control-Allow-Methods", "GET, POST")
-		w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
+		w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Idempotency-Key")
 		w.Header().Set("Access-Control-Max-Age", "600")
 		w.Header().Add("Vary", "Origin")
 	}
@@ -230,7 +237,7 @@ func (s *Server) withClientToken(h handler) http.Handler {
 			httpx.Error(w, r, s.Log, err)
 			return
 		}
-		ctx := context.WithValue(r.Context(), scopeKey, consent.Scope{Workspace: ws, Mode: ct.Mode})
+		ctx := context.WithValue(r.Context(), scopeKey, consent.Scope{Workspace: ws, Mode: ct.Mode, IssuingKeyID: ct.APIKeyID})
 		ctx = context.WithValue(ctx, customerKey, cust)
 		s.serve(w, r.WithContext(ctx), h)
 	})
@@ -409,6 +416,10 @@ func (s *Server) record(w http.ResponseWriter, r *http.Request) error {
 	if err := httpx.Decode(r, &in); err != nil {
 		return err
 	}
+	var err error
+	if in.IdempotencyKey, err = idempotencyKey(r, in.IdempotencyKey); err != nil {
+		return err
+	}
 	rec, err := s.Consent.Record(r.Context(), scopeFrom(r.Context()), in, "api")
 	if err != nil {
 		return err
@@ -421,6 +432,10 @@ func (s *Server) record(w http.ResponseWriter, r *http.Request) error {
 func (s *Server) withdraw(w http.ResponseWriter, r *http.Request) error {
 	var in consent.WithdrawInput
 	if err := httpx.Decode(r, &in); err != nil {
+		return err
+	}
+	var err error
+	if in.IdempotencyKey, err = idempotencyKey(r, in.IdempotencyKey); err != nil {
 		return err
 	}
 	rec, err := s.Consent.Withdraw(r.Context(), scopeFrom(r.Context()), in, "api")
@@ -574,6 +589,10 @@ func (s *Server) clientRecord(w http.ResponseWriter, r *http.Request) error {
 	if err := httpx.Decode(r, &b); err != nil {
 		return err
 	}
+	var err error
+	if b.IdempotencyKey, err = idempotencyKey(r, b.IdempotencyKey); err != nil {
+		return err
+	}
 	ip, ua := s.network(r)
 	rec, err := s.Consent.Record(r.Context(), scopeFrom(r.Context()), consent.RecordInput{
 		Customer: customerFrom(r.Context()).ExternalID, Gate: b.Gate, Language: b.Language, Decisions: b.Decisions,
@@ -594,6 +613,10 @@ func (s *Server) clientWithdraw(w http.ResponseWriter, r *http.Request) error {
 		Metadata       json.RawMessage `json:"metadata"`
 	}
 	if err := httpx.Decode(r, &b); err != nil {
+		return err
+	}
+	var err error
+	if b.IdempotencyKey, err = idempotencyKey(r, b.IdempotencyKey); err != nil {
 		return err
 	}
 	ip, ua := s.network(r)
@@ -636,4 +659,77 @@ func (s *Server) clientStatus(w http.ResponseWriter, r *http.Request) error {
 	}
 	httpx.JSON(w, 200, st)
 	return nil
+}
+
+// idempotencyKey returns the request's idempotency key: idempotency_key in
+// the body or the Idempotency-Key header. Both may be sent if they are the same.
+func idempotencyKey(r *http.Request, body string) (string, error) {
+	h := r.Header.Get("Idempotency-Key")
+	switch {
+	case h == "":
+		return body, nil
+	case body == "" || body == h:
+		return h, nil
+	}
+	return "", apperr.Invalid("idempotency_key and the Idempotency-Key header differ")
+}
+
+// ---- renders ----
+
+// render fills a version's placeholders for the application's server:
+// POST /v1/documents/{key}/render.
+func (s *Server) render(w http.ResponseWriter, r *http.Request) error {
+	sc := scopeFrom(r.Context())
+	if err := limit(w, s.renderKeys, sc.APIKeyID.String()); err != nil {
+		return err
+	}
+	var in consent.RenderInput
+	if err := httpx.Decode(r, &in); err != nil {
+		return err
+	}
+	res, err := s.Consent.Render(r.Context(), sc, r.PathValue("key"), in, r.Header.Get("Idempotency-Key"), nil)
+	if err != nil {
+		return err
+	}
+	s.renderJSON(w, r, res, "api")
+	return nil
+}
+
+// clientRender fills a version's placeholders for a client token's customer:
+// POST /v1/client/documents/{key}/render. Documents whose values come only
+// from the server are refused.
+func (s *Server) clientRender(w http.ResponseWriter, r *http.Request) error {
+	sc, cust := scopeFrom(r.Context()), customerFrom(r.Context())
+	if err := limit(w, s.renderClients, cust.ID.String()); err != nil {
+		return err
+	}
+	var b struct {
+		Values   json.RawMessage `json:"values"`
+		Language string          `json:"language"`
+		Version  int             `json:"version"`
+	}
+	if err := httpx.Decode(r, &b); err != nil {
+		return err
+	}
+	res, err := s.Consent.Render(r.Context(), sc, r.PathValue("key"),
+		consent.RenderInput{Values: b.Values, Language: b.Language, Version: b.Version}, r.Header.Get("Idempotency-Key"), &cust)
+	if err != nil {
+		return err
+	}
+	s.renderJSON(w, r, res, "client")
+	return nil
+}
+
+// renderJSON writes a render: 201 when it was made, 200 for a replay. The
+// values and the text are never logged.
+func (s *Server) renderJSON(w http.ResponseWriter, r *http.Request, res consent.RenderResult, source string) {
+	status := http.StatusCreated
+	if res.Replayed {
+		status = http.StatusOK
+	} else {
+		s.Log.InfoContext(r.Context(), "document rendered", "event", "document.rendered", "workspace", scopeFrom(r.Context()).Workspace.Slug,
+			"mode", string(scopeFrom(r.Context()).Mode), "document", res.Document, "version", res.Version, "language", res.Language,
+			"source", source)
+	}
+	httpx.JSON(w, status, res)
 }

@@ -46,6 +46,10 @@ type Document struct {
 	PublicSlug *string `json:"public_slug"`
 	// PublicEnabled turns the public page on and off.
 	PublicEnabled bool `json:"public_enabled"`
+	// ValuesFromServerOnly says that placeholder values of this document come
+	// only from a render a server key made for the customer: a client token
+	// cannot render it. Unless set, it is on for contracts and off otherwise.
+	ValuesFromServerOnly bool `json:"values_from_server_only"`
 	// PublicURL is the absolute address of the public page, or null when it
 	// is off. The store leaves it empty: whoever answers a request fills it
 	// with SetPublicURL, since the address depends on where the server is.
@@ -94,11 +98,12 @@ func ValidCategory(c string) bool {
 	return c == CategoryConsent || c == CategoryContract || c == CategoryNotice
 }
 
-const docCols = `id, workspace_id, key, name, kind, description, category, category_confirmed_at, created_at, archived_at, public_slug, public_enabled`
+const docCols = `id, workspace_id, key, name, kind, description, category, category_confirmed_at, created_at, archived_at, public_slug, public_enabled,
+	coalesce(values_from_server_only, category = 'contract')`
 
 func docDest(d *Document) []any {
 	return []any{&d.ID, &d.WorkspaceID, &d.Key, &d.Name, &d.Kind, &d.Description, &d.Category, &d.CategoryConfirmedAt,
-		&d.CreatedAt, &d.ArchivedAt, &d.PublicSlug, &d.PublicEnabled}
+		&d.CreatedAt, &d.ArchivedAt, &d.PublicSlug, &d.PublicEnabled, &d.ValuesFromServerOnly}
 }
 
 func scanDoc(r pgx.Row) (Document, error) {
@@ -196,6 +201,10 @@ type DocumentInput struct {
 	// Category, when given, sets the category and confirms it. Absent keeps
 	// the current one (consent for a new document), unconfirmed if it was.
 	Category *string `json:"category,omitempty"`
+	// ValuesFromServerOnly, when given, sets whether placeholder values come
+	// only from server renders. Absent keeps the setting (for a new
+	// document: the category's default).
+	ValuesFromServerOnly *bool `json:"values_from_server_only,omitempty"`
 }
 
 func (in *DocumentInput) normalize() error {
@@ -223,9 +232,10 @@ func (s *Store) CreateDocument(ctx context.Context, q Q, ws Workspace, in Docume
 	if err := in.normalize(); err != nil {
 		return Document{}, err
 	}
-	d, err := scanDoc(q.QueryRow(ctx, `INSERT INTO documents (workspace_id, key, name, kind, description, category, category_confirmed_at)
-		VALUES ($1, $2, $3, $4, $5, coalesce($6::text, 'consent'), CASE WHEN $6::text IS NULL THEN NULL ELSE now() END) RETURNING `+docCols,
-		ws.ID, in.Key, in.Name, in.Kind, in.Description, in.Category))
+	d, err := scanDoc(q.QueryRow(ctx, `INSERT INTO documents (workspace_id, key, name, kind, description, category, category_confirmed_at,
+		values_from_server_only)
+		VALUES ($1, $2, $3, $4, $5, coalesce($6::text, 'consent'), CASE WHEN $6::text IS NULL THEN NULL ELSE now() END, $7) RETURNING `+docCols,
+		ws.ID, in.Key, in.Name, in.Kind, in.Description, in.Category, in.ValuesFromServerOnly))
 	if isUnique(err) {
 		return d, apperr.Conflict("key_taken", "a document with this key already exists")
 	}
@@ -256,8 +266,10 @@ func (s *Store) UpdateDocument(ctx context.Context, q Q, workspaceID, id uuid.UU
 	}
 	d, err := scanDoc(q.QueryRow(ctx, `UPDATE documents SET name = $3, kind = $4, description = $5,
 		category = coalesce($6::text, category),
-		category_confirmed_at = CASE WHEN $6::text IS NULL THEN category_confirmed_at ELSE now() END
-		WHERE workspace_id = $1 AND id = $2 RETURNING `+docCols, workspaceID, id, in.Name, in.Kind, in.Description, in.Category))
+		category_confirmed_at = CASE WHEN $6::text IS NULL THEN category_confirmed_at ELSE now() END,
+		values_from_server_only = coalesce($7::boolean, values_from_server_only)
+		WHERE workspace_id = $1 AND id = $2 RETURNING `+docCols, workspaceID, id, in.Name, in.Kind, in.Description, in.Category,
+		in.ValuesFromServerOnly))
 	return d, notFound(err, "document")
 }
 

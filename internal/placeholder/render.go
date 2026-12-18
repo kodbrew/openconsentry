@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"html"
 	"net/http"
@@ -17,6 +18,10 @@ type Rendered struct {
 	HTML []byte
 	// SHA256 is the lowercase hex SHA-256 of HTML.
 	SHA256 string
+	// Values are the checked values the text was filled with, in canonical
+	// JSON (see CanonicalValues): an object of the values sent, absent
+	// optional ones left out.
+	Values []byte
 }
 
 // Render fills the placeholders of a version's frozen, sanitized body in
@@ -41,9 +46,13 @@ func Render(body []byte, d *Declaration, values []byte, lang string) (Rendered, 
 	if err != nil {
 		return Rendered{}, err
 	}
+	canon, err := canonicalOf(vals)
+	if err != nil {
+		return Rendered{}, err
+	}
 	if d.Empty() {
 		// Never checked for placeholders: braces are plain text.
-		return Rendered{HTML: body, SHA256: hexSHA(body)}, nil
+		return Rendered{HTML: body, SHA256: hexSHA(body), Values: canon}, nil
 	}
 	filled := map[string]string{}
 	for _, it := range d.Items {
@@ -96,7 +105,38 @@ func Render(body []byte, d *Declaration, values []byte, lang string) (Rendered, 
 		out = append(out, filled[string(rest[i+2:i+2+end])]...)
 		rest = rest[i+2+end+2:]
 	}
-	return Rendered{HTML: out, SHA256: hexSHA(out)}, nil
+	return Rendered{HTML: out, SHA256: hexSHA(out), Values: canon}, nil
+}
+
+// canonicalOf is the canonical JSON of checked values.
+func canonicalOf(vals map[string]value) ([]byte, error) {
+	obj := make(map[string]json.RawMessage, len(vals))
+	for k, v := range vals {
+		obj[k] = v.json()
+	}
+	b, err := json.Marshal(obj)
+	if err != nil {
+		return nil, err
+	}
+	return CanonicalValues(b)
+}
+
+// CanonicalValues re-encodes a JSON object of values in the one form that
+// values_hash covers: no insignificant space, object keys sorted (also inside
+// a money value), numbers exactly as written, and strings escaped as
+// encoding/json does with SetEscapeHTML(false). Stored values come back from
+// PostgreSQL (jsonb) in another layout; this gives the same bytes for both.
+func CanonicalValues(raw []byte) ([]byte, error) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var v map[string]any
+	if err := dec.Decode(&v); err != nil {
+		return nil, err
+	}
+	if v == nil {
+		return nil, fmt.Errorf("placeholder: values are not a JSON object")
+	}
+	return marshalNoEscape(v)
 }
 
 // MaxOutputBytes is the largest text Render produces: 4 MiB. Larger is

@@ -81,3 +81,49 @@ func TestDocumentDecodesPublicationTimes(t *testing.T) {
 		t.Fatalf("decoded: %+v", d)
 	}
 }
+
+// Render sends the values, the options and an Idempotency-Key that a retry
+// reuses; AcceptingRender names the render.
+func TestRender(t *testing.T) {
+	var keys []string
+	var body map[string]any
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		keys = append(keys, r.Header.Get("Idempotency-Key"))
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		if calls == 1 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		if r.URL.Path != "/v1/documents/sales/render" || r.Method != http.MethodPost {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte(`{"render_id":"r1","html":"<p>x</p>","rendered_sha256":"ab","document":"sales","version_id":"v1",` +
+			`"version":3,"language":"tr","expires_at":"2026-12-19T10:00:00Z"}`))
+	}))
+	defer srv.Close()
+	c := New(srv.URL, "oc_test_x")
+	r, err := c.Render(context.Background(), "sales", map[string]any{"price": Money{Minor: 14900, Currency: "TRY"}}, "tr",
+		&RenderOptions{Customer: "u1"})
+	if err != nil || r.RenderID != "r1" || r.HTML != "<p>x</p>" || r.Version != 3 || r.Language != "tr" {
+		t.Fatalf("render: %+v %v", r, err)
+	}
+	if len(keys) != 2 || keys[0] == "" || keys[0] != keys[1] {
+		t.Fatalf("the retry must reuse the Idempotency-Key: %q", keys)
+	}
+	vals, _ := json.Marshal(body["values"])
+	if string(vals) != `{"price":{"currency":"TRY","minor":14900}}` || body["customer"] != "u1" || body["language"] != "tr" {
+		t.Fatalf("body: %v", body)
+	}
+	if _, has := body["version"]; has {
+		t.Fatalf("version 0 is left out: %v", body)
+	}
+	d := AcceptingRender(r)
+	b, _ := json.Marshal(d)
+	if string(b) != `{"document":"sales","action":"accept","render_id":"r1"}` {
+		t.Fatalf("decision: %s", b)
+	}
+}

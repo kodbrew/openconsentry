@@ -24,12 +24,14 @@ Live and test data are fully separate: customers, decisions and the evidence cha
 
 | Status | Typical codes |
 |---|---|
-| 400 | `invalid_request`, `render_required` (a version with [placeholders](../system/documents.md#placeholders) needs a server render; see [Recording decisions](#recording-decisions)) |
+| 400 | `invalid_request`; for [placeholders](#rendering-placeholders): `render_required`, `placeholder_missing`, `placeholder_unknown`, `placeholder_invalid`, `render_too_large` |
 | 401 | `unauthorized` |
-| 403 | `forbidden` (origin not allowed, wrong token type) |
-| 404 | `not_found` |
+| 403 | `forbidden` (origin not allowed, wrong token type), `values_server_only` |
+| 404 | `not_found`, `render_not_found` |
+| 409 | `version_mismatch` (the shown version is no longer in effect), `idempotency_mismatch`, `render_used`, `render_customer_mismatch`, `gate_misconfigured`, `document_unpublished`, `document_archived`, `nothing_to_withdraw`, `import_conflict`, `import_in_progress`, `import_erased` |
+| 410 | `render_expired` |
 | 422 | `consent_requires_explicit` (clickwrap with a consent document; see [Presentation](#presentation)) |
-| 409 | `version_mismatch` (the shown version is no longer in effect), `idempotency_mismatch`, `gate_misconfigured`, `document_unpublished`, `document_archived`, `nothing_to_withdraw`, `import_conflict`, `import_in_progress`, `import_erased` |
+| 429 | `rate_limited` (renders; with `Retry-After`) |
 | 5xx | server error |
 
 **Fail closed.** Treat any error, timeout or answer other than `allow` as "not allowed". The SDKs provide `isAllowed(res)` / `res.Allowed(err)` for this.
@@ -128,10 +130,10 @@ With nothing set it is `{}`. The SDKs merge it token by token: a value set in th
 
 - `version_id` and `sha256` must be the values the customer was shown. If either no longer matches, the server answers 409 `version_mismatch`.
 - `action` is `accept` or `decline`.
-- A document whose version in effect has [placeholders](../system/documents.md#placeholders) cannot be recorded this way: the server answers 400 `render_required` (with `details.document`), because the evidence must hold the text as it was filled in. Recording such documents comes with server rendering in a later release. The same applies to [imported](#importing-past-decisions) decisions.
+- A document whose version in effect has [placeholders](../system/documents.md#placeholders) is recorded with the server render the customer was shown: `{ "document": "sales", "render_id": "…", "action": "accept" }`. See [Recording with a render](#recording-with-a-render). Without `render_id` the answer is 400 `render_required` (with `details.document`). [Imported](#importing-past-decisions) decisions cannot be about such a version.
 - `gate` is optional. When given, the gate must exist (404 otherwise) and every document must belong to it (400 `invalid_request` otherwise).
 - `user_agent` is kept to its first 512 characters and `ip` to 64; bytes that are not valid UTF-8 are replaced.
-- `idempotency_key` is required, at most 200 characters, and scoped to the customer:
+- `idempotency_key` is required, at most 200 characters, and scoped to the customer. It may come in the `Idempotency-Key` header instead; when both are sent they must be the same (400 otherwise). The same holds for the withdraw routes.
   - the same key with the same body returns the first receipt with `"replayed": true`;
   - the same key with a different body returns 409 `idempotency_mismatch`.
 - The response is 201 (or 200 for a replay): `{ "events": [Event], "replayed": false, "gate": GateResult }`. `gate` is present when a gate was given.
@@ -182,8 +184,9 @@ Each event has:
 - `prev_hash`, `hash`, `canonical`
 - `subject_hash`, `ip_hash`, `ua_hash`, `metadata_hash`
 - `network_erased_at`, `personal_erased_at`
+- `rendered_hash`, `values_hash`: only on decisions recorded with a [render](#recording-with-a-render). HMAC-SHA256, keyed with the event's own random render key, of the raw SHA-256 of the text shown and of the values in canonical JSON. The text, the values and the key are kept in the decision's evidence, not in the event (see [Evidence](../system/evidence.md#filled-in-texts))
 
-`hash` is the SHA-256 of `canonical`, the event's fixed-order JSON, which includes `prev_hash`. Each workspace and mode has one chain. The presentation fields are in `canonical` only on events that have them, after `prev_hash` in the order listed above (`document_scrolled_to_end` and `scroll_required` last, each only when sent), so events recorded before they existed hash exactly as they did. `document_name`, `gate_name` and `presentation_text` are for display; they are not evidence.
+`hash` is the SHA-256 of `canonical`, the event's fixed-order JSON, which includes `prev_hash`. Each workspace and mode has one chain. The presentation fields are in `canonical` only on events that have them, after `prev_hash` in the order listed above (`document_scrolled_to_end` and `scroll_required` last, each only when sent), so events recorded before they existed hash exactly as they did. `rendered_hash` and `values_hash` come last, only on decisions recorded with a render. `document_name`, `gate_name` and `presentation_text` are for display; they are not evidence.
 
 ## Customers
 
@@ -237,6 +240,58 @@ The text comes in the requested language when the version has it, otherwise in t
 - `version` must be a version number (400 otherwise).
 - `status` and `accepted_version` are the token's customer's, measured against the version in effect. `required` is always `false`: it depends on a gate.
 - `theme` is the workspace's [appearance](#theme), as on a gate check, so a reader opened from a paywall link looks like the gate.
+
+## Rendering placeholders
+
+::: v-pre
+A version with [placeholders](../system/documents.md#placeholders) (`{{price}}`) is never shown as its template. The server fills it in with your values, stores the result and returns it; your app shows that HTML byte for byte, then records the decision with the render's `render_id`. Nothing is filled in a second time: the decision's evidence is a copy of the stored render.
+:::
+
+| Request | Caller |
+|---|---|
+| `POST /v1/documents/{key}/render` | Your server (application key) |
+| `POST /v1/client/documents/{key}/render` | A client token, for its customer. Refused with 403 `values_server_only` for documents whose values come only from the server (contracts, by default) |
+
+```json
+{ "values": { "price": { "minor": 149000, "currency": "TRY" }, "period": "month_3" },
+  "language": "tr", "version": 3, "customer": "user-42" }
+```
+
+- `values`: a JSON object, at most 4 KB, checked against the version's declaration. Problems are reported together: 400 `placeholder_missing` (a required value is missing), `placeholder_unknown` (a name the version does not declare) or `placeholder_invalid` (wrong type or format), with `details.missing`, `details.unknown` and `details.invalid`. A text larger than 4 MiB once filled in is 400 `render_too_large`. Values are never logged.
+- `language`: the content is chosen as for document reads: the requested language when the version has it, otherwise the workspace default. The text is filled in, and formatted, in the language of the content chosen, and the answer says which.
+- `version`: optional, a version number that has taken effect; the version in effect by default. A decision can only be recorded with a render of the version in effect.
+- `customer`: server route only, optional. It binds the render to the customer: a decision with it must be theirs. A client token's render is always bound to its customer, and sending `customer` there is 400.
+- A version without placeholders is 400 `placeholder_unknown`: show its text and record it with `version_id` and `sha256`. An unknown or archived document, or a version that has not taken effect, is 404.
+
+The answer is 201 (200 for a replay):
+
+```json
+{ "render_id": "4f6c…", "html": "<p>Fiyat 1.490,00 TL, …</p>", "rendered_sha256": "9a1e…",
+  "document": "sales", "version_id": "…", "version": 3, "language": "tr", "expires_at": "…" }
+```
+
+- `html` is the text to show, byte for byte; show it in a sandboxed `iframe` or as HTML, without changing it. `rendered_sha256` is the lowercase hex SHA-256 of its UTF-8 bytes.
+- `render_id` is random (a UUIDv4). A render can be used by one decision, until `expires_at` (24 hours).
+- `Idempotency-Key` (header, at most 200 characters) makes a retry safe: the same key and body give the same render while it can still be used; the same key with another body is 409 `idempotency_mismatch`. Once the render has been used or has expired, the same key and body render anew, so an integration can re-render after `render_used` or `render_expired` with the key it already has. Server keys share keys per workspace and mode; a client token's keys are its customer's.
+- Renders are rate limited per server key (50 a second on average, bursts of 500) and per client token's customer (1 a second, bursts of 20), per server instance. Over the limit the answer is 429 `rate_limited` with `Retry-After`.
+
+### Recording with a render
+
+A decision names its render with `render_id`; `version_id` and `sha256` may be left out. When they are sent they must be the render's (`sha256` is then its `rendered_sha256`), otherwise 409 `version_mismatch`. Then:
+
+| Answer | When |
+|---|---|
+| 404 `render_not_found` | No render with this id for this document, in this workspace and mode. A render of another workspace or mode is answered the same way. |
+| 410 `render_expired` | The render's `expires_at` has passed. Render again. |
+| 409 `render_used` | Another decision used it. Render again. A replay of the request that used it (same `idempotency_key` and body) returns that receipt instead. |
+| 409 `render_customer_mismatch` | The render was made for another customer. |
+| 403 `values_server_only` | The document takes values only from the server, and the render was not made by a server key for the customer. The decision itself may come through the client route. |
+| 409 `version_mismatch` | A newer version is in effect than the render's. Render again. |
+| 400 `placeholder_unknown` | The document's version in effect has no placeholders; record it with `version_id` and `sha256`. |
+
+The event's `language` is the render's, its `sha256` is the template's (the version's text in that language), and it carries `rendered_hash` and `values_hash`. In the same transaction the stored text, values, version and language are copied into the decision's evidence and the render is marked used.
+
+A payment integration renders each document of the checkout window (`Idempotency-Key: <window>:<document>`), shows them, then records them in one request (`Idempotency-Key: <window>`). It fails closed on a timeout or error, re-renders after `render_expired` or `render_used`, and stops on any other 4xx.
 
 ## Public links
 

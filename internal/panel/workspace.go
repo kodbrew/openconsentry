@@ -156,11 +156,17 @@ func (s *Server) createDocument(w http.ResponseWriter, r *http.Request) error {
 				return err
 			}
 		}
+		if in.ValuesFromServerOnly != nil {
+			if err := s.needRoleTx(r, tx, "publisher", store.ScopeDocumentsPublish, "setting where a document's placeholder values come from"); err != nil {
+				return err
+			}
+		}
 		var err error
 		if d, err = s.Store.CreateDocument(r.Context(), tx, currentWS(r), in, actorRef(r)); err != nil {
 			return err
 		}
-		if err := s.audit(r, tx, "document.created", d.Key, map[string]any{"category": d.Category}); err != nil {
+		if err := s.audit(r, tx, "document.created", d.Key, map[string]any{"category": d.Category,
+			"values_from_server_only": d.ValuesFromServerOnly}); err != nil {
 			return err
 		}
 		if in.Category != nil {
@@ -283,8 +289,25 @@ func (s *Server) updateDocument(w http.ResponseWriter, r *http.Request) error {
 				return err
 			}
 		}
+		// Whether a client token may render the document is a security
+		// setting: changing it needs the role that publishes. Saving the value
+		// in effect changes nothing.
+		if in.ValuesFromServerOnly != nil && *in.ValuesFromServerOnly == cur.ValuesFromServerOnly {
+			in.ValuesFromServerOnly = nil
+		}
+		if in.ValuesFromServerOnly != nil {
+			if err := s.needRoleTx(r, tx, "publisher", store.ScopeDocumentsPublish, "changing where a document's placeholder values come from"); err != nil {
+				return err
+			}
+		}
 		if d, err = s.Store.UpdateDocument(r.Context(), tx, currentWS(r).ID, id, in); err != nil {
 			return err
+		}
+		if d.ValuesFromServerOnly != cur.ValuesFromServerOnly {
+			if err := s.audit(r, tx, "document.values_source_changed", d.Key, map[string]any{
+				"values_from_server_only": d.ValuesFromServerOnly}); err != nil {
+				return err
+			}
 		}
 		if err := s.audit(r, tx, "document.updated", d.Key, map[string]any{"name": d.Name, "kind": d.Kind}); err != nil {
 			return err
