@@ -162,27 +162,47 @@ internal class ConsentGateModel(private val scope: CoroutineScope) {
     private var checkJob: Job? = null
     private var submitJob: Job? = null
 
-    // The idempotency key of a save that got no answer and the request it was
-    // for. Continue sends the same request with the same key, so a save that
-    // reached the server is never recorded twice. A changed request (a box,
-    // an opened document, metadata, language, gate) cannot use that key, as
-    // the server refuses one key with two bodies: Continue first checks the
-    // gate, and an allowed gate means the lost save was recorded; otherwise
-    // it sends with a new key.
-    private var recordKey: Pair<RecordRequest, String>? = null
+    // The idempotency key of a recording that failed without a refusal, and
+    // the request it was for. Continue sends the same request with the same
+    // key, so a save that reached the server is never recorded twice. A
+    // changed request takes a new key, as the server refuses one key with two
+    // bodies. When the failure left it unsure whether the save landed and
+    // only the presentation or metadata changed, Continue first checks the
+    // gate: if none of the asked versions is pending any more, that save was
+    // the recording. Changed decisions are a new choice and are always sent.
+    private var recordKey: RecordKey? = null
 
-    private fun keyFor(request: RecordRequest): String =
-        recordKey?.takeIf { it.first == request }?.second
-            ?: UUID.randomUUID().toString().also { recordKey = request to it }
+    private class RecordKey(val request: RecordRequest, val key: String, var unsure: Boolean = false)
 
     /**
-     * The allowed gate when a save whose answer was lost, for another request
-     * than [request], was recorded after all; null otherwise.
+     * The gate's answer when the unsure save of the same decisions landed
+     * after all (none of its versions is pending any more); null when
+     * [request] must be recorded.
      */
-    private suspend fun lostSaveLanded(api: GateApi, request: RecordRequest): GateResult? {
-        if (recordKey == null || recordKey?.first == request) return null
-        val res = api.checkGate(request.gate, language)
-        return res.takeIf { isAllowed(it) && (!offerOptional || it.optionalPending.isEmpty()) }
+    private suspend fun landedSave(api: GateApi, request: RecordRequest): GateResult? {
+        val last = recordKey ?: return null
+        if (!last.unsure || last.request == request || last.request.decisions != request.decisions) return null
+        val now = api.checkGate(request.gate, language)
+        val asked = request.decisions.map { it.versionId }.toSet()
+        return now.takeIf { (it.pending + it.optionalPending).none { d -> d.versionId in asked } }
+    }
+
+    private fun keyFor(request: RecordRequest): String {
+        val last = recordKey
+        if (last != null && last.request == request) return last.key
+        return RecordKey(request, UUID.randomUUID().toString()).also { recordKey = it }.key
+    }
+
+    /** Shows a gate answer: allowed, the form, or an error. */
+    private fun settle(res: GateResult) {
+        if (isAllowed(res) && !(offerOptional && res.optionalPending.isNotEmpty())) {
+            setState(GateState.Allowed, res.theme)
+            onAllow?.invoke(res, null)
+        } else if (res.decision == GateResult.ALLOW || res.decision == GateResult.CONSENT_REQUIRED) {
+            setState(GateState.Consent(res))
+        } else {
+            setState(GateState.Error)
+        }
     }
 
     /**
@@ -230,16 +250,7 @@ internal class ConsentGateModel(private val scope: CoroutineScope) {
         try {
             val res = api.checkGate(gate, language)
             if (mine != generation) return
-            if (isAllowed(res) && offerOptional && res.optionalPending.isNotEmpty()) {
-                setState(GateState.Consent(res))
-            } else if (isAllowed(res)) {
-                setState(GateState.Allowed, res.theme)
-                onAllow?.invoke(res, null)
-            } else if (res.decision == GateResult.CONSENT_REQUIRED) {
-                setState(GateState.Consent(res))
-            } else {
-                setState(GateState.Error)
-            }
+            settle(res)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
@@ -307,12 +318,12 @@ internal class ConsentGateModel(private val scope: CoroutineScope) {
             }
             val request = RecordRequest(decisions, asked, res.language, metadata, now.presentation())
             val receipt = try {
-                val landed = lostSaveLanded(api, request)
+                val landed = landedSave(api, request)
                 if (mine != generation) return
                 if (landed != null) {
+                    // It landed: that save is the recording. Show what the gate asks for now.
                     recordKey = null
-                    setState(GateState.Allowed, landed.theme)
-                    onAllow?.invoke(landed, null)
+                    settle(landed)
                     return
                 }
                 api.record(request, keyFor(request))
@@ -320,6 +331,7 @@ internal class ConsentGateModel(private val scope: CoroutineScope) {
                 throw e
             } catch (e: Throwable) {
                 if (mine != generation) return
+                recordKey?.takeIf { it.request == request && unsure(e) }?.unsure = true
                 onError?.invoke(e)
                 if (retryable(e)) {
                     // The form stays as it was, with a banner; Continue tries again.
@@ -379,3 +391,7 @@ internal class ConsentGateModel(private val scope: CoroutineScope) {
  */
 internal fun retryable(e: Throwable): Boolean =
     e is ConsentException && (e.status == 0 || e.status == 408 || e.status == 429 || e.status >= 500)
+
+/** Whether the server may have stored a recording that failed this way: no answer came, or a server error. */
+private fun unsure(e: Throwable): Boolean =
+    e is ConsentException && (e.status == 0 || e.status == 408 || e.status >= 500)

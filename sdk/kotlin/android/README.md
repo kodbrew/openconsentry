@@ -71,7 +71,7 @@ A cleartext request also needs the app to allow it: a debug-only `network_securi
 - **Errors keep the gate closed.** A failed check shows a message with **Try again**, and the content stays hidden. A save that fails for a network or server error keeps the form as it was, with a banner above **Continue**, which tries again.
 - **New versions are caught.** If a newer version took effect meanwhile, the gate shows it instead of passing.
 - **Rotation keeps the form.** The state lives in a ViewModel of the screen. A new `client`, `gate`, `language` or `offerOptional` starts a new check, and an answer still on its way for the old one is dropped. A gate that leaves the composition (`if (show) ConsentGate(…)`, navigating away) drops its state and what it still runs, so `onAllow` never comes late.
-- **A failed save is never recorded twice.** **Continue** after a failed save sends the same request with the same idempotency key; any change in between (a box, an opened document) takes a new one.
+- **A failed save is never recorded twice.** **Continue** after a failed save sends the same request with the same idempotency key; any change in between takes a new one. When the save got no answer and only the presentation or metadata changed (an opened document, say), Continue first checks the gate: if the save did land, it is not recorded again. Changed decisions (a box) are always recorded.
 
 Parameters:
 - **`labels`**: `ConsentLabels.En` (default), `ConsentLabels.Tr`, or your own, for example `ConsentLabels.En.copy(submit = "Next")`.

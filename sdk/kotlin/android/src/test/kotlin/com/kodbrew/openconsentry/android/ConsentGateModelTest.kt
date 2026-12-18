@@ -17,6 +17,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
@@ -330,7 +331,52 @@ class ConsentGateModelTest {
         assertEquals(api.keys[0], api.keys[1])
         assertEquals(3, api.keys.distinct().size)
         assertEquals(listOf("terms", "news"), api.recorded[2].presentation.openedDocuments)
-        assertEquals("each changed request asks the gate first", 3, api.checks)
+        assertEquals("only a changed presentation asks the gate first, changed decisions do not", 2, api.checks)
+    }
+
+    @Test
+    fun changedDecisionsAfterALostSaveAreRecordedWithANewKey() = runTest {
+        var n = 0
+        val api = FakeApi(
+            check = { gate(GateResult.CONSENT_REQUIRED, listOf(terms), optional = listOf(news)) },
+            // The first save lands; its answer times out.
+            record = { if (++n == 1) throw ConsentException(0, ConsentException.TIMEOUT, "timeout") else Receipt(gate = allow) },
+        )
+        val m = model(api)
+        m.check()
+        m.acceptInReader(terms)
+        m.acceptInReader(news) // marketing accepted
+        m.submit()
+        m.toggle(news) // and unticked: a new choice
+        m.submit()
+        assertEquals(GateState.Allowed, m.ui.state)
+        assertEquals("changed decisions are sent without asking first", 1, api.checks)
+        assertEquals(2, api.recorded.size)
+        assertNotEquals(api.keys[0], api.keys[1])
+        assertEquals(DecisionInput.DECLINE, api.recorded[1].decisions.single { it.document == "news" }.action)
+    }
+
+    @Test
+    fun aLandedSaveIsNeverRecordedAgainEvenWhenTheGateNowAsksForMore() = runTest {
+        val api = FakeApi(
+            // The save lands; meanwhile a new required document is published.
+            check = { n ->
+                if (n == 1) gate(GateResult.CONSENT_REQUIRED, listOf(terms), optional = listOf(news))
+                else gate(GateResult.CONSENT_REQUIRED, listOf(privacy))
+            },
+            record = { throw ConsentException(502, "http_error", "HTTP 502") },
+        )
+        val m = model(api)
+        m.check()
+        m.acceptInReader(terms)
+        m.submit()
+        m.open(news)
+        m.markOpened(news)
+        m.close()
+        m.submit()
+        assertEquals("no second recording", 1, api.recorded.size)
+        assertEquals(listOf("privacy"), m.consent()?.pending?.map { it.document })
+        assertTrue(allowed.isEmpty())
     }
 
     @Test
