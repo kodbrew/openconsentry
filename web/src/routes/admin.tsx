@@ -18,6 +18,7 @@ import { LanguagePicker } from '@/components/ui/language-picker'
 import { languageName } from '@/lib/languages'
 import { Menu, MenuContent, MenuItem, MenuTrigger } from '@/components/ui/menu'
 import { Badge, ErrorNote, Mono, Panel, PanelHeader } from '@/components/ui/misc'
+import { cn } from '@/lib/utils'
 import { Switch } from '@/components/ui/switch'
 
 export function AdminPage() {
@@ -218,7 +219,7 @@ function CreateWorkspace({ open, onOpenChange }: { open: boolean; onOpenChange: 
 }
 
 function Users({ onLink }: { onLink: (email: string, url: string) => void }) {
-  const { t, relative } = useI18n()
+  const { t } = useI18n()
   const me = useMe().data!
   const qc = useQueryClient()
   const [creating, setCreating] = useState(false)
@@ -262,79 +263,125 @@ function Users({ onLink }: { onLink: (email: string, url: string) => void }) {
           ]}
         />
       ) : (
-        <Table>
-          <thead>
-            <tr>
-              <Th>{t('team.member')}</Th>
-              <Th>{t('admin.access')}</Th>
-              <Th>{t('team.lastSignIn')}</Th>
-              <Th />
-            </tr>
-          </thead>
-          <tbody>
-            {q.data.users.map((u) => (
-              <Tr key={u.id} className={u.disabled_at ? 'opacity-55' : undefined}>
-                <Td>
-                  <span className="font-medium">{u.name || u.email}</span>
-                  {u.name && <div className="text-[12.5px] text-muted">{u.email}</div>}
-                </Td>
-                <Td>
-                  <span className="flex flex-wrap gap-1.5">
-                    {u.is_superadmin && <Badge tone="ink">{t('account.superadmin')}</Badge>}
-                    {u.sso && <Badge>{t('account.sso')}</Badge>}
-                    {u.disabled_at && <Badge tone="rose">{t('team.disabled')}</Badge>}
-                    {!u.last_login_at && !u.has_password && !u.sso && <Badge tone="amber">{t('team.pending')}</Badge>}
-                  </span>
-                </Td>
-                <Td className="text-muted">{u.last_login_at ? relative(u.last_login_at) : t('dev.never')}</Td>
-                <Td className="text-right">
-                  {u.id !== me.user.id && (
-                    <Menu>
-                      <MenuTrigger asChild>
-                        <Button size="icon" variant="ghost" aria-label={t('common.more')}>
-                          <MoreHorizontal />
-                        </Button>
-                      </MenuTrigger>
-                      <MenuContent>
-                        {u.is_superadmin ? (
-                          <MenuItem onSelect={() => update(u, { is_superadmin: false })}>
-                            <ShieldOff />
-                            {t('admin.revokeSuperadmin')}
-                          </MenuItem>
-                        ) : (
-                          <MenuItem onSelect={() => update(u, { is_superadmin: true })}>
-                            <ShieldCheck />
-                            {t('admin.makeSuperadmin')}
-                          </MenuItem>
-                        )}
-                        {me.local_auth && !u.sso && (
-                          <MenuItem onSelect={() => resetLink(u)}>
-                            <KeyRound />
-                            {t('admin.passwordLink')}
-                          </MenuItem>
-                        )}
-                        {u.disabled_at ? (
-                          <MenuItem onSelect={() => update(u, { disabled: false })}>
-                            <UserCheck />
-                            {t('admin.enable')}
-                          </MenuItem>
-                        ) : (
-                          <MenuItem danger onSelect={() => update(u, { disabled: true })}>
-                            <UserX />
-                            {t('admin.disable')}
-                          </MenuItem>
-                        )}
-                      </MenuContent>
-                    </Menu>
-                  )}
-                </Td>
-              </Tr>
-            ))}
-          </tbody>
-        </Table>
+        <PeopleTable users={q.data.users} meId={me.user.id} localAuth={me.local_auth} onUpdate={update} onReset={resetLink} />
       )}
       <CreateUser open={creating} onOpenChange={setCreating} onCreated={onLink} />
     </Panel>
+  )
+}
+
+/**
+ * The people list. A table from the md breakpoint up; below it, one card per person, with the actions always in view.
+ */
+export function PeopleTable({
+  users,
+  meId,
+  localAuth,
+  onUpdate,
+  onReset,
+}: {
+  users: User[]
+  meId: string
+  localAuth: boolean
+  onUpdate: (u: User, body: Record<string, boolean>) => void
+  onReset: (u: User) => void
+}) {
+  const { t, date, relative } = useI18n()
+  const badges = (u: User) => (
+    <span className="flex flex-wrap gap-1.5">
+      {u.is_superadmin && <Badge tone="ink">{t('account.superadmin')}</Badge>}
+      {u.sso && <Badge>{t('account.sso')}</Badge>}
+      {u.disabled_at && <Badge tone="rose">{t('team.disabled')}</Badge>}
+      {!u.last_login_at && !u.has_password && !u.sso && <Badge tone="amber">{t('team.pending')}</Badge>}
+    </span>
+  )
+  const name = (u: User) => (
+    <>
+      <span className="font-medium">{u.name || u.email}</span>
+      {u.name && <div className="text-[12.5px] break-all text-muted">{u.email}</div>}
+    </>
+  )
+  const lastSignIn = (u: User) => (u.last_login_at ? relative(u.last_login_at) : t('dev.never'))
+  const actions = (u: User) =>
+    u.id !== meId && (
+      <Menu>
+        <MenuTrigger asChild>
+          <Button size="icon" variant="ghost" aria-label={t('common.more')}>
+            <MoreHorizontal />
+          </Button>
+        </MenuTrigger>
+        <MenuContent>
+          {u.is_superadmin ? (
+            <MenuItem onSelect={() => onUpdate(u, { is_superadmin: false })}>
+              <ShieldOff />
+              {t('admin.revokeSuperadmin')}
+            </MenuItem>
+          ) : (
+            <MenuItem onSelect={() => onUpdate(u, { is_superadmin: true })}>
+              <ShieldCheck />
+              {t('admin.makeSuperadmin')}
+            </MenuItem>
+          )}
+          {localAuth && !u.sso && (
+            <MenuItem onSelect={() => onReset(u)}>
+              <KeyRound />
+              {t('admin.passwordLink')}
+            </MenuItem>
+          )}
+          {u.disabled_at ? (
+            <MenuItem onSelect={() => onUpdate(u, { disabled: false })}>
+              <UserCheck />
+              {t('admin.enable')}
+            </MenuItem>
+          ) : (
+            <MenuItem danger onSelect={() => onUpdate(u, { disabled: true })}>
+              <UserX />
+              {t('admin.disable')}
+            </MenuItem>
+          )}
+        </MenuContent>
+      </Menu>
+    )
+  return (
+    <>
+      <ul className="divide-y divide-rule text-[13.5px] md:hidden" data-people-cards>
+        {users.map((u) => (
+          <li key={u.id} className={cn('flex items-start justify-between gap-3 px-4 py-3', u.disabled_at && 'opacity-55')}>
+            <div className="min-w-0 flex-1 space-y-2">
+              <div className="min-w-0 break-words">{name(u)}</div>
+              {badges(u)}
+              <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-[12.5px]">
+                <dt className="text-muted">{t('team.lastSignIn')}</dt>
+                <dd className="whitespace-nowrap">{lastSignIn(u)}</dd>
+                <dt className="text-muted">{t('admin.created')}</dt>
+                <dd className="whitespace-nowrap">{date(u.created_at)}</dd>
+              </dl>
+            </div>
+            <div className="-my-1 -mr-2 shrink-0">{actions(u)}</div>
+          </li>
+        ))}
+      </ul>
+      <Table className="hidden md:block">
+        <thead>
+          <tr>
+            <Th>{t('team.member')}</Th>
+            <Th>{t('admin.access')}</Th>
+            <Th>{t('team.lastSignIn')}</Th>
+            <Th />
+          </tr>
+        </thead>
+        <tbody>
+          {users.map((u) => (
+            <Tr key={u.id} className={u.disabled_at ? 'opacity-55' : undefined}>
+              <Td>{name(u)}</Td>
+              <Td>{badges(u)}</Td>
+              <Td className="whitespace-nowrap text-muted">{lastSignIn(u)}</Td>
+              <Td className="text-right">{actions(u)}</Td>
+            </Tr>
+          ))}
+        </tbody>
+      </Table>
+    </>
   )
 }
 
