@@ -50,14 +50,18 @@ func (s *Server) resetWorkspacePassword(r *http.Request, tx pgx.Tx, u store.User
 }
 
 // adminListWorkspaces lists every workspace to a superadmin. An instance
-// token sees the workspaces it created, a workspace token its own.
+// token sees the workspaces it reaches (see tokenReaches), a workspace token
+// its own.
 func (s *Server) adminListWorkspaces(w http.ResponseWriter, r *http.Request) error {
 	var wss []store.WorkspaceWithRole
 	var err error
 	if t, ok := currentToken(r); !ok {
 		wss, err = s.Store.ListWorkspaces(r.Context(), s.Store.Pool)
 	} else if t.WorkspaceID == nil {
-		wss, err = s.Store.WorkspacesCreatedByToken(r.Context(), s.Store.Pool, t.ID)
+		var chain []uuid.UUID
+		if chain, err = s.tokenChain(r, t); err == nil {
+			wss, err = s.Store.WorkspacesOwnedByTokens(r.Context(), s.Store.Pool, chain)
+		}
 	} else {
 		var ws store.Workspace
 		if ws, err = s.Store.WorkspaceByID(r.Context(), s.Store.Pool, *t.WorkspaceID); err == nil {

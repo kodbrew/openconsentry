@@ -22,6 +22,7 @@ const tokenUsage = `usage:
   openconsentry token create (--instance | --workspace SLUG) --name N --scopes S1,S2 [--expires-in 90d]
   openconsentry token list [--workspace SLUG]
   openconsentry token revoke --id ID
+  openconsentry token rotate ID [--overlap 7d] [--name N] [--expires-in 90d]
 
 scopes: ` + "read, documents:write, documents:publish, gates:write, appearance:write, evidence:verify, keys:write, settings:write, audit:read, workspaces:write (instance tokens only)"
 
@@ -39,6 +40,8 @@ func tokenCmd(args []string) error {
 		return tokenList(args[1:])
 	case "revoke":
 		return tokenRevoke(args[1:])
+	case "rotate":
+		return tokenRotate(args[1:])
 	}
 	return errors.New(tokenUsage)
 }
@@ -177,6 +180,8 @@ func tokenList(args []string) error {
 				state = "revoked"
 			case t.Expired(time.Now()):
 				state = "expired"
+			case t.RotatedTo != nil:
+				state = "rotated to " + t.RotatedTo.String()
 			}
 			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", t.ID, t.Prefix, t.Name, strings.Join(t.Scopes, ","), by,
 				when(t.LastUsedAt), when(t.ExpiresAt), state)
@@ -209,5 +214,64 @@ func tokenRevoke(args []string) error {
 			fmt.Printf("Revoked token %s (%s).\n", t.ID, t.Prefix)
 			return nil
 		})
+	})
+}
+
+// tokenRotate replaces a token with a new one of the same kind, workspace and
+// scopes. The new one takes over the old one's workspaces; the old one keeps
+// working for the overlap (7 days by default, 0 ends it at once).
+func tokenRotate(args []string) error {
+	fs := flag.NewFlagSet("token rotate", flag.ContinueOnError)
+	idArg := fs.String("id", "", "id of the token (or give it as the first argument)")
+	overlap := fs.String("overlap", "7d", "how long the old token keeps working, such as 7d, 72h or 0 (at most 90d)")
+	name := fs.String("name", "", `name of the new token; "<old name> (rotated)" by default`)
+	expiresIn := fs.String("expires-in", "", "lifetime of the new token such as 90d; none by default")
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		*idArg, args = args[0], args[1:]
+	}
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() > 0 {
+		return fmt.Errorf("unexpected argument %q\n%s", fs.Arg(0), tokenUsage)
+	}
+	id, err := uuid.Parse(*idArg)
+	if err != nil {
+		return errors.New("give the id of the token to rotate (see openconsentry token list)\n" + tokenUsage)
+	}
+	ov, err := store.ParseRotationOverlap(*overlap)
+	if err != nil {
+		return err
+	}
+	var expires *time.Time
+	if *expiresIn != "" {
+		d, err := parseExpiresIn(*expiresIn)
+		if err != nil {
+			return err
+		}
+		t := time.Now().Add(d)
+		expires = &t
+	}
+	return withStore(func(ctx context.Context, st *store.Store) error {
+		secret, prefix := auth.NewMgmtToken()
+		var res store.RotatedMgmtToken
+		if err := st.Tx(ctx, func(tx pgx.Tx) error {
+			var err error
+			res, err = st.RotateMgmtToken(ctx, tx, store.RotateMgmtToken{ID: id, AnyKind: true, Allowed: store.AllScopes,
+				Name: *name, Overlap: ov, ExpiresAt: expires, Prefix: prefix, Hash: auth.HashToken(secret),
+				By: store.Actor{Via: store.ViaCLI}})
+			return err
+		}); err != nil {
+			return err
+		}
+		until := "now"
+		if res.Old.ExpiresAt != nil {
+			until = res.Old.ExpiresAt.UTC().Format(time.RFC3339)
+		}
+		fmt.Fprintf(os.Stderr, "Rotated token %s (%s) to %s (%s); %d workspace(s) moved. The old token works until %s.\n",
+			res.Old.ID, res.Old.Prefix, res.New.ID, res.New.Prefix, res.Moved, until)
+		fmt.Fprintln(os.Stderr, "The new token is shown once; store it now.")
+		fmt.Println(secret)
+		return nil
 	})
 }

@@ -105,12 +105,23 @@ func (in *WorkspaceInput) normalize() error {
 
 // CreateWorkspace inserts a workspace. by records the management token that
 // created it, if one did: an instance token reaches only its own workspaces.
+// A token that was rotated and is in its overlap creates the workspace for
+// the end of its rotation chain.
 func (s *Store) CreateWorkspace(ctx context.Context, q Q, in WorkspaceInput, by *Actor) (Workspace, error) {
 	if err := in.normalize(); err != nil {
 		return Workspace{}, err
 	}
+	owner := by.token()
+	if owner != nil {
+		// A rotated token in its overlap creates for its successor.
+		id, err := s.workspaceOwner(ctx, q, *owner)
+		if err != nil {
+			return Workspace{}, err
+		}
+		owner = &id
+	}
 	w, err := scanWS(q.QueryRow(ctx, `INSERT INTO workspaces (slug, name, default_language, languages, allowed_origins, network_retention_days, created_by_token)
-		VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING `+wsCols, in.Slug, in.Name, in.DefaultLanguage, in.Languages, in.AllowedOrigins, in.RetentionDays, by.token()))
+		VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING `+wsCols, in.Slug, in.Name, in.DefaultLanguage, in.Languages, in.AllowedOrigins, in.RetentionDays, owner))
 	if isUnique(err) {
 		return w, apperr.Conflict("slug_taken", "a workspace with this slug already exists")
 	}

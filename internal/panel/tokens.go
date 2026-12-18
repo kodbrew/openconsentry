@@ -1,6 +1,8 @@
 package panel
 
 import (
+	"bytes"
+	"io"
 	"net/http"
 	"time"
 
@@ -14,7 +16,8 @@ import (
 
 // Management tokens are created only in the panel (instance tokens by
 // superadmins, workspace tokens by workspace admins) or with the server's
-// command line; a token cannot create tokens. A token can revoke itself.
+// command line; a token cannot create tokens, and so cannot rotate one
+// either. A token can revoke itself.
 
 type tokenInput struct {
 	Name      string     `json:"name"`
@@ -130,6 +133,72 @@ func (s *Server) revokeToken(w http.ResponseWriter, r *http.Request, ws *uuid.UU
 	s.Log.InfoContext(r.Context(), "management token revoked", "event", "mgmt_token.revoked",
 		"token_id", tokenLogID(t.ID), "token_prefix", t.Prefix)
 	httpx.JSON(w, 200, map[string]any{"ok": true})
+	return nil
+}
+
+// rotateInput is the optional body of a rotation.
+type rotateInput struct {
+	Name string `json:"name"`
+	// Overlap is how long the old token keeps working: 7d, 72h, 0, ...
+	Overlap   string     `json:"overlap"`
+	ExpiresAt *time.Time `json:"expires_at"`
+}
+
+// rotateInstanceToken: a superadmin rotates an instance token.
+func (s *Server) rotateInstanceToken(w http.ResponseWriter, r *http.Request) error {
+	return s.rotateToken(w, r, nil, store.RoleScopes("", true))
+}
+
+// rotateWorkspaceToken: a workspace admin rotates a token of the workspace
+// whose scopes are within their role.
+func (s *Server) rotateWorkspaceToken(w http.ResponseWriter, r *http.Request) error {
+	return s.rotateToken(w, r, wsID(r), store.RoleScopes(currentRole(r), false))
+}
+
+// rotateToken replaces a token with a new one of the same kind and scopes,
+// moves the old token's workspaces to it and lets the old one work on for
+// the overlap. The new secret is shown once, as on creation.
+func (s *Server) rotateToken(w http.ResponseWriter, r *http.Request, ws *uuid.UUID, allowed []string) error {
+	id, err := pathUUID(r, "id", "token")
+	if err != nil {
+		return err
+	}
+	var in rotateInput
+	if r.Body != nil {
+		body, err := io.ReadAll(io.LimitReader(r.Body, httpx.MaxBody))
+		if err != nil {
+			return err
+		}
+		if len(bytes.TrimSpace(body)) > 0 {
+			r.Body = io.NopCloser(bytes.NewReader(body))
+			if err := httpx.Decode(r, &in); err != nil {
+				return err
+			}
+		}
+	}
+	overlap, err := store.ParseRotationOverlap(in.Overlap)
+	if err != nil {
+		return err
+	}
+	secret, prefix := auth.NewMgmtToken()
+	var res store.RotatedMgmtToken
+	err = s.tx(r, func(tx pgx.Tx) error {
+		if err := s.mintQuota(w, r, tx); err != nil {
+			return err
+		}
+		var err error
+		res, err = s.Store.RotateMgmtToken(r.Context(), tx, store.RotateMgmtToken{ID: id, WorkspaceID: ws, Allowed: allowed,
+			Name: in.Name, Overlap: overlap, ExpiresAt: in.ExpiresAt, Prefix: prefix, Hash: auth.HashToken(secret), By: actorOf(r)})
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	s.Log.InfoContext(r.Context(), "management token rotated", "event", "mgmt_token.rotated",
+		"token_id", tokenLogID(res.Old.ID), "token_prefix", res.Old.Prefix, "new_token_id", tokenLogID(res.New.ID),
+		"new_token_prefix", res.New.Prefix, "overlap", overlap.String(), "workspaces_moved", res.Moved, "instance", ws == nil)
+	httpx.JSON(w, http.StatusCreated, map[string]any{"token": res.New, "secret": secret, "rotated_from": res.Old,
+		"workspaces_moved": res.Moved})
 	return nil
 }
 

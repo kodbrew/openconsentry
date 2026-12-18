@@ -118,6 +118,11 @@ type MgmtToken struct {
 	RevokedAt      *time.Time `json:"revoked_at"`
 	RevokedByUser  *uuid.UUID `json:"revoked_by_user"`
 	RevokedByToken *uuid.UUID `json:"revoked_by_token"`
+	// RotatedTo is the token that replaced this one; this one keeps working
+	// until ExpiresAt (the overlap).
+	RotatedTo     *uuid.UUID `json:"rotated_to"`
+	RotatedAt     *time.Time `json:"rotated_at"`
+	RotatedToName *string    `json:"rotated_to_name"`
 }
 
 // Has reports whether the token carries scope.
@@ -132,14 +137,17 @@ func (t MgmtToken) Expired(now time.Time) bool {
 }
 
 const mgmtTokenCols = `t.id, t.workspace_id, t.name, t.prefix, t.scopes, t.created_by_user, coalesce(u.email, ''),
-	t.created_via, t.created_at, t.expires_at, t.last_used_at, t.revoked_at, t.revoked_by_user, t.revoked_by_token`
+	t.created_via, t.created_at, t.expires_at, t.last_used_at, t.revoked_at, t.revoked_by_user, t.revoked_by_token,
+	t.rotated_to, t.rotated_at, n.name`
 
-const mgmtTokenFrom = ` FROM mgmt_tokens t LEFT JOIN users u ON u.id = t.created_by_user `
+const mgmtTokenFrom = ` FROM mgmt_tokens t LEFT JOIN users u ON u.id = t.created_by_user
+	LEFT JOIN mgmt_tokens n ON n.id = t.rotated_to `
 
 func scanMgmtToken(r pgx.Row) (MgmtToken, error) {
 	var t MgmtToken
 	err := r.Scan(&t.ID, &t.WorkspaceID, &t.Name, &t.Prefix, &t.Scopes, &t.CreatedByUser, &t.CreatedByEmail,
-		&t.CreatedVia, &t.CreatedAt, &t.ExpiresAt, &t.LastUsedAt, &t.RevokedAt, &t.RevokedByUser, &t.RevokedByToken)
+		&t.CreatedVia, &t.CreatedAt, &t.ExpiresAt, &t.LastUsedAt, &t.RevokedAt, &t.RevokedByUser, &t.RevokedByToken,
+		&t.RotatedTo, &t.RotatedAt, &t.RotatedToName)
 	return t, err
 }
 
@@ -305,16 +313,19 @@ func (s *Store) LockMinting(ctx context.Context, tx pgx.Tx, by Actor, since time
 	return n, err
 }
 
-// WorkspacesCreatedByToken lists the workspaces an instance token created.
-func (s *Store) WorkspacesCreatedByToken(ctx context.Context, q Q, tokenID uuid.UUID) ([]WorkspaceWithRole, error) {
-	rows, err := q.Query(ctx, `SELECT `+wsCols+`, 'admin' FROM workspaces WHERE created_by_token = $1 ORDER BY name`, tokenID)
+// WorkspacesOwnedByTokens lists the workspaces owned by any of tokenIDs (an
+// instance token and the tokens its rotation chain reaches, see
+// MgmtTokenChain).
+func (s *Store) WorkspacesOwnedByTokens(ctx context.Context, q Q, tokenIDs []uuid.UUID) ([]WorkspaceWithRole, error) {
+	rows, err := q.Query(ctx, `SELECT `+wsCols+`, 'admin' FROM workspaces WHERE created_by_token = ANY($1) ORDER BY name`, tokenIDs)
 	if err != nil {
 		return nil, err
 	}
 	return collectWSRole(rows)
 }
 
-// WorkspaceCreator returns the token that created a workspace, if one did.
+// WorkspaceCreator returns the token that owns a workspace, if one does: the
+// instance token that created it, or the token it was rotated to.
 func (s *Store) WorkspaceCreator(ctx context.Context, q Q, id uuid.UUID) (*uuid.UUID, error) {
 	var by *uuid.UUID
 	err := q.QueryRow(ctx, `SELECT created_by_token FROM workspaces WHERE id = $1`, id).Scan(&by)

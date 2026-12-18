@@ -5,6 +5,7 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -167,16 +168,32 @@ func (s *Server) authToken(w http.ResponseWriter, r *http.Request) (store.MgmtTo
 func tokenLogID(id uuid.UUID) string { return "mt_" + id.String() }
 
 // tokenReaches reports whether t may act in ws: a workspace token in its own
-// workspace, an instance token in the workspaces it created.
+// workspace, an instance token in the workspaces it owns. A rotated instance
+// token, until it expires, also reaches the workspaces of the tokens its
+// rotated_to links lead to (at most store.RotationDepth links).
 func (s *Server) tokenReaches(r *http.Request, t store.MgmtToken, ws store.Workspace) (bool, error) {
 	if t.WorkspaceID != nil {
 		return *t.WorkspaceID == ws.ID, nil
 	}
 	by, err := s.Store.WorkspaceCreator(r.Context(), s.Store.Pool, ws.ID)
+	if err != nil || by == nil {
+		return false, err
+	}
+	chain, err := s.tokenChain(r, t)
 	if err != nil {
 		return false, err
 	}
-	return by != nil && *by == t.ID, nil
+	return slices.Contains(chain, *by), nil
+}
+
+// tokenChain is t and the tokens it was rotated to, as far as
+// store.RotationDepth links. A token that was never rotated costs no query.
+func (s *Server) tokenChain(r *http.Request, t store.MgmtToken) ([]uuid.UUID, error) {
+	if t.RotatedTo == nil {
+		return []uuid.UUID{t.ID}, nil
+	}
+	chain, _, err := s.Store.MgmtTokenChain(r.Context(), s.Store.Pool, t.ID)
+	return chain, err
 }
 
 // tokenGuard is the management token path of a route.
