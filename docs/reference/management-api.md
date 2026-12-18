@@ -47,7 +47,7 @@ openconsentry token list                      # instance tokens; --workspace SLU
 openconsentry token revoke --id <token id>
 ```
 
-`token create` prints the token once on standard output. `--expires-in 90d` sets an expiry; there is none by default. Every change is written to the audit log with `via: cli`.
+`token create` prints the token once on standard output. `--expires-in 90d` sets an expiry; there is none by default. Every change is written to the audit log with `via: cli`. These three work on the database, not through the API; the other management commands of the binary call the API with a token (see [Command line](#command-line)).
 
 In the panel: instance tokens with `POST /api/v1/tokens` (instance administrators), workspace tokens with `POST /api/v1/workspaces/{ws}/tokens` (workspace admins). Body: `{"name": "…", "scopes": ["…"], "expires_at": "2027-01-01T00:00:00Z"}` (`expires_at` is optional). The answer holds the token under `secret`, once. `GET` on the same paths lists the tokens with who created them, how (`created_via`) and when each was last used.
 
@@ -168,3 +168,98 @@ curl -sf -H "$AUTH" -X POST $API/workspaces/shop/keys -d '{"name":"shop backend"
 ```
 
 The key creation has no `Idempotency-Key` here on purpose: a replay could not return the secret anyway.
+
+## Command line
+
+The `openconsentry` binary also calls the management API of a running server over HTTP, so the flow above needs no `curl` and no `jq`. These commands need no database access: run them from any machine that can reach the server.
+
+They read two environment variables, and nothing else:
+
+| Variable | Value |
+|---|---|
+| `OC_API_URL` | The server's address, for example `https://consent.example.com` (a trailing `/api/v1` is accepted) |
+| `OC_MGMT_TOKEN` | A management token, `oc_mgmt_…` |
+
+The token is never taken as a command-line flag, because flags end up in the shell history and in the process list. The commands never print it, not even in error messages.
+
+`OC_API_URL` must use `https`. Plain `http` is accepted only for `localhost`, `127.0.0.1` and `::1`, the same rule as the SDKs; `--allow-http` (on every command) accepts it for another host, for example inside a private network. Redirects are not followed, and every request times out after 60 seconds.
+
+Answers are printed as JSON on standard output: indented on a terminal, as received when piped (to `jq`, for example). An error answer is printed as its status, `code`, `message` and `details` on standard error, and the command exits with status 1:
+
+```text
+error: createDocument: 403 Forbidden: insufficient_scope: this route needs the documents:write scope (required="documents:write"); the token lacks this scope: create a token with it
+```
+
+### Two kinds of commands
+
+| Commands | Work on | Need |
+|---|---|---|
+| `serve`, `migrate`, `verify`, `user password-link`, `token create\|list\|revoke`, `tombstone-key`, `healthcheck` | The server's database, directly | The server's configuration (`OC_DATABASE_URL` …); run them on the server |
+| `api`, `whoami`, `ws`, `doc`, `draft`, `gate`, `key`, `audit` | A running server, through `/api/v1` | `OC_API_URL` and `OC_MGMT_TOKEN` |
+
+`token` stays a database command: it makes the first token before any token exists, and a token cannot create tokens.
+
+### Any operation: `openconsentry api`
+
+`openconsentry api <operationId>` sends any operation of the [OpenAPI document](#openapi-document) that a token may call. The document is built into the binary, so the command always matches the server it was released with.
+
+```sh
+openconsentry api --list                                  # operationIds, methods, paths and scopes
+openconsentry api getSettings --ws shop
+openconsentry api getDocumentVersion --ws shop --id "$DOC" --param n=2
+openconsentry api listDocuments --ws shop --query archived=1
+openconsentry api updateSettings --ws shop --body @settings.json
+openconsentry api setDocumentPublicLink --ws shop --id "$DOC" --body '{"enabled":true}'
+echo '{"ai_translation":false}' | openconsentry api updateWorkspace --ws shop --body -
+```
+
+- `--ws` fills `{ws}`, `--id` fills `{id}`, and `--param name=value` any other path parameter.
+- `--query name=value` adds a query parameter the document names; others are refused.
+- `--body` takes `@file.json`, `-` for standard input, or the JSON itself.
+- The create operations get an `Idempotency-Key` (a random UUID) automatically, so a request the network sends twice creates one resource. Other operations get none.
+- Operations closed to tokens (members, users, customers, events, creating tokens) and the public `getOpenAPISpec` are refused before anything is sent.
+
+### Short commands
+
+For the common steps. Each sends the operations named here and nothing else:
+
+| Command | Operations | Scope |
+|---|---|---|
+| `whoami` | `getTokenSelf` | any token |
+| `ws create --slug S --name N [--default-language en] [--languages en,tr]` | `createWorkspace` | `workspaces:write` |
+| `ws list` | `listWorkspaces` | `read` |
+| `ws archive --ws S [--restore]` | `archiveWorkspace` | `workspaces:write` |
+| `doc create --ws S --key K --name N [--kind] [--description] [--category]` | `createDocument` | `documents:write` |
+| `doc list --ws S [--archived]` | `listDocuments` | `read` |
+| `draft save --ws S --doc ID --lang tr --html-file F [--title T] [--summary S]` | `startDraft`, `getDocumentVersion`, `saveDraft` | `documents:write`, `read` |
+| `draft publish --ws S --doc ID [--effective-at T]` | `getDocument`, `publishDraft` | `read`, `documents:publish` |
+| `gate apply --ws S --file gate.json` | `listGates`, then `createGate` or `updateGate` | `read`, `gates:write` |
+| `key create --ws S --mode live\|test [--name N]` | `createKey` | `keys:write` |
+| `key revoke --ws S --id ID` | `revokeKey` | `keys:write` |
+| `audit list --ws S [--before ENTRY_ID]` | `listAudit` | `audit:read` |
+
+- `draft save` handles the revision for you: it opens the draft (or takes the open one), reads its texts and revision, replaces the one language and saves. The other languages and their titles stay as they are. `--title` is needed only for a language the draft does not have yet. A `409 stale_revision` means someone saved the draft in between; run the command again.
+- `draft publish` publishes the open draft at its current revision. `--effective-at` (RFC 3339) schedules it, or backdates it when in the past.
+- `gate apply` takes the body of `POST …/gates` (`key`, `name`, `description`, `documents`, `require_scroll_to_end`). When a gate with that `key` exists it replaces it, otherwise it creates it, so the same file can be applied again.
+- `key create` prints the key's `secret` once.
+
+The provisioning example above, with the command line:
+
+```sh
+export OC_API_URL=https://consent.example.com
+export OC_MGMT_TOKEN=…   # from a secret store, not typed on the command line
+
+openconsentry whoami
+openconsentry ws create --slug shop --name Shop --default-language en
+DOC=$(openconsentry doc create --ws shop --key terms --name "Terms of use" | jq -r .id)
+openconsentry draft save --ws shop --doc "$DOC" --lang en --title Terms --html-file terms.en.html
+openconsentry draft publish --ws shop --doc "$DOC"
+openconsentry gate apply --ws shop --file signup-gate.json
+openconsentry key create --ws shop --mode live --name "shop backend" | jq -r .secret
+```
+
+with `signup-gate.json`:
+
+```json
+{ "key": "signup", "name": "Sign-up", "documents": [{ "document_id": "…", "required": true }] }
+```

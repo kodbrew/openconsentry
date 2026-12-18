@@ -101,12 +101,33 @@ The exit code is 0 when `ok` is true. When it is not, the report names `first_ba
 
 Verification proves the chain is internally consistent. To detect a chain **rewritten** by someone with database access, compare against the anchors: every hour each instance logs `event=chain.anchor` with `seq` and `head_hash` for every chain. Keep these logs where database administrators cannot edit them, and compare a logged `head_hash` with the hash of the event at that `seq`. See [Evidence](../system/evidence#against-someone-with-database-access).
 
+## Management tokens
+
+Scripts and provisioning jobs use the management API with a management token (`oc_mgmt_…`); see [Management API](../reference/management-api). The first token has to come from the server itself, since a token cannot create tokens. On a host with the server's configuration (the same environment as `serve`):
+
+```sh
+openconsentry token create --instance --name provisioner \
+  --scopes read,workspaces:write,documents:write,documents:publish,gates:write,keys:write
+```
+
+It prints the token once on standard output: store it in your secret store right away. With the Compose setup, run it in the server's container: `docker compose exec openconsentry /openconsentry token create …`. `openconsentry token list` lists the instance tokens (`--workspace SLUG` for a workspace's) with their last use; `openconsentry token revoke --id ID` revokes one. These commands write to the database directly and are audited with `via: cli`.
+
+The job then uses the token from anywhere that reaches the server:
+
+```sh
+export OC_API_URL=https://consent.example.com OC_MGMT_TOKEN=…   # from your secret store
+openconsentry whoami
+```
+
+Instance administrators can also create instance tokens in the panel, under *Instance administration*.
+
 ## Rotating keys and secrets
 
 | What | How |
 |---|---|
 | **Application keys** (`oc_live_…`, `oc_test_…`) | In the panel under **Developers**, create a new key, deploy it to your app, then revoke the old one. Revoking is immediate and also kills the client tokens that key issued, so users may be asked for a new token once. Do this when someone with access leaves: the remove-member dialog lists the keys they created. |
 | **Import keys** | Revoke when the import is done. |
+| **Management tokens** (`oc_mgmt_…`) | Create a new token with the same scopes (panel: *Tokens* for a workspace token, *Instance administration* for an instance token; or `openconsentry token create`), put it where the job reads `OC_MGMT_TOKEN`, check it with `openconsentry whoami`, then revoke the old one in the panel or with `openconsentry token revoke --id ID`. Revoking is immediate. An instance token reaches only the workspaces it created, so a new instance token does not reach the old one's: before revoking an instance token, give the jobs that manage its workspaces workspace tokens (an instance administrator can create them on each workspace's *Tokens* page). A token can also revoke itself (`DELETE /api/v1/tokens/{its id}`). The list shows each token's last use. |
 | **OIDC client secret** | Create a new secret in your identity provider, update the file behind `OC_OIDC_CLIENT_SECRET_FILE`, and restart the instances. |
 | **Database passwords** | `ALTER ROLE oc_app PASSWORD '…'`, update the file behind `OC_DATABASE_URL_FILE`, and restart. Rotate the owner password separately; the server does not use it. |
 | **Panel sessions** | Changing a password, disabling an account or removing a member ends that account's sessions at once. |
