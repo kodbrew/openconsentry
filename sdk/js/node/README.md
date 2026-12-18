@@ -10,7 +10,9 @@ Server-side client for [OpenConsentry](https://github.com/kodbrew/openconsentry#
 npm install @openconsentry/node
 ```
 
-Node 20 or newer. No dependencies.
+Node 20 or newer (or another server runtime with `fetch`). No dependencies. The package is ESM only: use `import`, or `await import()` from CommonJS.
+
+It holds your secret key, so it runs on your server only: it throws when it finds itself in a browser. For browsers and apps, issue a client token with `createClientToken` and use `@openconsentry/react` or `@openconsentry/react-native`.
 
 ## Gate a step
 
@@ -21,14 +23,21 @@ const oc = new OpenConsentry({ baseUrl: 'https://consent.example.com', apiKey: p
 
 const res = await oc.checkGate('checkout', { customer: user.id, language: 'tr' }).catch(() => null)
 if (!isAllowed(res)) {
-  // Show res.pending (each has title, body_html, version_id, sha256), or block.
+  // A failed check (null) blocks; never let it pass.
+  if (!res) return blockCheckout()
+  // Show res.pending (each has title, body_html, version_id, sha256) and wait for the customer.
+  return showDocuments(res.pending)
 }
-
-// After the customer accepted what you showed:
-await oc.record({ customer: user.id, gate: 'checkout', decisions: res.pending.map(accepting), ip, user_agent })
+// Allowed: continue.
 ```
 
-`isAllowed` is true only for an explicit `allow`. Errors, timeouts and `null` count as not allowed. Keep it that way: never let a failed check pass.
+When the customer accepted what you showed, record exactly those documents, in the request that handles their answer:
+
+```ts
+await oc.record({ customer: user.id, gate: 'checkout', decisions: shown.map(accepting), ip, user_agent })
+```
+
+`isAllowed` is true only for an explicit `allow`. Errors, timeouts and `null` count as not allowed. Keep it that way: never let a failed check pass. It narrows the type, so after `if (!isAllowed(res))` TypeScript still makes you handle `null` before reading `res.pending`.
 
 ## Calls
 
@@ -45,7 +54,7 @@ await oc.record({ customer: user.id, gate: 'checkout', decisions: res.pending.ma
 | `documents(lang?)` / `document(key, lang?)` / `documentVersion(key, n, lang?)` | Published texts |
 | `importEvents({ system, events })` | Bring in decisions from a previous system (needs an import key) |
 
-Failures throw `OpenConsentryError`, with `status`, `code`, `message` and `details`; `code` matches the [API error codes](https://kodbrew.github.io/openconsentry/api#errors).
+Failures throw `OpenConsentryError`, with `status`, `code`, `message` and `details`; `code` matches the [API error codes](https://kodbrew.github.io/openconsentry/api#errors). Without an answer `status` is 0 and `code` is `network`, `timeout` or `bad_response` (a 2xx body that is not JSON); the cause is in `cause`. A redirect is never followed, so the key never goes to another URL: it is an error with the 3xx status and code `redirect`.
 
 Documents carry `category` (`consent`, `contract` or `notice`; constants in `DocumentCategory`, and none counts as consent) and `public_url` (the public page, or `null`).
 
@@ -70,23 +79,14 @@ See the [clickwrap guide](https://kodbrew.github.io/openconsentry/integrate/clic
 
 ## Timeouts
 
-Each attempt times out after `timeoutMs` (default 5000). A dropped connection, a timeout or a 502/503/504 is retried once with the same idempotency key; a 4xx is never retried. Keep the timeout short: a gate check sits on your user's path.
+Each attempt times out after `timeoutMs` (default 5000). A dropped connection, a timeout or a 502/503/504 is retried once with the same idempotency key; a 4xx, a redirect and a body that is not JSON are never retried. Keep the timeout short: a gate check sits on your user's path.
 
-## Unreleased
+- `eraseCustomer`: when the first attempt got no answer and the retry gets `404 not_found`, the first one erased the customer, and the call resolves.
+- `importEvents`: a batch of up to 1000 events may take longer than `timeoutMs`. Send smaller batches, or use a second client with a longer `timeoutMs` for imports. A retry while the server is still importing the same batch answers `409 import_in_progress`; send it again later.
 
-Only additions.
+Requests carry `User-Agent: openconsentry-node/<version>`.
 
-- `presentation` takes `scrolled_documents` and `scroll_required`; they were dropped before.
-- `checkGate` results carry `theme` (`ServerTheme`, the workspace's appearance) and `require_scroll_to_end`.
-- Events carry `document_scrolled_to_end`, `scroll_required`, `import_system`, `import_ref`, `import_id`, `canonical`, `subject_hash`, `ip_hash`, `ua_hash`, `metadata_hash`, `network_erased_at`, `personal_erased_at`, `rendered_hash` and `values_hash`.
-
-## Changes in 0.2.0
-
-Only additions; code written for 0.1.x keeps working.
-
-- Documents carry `category` and `public_url`; `DocumentCategory` has the three values.
-- `record` takes an optional `presentation` (`explicit` or `clickwrap`). A clickwrap record with a consent document throws `ConsentRequiresExplicitError`.
-- Events from `customerEvents` that were recorded with a presentation carry `presentation_method`, `action_label`, `surface`, `document_opened` and `presentation_text`.
+Changes are in the [CHANGELOG](CHANGELOG.md).
 
 ## License
 
