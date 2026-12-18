@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"net/http"
 	"regexp"
 	"sort"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/kodbrew/openconsentry/internal/apperr"
 	"github.com/kodbrew/openconsentry/internal/htmlsafe"
+	"github.com/kodbrew/openconsentry/internal/placeholder"
 )
 
 var keyRe = regexp.MustCompile(`^[a-z0-9]([a-z0-9_-]{0,62}[a-z0-9])?$`)
@@ -123,11 +125,15 @@ type Version struct {
 	// Backdated is true when the version took effect earlier than it was
 	// published (beyond BackdateGrace): a text an earlier system showed.
 	Backdated bool `json:"backdated"`
+	// Placeholders declares the {{name}} placeholders of the version's
+	// texts; nil (left out of JSON) when it has none.
+	Placeholders *placeholder.Declaration `json:"placeholders,omitempty"`
 }
 
 const versionCols = `v.id, v.document_id, v.number, v.status, v.change_summary, v.revision, v.effective_at,
 	v.published_at, coalesce(pu.email, 'token: ' || pt.name, ''), coalesce(uu.email, 'token: ' || ut.name, ''), v.created_at, v.updated_at,
-	coalesce((SELECT array_agg(language ORDER BY language) FROM version_contents c WHERE c.version_id = v.id), '{}')`
+	coalesce((SELECT array_agg(language ORDER BY language) FROM version_contents c WHERE c.version_id = v.id), '{}'),
+	v.placeholders`
 
 const versionFrom = ` FROM document_versions v
 	LEFT JOIN users pu ON pu.id = v.published_by
@@ -137,10 +143,34 @@ const versionFrom = ` FROM document_versions v
 
 func scanVersion(r pgx.Row) (Version, error) {
 	var v Version
+	var ph []byte
 	err := r.Scan(&v.ID, &v.DocumentID, &v.Number, &v.Status, &v.ChangeSummary, &v.Revision, &v.EffectiveAt,
-		&v.PublishedAt, &v.PublishedBy, &v.UpdatedBy, &v.CreatedAt, &v.UpdatedAt, &v.Languages)
+		&v.PublishedAt, &v.PublishedBy, &v.UpdatedBy, &v.CreatedAt, &v.UpdatedAt, &v.Languages, &ph)
 	v.Backdated = IsBackdated(v.EffectiveAt, v.PublishedAt)
+	if err == nil {
+		v.Placeholders, err = decodePlaceholders(ph)
+	}
 	return v, err
+}
+
+// decodePlaceholders reads a stored declaration; {} (none) is nil.
+func decodePlaceholders(b []byte) (*placeholder.Declaration, error) {
+	var d placeholder.Declaration
+	if err := json.Unmarshal(b, &d); err != nil {
+		return nil, err
+	}
+	if d.Empty() {
+		return nil, nil
+	}
+	return &d, nil
+}
+
+// encodePlaceholders is the stored form of a declaration: {} for none.
+func encodePlaceholders(d *placeholder.Declaration) ([]byte, error) {
+	if d.Empty() {
+		return []byte("{}"), nil
+	}
+	return json.Marshal(d)
 }
 
 // Content is one language of a version.
@@ -541,6 +571,11 @@ func (s *Store) OpenDraft(ctx context.Context, q Q, workspaceID, documentID uuid
 			SELECT $1, language, title, body_html FROM version_contents WHERE version_id = $2`, vid, vs[0].ID); err != nil {
 			return Version{}, false, err
 		}
+		// The new draft starts with the placeholders of the version it copies.
+		if _, err := q.Exec(ctx, `UPDATE document_versions SET placeholders = (SELECT placeholders FROM document_versions
+			WHERE id = $2) WHERE id = $1`, vid, vs[0].ID); err != nil {
+			return Version{}, false, err
+		}
 	}
 	v, err := s.VersionByID(ctx, q, documentID, vid)
 	return v, err == nil, err
@@ -562,6 +597,9 @@ type DraftInput struct {
 	Revision      int       `json:"revision"`
 	ChangeSummary string    `json:"change_summary"`
 	Contents      []Content `json:"contents"`
+	// Placeholders replaces the draft's declaration. Absent (or null) keeps
+	// it; {"format_version": 1, "items": []} removes every placeholder.
+	Placeholders *placeholder.Declaration `json:"placeholders,omitempty"`
 }
 
 // SaveDraft replaces the draft contents if the revision matches.
@@ -571,12 +609,26 @@ func (s *Store) SaveDraft(ctx context.Context, q Q, ws Workspace, documentID uui
 	}
 	var vid uuid.UUID
 	var rev int
-	err := q.QueryRow(ctx, `SELECT id, revision FROM document_versions WHERE document_id = $1 AND status = 'draft'`, documentID).Scan(&vid, &rev)
+	var curPH []byte
+	err := q.QueryRow(ctx, `SELECT id, revision, placeholders FROM document_versions WHERE document_id = $1 AND status = 'draft'`,
+		documentID).Scan(&vid, &rev, &curPH)
 	if err != nil {
 		return Version{}, notFound(err, "draft")
 	}
 	if in.Revision != rev {
 		return Version{}, apperr.Conflict("stale_revision", "the draft was changed by someone else; reload it").With("revision", rev)
+	}
+	decl := in.Placeholders
+	if decl != nil {
+		if err := decl.Normalize(); err != nil {
+			return Version{}, err
+		}
+	} else if decl, err = decodePlaceholders(curPH); err != nil {
+		return Version{}, err
+	}
+	ph, err := encodePlaceholders(decl)
+	if err != nil {
+		return Version{}, err
 	}
 	if len(strings.TrimSpace(in.ChangeSummary)) > 1000 {
 		return Version{}, apperr.Invalid("change summary is too long")
@@ -609,14 +661,17 @@ func (s *Store) SaveDraft(ctx context.Context, q Q, ws Workspace, documentID uui
 		if len(body) > 2_000_000 {
 			return Version{}, apperr.Invalid("document text is too long")
 		}
+		if _, err := placeholder.Check(decl, c.Language, c.Title, body); err != nil {
+			return Version{}, err
+		}
 		if _, err := q.Exec(ctx, `INSERT INTO version_contents (version_id, language, title, body_html) VALUES ($1, $2, $3, $4)`,
 			vid, c.Language, c.Title, body); err != nil {
 			return Version{}, err
 		}
 	}
 	if _, err := q.Exec(ctx, `UPDATE document_versions SET revision = revision + 1, change_summary = $2,
-		updated_by = $3, updated_by_token = $4, updated_at = now() WHERE id = $1`,
-		vid, strings.TrimSpace(in.ChangeSummary), by.user(), by.token()); err != nil {
+		updated_by = $3, updated_by_token = $4, updated_at = now(), placeholders = $5 WHERE id = $1`,
+		vid, strings.TrimSpace(in.ChangeSummary), by.user(), by.token(), ph); err != nil {
 		return Version{}, err
 	}
 	return s.VersionByID(ctx, q, documentID, vid)
@@ -687,8 +742,14 @@ func (s *Store) PublishDraft(ctx context.Context, q Q, ws Workspace, documentID 
 	}
 	var vid uuid.UUID
 	var rev int
-	if err := q.QueryRow(ctx, `SELECT id, revision FROM document_versions WHERE document_id = $1 AND status = 'draft'`, documentID).Scan(&vid, &rev); err != nil {
+	var ph []byte
+	if err := q.QueryRow(ctx, `SELECT id, revision, placeholders FROM document_versions WHERE document_id = $1 AND status = 'draft'`,
+		documentID).Scan(&vid, &rev, &ph); err != nil {
 		return Version{}, notFound(err, "draft")
+	}
+	decl, err := decodePlaceholders(ph)
+	if err != nil {
+		return Version{}, err
 	}
 	if in.Revision != rev {
 		return Version{}, apperr.Conflict("stale_revision", "the draft was changed after you reviewed it; review it again").With("revision", rev)
@@ -765,6 +826,16 @@ func (s *Store) PublishDraft(ctx context.Context, q Q, ws Workspace, documentID 
 	contents, err := s.Contents(ctx, q, vid)
 	if err != nil {
 		return Version{}, err
+	}
+	// Every language uses exactly the declared placeholders, well formed.
+	for _, c := range contents {
+		used, err := placeholder.Check(decl, c.Language, c.Title, c.BodyHTML)
+		if err != nil {
+			return Version{}, err
+		}
+		if err := placeholder.CheckLanguage(decl, c.Language, used); err != nil {
+			return Version{}, err
+		}
 	}
 	hasDefault := false
 	for _, c := range contents {

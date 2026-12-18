@@ -27,8 +27,7 @@ evidence of what each user accepted.
   roles, or any OIDC provider (Authentik, Keycloak, Google, …). No dependency on
   a particular company's infrastructure.
 
-Non-goals for 1.0: cookie banners and tag management, per-transaction document
-templates, e-signatures, billing.
+Non-goals for 1.0: cookie banners and tag management, e-signatures, billing.
 
 ## 2. Concepts
 

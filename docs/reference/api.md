@@ -24,7 +24,7 @@ Live and test data are fully separate: customers, decisions and the evidence cha
 
 | Status | Typical codes |
 |---|---|
-| 400 | `invalid_request` |
+| 400 | `invalid_request`, `render_required` (a version with [placeholders](../system/documents.md#placeholders) needs a server render; see [Recording decisions](#recording-decisions)) |
 | 401 | `unauthorized` |
 | 403 | `forbidden` (origin not allowed, wrong token type) |
 | 404 | `not_found` |
@@ -128,6 +128,7 @@ With nothing set it is `{}`. The SDKs merge it token by token: a value set in th
 
 - `version_id` and `sha256` must be the values the customer was shown. If either no longer matches, the server answers 409 `version_mismatch`.
 - `action` is `accept` or `decline`.
+- A document whose version in effect has [placeholders](../system/documents.md#placeholders) cannot be recorded this way: the server answers 400 `render_required` (with `details.document`), because the evidence must hold the text as it was filled in. Recording such documents comes with server rendering in a later release. The same applies to [imported](#importing-past-decisions) decisions.
 - `gate` is optional. When given, the gate must exist (404 otherwise) and every document must belong to it (400 `invalid_request` otherwise).
 - `user_agent` is kept to its first 512 characters and `ip` to 64; bytes that are not valid UTF-8 are replaced.
 - `idempotency_key` is required, at most 200 characters, and scoped to the customer:
@@ -213,7 +214,9 @@ Each event has:
 | `GET /v1/documents/{key}/versions/{n}?language=tr` | A specific published version |
 | `GET /v1/client/documents/{key}?version=&language=` | For a client token: a document to show in the app's own reader |
 
-The text comes in the requested language when the version has it, otherwise in the workspace default. Every document response has `category` and `public_url`.
+::: v-pre
+The text comes in the requested language when the version has it, otherwise in the workspace default. Every document response has `category` and `public_url`. A version with [placeholders](../system/documents.md#placeholders) also has `placeholders`, its declaration, and its `body_html` is the template with `{{name}}` in it, not a text to show; documents without placeholders have no `placeholders` field.
+:::
 
 `GET /v1/client/documents/{key}` returns the version in effect, or with `version=n` that version, as a [gate check's](#gates) document, plus every version that has taken effect, newest first:
 

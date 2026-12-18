@@ -56,6 +56,98 @@ When a draft is saved, its HTML is cleaned to a fixed set of tags:
 
 Scripts, styles, images, iframes, event handlers and anything else are removed. That makes it safe for the SDKs to show the text as HTML, in a page or in a mobile WebView.
 
+## Placeholders
+
+::: v-pre
+A version's text can contain placeholders such as `{{price}}`, for a text whose details change per transaction: a sales contract with the product, the price and the billing period. The server alone fills them in. Placeholders are new: the server checks and stores them, and recording a decision about a version with placeholders is refused (`400 render_required`) until server rendering arrives in a later release.
+
+### The declaration
+
+Each version declares its placeholders in `placeholders`. The declaration is saved with the draft (`PUT …/documents/{id}/draft`) and freezes when the version is published; a new draft starts with the declaration of the version it copies. A save without `placeholders` keeps the draft's declaration, and `{"format_version": 1, "items": []}` removes every placeholder.
+
+```json
+{
+  "format_version": 1,
+  "items": [
+    { "name": "price", "type": "money", "required": true, "currencies": ["TRY"],
+      "example": { "minor": 149000, "currency": "TRY" } },
+    { "name": "period", "type": "enum", "required": true, "options": [
+      { "key": "month_3", "labels": { "tr": "her 3 ayda bir", "en": "every 3 months" } } ] },
+    { "name": "buyer_name", "type": "text", "personal": true, "max_length": 120 }
+  ]
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `format_version` | `1`, the formatting rules below. They never change; a new rule gets a new format version. |
+| `items` | At most 30 placeholders. |
+| `name` | A lowercase letter, then up to 39 lowercase letters, digits or underscores. Unique in the version. |
+| `type` | `text`, `integer`, `money`, `date` or `enum`. |
+| `required` | A required value must be sent. An optional value that is left out, `null` or (for text) `""` is filled in as an empty string. |
+| `personal` | The value is personal data, such as a buyer's name. |
+| `example` | Optional. A value of the placeholder's type, for previews; it must be valid like a real value. |
+| `max_length` | Text only: 1 to 1000 characters, 200 when left out. |
+| `currencies` | Money only: 1 to 20 ISO 4217 codes a value may use. |
+| `display` | Money: `standard`. Date: `long` (the default) or `iso`. |
+| `options` | Enum only: 1 to 50 options, each a `key` (lowercase letters, digits and underscores, up to 40) and `labels`, the text shown per language (`en`, `tr`). |
+
+Answers fill in the defaults, so the stored declaration says everything the formatting depends on. A declaration that breaks these rules is refused with `400 placeholder_declaration_invalid`; `details.field` points at the field (`items[0].currencies[1]`) and `details.name` names the placeholder.
+
+### Values and how they are written
+
+Values are sent when a text is rendered on the server (the render request comes in a later release). They do not depend on the language; how they are written does.
+
+| Type | Value sent | Turkish | English |
+|---|---|---|---|
+| `text` | A string | as sent | as sent |
+| `integer` | A JSON integer, at most 2^53 either way | `1.490` | `1,490` |
+| `money` | `{"minor": 149000, "currency": "TRY"}`, not negative | `1.490,00 TL` | `TRY 1,490.00` |
+| `date` | `"2026-12-10"` | `10 Aralık 2026` (`iso`: `2026-12-10`) | `10 December 2026` (`iso`: `2026-12-10`) |
+| `enum` | An option's `key` | its `tr` label | its `en` label |
+
+- Money uses the currency's minor units: two decimals for most, none for JPY, three for BHD and KWD. Turkish texts write TRY as `TL` and other currencies by their code after the amount.
+- Text may not contain control characters (C0, C1, U+2028, U+2029), invisible format characters (Unicode category Cf: bidirectional controls such as U+202E, zero-width characters, the soft hyphen, U+FEFF) or U+FFFD (also what an unpaired surrogate escape such as `\ud800` turns into), and may not start or end with a space. It is not normalized. Enum labels in the declaration follow the same rules.
+- Values are formatted in English and Turkish only, so a version with placeholders can have only those languages.
+- Every value is HTML-escaped before it goes into the text, and the text is filled in one pass from left to right: a value that contains markup or `{{name}}` appears as plain text.
+
+The values of one render are a JSON object of at most 4 KB. All problems are reported in one answer, with status 400 and the first applicable code:
+
+| Code | When |
+|---|---|
+| `placeholder_missing` | A required value is missing. |
+| `placeholder_unknown` | A key is not a declared placeholder. |
+| `placeholder_invalid` | A value does not fit its type: the wrong JSON type, a control, format or replacement character, surrounding spaces, too long, out of range, a currency not in the list, an impossible date, an unknown option, or a key sent twice (also inside a money object). |
+
+`details` carries `missing` (names), `unknown` (keys), `invalid` (`{name, reason}` objects) and `name`, the first offending name of the reported code. The reasons are `empty`, `not_text`, `control_character`, `format_character`, `replacement_character`, `surrounding_space`, `too_long`, `not_integer`, `out_of_range`, `not_money`, `currency_not_allowed`, `not_date`, `not_option` and `duplicate_key`.
+
+A filled-in text is at most 4 MiB; a larger one is refused with `400 render_too_large` before it is built. An enum value is never rendered as an empty string for want of a label: an option without a label in the requested language is refused (`400 invalid_request`).
+
+### Writing them in the text
+
+A placeholder is written `{{name}}` in the text itself. In a version that declares placeholders, the rules are checked on the cleaned HTML when the draft is saved and again when it is published, and a break is refused with `422 placeholder_malformed`; `details` has `reason`, `language` and, when there is one, `name`:
+
+| Reason | Example |
+|---|---|
+| `undeclared` | `{{total}}` without a `total` in the declaration |
+| `bad_name` | `{{ price }}`, `{{Price}}` |
+| `unclosed`, `unopened` | `{{price` or `price}}` |
+| `split` | `{{pro<b>duct</b>}}`: formatting inside a placeholder |
+| `in_attribute` | a placeholder in a link's address |
+| `in_title` | a placeholder in the title |
+| `too_many` | more than 200 placeholders in one language's text, repeats included |
+
+In such a version there is no way to write a literal `{{` or `}}`. A version without a declaration is never filled in, so its texts are not checked: braces there are plain text, as before.
+
+When the draft is published, every language must use every declared placeholder, be English or Turkish, and have a label for every enum option. Otherwise publishing is refused with `422 placeholder_language_mismatch` (`reason` is `missing`, `unsupported_language` or `missing_label`; `missing` lists the names a language lacks).
+
+Machine translation keeps placeholders: each one is sent as a marker the provider leaves alone and put back in the answer. A provider that still breaks one is caught by the check above.
+
+### In the API
+
+`GET /v1/documents/{key}`, `GET /v1/client/documents/{key}` and the documents of a gate check carry `placeholders` for a version that has them. `body_html` is then the template with its `{{name}}` placeholders, not a text to show to a customer. The fingerprint is that of the template.
+:::
+
 ## The fingerprint
 
 When a version is published, each language's text gets a SHA-256 fingerprint of its exact bytes. A gate check returns that fingerprint with the text. A decision must send it back, so the evidence states precisely which bytes the customer saw, and anyone can re-check it later from an export.

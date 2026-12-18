@@ -852,6 +852,10 @@ paths:
       description: |
         `revision` is the draft's current revision; a stale one answers
         409 stale_revision. Bodies up to 4 MiB are accepted from tokens here.
+        `placeholders` replaces the draft's declaration (left out, it is
+        kept). Every `{{name}}` in a text must be declared and well formed
+        (422 placeholder_malformed); a bad declaration answers 400
+        placeholder_declaration_invalid.
       tags: [Documents]
       security: [{mgmtToken: []}, {cookieSession: []}]
       x-oc-scope: documents:write
@@ -872,6 +876,7 @@ paths:
         '404': {$ref: '#/components/responses/NotFound'}
         '409': {$ref: '#/components/responses/Conflict'}
         '413': {$ref: '#/components/responses/TooLarge'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
         '429': {$ref: '#/components/responses/RateLimited'}
     delete:
       operationId: discardDraft
@@ -897,7 +902,10 @@ paths:
       summary: Publish the draft
       description: |
         Publishes now, or schedules the version when `effective_at` is in the
-        future. An `effective_at` in the past backdates it.
+        future. An `effective_at` in the past backdates it. With placeholders,
+        every language must use exactly the declared ones
+        (422 placeholder_language_mismatch); the declaration freezes with the
+        version.
       tags: [Documents]
       security: [{mgmtToken: []}, {cookieSession: []}]
       x-oc-scope: documents:publish
@@ -930,6 +938,7 @@ paths:
         '404': {$ref: '#/components/responses/NotFound'}
         '409': {$ref: '#/components/responses/Conflict'}
         '413': {$ref: '#/components/responses/TooLarge'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
         '429': {$ref: '#/components/responses/RateLimited'}
 
   /api/v1/workspaces/{ws}/documents/{id}/translate:
@@ -938,7 +947,8 @@ paths:
       summary: Machine-translate a title and text
       description: |
         Translates the posted title and HTML from one workspace language into
-        another. It saves nothing. Needs machine translation allowed for the
+        another. It saves nothing. `{{name}}` placeholders are sent as
+        markers the provider leaves alone and come back unchanged. Needs machine translation allowed for the
         workspace (403 translation_disabled) and a configured provider
         (409 translation_not_configured).
       tags: [Documents]
@@ -1930,7 +1940,10 @@ components:
                 type: [array, 'null']
                 items: {$ref: '#/components/schemas/Content'}
     BadRequest:
-      description: The request is invalid (invalid_request, unsupported_media_type, effective_at_out_of_range, …).
+      description: |
+        The request is invalid (invalid_request, unsupported_media_type,
+        effective_at_out_of_range, placeholder_declaration_invalid with
+        `details.field`, …).
       content:
         application/json:
           schema: {$ref: '#/components/schemas/Error'}
@@ -1961,6 +1974,18 @@ components:
         key_taken, stale_revision, document_archived, idempotency_mismatch,
         idempotency_result_unknown, secret_not_replayable (`details.id` names
         what was created), and others.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    Unprocessable:
+      description: |
+        A text breaks the placeholder rules. placeholder_malformed: an
+        undeclared, unclosed, unopened or split `{{name}}`, one in a tag, an
+        attribute or the title, or more than 200 in one text. Texts of a
+        version without a declaration are not checked. placeholder_language_mismatch (publishing):
+        a language does not use every declared placeholder, is not a language
+        placeholders are formatted in (en, tr), or lacks an enum label.
+        `details` carry `reason`, `language` and, when there is one, `name`.
       content:
         application/json:
           schema: {$ref: '#/components/schemas/Error'}
@@ -2283,6 +2308,9 @@ components:
           type: [array, 'null']
           items: {type: string}
         backdated: {type: boolean}
+        placeholders:
+          $ref: '#/components/schemas/PlaceholderDeclaration'
+          description: The version's placeholders; left out when it has none.
 
     VersionStats:
       type: object
@@ -2313,6 +2341,86 @@ components:
         contents:
           type: array
           items: {$ref: '#/components/schemas/Content'}
+        placeholders:
+          description: |
+            Replaces the draft's declaration. Left out or null, the
+            declaration is kept; `{"format_version": 1, "items": []}`
+            removes every placeholder.
+          oneOf:
+            - {$ref: '#/components/schemas/PlaceholderDeclaration'}
+            - {type: 'null'}
+
+    PlaceholderDeclaration:
+      type: object
+      additionalProperties: false
+      description: |
+        The `{{name}}` placeholders of a version's texts. It is saved with the
+        draft and freezes when the version is published. Answers fill in the
+        defaults (`max_length`, `display`).
+      required: [format_version, items]
+      properties:
+        format_version:
+          type: integer
+          const: 1
+          description: The formatting rules values are written with; they never change within a version.
+        items:
+          type: array
+          maxItems: 30
+          items: {$ref: '#/components/schemas/PlaceholderItem'}
+
+    PlaceholderItem:
+      type: object
+      additionalProperties: false
+      required: [name, type]
+      properties:
+        name:
+          type: string
+          pattern: '^[a-z][a-z0-9_]{0,39}$'
+        type:
+          type: string
+          enum: [text, integer, money, date, enum]
+        required:
+          type: boolean
+          description: A required value must be sent; an optional one left out renders as an empty string.
+        personal:
+          type: boolean
+          description: The value is personal data, such as a buyer's name.
+        example:
+          description: A value of the placeholder's type, for previews; it is validated like a value.
+        max_length:
+          type: integer
+          minimum: 1
+          maximum: 1000
+          description: Text only, in characters; 200 when left out.
+        currencies:
+          type: array
+          minItems: 1
+          maxItems: 20
+          items: {type: string}
+          description: Money only. ISO 4217 codes a value may use.
+        display:
+          type: string
+          enum: [standard, long, iso]
+          description: Money is standard; a date is long (10 December 2026, the default) or iso (2026-12-10).
+        options:
+          type: array
+          minItems: 1
+          maxItems: 50
+          description: Enum only.
+          items: {$ref: '#/components/schemas/PlaceholderOption'}
+
+    PlaceholderOption:
+      type: object
+      additionalProperties: false
+      required: [key, labels]
+      properties:
+        key:
+          type: string
+          pattern: '^[a-z0-9][a-z0-9_]{0,39}$'
+        labels:
+          type: object
+          description: The label shown per language (en, tr).
+          additionalProperties: {type: string}
 
     Gate:
       type: object
@@ -2380,6 +2488,9 @@ components:
         sha256: {type: string}
         accepted_version: {type: integer}
         public_url: {type: [string, 'null']}
+        placeholders:
+          $ref: '#/components/schemas/PlaceholderDeclaration'
+          description: Left out when the version has none; `body_html` is then the template.
 
     GateResult:
       type: object
