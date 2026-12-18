@@ -1,5 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { post } from '@/lib/api'
+import { hasPlaceholders, isPlaceholderError, mapServerError, type Declaration, type PhError } from '@/lib/placeholders'
+import { PhMessage, PreviewSamples } from '@/components/doc/variables'
 import { useWsApi } from '@/lib/ws'
 import { useI18n } from '@/i18n'
 import { useWorkspace } from '@/lib/session'
@@ -9,10 +11,14 @@ import { GatePreview } from '@/components/gate-preview'
 
 type Frame = 'gate' | 'page'
 
+/** The panel-only route that fills a text with its examples (internal/panel/placeholders.go). */
+export const placeholderPreviewPath = (slug: string) => `/api/panel/workspaces/${encodeURIComponent(slug)}/placeholder-preview`
+
 /**
  * The text as a customer will see it: inside the SDK's consent box, or as a
  * plain page. Draft text is cleaned by the server first, exactly as it will be
- * stored, so what you see here is what gets published.
+ * stored, so what you see here is what gets published. A text with variables
+ * is filled in by the server with the declaration's example values.
  */
 export function CustomerPreview({
   title,
@@ -23,6 +29,7 @@ export function CustomerPreview({
   optional,
   sanitize,
   controls,
+  placeholders,
 }: {
   title: string
   html: string
@@ -35,46 +42,72 @@ export function CustomerPreview({
   sanitize: boolean
   /** Shown at the start of the toolbar row (the language tabs). */
   controls?: ReactNode
+  /** The version's variables: the text is shown filled in with their examples. */
+  placeholders?: Declaration | null
 }) {
   const { t } = useI18n()
   const api = useWsApi()
   const { ws } = useWorkspace()
   const [frame, setFrame] = useState<Frame>('gate')
   const [mode, setMode] = useState<ThemeMode>('light')
-  const [clean, setClean] = useState<string | null>(sanitize ? null : html)
+  const filled = hasPlaceholders(placeholders)
+  const fetching = sanitize || filled
+  const [clean, setClean] = useState<string | null>(fetching ? null : html)
   const [failed, setFailed] = useState(false)
+  const [phError, setPhError] = useState<PhError | null>(null)
+  /** Each example as the server wrote it into the text. */
+  const [values, setValues] = useState<Record<string, string> | null>(null)
+  const declKey = filled ? JSON.stringify(placeholders) : ''
 
   useEffect(() => {
-    if (!sanitize) {
+    if (!fetching) {
       setClean(html)
       setFailed(false)
+      setPhError(null)
       return
     }
     let live = true
     const h = setTimeout(() => {
-      // Only the server's cleaned HTML is ever rendered: if cleaning fails,
-      // the preview says so instead of showing the raw draft.
-      post<{ body_html: string }>(api.path('/preview'), { body_html: html })
+      // Only the server's cleaned (and, with variables, filled-in) HTML is
+      // ever rendered: if that fails, the preview says so instead of showing
+      // the raw draft.
+      const req = filled
+        ? post<{ body_html: string; values?: Record<string, string> }>(placeholderPreviewPath(api.slug), {
+            language,
+            title,
+            body_html: html,
+            placeholders,
+          })
+        : post<{ body_html: string; values?: Record<string, string> }>(api.path('/preview'), { body_html: html })
+      req
         .then((r) => {
           if (!live) return
           setClean(r.body_html)
+          setValues(r.values ?? null)
           setFailed(false)
+          setPhError(null)
         })
-        .catch(() => {
+        .catch((e) => {
           if (!live) return
           setClean(null)
+          setValues(null)
           setFailed(true)
+          setPhError(isPlaceholderError(e) ? (mapServerError(e, [])?.error ?? null) : null)
         })
     }, clean === null ? 0 : 250)
     return () => {
       live = false
       clearTimeout(h)
     }
-  }, [html, sanitize, api.slug])
+  }, [html, title, language, declKey, fetching, api.slug])
 
   const body = clean ?? ''
   const waiting = clean === null && !failed
-  const failure = <p className="text-[14px] text-rose">{t('doc.previewFailed')}</p>
+  const failure = (
+    <p className="text-[14px] text-rose" role="alert">
+      {phError ? <PhMessage error={phError} /> : t('doc.previewFailed')}
+    </p>
+  )
 
   return (
     <div className="space-y-4">
@@ -102,6 +135,7 @@ export function CustomerPreview({
         </span>
       </div>
       <p className="text-[12.5px] text-muted">{frame === 'gate' ? t('doc.previewGateHint') : t('doc.previewPageHint')}</p>
+      {filled && !failed && <PreviewSamples declaration={placeholders} language={language} values={values} />}
 
       <div className="rounded-lg border border-dashed border-rule-strong bg-wash/50 px-3 py-8 sm:px-8">
         {frame === 'gate' ? (

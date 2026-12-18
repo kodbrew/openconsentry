@@ -110,6 +110,13 @@ func TestNormalizeRefuses(t *testing.T) {
 		{item(`{"name":"a","type":"money","currencies":["TRY"],"example":{"minor":1,"currency":"USD"}}`), "items[0].example"},
 		{item(`{"name":"a","type":"date","example":"2026-02-30"}`), "items[0].example"},
 		{item(`{"name":"a","type":"enum","options":[{"key":"x","labels":{"en":"X"}}],"example":"y"}`), "items[0].example"},
+		// Labels of a placeholder: en and tr, up to 60 characters of plain text.
+		{item(`{"name":"a","type":"integer","labels":{"de":"Preis"}}`), "items[0].labels"},
+		{item(`{"name":"a","type":"integer","labels":{"en":"` + strings.Repeat("x", MaxItemLabelLength+1) + `"}}`), "items[0].labels.en"},
+		{item(`{"name":"a","type":"integer","labels":{"tr":"Fiyat\u0007"}}`), "items[0].labels.tr"},
+		{item(`{"name":"a","type":"integer","labels":{"tr":"Fi\u200byat"}}`), "items[0].labels.tr"},
+		{item(`{"name":"a","type":"integer","labels":{"en":""}}`), "items[0].labels.en"},
+		{item(`{"name":"a","type":"integer","labels":{"en":"Price {{a}}"}}`), "items[0].labels.en"},
 	} {
 		var d Declaration
 		if err := json.Unmarshal([]byte(c.in), &d); err != nil {
@@ -469,5 +476,108 @@ func TestRenderValuesCanonical(t *testing.T) {
 		if _, err := CanonicalValues([]byte(bad)); err == nil {
 			t.Errorf("%s: accepted", bad)
 		}
+	}
+}
+
+func TestLabels(t *testing.T) {
+	d := &Declaration{FormatVersion: 1, Items: []Item{{Name: "price", Type: TypeInteger}, {Name: "period", Type: TypeText}}}
+	for _, c := range []struct{ in, want string }{
+		{`<p>{{price}}, <b>{{period}}</b> {{price}}</p>`,
+			`<p><span class="oc-ph">[price]</span>, <b><span class="oc-ph">[period]</span></b> <span class="oc-ph">[price]</span></p>`},
+		// A label is never scanned again, and what is not a name stays as it is.
+		{`<p>{{a}}{{price}}}</p>`, `<p><span class="oc-ph">[a]</span><span class="oc-ph">[price]</span>}</p>`},
+		{`<p>{{ x }} {{price}}</p>`, `<p>{{ x }} <span class="oc-ph">[price]</span></p>`},
+		{`<p>{{price</p>`, `<p>{{price</p>`},
+		{`<p>no tokens</p>`, `<p>no tokens</p>`},
+	} {
+		if got := Labels(d, c.in, "en"); got != c.want {
+			t.Errorf("Labels(%s)\n got %s\nwant %s", c.in, got, c.want)
+		}
+	}
+	// Without a declaration, braces are plain text.
+	if got := Labels(nil, `<p>{{price}}</p>`, "en"); got != `<p>{{price}}</p>` {
+		t.Errorf("no declaration: %s", got)
+	}
+	if got := Labels(&Declaration{FormatVersion: 1}, `<p>{{price}}</p>`, "en"); got != `<p>{{price}}</p>` {
+		t.Errorf("empty declaration: %s", got)
+	}
+}
+
+func TestLabelsUseTheLabelOfTheLanguage(t *testing.T) {
+	d := decl(t, `{"format_version":1,"items":[
+		{"name":"buyer","type":"text","labels":{"tr":"Alıcı adı","en":"Buyer <name> & {price}"}},
+		{"name":"price","type":"integer","labels":{"tr":"Fiyat"}}]}`)
+	body := `<p>{{buyer}} pays {{price}}.</p>`
+	for lang, want := range map[string]string{
+		"tr": `<p><span class="oc-ph">[Alıcı adı]</span> pays <span class="oc-ph">[Fiyat]</span>.</p>`,
+		// Escaped, and the name when the language has no label.
+		"en": `<p><span class="oc-ph">[Buyer &lt;name&gt; &amp; {price}]</span> pays <span class="oc-ph">[price]</span>.</p>`,
+		"de": `<p><span class="oc-ph">[buyer]</span> pays <span class="oc-ph">[price]</span>.</p>`,
+	} {
+		if got := Labels(d, body, lang); got != want {
+			t.Errorf("%s:\n got %s\nwant %s", lang, got, want)
+		}
+	}
+}
+
+func TestLabelsAreOptional(t *testing.T) {
+	// A declaration from before labels, and one with an empty map, stay valid.
+	for _, s := range []string{
+		`{"format_version":1,"items":[{"name":"price","type":"integer"}]}`,
+		`{"format_version":1,"items":[{"name":"price","type":"integer","labels":{}}]}`,
+	} {
+		d := decl(t, s)
+		if got, _ := json.Marshal(d); strings.Contains(string(got), "labels") {
+			t.Errorf("%s normalized to %s", s, got)
+		}
+	}
+}
+
+func TestCheckLabelLanguages(t *testing.T) {
+	d := decl(t, `{"format_version":1,"items":[{"name":"price","type":"integer"},{"name":"buyer","type":"text","labels":{"tr":"Alıcı","en":"Buyer"}}]}`)
+	if err := d.CheckLabelLanguages([]string{"tr", "en"}); err != nil {
+		t.Fatal(err)
+	}
+	err := d.CheckLabelLanguages([]string{"tr"})
+	if code(err) != "placeholder_declaration_invalid" || details(err)["field"] != "items[1].labels" ||
+		details(err)["language"] != "en" || details(err)["name"] != "buyer" {
+		t.Errorf("got %v %v", err, details(err))
+	}
+	if err := (*Declaration)(nil).CheckLabelLanguages(nil); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestFormatted(t *testing.T) {
+	d := decl(t, sample)
+	values := []byte(`{"product":"Pro <b>","count":3,"price":{"currency":"TRY","minor":149000},"start":"2027-01-15",` +
+		`"start_iso":"2027-01-15","period":"month_3"}`)
+	got, err := Formatted(d, values, "tr")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := Render([]byte(`<p>{{price}}</p>`), d, values, "tr")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "<p>" + got["price"] + "</p>"; string(r.HTML) != want {
+		t.Errorf("Render gives %s, Formatted %s", r.HTML, want)
+	}
+	for name, want := range map[string]string{
+		"product": "Pro <b>", "count": "3", "start": "15 Ocak 2027", "start_iso": "2027-01-15",
+		"period": "her 3 ayda bir", "note": "", "plan": "",
+	} {
+		if got[name] != want {
+			t.Errorf("%s: got %q, want %q", name, got[name], want)
+		}
+	}
+	if _, err := Formatted(d, []byte(`{}`), "tr"); code(err) != "placeholder_missing" {
+		t.Errorf("missing: %v", err)
+	}
+	if _, err := Formatted(d, values, "de"); code(err) != "invalid_request" {
+		t.Errorf("de: %v", err)
+	}
+	if got, err := Formatted(nil, nil, "de"); err != nil || len(got) != 0 {
+		t.Errorf("no declaration: %v %v", got, err)
 	}
 }

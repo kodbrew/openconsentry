@@ -1,6 +1,7 @@
 // Package panel serves the administration panel: its JSON API (session and
 // account routes under /api/auth and /api/me, management routes under
-// /api/v1), the OIDC endpoints under /auth and the single-page application.
+// /api/v1, panel-only routes under /api/panel), the OIDC endpoints under
+// /auth and the single-page application.
 package panel
 
 import (
@@ -47,6 +48,7 @@ type Server struct {
 
 	limiter         *limiter
 	translateBudget *budget
+	previewBudget   *budget
 	tokens          *tokenLimits
 	hasUsers        atomic.Bool // a user exists (kept once seen, for the life of the process)
 	firstRunArmed   atomic.Bool // the users table was empty at start (StartFirstRun): the first-run window applies
@@ -83,6 +85,7 @@ func (s *Server) serve(h handler) http.HandlerFunc {
 func (s *Server) Routes(mux *http.ServeMux) {
 	s.limiter = newLimiter(10 * time.Minute)
 	s.translateBudget = newBudget(translateSpan, translatePerSpan, limiterMaxKeys)
+	s.previewBudget = newBudget(previewSpan, previewPerMinute, limiterMaxKeys)
 	s.tokens = newTokenLimits()
 
 	mux.HandleFunc("GET /api/auth/config", s.serve(s.authConfig))
@@ -99,6 +102,9 @@ func (s *Server) Routes(mux *http.ServeMux) {
 	mux.Handle("GET /api/me", u(s.me))
 	mux.Handle("PATCH /api/me", u(s.updateMe))
 	mux.Handle("POST /api/me/password", u(s.changePassword))
+
+	// Panel-only workspace routes: the session cookie only, outside the management API.
+	mux.Handle(PlaceholderPreviewPattern, s.panelOnly(s.workspace("viewer", s.placeholderPreview)))
 
 	// Workspaces, users and everything inside a workspace: see routes.go.
 	s.registerManagement(mux)

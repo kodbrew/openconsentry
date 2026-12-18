@@ -115,6 +115,10 @@
 .legal > * + * {
   margin-top: 0.85em;
 }
+/* A long word wraps instead of running past the text's edge on a phone. */
+.legal :is(h1, h2, h3, h4, p, li) {
+  overflow-wrap: break-word;
+}
 .legal h1 {
   font-size: 1.6em;
   line-height: 1.25;
@@ -126,6 +130,14 @@
   line-height: 1.3;
   font-weight: 600;
   margin-top: 1.5em;
+}
+@media (max-width: 639px) {
+  .legal h1 {
+    font-size: 1.4em;
+  }
+  .legal h2 {
+    font-size: 1.2em;
+  }
 }
 .legal h3,
 .legal h4 {
@@ -223,6 +235,60 @@
 }
 .ProseMirror table {
   table-layout: fixed;
+}
+
+/* A variable while editing: one atomic chip, stored as {{name}}. */
+.oc-chip {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.3em;
+  margin: 0 1px;
+  padding: 0 0.4em;
+  border: 1px solid color-mix(in srgb, var(--seal) 35%, transparent);
+  border-radius: 4px;
+  background: var(--seal-wash);
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 0.84em;
+  line-height: 1.5;
+  white-space: nowrap;
+  cursor: default;
+  user-select: none;
+}
+.oc-chip-brace {
+  color: var(--seal);
+  font-size: 0.9em;
+  letter-spacing: -0.08em;
+}
+.oc-chip.oc-chip-undeclared {
+  border-style: dashed;
+  border-color: var(--rose);
+  background: var(--rose-wash);
+}
+.oc-chip.oc-chip-undeclared .oc-chip-brace {
+  color: var(--rose);
+}
+/* A chip that shows its label: in the text's font, not the name's. */
+.oc-chip.oc-chip-label {
+  font-family: var(--font-sans);
+}
+.oc-chip.oc-chip-label .oc-chip-brace {
+  font-family: var(--font-mono);
+}
+.oc-chip.ProseMirror-selectednode {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
+/* A variable in a published text, as the public page shows it: [name]. */
+.oc-ph {
+  padding: 0 0.3em;
+  border-radius: 4px;
+  background: var(--wash);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: 0.88em;
+  white-space: nowrap;
 }
 .ProseMirror :is(th, td) > p {
   margin: 0;

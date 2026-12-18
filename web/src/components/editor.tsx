@@ -5,11 +5,13 @@ import { TableKit } from '@tiptap/extension-table'
 import { Popover as P } from 'radix-ui'
 import {
   Bold,
+  Braces,
   Columns3,
   Italic,
   Link2,
   List,
   ListOrdered,
+  Plus,
   Redo2,
   Rows3,
   Table2,
@@ -25,9 +27,11 @@ import { Input } from '@/components/ui/field'
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from '@/components/ui/menu'
 import { Select } from '@/components/ui/select'
 import { Tip } from '@/components/ui/misc'
+import type { PhItem } from '@/lib/placeholders'
+import { chipHTML, refreshChips, storedHTML, VARIABLE, variableNode, type DeclaredNames } from '@/components/variable-node'
 
-// Kept outside the component so the editor is not reconfigured on every render.
-const extensions = [
+// Built once per editor, so the editor is not reconfigured on every render.
+const baseExtensions = () => [
   StarterKit.configure({
     heading: { levels: [1, 2, 3, 4] },
     code: false,
@@ -39,6 +43,9 @@ const extensions = [
   }),
   TableKit.configure({ table: { resizable: false } }),
 ]
+/** The editor's extensions; declared tells the chips which names are declared. */
+export const legalExtensions = (declared: DeclaredNames) => [...baseExtensions(), variableNode(declared)]
+
 const editorProps = { attributes: { class: 'legal mx-auto min-h-[50vh] outline-none' } }
 
 const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
@@ -50,9 +57,19 @@ export function countWords(text: string) {
   return m ? m.length : 0
 }
 
+/** The variables of the draft, for the toolbar's Insert variable menu and the chips. */
+export interface EditorVariables {
+  items: PhItem[]
+  /** The language of the text: chips show the variable's label in it. */
+  language?: string
+  /** Opens the form for a new variable; insert puts the new one at the cursor once it is declared. */
+  onNew?: (insert: (name: string) => void) => void
+}
+
 /**
  * Rich text editor for legal texts. It only produces what the server keeps:
  * paragraphs, headings, lists, tables and links. Anything else is stripped on save.
+ * A {{name}} placeholder is an atomic chip while editing and plain {{name}} text when saved.
  *
  * onChange fires only for edits made in the editor, never when a new value is
  * loaded, so opening a draft can't mark it as changed.
@@ -67,6 +84,7 @@ export function LegalEditor({
   stickyClassName = 'top-14',
   bodyClassName,
   onWords,
+  variables,
 }: {
   value: string
   onChange: (html: string) => void
@@ -81,7 +99,10 @@ export function LegalEditor({
   /** Classes for the box around the text (padding). */
   bodyClassName?: string
   onWords?: (n: number) => void
+  /** Turns on the Insert variable menu; without it chips are still shown. */
+  variables?: EditorVariables
 }) {
+  const { t } = useI18n()
   const last = useRef(value)
   const onChangeRef = useRef(onChange)
   onChangeRef.current = onChange
@@ -89,10 +110,12 @@ export function LegalEditor({
   onWordsRef.current = onWords
   const [initial] = useState(value)
   const [initialEditable] = useState(!readOnly)
+  const [declared] = useState<DeclaredNames>(() => ({ names: null, labels: new Map(), undeclaredHint: '' }))
+  const [extensions] = useState(() => legalExtensions(declared))
 
   const editor = useEditor({
     extensions,
-    content: initial,
+    content: chipHTML(initial),
     editable: initialEditable,
     immediatelyRender: true,
     shouldRerenderOnTransaction: false,
@@ -101,7 +124,7 @@ export function LegalEditor({
     onUpdate: ({ editor, transaction }) => {
       if (!transaction.docChanged) return
       onWordsRef.current?.(countWords(editor.state.doc.textContent))
-      const html = editor.isEmpty ? '' : editor.getHTML()
+      const html = editor.isEmpty ? '' : storedHTML(editor.state.doc, editor.schema)
       if (html === last.current) return
       last.current = html
       onChangeRef.current(html)
@@ -112,7 +135,7 @@ export function LegalEditor({
   useEffect(() => {
     if (!editor || value === last.current) return
     last.current = value
-    editor.commands.setContent(value, { emitUpdate: false })
+    editor.commands.setContent(chipHTML(value), { emitUpdate: false })
     onWordsRef.current?.(countWords(editor.state.doc.textContent))
   }, [editor, value])
 
@@ -121,11 +144,26 @@ export function LegalEditor({
     editor?.setEditable(!readOnly, false)
   }, [editor, readOnly])
 
+  // Chips show their label, and chips of names the declaration does not have
+  // are marked once something is declared: before that every chip is plain.
+  const lang = variables?.language ?? ''
+  const shown =
+    variables && variables.items.length > 0
+      ? JSON.stringify(variables.items.map((i) => [i.name, i.labels?.[lang as keyof NonNullable<PhItem['labels']>] ?? '']))
+      : null
+  useEffect(() => {
+    const pairs: [string, string][] = shown === null ? [] : JSON.parse(shown)
+    declared.names = shown === null ? null : new Set(pairs.map(([n]) => n))
+    declared.labels = new Map(pairs.filter(([, l]) => l !== ''))
+    declared.undeclaredHint = t('ph.chipUndeclared')
+    if (editor && !editor.isDestroyed) refreshChips(editor)
+  }, [editor, shown, declared, t])
+
   const empty = useEditorState({ editor, selector: ({ editor: e }) => e?.isEmpty ?? true })
 
   return (
     <div className="oc-editor" data-empty={empty || undefined} style={{ '--oc-placeholder': JSON.stringify(placeholder ?? '') } as CSSProperties}>
-      {!readOnly && editor && <Toolbar editor={editor} end={toolbarEnd} className={stickyClassName} />}
+      {!readOnly && editor && <Toolbar editor={editor} end={toolbarEnd} className={stickyClassName} variables={variables} />}
       {header}
       <div className={bodyClassName}>
         <EditorContent editor={editor} />
@@ -136,7 +174,7 @@ export function LegalEditor({
 
 type Block = 'p' | 'h2' | 'h3' | 'h4'
 
-function Toolbar({ editor, end, className }: { editor: Editor; end?: ReactNode; className?: string }) {
+function Toolbar({ editor, end, className, variables }: { editor: Editor; end?: ReactNode; className?: string; variables?: EditorVariables }) {
   const { t } = useI18n()
   const s = useEditorState({
     editor,
@@ -200,6 +238,14 @@ function Toolbar({ editor, end, className }: { editor: Editor; end?: ReactNode; 
       <Tool label={t('editor.bullets')} active={s.ul} onClick={() => chain().toggleBulletList().run()} icon={<List />} />
       <Tool label={t('editor.numbers')} active={s.ol} onClick={() => chain().toggleOrderedList().run()} icon={<ListOrdered />} />
       <TableTool editor={editor} inTable={s.table} />
+      {variables && (
+        // First and pinned to the left on a phone, so it is always in reach;
+        // at the end of the row on a wider screen.
+        <span className="sticky left-0 z-[1] order-first -ml-2 flex shrink-0 items-center border-r border-rule bg-sheet pr-1 pl-2 sm:static sm:order-none sm:ml-0 sm:border-r-0 sm:bg-transparent sm:p-0">
+          <Sep className="hidden sm:block" />
+          <VariableTool editor={editor} variables={variables} />
+        </span>
+      )}
       {end && (
         <>
           <span className="min-w-3 flex-1" />
@@ -332,8 +378,51 @@ function TableTool({ editor, inTable }: { editor: Editor; inTable: boolean }) {
   )
 }
 
-function Sep() {
-  return <span className="mx-1 h-5 w-px shrink-0 bg-rule" />
+/** Puts a variable chip at the cursor. */
+export function insertVariable(editor: Editor, name: string) {
+  editor.chain().focus().insertContent({ type: VARIABLE, attrs: { name } }).run()
+}
+
+function VariableTool({ editor, variables }: { editor: Editor; variables: EditorVariables }) {
+  const { t } = useI18n()
+  return (
+    <Menu>
+      <Tip content={t('ph.insert')}>
+        <MenuTrigger asChild>
+          <button
+            type="button"
+            aria-label={t('ph.insert')}
+            className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded px-2 text-[13px] font-medium whitespace-nowrap text-ink-2 hover:bg-wash hover:text-ink [&_svg]:size-4"
+          >
+            <Braces />
+            <span className="hidden sm:inline">{t('ph.insert')}</span>
+          </button>
+        </MenuTrigger>
+      </Tip>
+      <MenuContent align="start" collisionPadding={16}>
+        {variables.items.length === 0 && <p className="max-w-60 px-2 py-1.5 text-[12.5px] text-muted">{t('ph.insertNone')}</p>}
+        {variables.items.map((it) => (
+          <MenuItem key={it.name} onSelect={() => insertVariable(editor, it.name)}>
+            <span className="font-mono text-[12.5px]">{it.name}</span>
+            <span className="ml-auto pl-4 text-[12px] text-muted">{t(`ph.type.${it.type}`)}</span>
+          </MenuItem>
+        ))}
+        {variables.onNew && (
+          <>
+            {variables.items.length > 0 && <MenuSeparator />}
+            <MenuItem onSelect={() => variables.onNew?.((name) => insertVariable(editor, name))}>
+              <Plus />
+              {t('ph.new')}
+            </MenuItem>
+          </>
+        )}
+      </MenuContent>
+    </Menu>
+  )
+}
+
+function Sep({ className }: { className?: string }) {
+  return <span className={cn('mx-1 h-5 w-px shrink-0 bg-rule', className)} />
 }
 
 const toolClass = (active?: boolean) =>

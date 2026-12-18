@@ -2442,6 +2442,14 @@ components:
           maxItems: 50
           description: Enum only.
           items: {$ref: '#/components/schemas/PlaceholderOption'}
+        labels:
+          type: object
+          description: |
+            Optional. What readers are shown for the placeholder, per language
+            (en, tr; only the workspace's languages), up to 60 characters of
+            plain text without `{{` or `}}`. A page that shows the template
+            shows `[label]`, or `[name]` in a language without one.
+          additionalProperties: {type: string, maxLength: 60}
 
     PlaceholderOption:
       type: object

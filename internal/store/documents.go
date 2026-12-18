@@ -635,6 +635,9 @@ func (s *Store) SaveDraft(ctx context.Context, q Q, ws Workspace, documentID uui
 		if err := decl.Normalize(); err != nil {
 			return Version{}, err
 		}
+		if err := decl.CheckLabelLanguages(ws.Languages); err != nil {
+			return Version{}, err
+		}
 	} else if decl, err = decodePlaceholders(curPH); err != nil {
 		return Version{}, err
 	}

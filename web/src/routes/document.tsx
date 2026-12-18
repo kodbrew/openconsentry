@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Link, useBlocker, useNavigate, useParams, useSearch } from '@tanstack/react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
@@ -20,7 +20,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react'
-import { del, get, patch, post } from '@/lib/api'
+import { ApiError, del, get, patch, post } from '@/lib/api'
 import { useWsApi } from '@/lib/ws'
 import { can, useWorkspace } from '@/lib/session'
 import { languageName } from '@/lib/languages'
@@ -44,6 +44,8 @@ import { CustomerPreview } from '@/components/doc/preview'
 import { Compare } from '@/components/doc/compare'
 import { CategoryBadge, CategorySelect } from '@/components/doc/category'
 import { PublicLinkCard } from '@/components/doc/public-link'
+import { phText, VariablesCard, VariablesSheet } from '@/components/doc/variables'
+import { isPlaceholderError, labelTokens, mapServerError, toForm, type Declaration } from '@/lib/placeholders'
 import { MachineNotice, TranslateMenu, TranslateOptions, TranslateProgress, useMachineTranslation, useTranslateFlow } from '@/components/doc/translate'
 
 type UrlTab = 'edit' | 'read' | 'preview' | 'compare'
@@ -90,6 +92,9 @@ function DocumentWorkspace({ detail: d }: { detail: DocumentDetail }) {
   const [lang, setLang] = useState(langs[0])
   const model = useDraft(docId, draft)
   const [publishing, setPublishing] = useState(false)
+  // The variables sheet: add opens it with a new variable (a string fills in
+  // its name); insert puts that variable at the editor's cursor once declared.
+  const [sheet, setSheet] = useState<{ open: boolean; add?: string | boolean; insert?: (name: string) => void }>({ open: false })
 
   // Leaving the page saves first; only a failed save asks before leaving.
   const dirtyRef = useRef(false)
@@ -129,6 +134,13 @@ function DocumentWorkspace({ detail: d }: { detail: DocumentDetail }) {
 
   const isDraft = selected?.status === 'draft'
   const state = selected ? versionState(selected, d.current_version_id) : null
+  // A published version's variables are frozen with it.
+  const shownVersion = useVersion(docId, selected && !isDraft ? selected.number : undefined)
+  const declaration: Declaration | null = isDraft ? model.placeholders : (shownVersion.data?.version.placeholders ?? null)
+  const saveError = model.state.kind === 'error' ? (model.state.error ?? new Error(model.state.message)) : undefined
+  const phForms = useMemo(() => (model.placeholders?.items ?? []).map(toForm), [model.placeholders])
+  const phError = isDraft ? mapServerError(saveError, phForms) : null
+  const phErrorName = phError?.id ? phForms.find((f) => f.id === phError.id)?.name : undefined
   const statusLine = [
     current ? t('doc.currentV', { v: current.number }) : t('documents.notPublished'),
     scheduled ? t('doc.scheduledV', { v: scheduled.number }) : null,
@@ -262,6 +274,7 @@ function DocumentWorkspace({ detail: d }: { detail: DocumentDetail }) {
                     readOnly={!canEdit}
                     docName={d.document.name}
                     previous={current?.number ?? null}
+                    onVariables={(add, insert) => setSheet({ open: true, add, insert })}
                   />
                 ) : (
                   <ReadView docId={docId} version={selected} state={state!} langs={langs} lang={lang} setLang={setLang} />
@@ -277,6 +290,7 @@ function DocumentWorkspace({ detail: d }: { detail: DocumentDetail }) {
                   previous={current?.number ?? null}
                   optional={d.gates.length > 0 && d.gates.every((g) => !g.required)}
                   canSanitize={can(role, 'editor')}
+                  placeholders={declaration}
                 />
               )}
               {tab === 'compare' && (
@@ -305,12 +319,40 @@ function DocumentWorkspace({ detail: d }: { detail: DocumentDetail }) {
               onDiscarded={() => go(undefined, 'text')}
             />
           )}
+          {selected && isDraft && draft && model.ready && (
+            <VariablesCard
+              declaration={model.placeholders}
+              readOnly={!canEdit}
+              error={phErrorName && phError ? { name: phErrorName, error: phError.error } : null}
+              onOpen={(add) => setSheet({ open: true, add })}
+            />
+          )}
+          {selected && !isDraft && declaration && <VariablesCard declaration={declaration} readOnly frozen onOpen={() => setSheet({ open: true })} />}
           {selected && !isDraft && <VersionCard version={selected} state={state!} detail={d} />}
           <VersionList detail={d} selected={selected} onSelect={(v) => go(v.number, tab)} />
           <PublicLinkCard detail={d} role={role} />
           <GatesCard detail={d} />
         </aside>
       </div>
+
+      <VariablesSheet
+        open={sheet.open}
+        onOpenChange={(open) => setSheet((s) => (open ? s : { open: false }))}
+        declaration={declaration}
+        readOnly={!isDraft || !canEdit}
+        frozen={!isDraft}
+        langs={langs}
+        contents={isDraft ? Object.fromEntries(Object.entries(model.contents).map(([l, c]) => [l, c.body_html])) : {}}
+        saveError={isDraft ? saveError : undefined}
+        saving={model.state.kind === 'pending' || model.state.kind === 'saving'}
+        addName={sheet.add}
+        onApply={(decl, added) => {
+          model.setPlaceholders(decl)
+          if (sheet.insert && added.length > 0) sheet.insert(added[0])
+          // Save now rather than after the autosave pause: the sheet waits for the answer.
+          setTimeout(() => void model.flush(), 0)
+        }}
+      />
 
       {draft && model.ready && (
         <PublishDialog open={publishing} onOpenChange={setPublishing} detail={d} draft={draft} model={model} langs={langs} onPublished={(n) => go(n, 'text')} />
@@ -421,6 +463,7 @@ function DraftView({
   readOnly,
   docName,
   previous,
+  onVariables,
 }: {
   docId: string
   model: DraftModel
@@ -431,6 +474,8 @@ function DraftView({
   docName: string
   /** The version in effect: an empty language can start from its text. */
   previous: number | null
+  /** Opens the variables sheet, with a new variable when add is set. */
+  onVariables: (add?: string | boolean, insert?: (name: string) => void) => void
 }) {
   const { t, locale, number } = useI18n()
   const [words, setWords] = useState(0)
@@ -465,6 +510,10 @@ function DraftView({
 
       {c && !translating && flow.machine[lang] && <MachineNotice onDismiss={() => flow.dismiss(lang)} />}
 
+      {model.state.kind === 'error' && isPlaceholderError(model.state.error) && (
+        <TextProblem error={model.state.error} declaration={model.placeholders} readOnly={readOnly} onVariables={onVariables} />
+      )}
+
       {translating ? (
         <TranslateProgress provider={translating.provider} def={def} />
       ) : !c ? (
@@ -487,20 +536,26 @@ function DraftView({
             readOnly={readOnly}
             onChange={(html) => model.setBody(lang, html)}
             onWords={setWords}
+            variables={{ items: model.placeholders?.items ?? [], language: lang, onNew: readOnly ? undefined : (insert) => onVariables(true, insert) }}
             placeholder={t('doc.bodyPlaceholder')}
             stickyClassName="top-14 lg:top-[108px] rounded-t-lg"
             bodyClassName="px-5 pb-16 sm:px-12"
             toolbarEnd={canTranslate ? <TranslateMenu providers={mt.providers} def={def} lang={lang} flow={flow} /> : undefined}
             header={
               <div className="mx-auto max-w-[68ch] px-5 pt-8 pb-4 sm:box-content sm:px-12 sm:pt-10">
-                <input
+                {/* One line of text that wraps, so a long title stays inside the page on a phone. */}
+                <textarea
                   aria-label={t('doc.title')}
+                  rows={1}
                   value={c.title}
                   readOnly={readOnly}
-                  onChange={(e) => model.setTitle(lang, e.target.value)}
+                  onChange={(e) => model.setTitle(lang, e.target.value.replace(/[\r\n]+/g, ' '))}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') e.preventDefault()
+                  }}
                   placeholder={t('doc.titlePlaceholder')}
                   className={cn(
-                    'w-full bg-transparent font-serif text-[26px] leading-tight font-semibold text-ink outline-none placeholder:text-muted/60 sm:text-[30px]',
+                    'field-sizing-content block w-full resize-none overflow-hidden bg-transparent font-serif text-[24px] leading-tight font-semibold text-ink outline-none placeholder:text-muted/60 sm:text-[30px]',
                     model.state.kind === 'needsTitle' && model.state.language === lang && 'placeholder:text-rose/70',
                   )}
                 />
@@ -510,6 +565,40 @@ function DraftView({
         </div>
       )}
       {flow.dialog}
+    </div>
+  )
+}
+
+/** Why the last save was refused, when it is about variables, and the way to fix it. */
+function TextProblem({
+  error,
+  declaration,
+  readOnly,
+  onVariables,
+}: {
+  error: unknown
+  declaration: Declaration | null
+  readOnly: boolean
+  onVariables: (add?: string | boolean) => void
+}) {
+  const { t, locale } = useI18n()
+  const forms = useMemo(() => (declaration?.items ?? []).map(toForm), [declaration])
+  const m = mapServerError(error, forms)
+  if (!m) return null
+  const undeclared = error instanceof ApiError && error.details?.reason === 'undeclared' && typeof error.details?.name === 'string' ? error.details.name : null
+  return (
+    <div role="alert" className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-lg border border-rose/30 bg-rose-wash px-4 py-2.5 text-[13px] text-rose">
+      <span className="flex min-w-0 items-start gap-2">
+        <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
+        <span>
+          <span className="font-medium">{t('ph.notSaved')}</span> {phText(m.error, t, locale)}
+        </span>
+      </span>
+      {!readOnly && (
+        <Button size="sm" onClick={() => onVariables(undeclared ?? undefined)}>
+          {undeclared ? t('ph.declare', { token: `{{${undeclared}}}` }) : t('ph.open')}
+        </Button>
+      )}
     </div>
   )
 }
@@ -612,7 +701,11 @@ function ReadView({
           <div className="px-5 py-8 sm:px-12 sm:py-10">
             <div className="mx-auto max-w-[68ch]">
               <h2 className="mb-6 font-serif text-[26px] leading-tight font-semibold sm:text-[30px]">{c.title || t('doc.untitled')}</h2>
-              {c.body_html ? <div className="legal" dangerouslySetInnerHTML={{ __html: c.body_html }} /> : <p className="text-muted">{t('doc.emptyBody')}</p>}
+              {c.body_html ? (
+                <div className="legal" dangerouslySetInnerHTML={{ __html: labelTokens(c.body_html, q.data?.version.placeholders, c.language) }} />
+              ) : (
+                <p className="text-muted">{t('doc.emptyBody')}</p>
+              )}
             </div>
           </div>
           {c.sha256 && (
@@ -642,6 +735,7 @@ function PreviewView({
   previous,
   optional,
   canSanitize,
+  placeholders,
 }: {
   docId: string
   version: Version
@@ -652,6 +746,7 @@ function PreviewView({
   previous: number | null
   optional: boolean
   canSanitize: boolean
+  placeholders: Declaration | null
 }) {
   const { t, locale } = useI18n()
   const q = useVersion(docId, model ? undefined : version.number)
@@ -677,6 +772,7 @@ function PreviewView({
         previous={previous}
         optional={optional}
         sanitize={!!model && canSanitize}
+        placeholders={placeholders}
         controls={<LanguageTabs langs={langs} value={lang} onChange={setLang} filled={(l) => !!pick(l)} />}
       />
     </div>

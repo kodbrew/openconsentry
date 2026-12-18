@@ -19,6 +19,10 @@ Changes to the server. The SDKs keep their own changelogs under `sdk/`.
 - `POST /v1/consents`, `/v1/client/consents` and the withdraw routes accept the idempotency key in an `Idempotency-Key` header as well.
 - Go SDK: `Render(ctx, key, values, language, opts)`, `Money`, `AcceptingRender`, `DecliningRender`, and `RenderID` on decisions.
 - Migration 0007: `document_renders`, `event_evidence` (changed only by erasure, guarded by a trigger), `consent_events.rendered_hash` and `values_hash`, `documents.values_from_server_only`.
+- Panel: variables in the editor. **Insert variable** in the toolbar puts a variable in the text as a chip that formatting cannot split; it is saved as `{{name}}`, and typed or pasted `{{name}}` becomes a chip too. A **Variables** side panel declares a draft's variables (type, required, personal data, the type's rules, Turkish and English option labels, an example value), checks them before saving and shows a refusal from the server at the variable and field it is about. A published version's variables are read-only. See [In the panel](docs/system/documents.md#in-the-panel).
+- Panel: the customer view of a version with variables is filled in with the example values by the server's renderer, through `POST /api/panel/workspaces/{ws}/placeholder-preview` (session cookie only, writes nothing, rate limited per person). Its legend lists each value as the server formatted it; personal data in it is marked as a sample.
+- The public document page and the panel's version view show each variable as a `[label]` in the page's language, or `[name]` without one, never raw braces.
+- Placeholders: an optional `labels` per item, by language (the workspace's languages, up to 60 characters), naming the variable for readers. The declaration stays `format_version` 1 and declarations without labels stay valid.
 
 ### Fixed
 

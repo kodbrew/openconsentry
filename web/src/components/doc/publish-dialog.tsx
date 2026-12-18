@@ -14,6 +14,8 @@ import { Input, Textarea } from '@/components/ui/field'
 import { ErrorNote } from '@/components/ui/misc'
 import { countWords } from '@/components/editor'
 import { hasContent, isBlank, type DraftModel } from './use-draft'
+import { isPlaceholderError, mapServerError } from '@/lib/placeholders'
+import { phText } from './variables'
 
 type When = 'now' | 'later'
 
@@ -132,6 +134,7 @@ export function PublishDialog({
       else if (e instanceof ApiError && e.code === 'backdate_before_imports' && typeof e.details?.earliest === 'string')
         setErr(new Error(t('doc.pubBeforeImports', { when: dateTime(e.details.earliest) })))
       else if (e instanceof ApiError && e.code === 'effective_at_out_of_range') setErr(new Error(t('doc.pubYearOutOfRange')))
+      else if (isPlaceholderError(e)) setErr(new Error(phText(mapServerError(e, [])!.error, t, locale)))
       else setErr(e)
     } finally {
       setBusy(false)
