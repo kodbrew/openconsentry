@@ -565,7 +565,7 @@ export function RotateFields({
   error?: unknown
   now?: number
 }) {
-  const { t, tn, dateTime } = useI18n()
+  const { t, tn, date, dateTime } = useI18n()
   const set = (patch: Partial<RotateForm>) => onChange({ ...form, ...patch })
   const value = overlapValue(form.overlap, form.amount, form.unit)
   const bad = form.overlap === 'custom' && form.amount !== '' && value === undefined
@@ -620,6 +620,13 @@ export function RotateFields({
           </p>
         )}
       </div>
+      {token.expires_at && (
+        <p className="text-[13px] text-muted" data-rotate-lifetime>
+          {t('tokens.rotate.lifetime', {
+            date: date(new Date(now + new Date(token.expires_at).getTime() - new Date(token.created_at).getTime()).toISOString()),
+          })}
+        </p>
+      )}
       <Field label={t('tokens.rotate.name')} hint={t('tokens.rotate.nameHint', { name: rotatedName(token.name) })}>
         {(fid) => (
           <Input

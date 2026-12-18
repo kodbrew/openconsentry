@@ -593,6 +593,7 @@ export const en = {
   'tokens.rotate.until': 'The old token stops working on {date}.',
   'tokens.rotate.now': 'The old token stops working immediately. Choose this if it may have leaked.',
   'tokens.rotate.invalid': 'Enter a whole number, at most 90 days (2160 hours).',
+  'tokens.rotate.lifetime': 'The new token keeps this one’s lifetime and expires on {date}.',
   'tokens.rotate.name': 'Name of the new token',
   'tokens.rotate.nameHint': 'Leave it empty to call it "{name}".',
   'tokens.rotate.submit': 'Rotate token',

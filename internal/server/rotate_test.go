@@ -3,6 +3,7 @@ package server_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"regexp"
 	"slices"
 	"sync"
@@ -10,7 +11,10 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
+	"github.com/kodbrew/openconsentry/internal/apperr"
+	"github.com/kodbrew/openconsentry/internal/auth"
 	"github.com/kodbrew/openconsentry/internal/store"
 )
 
@@ -191,9 +195,30 @@ func TestMgmtRotateOverlap(t *testing.T) {
 	if !res.RotatedFrom.ExpiresAt.Equal(soon) {
 		t.Errorf("earlier expiry: %v, want %v", res.RotatedFrom.ExpiresAt, soon)
 	}
-	// The new token may get its own expiry; it has none by default.
-	exp := time.Now().Add(90 * 24 * time.Hour).UTC().Truncate(time.Second)
+	// The new token keeps the old one's lifetime, from its original expiry
+	// (not the overlap's end): created 10 days ago to live 90 days.
+	_, life := m.mgmtToken(nil, store.ScopeRead)
+	if _, err := m.st.Pool.Exec(ctx, `UPDATE mgmt_tokens SET created_at = now() - interval '10 days',
+		expires_at = now() + interval '80 days' WHERE id = $1`, life.ID); err != nil {
+		t.Fatal(err)
+	}
+	res = rotate(t, m.root, instRotate(life.ID), nil)
+	if res.Token.ExpiresAt == nil || !near(*res.Token.ExpiresAt, time.Now().Add(90*24*time.Hour)) ||
+		!near(*res.RotatedFrom.ExpiresAt, time.Now().Add(7*24*time.Hour)) {
+		t.Errorf("kept lifetime: new %v, old %v", res.Token.ExpiresAt, res.RotatedFrom.ExpiresAt)
+	}
+	// The same through a second rotation of the successor.
+	res = rotate(t, m.root, instRotate(res.Token.ID), nil)
+	if res.Token.ExpiresAt == nil || !near(*res.Token.ExpiresAt, time.Now().Add(90*24*time.Hour)) {
+		t.Errorf("kept lifetime after two rotations: %v", res.Token.ExpiresAt)
+	}
+	// An old token without expiry gives a new one without expiry (checked in
+	// TestMgmtRotateMovesOwnership); expires_at sets another expiry.
+	exp := time.Now().Add(30 * 24 * time.Hour).UTC().Truncate(time.Second)
 	_, d := m.mgmtToken(nil, store.ScopeRead)
+	if _, err := m.st.Pool.Exec(ctx, `UPDATE mgmt_tokens SET expires_at = now() + interval '365 days' WHERE id = $1`, d.ID); err != nil {
+		t.Fatal(err)
+	}
 	res = rotate(t, m.root, instRotate(d.ID), map[string]any{"expires_at": exp.Format(time.RFC3339)})
 	if res.Token.ExpiresAt == nil || !res.Token.ExpiresAt.Equal(exp) {
 		t.Errorf("new token expiry: %v", res.Token.ExpiresAt)
@@ -519,6 +544,267 @@ func TestMgmtRotateInactiveSuccessor(t *testing.T) {
 			t.Errorf("chain: %v %v %v", chain, stop, err)
 		}
 	})
+}
+
+// waitForLock waits until a query matching like waits for a row lock.
+func waitForLock(t *testing.T, e *env, like string) {
+	t.Helper()
+	for i := 0; i < 500; i++ {
+		var n int
+		if err := e.st.Pool.QueryRow(context.Background(), `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()
+			AND wait_event_type = 'Lock' AND query LIKE $1`, like).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		if n > 0 {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("nothing waited for a lock (%s)", like)
+}
+
+// TestMgmtSuccessorRevokeRacesWrite: a write by an old token into a
+// workspace it reaches through its successor, while the successor is being
+// revoked, waits for the revocation and is then refused; it never commits
+// after the revocation.
+func TestMgmtSuccessorRevokeRacesWrite(t *testing.T) {
+	m := newMgmtEnv(t, newEnv(t))
+	ctx := context.Background()
+	b := rotate(t, m.root, instRotate(m.instTok.ID), nil)
+	// Use the old token once, so last_used_at is fresh and the write does not update it.
+	if r := tcall(m.env, m.inst, "GET", "/api/v1/workspaces/tokshop/documents", nil, nil); r.status != 200 {
+		t.Fatal(r)
+	}
+	tx, err := m.st.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	if _, err := tx.Exec(ctx, `UPDATE mgmt_tokens SET revoked_at = now() WHERE id = $1`, b.Token.ID); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan tresp, 1)
+	go func() {
+		done <- tcall(m.env, m.inst, "POST", "/api/v1/workspaces/tokshop/documents", map[string]any{"key": "raced", "name": "Raced"}, nil)
+	}()
+	// The middleware saw B active; the write's transaction waits for B's row.
+	waitForLock(t, m.env, "%FROM mgmt_tokens WHERE id = ANY($1) FOR SHARE%")
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if r := <-done; r.status != 404 {
+		t.Fatalf("write racing the successor's revocation: %s", r)
+	}
+	var n int
+	if err := m.st.Pool.QueryRow(ctx, `SELECT count(*) FROM documents WHERE key = 'raced'`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("document written: %d %v", n, err)
+	}
+	// The other order: a write that holds the lock finishes first, and the
+	// revocation waits for it.
+	m2 := newMgmtEnv(t, newEnv(t))
+	b2 := rotate(t, m2.root, instRotate(m2.instTok.ID), nil)
+	wtx, err := m2.st.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer wtx.Rollback(ctx) //nolint:errcheck
+	if ok, err := m2.st.LockBorrowedReach(ctx, wtx, m2.instTok.ID, *m2.wsID("tokshop")); err != nil || !ok {
+		t.Fatalf("borrowed reach: %v %v", ok, err)
+	}
+	revoked := make(chan struct{})
+	go func() {
+		_, _ = m2.st.Pool.Exec(ctx, `UPDATE mgmt_tokens SET revoked_at = now() WHERE id = $1`, b2.Token.ID)
+		close(revoked)
+	}()
+	waitForLock(t, m2.env, "%UPDATE mgmt_tokens SET revoked_at%")
+	select {
+	case <-revoked:
+		t.Fatal("the revocation did not wait for the write's lock")
+	default:
+	}
+	if err := wtx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	<-revoked
+}
+
+// TestMgmtRotateScopeEscalation: a caller cannot rotate a token with a scope
+// beyond its own ceiling, and nothing changes.
+func TestMgmtRotateScopeEscalation(t *testing.T) {
+	m := newMgmtEnv(t, newEnv(t))
+	ctx := context.Background()
+	_, tk := m.mgmtToken(m.wsID("shop"), store.ScopeRead, store.ScopeKeysWrite)
+	err := m.st.Tx(ctx, func(tx pgx.Tx) error {
+		_, err := m.st.RotateMgmtToken(ctx, tx, store.RotateMgmtToken{ID: tk.ID, WorkspaceID: m.wsID("shop"),
+			Allowed: store.RoleScopes("editor", false), Overlap: time.Hour, Prefix: "oc_mgmt_aaaaaa", Hash: []byte("not a hash"),
+			By: store.Actor{Via: store.ViaCLI}})
+		return err
+	})
+	if !apperr.Is(err, "scope_escalation") {
+		t.Fatalf("rotate beyond the ceiling: %v", err)
+	}
+	cur, _ := m.st.MgmtTokenByID(ctx, m.st.Pool, tk.ID)
+	var n int
+	_ = m.st.Pool.QueryRow(ctx, `SELECT count(*) FROM mgmt_tokens WHERE workspace_id = $1`, *m.wsID("shop")).Scan(&n)
+	if cur.RotatedTo != nil || cur.ExpiresAt != nil || n != 1 {
+		t.Errorf("something changed: %+v, %d tokens", cur, n)
+	}
+}
+
+// TestMgmtRotateRacesCreate: a workspace the old token creates while it is
+// being rotated ends with the new token, whichever commits first.
+func TestMgmtRotateRacesCreate(t *testing.T) {
+	m := newMgmtEnv(t, newEnv(t))
+	ctx := context.Background()
+	// Use the old token once, so last_used_at is fresh and the create does not update it.
+	if r := tcall(m.env, m.inst, "GET", "/api/v1/workspaces", nil, nil); r.status != 200 {
+		t.Fatal(r)
+	}
+	// The rotation holds the old token's row while the create arrives.
+	tx, err := m.st.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	secret, prefix := auth.NewMgmtToken()
+	res, err := m.st.RotateMgmtToken(ctx, tx, store.RotateMgmtToken{ID: m.instTok.ID, Allowed: store.AllScopes, AnyKind: true,
+		Overlap: time.Hour, Prefix: prefix, Hash: auth.HashToken(secret), By: store.Actor{Via: store.ViaCLI}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan tresp, 1)
+	go func() {
+		done <- tcall(m.env, m.inst, "POST", "/api/v1/workspaces", map[string]any{"slug": "raced", "name": "Raced"}, nil)
+	}()
+	waitForLock(t, m.env, "%FROM mgmt_tokens WHERE id = $1 FOR SHARE%")
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if r := <-done; r.status != 201 {
+		t.Fatalf("create during the rotation: %s", r)
+	}
+	if own := owners(t, m.env); own["raced"] != res.New.ID.String() || own["tokshop"] != res.New.ID.String() {
+		t.Errorf("owners: %v", own)
+	}
+	// Many creates racing a rotation through the API: every workspace made
+	// ends with the newest token.
+	var wg sync.WaitGroup
+	results := make([]tresp, 8)
+	for i := range results {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			results[i] = tcall(m.env, m.inst, "POST", "/api/v1/workspaces", map[string]any{"slug": fmt.Sprintf("par-%d", i), "name": "Par"}, nil)
+		}()
+	}
+	next := rotate(t, m.root, instRotate(res.New.ID), nil)
+	wg.Wait()
+	own := owners(t, m.env)
+	for i, r := range results {
+		slug := fmt.Sprintf("par-%d", i)
+		switch r.status {
+		case 201:
+			if own[slug] != next.Token.ID.String() {
+				t.Errorf("%s owned by %s, want the newest token", slug, own[slug])
+			}
+		case 409:
+			if r.code != "concurrent_change" {
+				t.Errorf("%s: %s", slug, r)
+			}
+		default:
+			t.Errorf("%s: %s", slug, r)
+		}
+	}
+}
+
+// TestMgmtRotateRacesRevoke: a rotation waits for a revocation of the same
+// token that is being committed, then refuses; and the other way round, a
+// revocation after a rotation revokes the old token only.
+func TestMgmtRotateRacesRevoke(t *testing.T) {
+	m := newMgmtEnv(t, newEnv(t))
+	ctx := context.Background()
+	_, tk := m.mgmtToken(nil, store.ScopeRead)
+	tx, err := m.st.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	if _, err := tx.Exec(ctx, `UPDATE mgmt_tokens SET revoked_at = now() WHERE id = $1`, tk.ID); err != nil {
+		t.Fatal(err)
+	}
+	type answer struct {
+		st int
+		g  map[string]any
+	}
+	done := make(chan answer, 1)
+	go func() {
+		st, g := m.root.do("POST", instRotate(tk.ID), map[string]any{}, nil)
+		done <- answer{st, g}
+	}()
+	waitForLock(t, m.env, "%FOR NO KEY UPDATE%")
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if a := <-done; a.st != 409 || a.g["error"].(map[string]any)["code"] != "token_inactive" {
+		t.Fatalf("rotation racing a revocation: %d %v", a.st, a.g)
+	}
+	var n int
+	if err := m.st.Pool.QueryRow(ctx, `SELECT count(*) FROM mgmt_tokens WHERE name LIKE '% (rotated)'`).Scan(&n); err != nil || n != 0 {
+		t.Errorf("a successor was created: %d %v", n, err)
+	}
+	// Parallel rotate and revoke of one token: either order leaves a
+	// consistent state.
+	_, p := m.mgmtToken(nil, store.ScopeRead)
+	var wg sync.WaitGroup
+	var rotSt, revSt int
+	wg.Add(2)
+	go func() { defer wg.Done(); rotSt, _ = m.root.do("POST", instRotate(p.ID), map[string]any{}, nil) }()
+	go func() { defer wg.Done(); revSt, _ = m.root.do("DELETE", "/api/v1/tokens/"+p.ID.String(), nil, nil) }()
+	wg.Wait()
+	cur, _ := m.st.MgmtTokenByID(ctx, m.st.Pool, p.ID)
+	if revSt != 200 || cur.RevokedAt == nil {
+		t.Errorf("revoke: %d %+v", revSt, cur)
+	}
+	switch rotSt {
+	case 201:
+		if cur.RotatedTo == nil {
+			t.Errorf("rotated but no link: %+v", cur)
+		}
+	case 409:
+		if cur.RotatedTo != nil {
+			t.Errorf("refused but linked: %+v", cur)
+		}
+	default:
+		t.Errorf("rotate: %d", rotSt)
+	}
+}
+
+// TestMgmtRotatedTokenStaysOwnedOnly: a rotated token and its successor
+// reach their own workspaces only, never those of another instance token.
+func TestMgmtRotatedTokenStaysOwnedOnly(t *testing.T) {
+	m := newMgmtEnv(t, newEnv(t))
+	other, _ := m.mgmtToken(nil, store.AllScopes...)
+	if r := tcall(m.env, other, "POST", "/api/v1/workspaces", map[string]any{"slug": "othershop", "name": "Other"}, nil); r.status != 201 {
+		t.Fatal(r)
+	}
+	b := rotate(t, m.root, instRotate(m.instTok.ID), nil)
+	for _, tok := range []string{m.inst, b.Secret} {
+		for _, c := range []struct{ method, path string }{
+			{"GET", "/api/v1/workspaces/othershop/settings"},
+			{"POST", "/api/v1/workspaces/othershop/documents"},
+			{"PATCH", "/api/v1/workspaces/othershop"},
+		} {
+			if r := tcall(m.env, tok, c.method, c.path, map[string]any{"key": "x", "name": "x"}, nil); r.status != 404 {
+				t.Errorf("%s %s: %s", c.method, c.path, r)
+			}
+		}
+		if got := slugsOf(t, m.env, tok); !slices.Equal(got, []string{"tokshop"}) {
+			t.Errorf("lists %v", got)
+		}
+	}
+	if got := slugsOf(t, m.env, other); !slices.Equal(got, []string{"othershop"}) {
+		t.Errorf("the other token lists %v", got)
+	}
 }
 
 // TestMgmtRotateAuditedFromWorkspace: a workspace token's rotation is

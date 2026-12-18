@@ -75,7 +75,7 @@ Rotating replaces a token with a new one without downtime: the job switches to t
 
 In one transaction, a rotation:
 
-1. creates a new token of the same kind, workspace and scopes, named `<old name> (rotated)` unless you give a name. It has no expiry unless you give one (`expires_at`, or `--expires-in` on the command line); it does not take over the old token's;
+1. creates a new token of the same kind, workspace and scopes, named `<old name> (rotated)` unless you give a name. It keeps the old token's lifetime: if the old token was created to expire after, say, 90 days, the new one expires 90 days after the rotation (counted from the old token's original expiry, not the end of the overlap); if the old token had no expiry, neither has the new one. Give `expires_at` (or `--expires-in` on the command line) to set another expiry;
 2. moves every workspace the old instance token owns to the new token;
 3. links the old token to the new one (`rotated_to`, `rotated_at`) and sets its `expires_at` to the end of the **overlap**: 7 days by default, at most 90 days (`72h`, `30d`, …; `0` ends it at once). An earlier expiry the old token already had is kept;
 4. writes the audit entry `mgmt_token.rotated` with the old and new token ids and prefixes, the overlap and how many workspaces moved.

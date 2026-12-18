@@ -1102,6 +1102,16 @@ func TestMgmtTokensNeverLogged(t *testing.T) {
 	call("oc_mgmt_"+auth.RandomToken(32), "GET", "/api/v1/workspaces", nil)                            // unknown
 	call(m.inst, "POST", "/api/v1/workspaces/tokshop/documents", strings.Repeat("{", 100))             // bad JSON
 	call(m.inst, "POST", "/api/v1/workspaces/tokshop/documents?token="+tok, map[string]any{"key": tok[:40], "name": "q"})
+	// A rotation answers with a new secret; it is logged by id and prefix only.
+	var rot struct {
+		Secret string `json:"secret"`
+	}
+	m.root.must("POST", "/api/v1/tokens/"+m.instTok.ID.String()+"/rotate", map[string]any{"overlap": "1h"}, &rot)
+	call(rot.Secret, "GET", "/api/v1/workspaces/tokshop/documents", nil)
+	call(m.inst, "POST", "/api/v1/tokens/"+m.instTok.ID.String()+"/rotate", map[string]any{}) // cookie only
+	if !tokenRe.MatchString(rot.Secret) {
+		t.Fatalf("rotation secret: %q", rot.Secret)
+	}
 	call(tok, "DELETE", "/api/v1/tokens/"+created.Token.ID.String(), nil)
 	call(tok, "GET", "/api/v1/workspaces/tokshop/documents", nil) // revoked
 	if len(errorBodies) < 8 {
@@ -1113,7 +1123,8 @@ func TestMgmtTokensNeverLogged(t *testing.T) {
 		}
 	}
 	out := logs.String()
-	if !strings.Contains(out, `"event":"mgmt_token.created"`) || !strings.Contains(out, `"token_id":"mt_`) {
+	if !strings.Contains(out, `"event":"mgmt_token.created"`) || !strings.Contains(out, `"event":"mgmt_token.rotated"`) ||
+		!strings.Contains(out, `"token_id":"mt_`) {
 		t.Fatalf("the log has no token events:\n%s", out)
 	}
 	if tokenRe.MatchString(out) {

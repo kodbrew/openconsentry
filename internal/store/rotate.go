@@ -150,6 +150,46 @@ func (s *Store) workspaceOwner(ctx context.Context, q Q, tokenID uuid.UUID) (uui
 	return uuid.Nil, apperr.Conflict("concurrent_change", "the token was rotated at the same time; try again")
 }
 
+// LockBorrowedReach checks inside a write transaction that a rotated
+// instance token still reaches workspace wsID through its active chain, and
+// share-locks every successor on the way. A revocation or rotation of one of
+// them waits for the transaction, so the borrowed access cannot end while
+// the write commits; one committed before is seen here.
+func (s *Store) LockBorrowedReach(ctx context.Context, q Q, tokenID, wsID uuid.UUID) (bool, error) {
+	for range 3 {
+		chain, _, err := s.MgmtTokenChain(ctx, q, tokenID)
+		if err != nil {
+			return false, err
+		}
+		locked := chain[1:]
+		if len(locked) > 0 {
+			rows, err := q.Query(ctx, `SELECT id FROM mgmt_tokens WHERE id = ANY($1) FOR SHARE`, locked)
+			if err != nil {
+				return false, err
+			}
+			rows.Close()
+			if err := rows.Err(); err != nil {
+				return false, err
+			}
+		}
+		// Read the chain again now that it is locked: a change committed
+		// while we waited is seen, and none can happen until we commit.
+		again, _, err := s.MgmtTokenChain(ctx, q, tokenID)
+		if err != nil {
+			return false, err
+		}
+		if !slices.Equal(again, chain) && !(len(again) < len(chain) && slices.Equal(again, chain[:len(again)])) {
+			continue // the chain grew or moved while we waited; lock the new one
+		}
+		owner, err := s.WorkspaceCreator(ctx, q, wsID)
+		if err != nil || owner == nil {
+			return false, err
+		}
+		return slices.Contains(again, *owner), nil
+	}
+	return false, apperr.Conflict("concurrent_change", "the token was rotated at the same time; try again")
+}
+
 func errChainTooLong() error {
 	return apperr.Conflict("rotation_chain_too_long",
 		"this token was replaced more than %d rotations ago; use its current successor", RotationDepth)
@@ -175,7 +215,9 @@ type RotateMgmtToken struct {
 	Name string
 	// Overlap is how long the old token keeps working; 0 ends it now.
 	Overlap time.Duration
-	// ExpiresAt of the new token; nil for none.
+	// ExpiresAt of the new token. nil keeps the old token's lifetime: an old
+	// token that expired a given time after its creation gives the new one
+	// the same lifetime from now; an old token without expiry, none.
 	ExpiresAt *time.Time
 	Prefix    string
 	Hash      []byte
@@ -202,7 +244,8 @@ func rotatedName(name string) string {
 }
 
 // RotateMgmtToken replaces an active token inside q's transaction: it
-// creates the successor, moves the workspaces the old token owns to it,
+// creates the successor (with the old token's lifetime unless in.ExpiresAt
+// says otherwise), moves the workspaces the old token owns to it,
 // links the old token to it, ends the old token after the overlap (or keeps
 // an earlier expiry) and writes the mgmt_token.rotated audit entry.
 func (s *Store) RotateMgmtToken(ctx context.Context, q Q, in RotateMgmtToken) (RotatedMgmtToken, error) {
@@ -212,9 +255,9 @@ func (s *Store) RotateMgmtToken(ctx context.Context, q Q, in RotateMgmtToken) (R
 	// NO KEY UPDATE: a second rotation or a revocation waits; requests made
 	// with the old token (which share-lock it) wait or are seen.
 	var cur MgmtToken
-	err := q.QueryRow(ctx, `SELECT id, workspace_id, name, scopes, expires_at, revoked_at, rotated_to
+	err := q.QueryRow(ctx, `SELECT id, workspace_id, name, scopes, created_at, expires_at, revoked_at, rotated_to
 		FROM mgmt_tokens WHERE id = $1 FOR NO KEY UPDATE`, in.ID).
-		Scan(&cur.ID, &cur.WorkspaceID, &cur.Name, &cur.Scopes, &cur.ExpiresAt, &cur.RevokedAt, &cur.RotatedTo)
+		Scan(&cur.ID, &cur.WorkspaceID, &cur.Name, &cur.Scopes, &cur.CreatedAt, &cur.ExpiresAt, &cur.RevokedAt, &cur.RotatedTo)
 	if err != nil {
 		return RotatedMgmtToken{}, notFound(err, "token")
 	}
@@ -241,8 +284,15 @@ func (s *Store) RotateMgmtToken(ctx context.Context, q Q, in RotateMgmtToken) (R
 	if name == "" {
 		name = rotatedName(cur.Name)
 	}
+	expires := in.ExpiresAt
+	if expires == nil && cur.ExpiresAt != nil {
+		// The old token's own lifetime, from its original expiry (not the
+		// overlap's end, which is set below).
+		e := now.Add(cur.ExpiresAt.Sub(cur.CreatedAt))
+		expires = &e
+	}
 	nt, err := s.CreateMgmtToken(ctx, q, NewMgmtToken{WorkspaceID: cur.WorkspaceID, Name: name, Scopes: cur.Scopes,
-		ExpiresAt: in.ExpiresAt, Prefix: in.Prefix, Hash: in.Hash, By: in.By})
+		ExpiresAt: expires, Prefix: in.Prefix, Hash: in.Hash, By: in.By})
 	if err != nil {
 		return RotatedMgmtToken{}, err
 	}

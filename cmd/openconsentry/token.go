@@ -225,7 +225,7 @@ func tokenRotate(args []string) error {
 	idArg := fs.String("id", "", "id of the token (or give it as the first argument)")
 	overlap := fs.String("overlap", "7d", "how long the old token keeps working, such as 7d, 72h or 0 (at most 90d)")
 	name := fs.String("name", "", `name of the new token; "<old name> (rotated)" by default`)
-	expiresIn := fs.String("expires-in", "", "lifetime of the new token such as 90d; none by default")
+	expiresIn := fs.String("expires-in", "", "lifetime of the new token such as 90d; by default the old token's lifetime (none if it had none)")
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
 		*idArg, args = args[0], args[1:]
 	}

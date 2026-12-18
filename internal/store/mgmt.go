@@ -232,8 +232,8 @@ func (s *Store) MgmtTokenByHash(ctx context.Context, q Q, hash []byte) (MgmtToke
 // caller or is seen by it.
 func (s *Store) LockMgmtToken(ctx context.Context, q Q, id uuid.UUID) (MgmtToken, error) {
 	var t MgmtToken
-	err := q.QueryRow(ctx, `SELECT id, workspace_id, scopes, expires_at, revoked_at FROM mgmt_tokens WHERE id = $1 FOR SHARE`, id).
-		Scan(&t.ID, &t.WorkspaceID, &t.Scopes, &t.ExpiresAt, &t.RevokedAt)
+	err := q.QueryRow(ctx, `SELECT id, workspace_id, scopes, expires_at, revoked_at, rotated_to FROM mgmt_tokens WHERE id = $1 FOR SHARE`, id).
+		Scan(&t.ID, &t.WorkspaceID, &t.Scopes, &t.ExpiresAt, &t.RevokedAt, &t.RotatedTo)
 	return t, notFound(err, "token")
 }
 

@@ -586,6 +586,7 @@ export const tr: Record<MessageKey, string> = {
   'tokens.rotate.until': 'Eski token {date} tarihinde çalışmayı bırakır.',
   'tokens.rotate.now': 'Eski token hemen çalışmayı bırakır. Sızmış olabilirse bunu seçin.',
   'tokens.rotate.invalid': 'Tam sayı girin; en çok 90 gün (2160 saat).',
+  'tokens.rotate.lifetime': 'Yeni token bunun ömrünü korur ve {date} tarihinde sona erer.',
   'tokens.rotate.name': 'Yeni token’ın adı',
   'tokens.rotate.nameHint': 'Boş bırakırsanız adı "{name}" olur.',
   'tokens.rotate.submit': 'Token’ı yenile',

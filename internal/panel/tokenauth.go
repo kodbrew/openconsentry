@@ -304,7 +304,8 @@ func actorKey(r *http.Request) uuid.UUID {
 
 // recheckToken re-reads the request's token under a share lock: a revocation
 // or expiry committed since the request arrived refuses it, and a revocation
-// that comes later waits for this transaction.
+// that comes later waits for this transaction. For a rotated token it also
+// locks the successors that its access to the workspace goes through.
 func (s *Server) recheckToken(r *http.Request, tx pgx.Tx, scope string) error {
 	t, _ := currentToken(r)
 	cur, err := s.Store.LockMgmtToken(r.Context(), tx, t.ID)
@@ -322,6 +323,22 @@ func (s *Server) recheckToken(r *http.Request, tx pgx.Tx, scope string) error {
 	}
 	if scope != "" && scope != ScopeSelf && scope != ScopeAnyToken && !cur.Has(scope) {
 		return apperr.New(http.StatusForbidden, "insufficient_scope", "this needs the %s scope", scope).With("required", scope)
+	}
+	// A rotated instance token acting in a workspace it reaches through its
+	// rotation chain: check that again here, with the successors locked, so
+	// revoking one of them cannot let a write through after it commits.
+	if slug := r.PathValue("ws"); slug != "" && cur.WorkspaceID == nil && cur.RotatedTo != nil {
+		ws, err := s.Store.WorkspaceBySlug(r.Context(), tx, slug)
+		if err != nil {
+			return apperr.NotFound("workspace")
+		}
+		ok, err := s.Store.LockBorrowedReach(r.Context(), tx, t.ID, ws.ID)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return apperr.NotFound("workspace")
+		}
 	}
 	return nil
 }

@@ -376,6 +376,23 @@ describe('rotate', () => {
     expect(v).toContain('stops working on 19 Dec 2026')
   })
 
+  it('says the new token keeps the old one’s lifetime, and nothing for a token without expiry', () => {
+    // Created 1 Dec, expires 1 Mar: a 90-day lifetime counted again from now.
+    const v = html(
+      <RotateFields
+        id="f"
+        kind="instance"
+        token={token({ created_at: '2026-12-01T12:00:00Z', expires_at: '2027-03-01T12:00:00Z' })}
+        form={emptyRotateForm()}
+        onChange={() => {}}
+        onSubmit={() => {}}
+        now={now}
+      />,
+    )
+    expect(v).toContain('The new token keeps this one’s lifetime and expires on 18 Mar 2027.')
+    expect(form()).not.toContain('data-rotate-lifetime')
+  })
+
   const result = (p: Partial<Rotated> = {}): Rotated => ({
     token: token({ id: 'new', name: 'provisioner (rotated)' }),
     secret: 'oc_mgmt_' + 'a'.repeat(43),

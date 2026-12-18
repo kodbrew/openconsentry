@@ -2209,7 +2209,11 @@ components:
         expires_at:
           type: [string, 'null']
           format: date-time
-          description: Expiry of the new token; optional, none by default. It does not take over the old token's expiry.
+          description: |
+            Expiry of the new token. Optional: by default the new token keeps
+            the old token's lifetime (the time between its creation and its
+            original expiry, counted from now), or has no expiry when the old
+            token had none.
 
     Document:
       type: object
