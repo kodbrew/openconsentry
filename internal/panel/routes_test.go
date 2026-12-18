@@ -134,8 +134,9 @@ func TestRouteTablePaths(t *testing.T) {
 	}
 }
 
-// cookieOnlyRoutes are closed to management tokens (403 cookie_only): user
-// and member management, password links, customer data, and token creation.
+// cookieOnlyRoutes are closed to management tokens (403 cookie_only): users
+// and members (people's personal data), password links, customer data, and
+// token creation.
 var cookieOnlyRoutes = []string{
 	"GET /api/v1/users",
 	"POST /api/v1/users",
@@ -151,6 +152,7 @@ var cookieOnlyRoutes = []string{
 	"GET /api/v1/workspaces/{ws}/events/{id}",
 	"GET /api/v1/workspaces/{ws}/tokens",
 	"POST /api/v1/workspaces/{ws}/tokens",
+	"GET /api/v1/workspaces/{ws}/members",
 	"POST /api/v1/workspaces/{ws}/members",
 	"PATCH /api/v1/workspaces/{ws}/members/{user}",
 	"DELETE /api/v1/workspaces/{ws}/members/{user}",

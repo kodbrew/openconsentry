@@ -46,6 +46,11 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	// Events carry customer data, which management tokens never see.
+	if _, isToken := currentToken(r); isToken {
+		httpx.JSON(w, 200, map[string]any{"stats": st, "role": currentRole(r)})
+		return nil
+	}
 	evs, err := s.Store.ListEvents(r.Context(), s.Store.Pool, currentWS(r).ID, store.EventFilter{Mode: mode, Limit: 8})
 	if err != nil {
 		return err
@@ -129,6 +134,11 @@ func (s *Server) listDocuments(w http.ResponseWriter, r *http.Request) error {
 	base := s.Cfg.PublicURL // never the request's origin: the link is for end users
 	for i := range docs {
 		docs[i].SetPublicURL(base, currentWS(r).Slug)
+		for _, v := range []*store.Version{docs[i].Current, docs[i].Draft, docs[i].Scheduled} {
+			if v != nil {
+				redactVersion(r, v)
+			}
+		}
 	}
 	httpx.JSON(w, 200, map[string]any{"documents": docs})
 	return nil
@@ -237,6 +247,9 @@ func (s *Server) getDocument(w http.ResponseWriter, r *http.Request) error {
 	}
 	if vs == nil {
 		vs = []store.Version{}
+	}
+	for i := range vs {
+		redactVersion(r, &vs[i])
 	}
 	d.SetPublicURL(s.Cfg.PublicURL, currentWS(r).Slug)
 	httpx.JSON(w, 200, map[string]any{"document": d, "versions": vs, "current_version_id": curID, "gates": uses,
@@ -389,6 +402,7 @@ func (s *Server) getVersion(w http.ResponseWriter, r *http.Request) error {
 	if cs == nil {
 		cs = []store.Content{}
 	}
+	redactVersion(r, &v)
 	httpx.JSON(w, 200, map[string]any{"version": v, "contents": cs})
 	return nil
 }
@@ -414,6 +428,7 @@ func (s *Server) startDraft(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	redactVersion(r, &v)
 	httpx.JSON(w, 200, v)
 	return nil
 }
@@ -447,6 +462,7 @@ func (s *Server) saveDraft(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	redactVersion(r, &v)
 	httpx.JSON(w, 200, map[string]any{"version": v, "contents": cs})
 	return nil
 }
@@ -499,6 +515,7 @@ func (s *Server) publishDraft(w http.ResponseWriter, r *http.Request) error {
 	}
 	s.Log.InfoContext(r.Context(), "document version published", "event", "document.published",
 		"workspace", currentWS(r).Slug, "version", v.Number)
+	redactVersion(r, &v)
 	httpx.JSON(w, 200, v)
 	return nil
 }
@@ -651,6 +668,10 @@ func (s *Server) previewGate(w http.ResponseWriter, r *http.Request) error {
 	}
 	if !b.Mode.Valid() {
 		return apperr.Invalid("mode must be live or test")
+	}
+	// A named customer's decisions are customer data: panel only.
+	if _, isToken := currentToken(r); isToken && b.Customer != "" {
+		return errCookieOnly("previewing a gate for a customer")
 	}
 	g, err := s.Store.GateByID(r.Context(), s.Store.Pool, currentWS(r).ID, id)
 	if err != nil {
@@ -894,6 +915,11 @@ func (s *Server) createKey(w http.ResponseWriter, r *http.Request) error {
 	}
 	if !b.Mode.Valid() {
 		return apperr.Invalid("mode must be live or test")
+	}
+	// An import key writes decisions into the evidence chain; only a person
+	// in the panel may create one.
+	if _, isToken := currentToken(r); isToken && b.Purpose != "" && b.Purpose != store.KeyApp {
+		return errCookieOnly("creating an import key")
 	}
 	secret, prefix := auth.NewAPIKey(string(b.Mode))
 	var k store.APIKey
@@ -1170,6 +1196,11 @@ func (s *Server) listAudit(w http.ResponseWriter, r *http.Request) error {
 	if es == nil {
 		es = []store.AuditEntry{}
 	}
+	if _, isToken := currentToken(r); isToken {
+		for i := range es {
+			redactAudit(&es[i])
+		}
+	}
 	httpx.JSON(w, 200, map[string]any{"entries": es})
 	return nil
 }
@@ -1197,6 +1228,14 @@ func (s *Server) membersCreatedBy(w http.ResponseWriter, r *http.Request) error 
 	if keys == nil {
 		keys = []store.APIKey{}
 	}
-	httpx.JSON(w, 200, map[string]any{"accounts": us, "keys": keys})
+	// Management tokens survive their creator; offer them for review too.
+	tokens, err := s.Store.ActiveMgmtTokensCreatedBy(r.Context(), s.Store.Pool, currentWS(r).ID, uid)
+	if err != nil {
+		return err
+	}
+	if tokens == nil {
+		tokens = []store.MgmtToken{}
+	}
+	httpx.JSON(w, 200, map[string]any{"accounts": us, "keys": keys, "tokens": tokens})
 	return nil
 }

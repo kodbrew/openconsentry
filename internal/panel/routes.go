@@ -180,7 +180,7 @@ func (s *Server) managementRoutes() []Route {
 		noAlias(ws(get, "admin", "/tokens", cookie, s.listWorkspaceTokens)),
 		secret(noAlias(ws(post, "admin", "/tokens", cookie, s.createWorkspaceToken))),
 		noAlias(ws(del, "admin", "/tokens/{id}", ScopeSelf, s.revokeWorkspaceToken)),
-		ws(get, "viewer", "/members", read, s.listMembers),
+		ws(get, "viewer", "/members", cookie, s.listMembers),
 		ws(post, "admin", "/members", cookie, s.addMember),
 		ws(patch, "admin", "/members/{user}", cookie, s.updateMember),
 		ws(del, "admin", "/members/{user}", cookie, s.removeMember),

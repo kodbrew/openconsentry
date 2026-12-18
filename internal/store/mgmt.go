@@ -240,6 +240,17 @@ func (s *Store) ListMgmtTokens(ctx context.Context, q Q, workspaceID *uuid.UUID)
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (MgmtToken, error) { return scanMgmtToken(r) })
 }
 
+// ActiveMgmtTokensCreatedBy lists the unrevoked tokens a person created in a
+// workspace, for review when they leave it.
+func (s *Store) ActiveMgmtTokensCreatedBy(ctx context.Context, q Q, workspaceID, userID uuid.UUID) ([]MgmtToken, error) {
+	rows, err := q.Query(ctx, `SELECT `+mgmtTokenCols+mgmtTokenFrom+`WHERE t.workspace_id = $1 AND t.created_by_user = $2
+		AND t.revoked_at IS NULL ORDER BY t.created_at`, workspaceID, userID)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (MgmtToken, error) { return scanMgmtToken(r) })
+}
+
 // RevokeMgmtToken revokes an active token of a workspace (or an instance
 // token when workspaceID is nil) and returns it.
 func (s *Store) RevokeMgmtToken(ctx context.Context, q Q, workspaceID *uuid.UUID, id uuid.UUID, by Actor) (MgmtToken, error) {

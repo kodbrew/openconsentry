@@ -318,3 +318,35 @@ func (s *Server) mintQuota(w http.ResponseWriter, r *http.Request, tx pgx.Tx) er
 	}
 	return nil
 }
+
+func errCookieOnly(what string) error {
+	return apperr.New(http.StatusForbidden, "cookie_only", "%s is not available to management tokens; use the panel", what)
+}
+
+// redactVersion removes people's email addresses from a version shown to a
+// management token. Work done by a token keeps its "token: name".
+func redactVersion(r *http.Request, v *store.Version) {
+	if _, isToken := currentToken(r); !isToken {
+		return
+	}
+	for _, by := range []*string{&v.PublishedBy, &v.UpdatedBy} {
+		if !strings.HasPrefix(*by, "token: ") {
+			*by = ""
+		}
+	}
+}
+
+// redactAudit removes personal data from an audit entry shown to a
+// management token: people's email addresses, and the targets and personal
+// details of entries about members, users and customers.
+func redactAudit(a *store.AuditEntry) {
+	a.UserEmail, a.Actor.Email = "", ""
+	for _, p := range []string{"member.", "user.", "customer."} {
+		if strings.HasPrefix(a.Action, p) {
+			a.Target = ""
+		}
+	}
+	for _, k := range []string{"email", "user_id", "ip", "user_agent", "customer"} {
+		delete(a.Details, k)
+	}
+}

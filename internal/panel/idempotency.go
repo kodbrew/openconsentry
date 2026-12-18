@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -19,6 +20,10 @@ import (
 
 // maxIdempotencyKey is the longest Idempotency-Key accepted.
 const maxIdempotencyKey = 200
+
+// idemAnswerWait is how long a request whose key another request just
+// committed waits for that request's answer to be stored.
+const idemAnswerWait = 2 * time.Second
 
 // idemState is the Idempotency-Key of a create request.
 type idemState struct {
@@ -37,7 +42,9 @@ func (*idemReplay) Error() string { return "idempotent replay" }
 
 // storedResponse is what mgmt_requests.response holds.
 type storedResponse struct {
-	Body json.RawMessage `json:"body,omitempty"`
+	// Body is the answer's bytes as a string, so a replay is byte for byte
+	// the original (jsonb would reorder its keys).
+	Body string `json:"body,omitempty"`
 	// SecretRemoved marks a response whose secret was dropped before storing.
 	SecretRemoved bool   `json:"secret_removed,omitempty"`
 	ID            string `json:"id,omitempty"`
@@ -75,13 +82,13 @@ func (s *Server) idempotent(rt Route, h handler) handler {
 			return err
 		}
 		if ok {
-			return s.replay(w, st, rec)
+			return s.replay(w, r, st, rec)
 		}
 		bw := &bufferedWriter{header: http.Header{}, status: http.StatusOK}
 		err = h(bw, r.WithContext(context.WithValue(r.Context(), idemKey, st)))
 		var rp *idemReplay
 		if errors.As(err, &rp) {
-			return s.replay(w, st, rp.rec)
+			return s.replay(w, r, st, rp.rec)
 		}
 		if err != nil {
 			for k, v := range bw.header { // Retry-After, for one
@@ -90,9 +97,9 @@ func (s *Server) idempotent(rt Route, h handler) handler {
 			return err
 		}
 		if st.claimed && bw.status < 300 {
-			sr := storedResponse{Body: bw.body.Bytes()}
+			sr := storedResponse{Body: bw.body.String()}
 			if rt.Secret {
-				sr = withoutSecret(sr.Body)
+				sr = withoutSecret(bw.body.Bytes())
 			}
 			raw, err := json.Marshal(sr)
 			if err == nil {
@@ -127,9 +134,25 @@ func (s *Server) claimIdem(r *http.Request, tx pgx.Tx) error {
 	return nil
 }
 
-func (s *Server) replay(w http.ResponseWriter, st *idemState, rec store.IdemRecord) error {
+func (s *Server) replay(w http.ResponseWriter, r *http.Request, st *idemState, rec store.IdemRecord) error {
 	if rec.Route != st.route || !bytes.Equal(rec.RequestHash, st.reqHash) {
 		return apperr.Conflict("idempotency_mismatch", "this Idempotency-Key was used with a different request")
+	}
+	// The other request may have committed a moment ago and be storing its
+	// answer now; give it a little time.
+	for deadline := time.Now().Add(idemAnswerWait); rec.Status == nil && time.Now().Before(deadline); {
+		select {
+		case <-r.Context().Done():
+			return r.Context().Err()
+		case <-time.After(50 * time.Millisecond):
+		}
+		cur, ok, err := s.Store.IdemRecordFor(r.Context(), s.Store.Pool, st.actor, st.keyHash)
+		if err != nil {
+			return err
+		}
+		if ok {
+			rec = cur
+		}
 	}
 	if rec.Status == nil {
 		return apperr.Conflict("idempotency_result_unknown",
@@ -151,7 +174,7 @@ func (s *Server) replay(w http.ResponseWriter, st *idemState, rec store.IdemReco
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Idempotent-Replayed", "true")
 	w.WriteHeader(*rec.Status)
-	_, _ = w.Write(sr.Body)
+	_, _ = io.WriteString(w, sr.Body)
 	return nil
 }
 
@@ -173,7 +196,7 @@ func withoutSecret(body []byte) storedResponse {
 		}
 	}
 	rest, _ := json.Marshal(m)
-	return storedResponse{Body: rest, SecretRemoved: true, ID: id}
+	return storedResponse{Body: string(rest), SecretRemoved: true, ID: id}
 }
 
 // bufferedWriter holds a response until the wrapper decides to send it.
