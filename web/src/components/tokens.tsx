@@ -1,7 +1,7 @@
 import { useReducer, useRef, useState, type FormEvent } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
-import { ArrowRight, Plus, RefreshCw, SquareTerminal, TriangleAlert } from 'lucide-react'
+import { Plus, RefreshCw, SquareTerminal, TriangleAlert } from 'lucide-react'
 import { get, post } from '@/lib/api'
 import type { Role, User } from '@/lib/types'
 import {
@@ -121,6 +121,7 @@ export function TokensPanel({ kind, slug, role }: { kind: TokenKind; slug?: stri
         <p className="flex flex-wrap items-baseline gap-x-2 gap-y-1 border-t border-rule px-4 py-3 text-[12.5px] text-muted">
           <span>{t('tokens.cliHint')}</span>
           <Mono>openconsentry token create --instance</Mono>
+          <span aria-hidden>·</span>
           <Mono>openconsentry token rotate ID</Mono>
         </p>
       )}
@@ -222,13 +223,10 @@ export function TokenTable({
             <Mono className="text-muted">{tok.prefix}…</Mono>
           </div>
           {tok.rotated_to && (
-            <div className="mt-1 flex items-start gap-1 text-[12.5px] text-amber" data-rotated-to>
-              <ArrowRight className="mt-0.5 size-3.5 shrink-0" aria-hidden />
-              <span className="min-w-0 break-words">
-                {status === 'rotating'
-                  ? t('tokens.rotatedToUntil', { name: tok.rotated_to_name ?? '', date: dateTime(tok.expires_at) })
-                  : t('tokens.rotatedTo', { name: tok.rotated_to_name ?? '' })}
-              </span>
+            <div className="mt-1 text-[12.5px] break-words text-amber" data-rotated-to>
+              {status === 'rotating'
+                ? t('tokens.rotatedToUntil', { name: tok.rotated_to_name ?? '', date: dateTime(tok.expires_at) })
+                : t('tokens.rotatedTo', { name: tok.rotated_to_name ?? '' })}
             </div>
           )}
         </>

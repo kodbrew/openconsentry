@@ -522,7 +522,7 @@ export const en = {
   'tokens.title': 'Management tokens',
   'tokens.hint': 'Each token holds the scopes you give it. Keep it on a server, like a password.',
   'tokens.instanceTitle': 'Instance tokens',
-  'tokens.instanceHint': 'For provisioning jobs. An instance token reaches only the workspaces it created itself.',
+  'tokens.instanceHint': 'For provisioning jobs. An instance token reaches only the workspaces it created itself or took over by a rotation.',
   'tokens.adminOnly': 'Only workspace admins can see and create management tokens.',
   'tokens.new': 'New token',
   'tokens.newInstance': 'New instance token',

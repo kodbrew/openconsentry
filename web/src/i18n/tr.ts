@@ -515,7 +515,7 @@ export const tr: Record<MessageKey, string> = {
   'tokens.title': 'Yönetim token’ları',
   'tokens.hint': 'Her token yalnız verdiğiniz yetkileri taşır. Parola gibi sunucuda saklayın.',
   'tokens.instanceTitle': 'Kurulum token’ları',
-  'tokens.instanceHint': 'Kurulum işleri için. Kurulum token’ı yalnız kendi oluşturduğu çalışma alanlarına erişir.',
+  'tokens.instanceHint': 'Kurulum işleri için. Kurulum token’ı yalnız kendi oluşturduğu ya da yenilemeyle devraldığı çalışma alanlarına erişir.',
   'tokens.adminOnly': 'Yönetim token’larını yalnızca çalışma alanı yöneticileri görebilir ve oluşturabilir.',
   'tokens.new': 'Yeni token',
   'tokens.newInstance': 'Yeni kurulum token’ı',
