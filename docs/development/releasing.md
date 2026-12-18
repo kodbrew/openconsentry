@@ -50,11 +50,12 @@ For a local image, `make image` (or `docker build --build-arg VERSION=0.1.0 -t o
 The Go SDK is its own module, `github.com/kodbrew/openconsentry/sdk/go`, in the `sdk/go` directory of the repository. Go versions modules in subdirectories with a tag that **starts with the directory path**:
 
 ```sh
+# first set const Version = "0.1.0" in sdk/go/openconsentry.go and merge
 git tag sdk/go/v0.1.0
 git push origin sdk/go/v0.1.0
 ```
 
-Users then run `go get github.com/kodbrew/openconsentry/sdk/go@v0.1.0`. The tag is the release; there is nothing to upload. The workflow `.github/workflows/release-go.yml` runs on tags matching `sdk/go/v*`. It checks that `sdk/go/go.mod` names the module the tag is for, runs `go vet` and the tests at the tag, asks the Go module proxy (`proxy.golang.org`) for the new version so it is cached at once, and checks that the [pkg.go.dev page](https://pkg.go.dev/github.com/kodbrew/openconsentry/sdk/go) shows it with its license and README. It needs no secret. To repeat a failed run, choose **Run workflow** and enter the existing tag.
+Users then run `go get github.com/kodbrew/openconsentry/sdk/go@v0.1.0`. The tag is the release; there is nothing to upload. The workflow `.github/workflows/release-go.yml` runs on tags matching `sdk/go/v*`. It checks that `sdk/go/go.mod` names the module the tag is for and that the `Version` constant in `sdk/go/openconsentry.go` (sent in the User-Agent) matches the tag, runs `go vet` and the tests at the tag, asks the Go module proxy (`proxy.golang.org`) for the new version so it is cached at once, and checks that the [pkg.go.dev page](https://pkg.go.dev/github.com/kodbrew/openconsentry/sdk/go) shows it with its license and README. It needs no secret. To repeat a failed run, choose **Run workflow** and enter the existing tag.
 
 Do not move or delete a tag after the Go proxy has seen it: the proxy keeps the first content it saw for good. If a release is wrong, publish a new version.
 
@@ -67,7 +68,7 @@ Three packages share one version number:
 
 To release:
 
-1. Set the same `version` in the three `package.json` files, for example `0.2.0`, and commit.
+1. Set the same `version` in the three `package.json` files, for example `0.2.0`, and `VERSION` in `sdk/js/node/src/index.ts` (its test fails when the two differ), and commit.
 2. Tag and push:
 
    ```sh
