@@ -10,9 +10,16 @@ Evidence must last, but personal data must be erasable. OpenConsentry gets both 
 | Display name, email (optional) | not in the chain | customers |
 | IP address, user agent | `ip_hash`, `ua_hash`: HMAC with a random key per event | event_personal |
 | Your metadata | `metadata_hash`: HMAC with the customer's salt | event_personal |
-| Placeholder values and the filled-in text (a buyer's name, a price) | `rendered_hash`, `values_hash`: HMAC with a random key per event | event_evidence; until used, document_renders (at most 4 days) |
+| Placeholder values and the filled-in text (a buyer's name, a price) | `rendered_hash`, `values_hash`: HMAC with a random key per event | event_evidence; until used or expired, document_renders |
 
-Idempotency keys and request fingerprints are also HMACs with the customer's salt.
+Idempotency keys and request fingerprints of decisions are also HMACs with the customer's salt.
+
+Renders are different: a render request's `Idempotency-Key` and request fingerprint, and the render's `rendered_sha256`, are plain SHA-256, not HMACs. The fingerprint covers the values, and `rendered_sha256` the filled-in text, so someone holding the database who can guess every value could confirm the guess. They are kept only as long as the render: the Idempotency-Key and fingerprint are cleared when the render is used or expires, and the whole row is deleted 72 hours after it expires.
+
+How long a render keeps its text and values:
+- **Used** by a decision: they move to the decision's evidence row in the recording transaction and are cleared from the render.
+- **Not used:** the render expires 24 hours after it was made, and the hourly job clears its text and values within the next hour. The row stays as a marker (with `rendered_sha256`) until it is deleted, 96 hours after it was made.
+- **Erasure** deletes the renders made for the customer and those their decisions used. A render your server made without a `customer` is bound to nobody, so erasing a customer does not find it. Its text and values go when it is used or expires, as above, and its row within 96 hours.
 
 A keyed fingerprint can't be reversed or matched against guesses without its key. While the keys exist, anyone holding the raw value can prove it matches. Once the key is deleted, the fingerprint is just noise.
 
@@ -22,7 +29,7 @@ Admins can erase a customer in the panel; your server can call `DELETE /v1/custo
 - the customer's salt, display name and email are deleted, and their id is replaced with `erased:<random>`;
 - every raw personal value of their events is deleted: customer id, IP, user agent, metadata, the per-event keys, and the source ids of their imported decisions;
 - each of those source ids leaves a tombstone (see below);
-- the filled-in texts and values of their decisions about documents with [placeholders](./evidence.md#filled-in-texts), and the keys of those decisions' `rendered_hash` and `values_hash`, are deleted, and so are the renders made for them;
+- the filled-in texts and values of their decisions about documents with [placeholders](./evidence.md#filled-in-texts), and the keys of those decisions' `rendered_hash` and `values_hash`, are deleted, and so are the renders made for them (the evidence rows can only be cleared once the customer is marked erased; the hourly job repeats this for customers erased by an older server);
 - their client tokens are revoked;
 - the erasure is written to the audit log.
 

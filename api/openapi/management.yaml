@@ -2608,6 +2608,8 @@ components:
         document_opened: {type: boolean}
         document_scrolled_to_end: {type: boolean}
         scroll_required: {type: boolean}
+        rendered_hash: {type: string, description: 'Decisions recorded with a render only: HMAC-SHA256 of the filled-in text''s SHA-256, keyed with the event''s render key.'}
+        values_hash: {type: string, description: 'Decisions recorded with a render only: HMAC-SHA256 of the canonical JSON of the values, keyed with the event''s render key.'}
         document_name: {type: string}
         gate_name: {type: string}
         presentation_text: {type: string}
@@ -2624,6 +2626,7 @@ components:
         ok: {type: boolean}
         first_bad_seq: {type: integer, format: int64}
         personal_checked: {type: integer, format: int64}
+        evidence_checked: {type: integer, format: int64}
         problem: {type: string}
         state_customer_id: {type: string}
         state_document: {type: string}
@@ -2648,7 +2651,7 @@ components:
       type: object
       description: Everything the server holds about a customer, with the evidence to check it.
       required: [format, generated_at, workspace, mode, customer, customer_salt, current_state, events, versions,
-        version_history, chain, verification]
+        version_history, evidence, chain, verification]
       properties:
         format: {type: string}
         generated_at: {type: string, format: date-time}
@@ -2695,6 +2698,19 @@ components:
               effective_at: {type: string, format: date-time}
               published_at: {type: string, format: date-time}
               backdated: {type: boolean}
+        evidence:
+          type: array
+          description: The stored evidence of each decision recorded with a render, read from its evidence row.
+          items:
+            type: object
+            properties:
+              event_id: {type: string, format: uuid}
+              version_id: {type: string, format: uuid}
+              language: {type: string}
+              rendered_html: {type: string, description: 'The filled-in text the customer was shown, byte for byte; empty once erased.'}
+              placeholder_values: {type: ['object', 'null'], description: 'The values; null once erased.'}
+              render_key: {type: string, description: 'The event''s render key in hex; empty once erased.'}
+              erased_at: {type: [string, 'null'], format: date-time}
         chain: {$ref: '#/components/schemas/ChainReport'}
         verification:
           type: [array, 'null']

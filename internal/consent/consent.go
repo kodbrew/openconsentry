@@ -621,6 +621,31 @@ func (s *Service) Record(ctx context.Context, sc Scope, in RecordInput, source s
 			}
 			docs[i] = doc
 		}
+		// Lock the documents, in id order, so a concurrent publication or
+		// settings change is ordered before or after this check. The
+		// settings the checks below use are read under the lock.
+		locked := make([]uuid.UUID, len(docs))
+		for i, doc := range docs {
+			locked[i] = doc.ID
+		}
+		sort.Slice(locked, func(a, b int) bool { return bytes.Compare(locked[a][:], locked[b][:]) < 0 })
+		type docSettings struct {
+			category   string
+			serverOnly bool
+		}
+		settings := map[uuid.UUID]docSettings{}
+		for _, id := range locked {
+			var x docSettings
+			if err := tx.QueryRow(ctx, `SELECT category, coalesce(values_from_server_only, category = 'contract')
+				FROM documents WHERE id = $1 FOR SHARE`, id).Scan(&x.category, &x.serverOnly); err != nil {
+				return err
+			}
+			settings[id] = x
+		}
+		for i := range docs {
+			x := settings[docs[i].ID]
+			docs[i].Category, docs[i].ValuesFromServerOnly = x.category, x.serverOnly
+		}
 		// Consent is never accepted with clickwrap: only contracts and
 		// notices may be.
 		if p := in.Presentation; p != nil && p.Method == store.PresentationClickwrap {
@@ -634,18 +659,6 @@ func (s *Service) Record(ctx context.Context, sc Scope, in RecordInput, source s
 				return apperr.New(http.StatusUnprocessableEntity, "consent_requires_explicit",
 					"%s cannot be accepted with clickwrap: consent needs its own explicit decision", strings.Join(explicit, ", ")).
 					With("documents", explicit)
-			}
-		}
-		// Lock the documents, in id order, so a concurrent publication is
-		// ordered before or after this check.
-		locked := make([]uuid.UUID, len(docs))
-		for i, doc := range docs {
-			locked[i] = doc.ID
-		}
-		sort.Slice(locked, func(a, b int) bool { return bytes.Compare(locked[a][:], locked[b][:]) < 0 })
-		for _, id := range locked {
-			if _, err := tx.Exec(ctx, `SELECT 1 FROM documents WHERE id = $1 FOR SHARE`, id); err != nil {
-				return err
 			}
 		}
 		renders, err := s.lockRenders(ctx, tx, sc, in.Decisions)

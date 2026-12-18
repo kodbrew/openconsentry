@@ -464,14 +464,17 @@ const eventFrom = ` FROM consent_events e LEFT JOIN event_personal p ON p.event_
 	LEFT JOIN documents dn ON dn.id = e.document_id
 	LEFT JOIN gates gn ON gn.workspace_id = e.workspace_id AND gn.key = e.gate_key `
 
-func scanEvent(r pgx.Row) (Event, error) {
+// scanEvent scans eventCols, then any extra columns the query selects after
+// them into extra.
+func scanEvent(r pgx.Row, extra ...any) (Event, error) {
 	var e Event
-	err := r.Scan(&e.ID, &e.WorkspaceID, &e.Mode, &e.Seq, &e.CustomerID, &e.ExternalID, &e.DocumentID, &e.DocumentKey,
+	dest := []any{&e.ID, &e.WorkspaceID, &e.Mode, &e.Seq, &e.CustomerID, &e.ExternalID, &e.DocumentID, &e.DocumentKey,
 		&e.VersionID, &e.VersionNumber, &e.Language, &e.SHA256, &e.Action, &e.GateKey, &e.Source, &e.IP, &e.UserAgent,
 		&e.NetworkKey, &e.Metadata, &e.SubjectHash, &e.IPHash, &e.UAHash, &e.MetadataHash, &e.NetworkErased, &e.PersonalErased,
 		&e.OccurredAt, &e.RecordedAt, &e.PrevHash, &e.Hash, &e.Canonical, &e.ImportSystem, &e.ImportRef, &e.ImportID, &e.DocumentName, &e.GateName,
 		&e.PresentationMethod, &e.ActionLabel, &e.Surface, &e.DocumentOpened, &e.DocumentScrolledToEnd, &e.ScrollRequired,
-		&e.RenderedHash, &e.ValuesHash)
+		&e.RenderedHash, &e.ValuesHash}
+	err := r.Scan(append(dest, extra...)...)
 	e.PresentationText = DescribePresentation(e)
 	return e, err
 }
@@ -681,11 +684,35 @@ type eventEvidence struct {
 	erased  bool
 }
 
-// loadEvidence reads the evidence rows (alias v) that the SQL tail selects.
-func loadEvidence(ctx context.Context, q Q, tail string, args ...any) (map[uuid.UUID]eventEvidence, error) {
-	rows, err := q.Query(ctx, `SELECT v.event_id, v.version_id, v.language, v.render_key,
-		sha256(convert_to(v.rendered_html, 'UTF8')), coalesce(v.placeholder_values::text, ''), v.erased_at IS NOT NULL
-		FROM event_evidence v `+tail, args...)
+// evidenceCols selects an event's evidence row (alias v, possibly from a
+// LEFT JOIN) for scanEvidence.
+const evidenceCols = `v.event_id IS NOT NULL, coalesce(v.version_id, '00000000-0000-0000-0000-000000000000'), coalesce(v.language, ''),
+	v.render_key, sha256(convert_to(v.rendered_html, 'UTF8')), coalesce(v.placeholder_values::text, ''), v.erased_at IS NOT NULL`
+
+// evidenceScan holds the scan destinations of evidenceCols.
+type evidenceScan struct {
+	has  bool
+	ev   eventEvidence
+	vals string
+}
+
+func (x *evidenceScan) dest() []any {
+	return []any{&x.has, &x.ev.versionID, &x.ev.language, &x.ev.key, &x.ev.textSHA, &x.vals, &x.ev.erased}
+}
+
+// get returns the scanned evidence row, or nil when there is none.
+func (x *evidenceScan) get() *eventEvidence {
+	if !x.has {
+		return nil
+	}
+	ev := x.ev
+	ev.values = []byte(x.vals)
+	return &ev
+}
+
+// loadEvidence reads the evidence rows of the given events.
+func loadEvidence(ctx context.Context, q Q, ids []uuid.UUID) (map[uuid.UUID]eventEvidence, error) {
+	rows, err := q.Query(ctx, `SELECT v.event_id, `+evidenceCols+` FROM event_evidence v WHERE v.event_id = ANY($1)`, ids)
 	if err != nil {
 		return nil, err
 	}
@@ -693,13 +720,11 @@ func loadEvidence(ctx context.Context, q Q, tail string, args ...any) (map[uuid.
 	out := map[uuid.UUID]eventEvidence{}
 	for rows.Next() {
 		var id uuid.UUID
-		var ev eventEvidence
-		var vals string
-		if err := rows.Scan(&id, &ev.versionID, &ev.language, &ev.key, &ev.textSHA, &vals, &ev.erased); err != nil {
+		var x evidenceScan
+		if err := rows.Scan(append([]any{&id}, x.dest()...)...); err != nil {
 			return nil, err
 		}
-		ev.values = []byte(vals)
-		out[id] = ev
+		out[id] = *x.get()
 	}
 	return out, rows.Err()
 }
@@ -709,11 +734,13 @@ func loadEvidence(ctx context.Context, q Q, tail string, args ...any) (map[uuid.
 // until it is erased, its text and values match rendered_hash and
 // values_hash under its render_key. A decision recorded here (not imported,
 // not a withdrawal) on a version with placeholders must have one. It
-// returns a problem or "".
-func evidenceProblem(e Event, evidence map[uuid.UUID]eventEvidence, versions map[uuid.UUID][]publishedVersion, checked *int64) string {
-	ev, has := evidence[e.ID]
+// returns a problem or "". ev is the event's evidence row, nil if it has
+// none; salted says whether the customer still has a salt: evidence is only
+// erased with the customer, so erased evidence of a customer who was not
+// erased is a problem.
+func evidenceProblem(e Event, ev *eventEvidence, salted bool, versions map[uuid.UUID][]publishedVersion, checked *int64) string {
 	if e.RenderedHash == "" && e.ValuesHash == "" {
-		if has {
+		if ev != nil {
 			return "event has evidence of a render but no render hashes"
 		}
 		if e.Source == "import" || e.Action == "withdrawn" {
@@ -726,13 +753,16 @@ func evidenceProblem(e Event, evidence map[uuid.UUID]eventEvidence, versions map
 		}
 		return ""
 	}
-	if !has {
+	if ev == nil {
 		return "evidence of the filled-in text is missing"
 	}
 	if ev.versionID != e.VersionID || ev.language != e.Language {
 		return "evidence names another version or language"
 	}
 	if ev.erased {
+		if salted {
+			return "evidence is erased but its customer is not"
+		}
 		return ""
 	}
 	canon, err := placeholder.CanonicalValues(ev.values)
@@ -939,12 +969,10 @@ func (s *Store) VerifyChain(ctx context.Context, workspaceID uuid.UUID, mode Mod
 		if err := vrows.Err(); err != nil {
 			return err
 		}
-		evidence, err := loadEvidence(ctx, tx, `JOIN consent_events e ON e.id = v.event_id WHERE e.workspace_id = $1 AND e.mode = $2`,
-			workspaceID, mode)
-		if err != nil {
-			return err
-		}
-		rows, err := tx.Query(ctx, `SELECT `+eventCols+eventFrom+` WHERE e.workspace_id = $1 AND e.mode = $2 ORDER BY e.seq`, workspaceID, mode)
+		// The evidence comes with each event, so memory stays flat however
+		// long the chain is.
+		rows, err := tx.Query(ctx, `SELECT `+eventCols+`, `+evidenceCols+eventFrom+`LEFT JOIN event_evidence v ON v.event_id = e.id
+			WHERE e.workspace_id = $1 AND e.mode = $2 ORDER BY e.seq`, workspaceID, mode)
 		if err != nil {
 			return err
 		}
@@ -958,7 +986,8 @@ func (s *Store) VerifyChain(ctx context.Context, workspaceID uuid.UUID, mode Mod
 		}
 		state := map[docStateKey]docState{}
 		for rows.Next() {
-			e, err := scanEvent(rows)
+			var x evidenceScan
+			e, err := scanEvent(rows, x.dest()...)
 			if err != nil {
 				return err
 			}
@@ -975,7 +1004,8 @@ func (s *Store) VerifyChain(ctx context.Context, workspaceID uuid.UUID, mode Mod
 			if p := versionInEffectProblem(e, versions); p != "" {
 				fail(e.Seq, p)
 			}
-			if p := evidenceProblem(e, evidence, versions, &rep.EvidenceChecked); p != "" {
+			_, salted := salts[e.CustomerID]
+			if p := evidenceProblem(e, x.get(), salted, versions, &rep.EvidenceChecked); p != "" {
 				fail(e.Seq, p)
 			}
 			applyState(state, e)
@@ -1099,7 +1129,7 @@ func (s *Store) VerifyCustomerEvents(ctx context.Context, q Q, workspaceID uuid.
 	for i, e := range evs {
 		ids[i] = e.ID
 	}
-	evidence, err := loadEvidence(ctx, q, `WHERE v.event_id = ANY($1)`, ids)
+	evidence, err := loadEvidence(ctx, q, ids)
 	if err != nil {
 		return rep, err
 	}
@@ -1138,7 +1168,11 @@ func (s *Store) VerifyCustomerEvents(ctx context.Context, q Q, workspaceID uuid.
 		if p := versionInEffectProblem(e, versions); p != "" {
 			fail(e.Seq, p)
 		}
-		if p := evidenceProblem(e, evidence, versions, &rep.EvidenceChecked); p != "" {
+		var ev *eventEvidence
+		if x, ok := evidence[e.ID]; ok {
+			ev = &x
+		}
+		if p := evidenceProblem(e, ev, salt != nil, versions, &rep.EvidenceChecked); p != "" {
 			fail(e.Seq, p)
 		}
 	}

@@ -25,6 +25,14 @@ Changes to the server. The SDKs keep their own changelogs under `sdk/`.
 - A decision about a version with placeholders needs a server render (`400 render_required` without one); importing one is refused with `400 render_required`. Documents without placeholders record exactly as before: the same canonical form and hashes.
 - Erasing a customer also deletes their renders and the text, values and render key of their decisions' evidence rows. A legal retention lock for that evidence is planned.
 - `ChainReport` has `evidence_checked`.
+- The customer export has `evidence`: for each decision recorded with a render, the stored filled-in text, its values, the event's `render_key` (hex) and `erased_at`, read from the evidence row (never filled in again), and a verification step that recomputes `rendered_hash` and `values_hash` from them. The export's own check recomputes them the same way.
+- The hourly job also clears the text and values of unused renders once they expire, keeping the row as a marker until it is deleted, and erases the renders and evidence of customers marked erased (for a customer erased by an older server during a rolling upgrade).
+- A customer's client tokens can hold at most 50 unused, unexpired renders; another client render is `429 rate_limited`. Server renders do not count.
+
+### Upgrading
+
+- Migration 0007 adds the tables `document_renders` and `event_evidence`. After migrating, re-run the grants for the runtime role ([Upgrades](docs/self-hosting/operations.md#upgrades)), including the new `REVOKE DELETE, TRUNCATE ON event_evidence FROM oc_app;`. Without the grants the server cannot render or record a decision with a render.
+- The migration adds its checks on `consent_events.rendered_hash` and `values_hash` as `NOT VALID`, so it does not scan the events table while holding its lock. Existing events have NULL there, which passes them, and new events are checked. To mark them validated, run `ALTER TABLE consent_events VALIDATE CONSTRAINT …` later, once for each of `consent_events_rendered_hash_length`, `consent_events_values_hash_length` and `consent_events_render_hashes`; it does not block recording.
 
 ## 0.2.0 (2026-12-18)
 

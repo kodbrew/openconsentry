@@ -273,7 +273,7 @@ The answer is 201 (200 for a replay):
 - `html` is the text to show, byte for byte; show it in a sandboxed `iframe` or as HTML, without changing it. `rendered_sha256` is the lowercase hex SHA-256 of its UTF-8 bytes.
 - `render_id` is random (a UUIDv4). A render can be used by one decision, until `expires_at` (24 hours).
 - `Idempotency-Key` (header, at most 200 characters) makes a retry safe: the same key and body give the same render while it can still be used; the same key with another body is 409 `idempotency_mismatch`. Once the render has been used or has expired, the same key and body render anew, so an integration can re-render after `render_used` or `render_expired` with the key it already has. Server keys share keys per workspace and mode; a client token's keys are its customer's.
-- Renders are rate limited per server key (50 a second on average, bursts of 500) and per client token's customer (1 a second, bursts of 20), per server instance. Over the limit the answer is 429 `rate_limited` with `Retry-After`.
+- Renders are rate limited per server key (50 a second on average, bursts of 500) and per client token's customer (1 a second, bursts of 20), per server instance. Over the limit the answer is 429 `rate_limited` with `Retry-After`. A customer's client tokens can also hold at most 50 unused renders that have not expired (renders a server key made for the customer do not count); another render is 429 `rate_limited` (without `Retry-After`) until one is used or expires.
 
 ### Recording with a render
 

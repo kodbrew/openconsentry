@@ -54,6 +54,11 @@ type RenderResult struct {
 	Replayed bool `json:"-"`
 }
 
+// MaxLiveClientRenders is how many unused, unexpired renders a customer's
+// client tokens may have made. Each holds a filled-in text of up to 4 MiB for
+// a day. Renders a server key made for the customer do not count.
+const MaxLiveClientRenders = 50
+
 func errValuesServerOnly(document string) error {
 	return apperr.New(http.StatusForbidden, "values_server_only",
 		"the values of %q come only from a render your server makes for the customer with a server key", document).
@@ -172,6 +177,20 @@ func (s *Service) Render(ctx context.Context, sc Scope, key string, in RenderInp
 				"version %d of %q has no placeholders: show its text as it is and record it with version_id and sha256", v.Number, d.Key).
 				With("document", d.Key)
 		}
+		// A client token renders for its own customer, whose row is locked
+		// above, so the count cannot race. A server key is trusted and
+		// limited by its rate limit only: a capped server render would fail
+		// a real checkout closed.
+		if client != nil {
+			n, err := s.Store.LiveClientRenders(ctx, tx, *custID)
+			if err != nil {
+				return err
+			}
+			if n >= MaxLiveClientRenders {
+				return apperr.New(http.StatusTooManyRequests, "rate_limited",
+					"this customer has too many unused renders; record a decision with one, or wait until they expire")
+			}
+		}
 		cs, err := s.Store.Contents(ctx, tx, v.ID)
 		if err != nil {
 			return err
@@ -286,7 +305,9 @@ func (s *Service) bindRender(ctx context.Context, q store.Q, doc store.Document,
 		return r, nil, apperr.Conflict("render_used", "this render of %q was used for another decision; render the text again", doc.Key).
 			With("document", doc.Key)
 	}
-	if !at.Before(rd.ExpiresAt) {
+	// An expired render's text and values are cleared by the hourly job;
+	// the database clock decides that, so it is also expired here.
+	if !at.Before(rd.ExpiresAt) || rd.Values == nil {
 		return r, nil, apperr.New(http.StatusGone, "render_expired", "this render of %q has expired; render the text again", doc.Key).
 			With("document", doc.Key)
 	}

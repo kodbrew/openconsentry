@@ -121,7 +121,7 @@ func (s *Store) RenderByIdempotency(ctx context.Context, tx pgx.Tx, workspaceID 
 	if !hmac.Equal(x.requestHash, idem.RequestHash) {
 		return Render{}, false, apperr.Conflict("idempotency_mismatch", "this Idempotency-Key was used with a different request")
 	}
-	if x.UsedBy == nil && s.Now().Before(x.ExpiresAt) {
+	if x.UsedBy == nil && x.Values != nil && s.Now().Before(x.ExpiresAt) {
 		return x, true, nil
 	}
 	_, err = tx.Exec(ctx, `UPDATE document_renders SET idem_scope = NULL, idem_key = NULL, request_hash = NULL WHERE render_id = $1`, x.ID)
@@ -158,15 +158,107 @@ func (s *Store) LockRender(ctx context.Context, q Q, workspaceID uuid.UUID, mode
 	return x, notFound(err, "render")
 }
 
-// PurgeRenders deletes the renders that expired more than RenderGrace ago,
-// used or not: the evidence of a used one is in event_evidence. It returns
-// the number deleted.
-func (s *Store) PurgeRenders(ctx context.Context, q Q) (int64, error) {
-	tag, err := q.Exec(ctx, `DELETE FROM document_renders WHERE expires_at < $1`, s.Now().Add(-RenderGrace))
+// RenderPurge counts what PurgeRenders did.
+type RenderPurge struct {
+	// Cleared is the number of unused renders whose text and values were
+	// cleared because they expired.
+	Cleared int64
+	// Deleted is the number of renders deleted RenderGrace after they
+	// expired.
+	Deleted int64
+	// Erased is the number of evidence rows cleared and renders deleted of
+	// customers who are erased (normally none: EraseCustomer does it).
+	Erased int64
+}
+
+// PurgeRenders is the hourly clean-up of renders. It clears the text and
+// values of unused renders that have expired, keeping the row as a marker so
+// a late use is refused as expired, and deletes every render RenderGrace
+// after it expired, used or not: the evidence of a used one is in
+// event_evidence. It also erases what EraseCustomer would have of customers
+// who are marked erased, in case one was erased by a server that did not
+// know about renders (an older version during a rolling upgrade).
+func (s *Store) PurgeRenders(ctx context.Context, q Q) (RenderPurge, error) {
+	var p RenderPurge
+	now := s.Now()
+	// least(): the database clock decides that a render has expired (see
+	// oc_guard_render), so a server clock ahead of it clears nothing early.
+	tag, err := q.Exec(ctx, `UPDATE document_renders SET rendered_html = NULL, placeholder_values = NULL,
+		idem_scope = NULL, idem_key = NULL, request_hash = NULL
+		WHERE used_by_event_id IS NULL AND rendered_html IS NOT NULL AND expires_at <= least($1::timestamptz, now())`, now)
 	if err != nil {
-		return 0, err
+		return p, err
 	}
-	return tag.RowsAffected(), nil
+	p.Cleared = tag.RowsAffected()
+	tag, err = q.Exec(ctx, `DELETE FROM document_renders WHERE expires_at < $1`, now.Add(-RenderGrace))
+	if err != nil {
+		return p, err
+	}
+	p.Deleted = tag.RowsAffected()
+	tag, err = q.Exec(ctx, `UPDATE event_evidence v SET render_key = NULL, rendered_html = NULL, placeholder_values = NULL, erased_at = now()
+		FROM customers c JOIN consent_events e ON e.customer_id = c.id
+		WHERE c.erased_at IS NOT NULL AND e.id = v.event_id AND v.erased_at IS NULL`)
+	if err != nil {
+		return p, err
+	}
+	p.Erased = tag.RowsAffected()
+	tag, err = q.Exec(ctx, `DELETE FROM document_renders r USING customers c
+		WHERE c.id = r.customer_id AND c.erased_at IS NOT NULL`)
+	if err != nil {
+		return p, err
+	}
+	p.Erased += tag.RowsAffected()
+	tag, err = q.Exec(ctx, `DELETE FROM document_renders r USING consent_events e, customers c
+		WHERE e.id = r.used_by_event_id AND c.id = e.customer_id AND c.erased_at IS NOT NULL`)
+	if err != nil {
+		return p, err
+	}
+	p.Erased += tag.RowsAffected()
+	return p, nil
+}
+
+// LiveClientRenders counts the renders a customer's client tokens made that
+// are unused and have not expired.
+func (s *Store) LiveClientRenders(ctx context.Context, q Q, customerID uuid.UUID) (int, error) {
+	var n int
+	err := q.QueryRow(ctx, `SELECT count(*) FROM document_renders
+		WHERE customer_id = $1 AND source = 'client' AND used_by_event_id IS NULL AND expires_at > $2`, customerID, s.Now()).Scan(&n)
+	return n, err
+}
+
+// Evidence is the stored evidence of a decision recorded with a render.
+type Evidence struct {
+	EventID   uuid.UUID
+	VersionID uuid.UUID
+	Language  string
+	// RenderKey, HTML and Values are empty once erased.
+	RenderKey []byte
+	HTML      string
+	Values    []byte
+	ErasedAt  *time.Time
+}
+
+// EvidenceOf reads the evidence rows of the given events, as stored.
+func (s *Store) EvidenceOf(ctx context.Context, q Q, eventIDs []uuid.UUID) (map[uuid.UUID]Evidence, error) {
+	rows, err := q.Query(ctx, `SELECT event_id, version_id, language, render_key, coalesce(rendered_html, ''),
+		coalesce(placeholder_values::text, ''), erased_at FROM event_evidence WHERE event_id = ANY($1)`, eventIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[uuid.UUID]Evidence{}
+	for rows.Next() {
+		var ev Evidence
+		var vals string
+		if err := rows.Scan(&ev.EventID, &ev.VersionID, &ev.Language, &ev.RenderKey, &ev.HTML, &vals, &ev.ErasedAt); err != nil {
+			return nil, err
+		}
+		if vals != "" {
+			ev.Values = []byte(vals)
+		}
+		out[ev.EventID] = ev
+	}
+	return out, rows.Err()
 }
 
 // useRender copies a stored render into the event's evidence and marks it

@@ -244,8 +244,10 @@ Known limits, accepted:
 The chain itself holds no personal data. The customer id, IP, User-Agent and
 metadata appear in events only as HMACs: the customer id and metadata keyed with
 a per-customer salt, IP and User-Agent with a random key per event. Raw values
-live in `event_personal`. Idempotency keys and request fingerprints are HMACs
-with the customer salt as well.
+live in `event_personal`. Idempotency keys and request fingerprints of
+decisions are HMACs with the customer salt as well; those of render requests
+are plain SHA-256 and live only as long as the render (see
+[Personal data](../system/privacy.md)).
 
 - **Erasure** deletes the salt, the customer's raw values and profile, and
   renames the customer `erased:<uuid>`. The chain still verifies; the remaining

@@ -4,13 +4,17 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
+	"fmt"
 	"net/http"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/kodbrew/openconsentry/internal/store"
 	openconsentry "github.com/kodbrew/openconsentry/sdk/go"
@@ -140,7 +144,8 @@ func TestRenderAndRecord(t *testing.T) {
 		FROM event_evidence WHERE event_id = $1`, ev["id"]).Scan(&html, &vals, &lang, &vid, &key); err != nil {
 		t.Fatal(err)
 	}
-	if html != rd["html"] || hexSHA(html) != rd["rendered_sha256"] || lang != "tr" || vid.String() != ev["version_id"] || len(key) != 32 {
+	// Ensar's rule: what the person was shown is the evidence, never a second fill.
+	if html != rd["html"] || hexSHA(html) != rd["rendered_sha256"] || !sameJSON(vals, salesCanon) || lang != "tr" || vid.String() != ev["version_id"] || len(key) != 32 {
 		t.Fatalf("evidence: %q %s %s %v", html, lang, vid, len(key))
 	}
 	if r, v := store.RenderHashes(key, mustHex(t, rd["rendered_sha256"].(string)), []byte(salesCanon)); r != ev["rendered_hash"] || v != ev["values_hash"] {
@@ -214,6 +219,27 @@ func TestRenderAndRecord(t *testing.T) {
 	}
 }
 
+// ageRender moves a render's times back, as if it had been made earlier. It
+// goes past the guard trigger, which refuses such a change, as a superuser.
+func (s *shop) ageRender(id any, expiresAt time.Time) {
+	s.t.Helper()
+	ctx := context.Background()
+	err := pgx.BeginFunc(ctx, s.e.st.Pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SET LOCAL session_replication_role = replica`); err != nil {
+			return err
+		}
+		tag, err := tx.Exec(ctx, `UPDATE document_renders SET created_at = $2::timestamptz - interval '1 day', expires_at = $2
+			WHERE render_id = $1`, id, expiresAt)
+		if err == nil && tag.RowsAffected() != 1 {
+			err = fmt.Errorf("render %v not found", id)
+		}
+		return err
+	})
+	if err != nil {
+		s.t.Fatal(err)
+	}
+}
+
 func mustHex(t *testing.T, s string) []byte {
 	t.Helper()
 	b, err := hex.DecodeString(s)
@@ -284,10 +310,7 @@ func TestRenderRoutes(t *testing.T) {
 		t.Fatalf("after use: %d %v", st, c)
 	}
 	// Expired, too.
-	if _, err := s.e.st.Pool.Exec(context.Background(), `UPDATE document_renders SET created_at = now() - interval '2 days',
-		expires_at = now() - interval '1 day' WHERE render_id = $1`, c["render_id"]); err != nil {
-		t.Fatal(err)
-	}
+	s.ageRender(c["render_id"], time.Now().Add(-24*time.Hour))
 	if st, d := s.render("sales", body, "w1:sales"); st != 201 || d["render_id"] == c["render_id"] {
 		t.Fatalf("after expiry: %d %v", st, d)
 	}
@@ -358,7 +381,6 @@ func docList(t *testing.T, s *shop) []store.Document {
 // Every rule that binds a decision to a render.
 func TestRenderBindingRules(t *testing.T) {
 	s := renderShop(t)
-	ctx := context.Background()
 	origin := map[string]string{"Origin": "https://shop.example.com"}
 	val := map[string]any{"values": salesValues, "customer": "c1"}
 
@@ -435,10 +457,7 @@ func TestRenderBindingRules(t *testing.T) {
 	}
 	// Expired.
 	ex := s.mustRender("sales", val)
-	if _, err := s.e.st.Pool.Exec(ctx, `UPDATE document_renders SET created_at = now() - interval '2 days',
-		expires_at = now() - interval '1 second' WHERE render_id = $1`, ex["render_id"]); err != nil {
-		t.Fatal(err)
-	}
+	s.ageRender(ex["render_id"], time.Now().Add(-time.Second))
 	if st, g := s.record("c1", "ex", accept("sales", ex)); st != 410 || errCode(g) != "render_expired" {
 		t.Fatalf("expired: %d %v", st, g)
 	}
@@ -553,18 +572,13 @@ func TestRenderPurge(t *testing.T) {
 	if st, g := s.record("c1", "k", accept("sales", usedOld)); st != 201 {
 		t.Fatalf("record: %d %v", st, g)
 	}
-	age := func(id any, expiredFor time.Duration) {
-		if _, err := s.e.st.Pool.Exec(ctx, `UPDATE document_renders SET created_at = $2::timestamptz - interval '1 day', expires_at = $2
-			WHERE render_id = $1`, id, time.Now().Add(-expiredFor)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	age(old["render_id"], 73*time.Hour)
-	age(usedOld["render_id"], 73*time.Hour)
-	age(recent["render_id"], 71*time.Hour) // expired, still in the window
-	n, err := s.e.st.PurgeRenders(ctx, s.e.st.Pool)
-	if err != nil || n != 2 {
-		t.Fatalf("purged %d: %v", n, err)
+	s.ageRender(old["render_id"], time.Now().Add(-73*time.Hour))
+	s.ageRender(usedOld["render_id"], time.Now().Add(-73*time.Hour))
+	s.ageRender(recent["render_id"], time.Now().Add(-71*time.Hour)) // expired, still in the window
+	p, err := s.e.st.PurgeRenders(ctx, s.e.st.Pool)
+	// Cleared: old and recent (unused, expired); deleted: old and usedOld.
+	if err != nil || p != (store.RenderPurge{Cleared: 2, Deleted: 2}) {
+		t.Fatalf("purged %+v: %v", p, err)
 	}
 	left := map[string]bool{}
 	rows, _ := s.e.st.Pool.Query(ctx, `SELECT render_id::text FROM document_renders`)
@@ -576,6 +590,24 @@ func TestRenderPurge(t *testing.T) {
 	rows.Close()
 	if !left[fresh["render_id"].(string)] || !left[recent["render_id"].(string)] || len(left) != 2 {
 		t.Fatalf("left: %v", left)
+	}
+	// The expired render is only a marker now; the fresh one is untouched.
+	var recentText, freshText *string
+	var recentIdem *[]byte
+	if err := s.e.st.Pool.QueryRow(ctx, `SELECT rendered_html, idem_key FROM document_renders WHERE render_id = $1 AND placeholder_values IS NULL`,
+		recent["render_id"]).Scan(&recentText, &recentIdem); err != nil || recentText != nil || recentIdem != nil {
+		t.Fatalf("expired render kept its text: %v %v", recentText, err)
+	}
+	if err := s.e.st.Pool.QueryRow(ctx, `SELECT rendered_html FROM document_renders WHERE render_id = $1 AND placeholder_values IS NOT NULL`,
+		fresh["render_id"]).Scan(&freshText); err != nil || freshText == nil || *freshText != fresh["html"] {
+		t.Fatalf("fresh render: %v %v", freshText, err)
+	}
+	if st, g := s.record("c1", "late", accept("sales", recent)); st != 410 || errCode(g) != "render_expired" {
+		t.Fatalf("cleared render: %d %v", st, g)
+	}
+	// A second run finds nothing to do.
+	if p, err := s.e.st.PurgeRenders(ctx, s.e.st.Pool); err != nil || p != (store.RenderPurge{}) {
+		t.Fatalf("second purge %+v: %v", p, err)
 	}
 	var evidence int
 	if err := s.e.st.Pool.QueryRow(ctx, `SELECT count(*) FROM event_evidence WHERE rendered_html IS NOT NULL`).Scan(&evidence); err != nil || evidence != 1 {
@@ -675,4 +707,11 @@ func TestGoSDKRender(t *testing.T) {
 	if _, err := oc.Render(ctx, "terms", nil, "tr", nil); !openconsentry.IsCode(err, "placeholder_unknown") {
 		t.Fatalf("plain document: %v", err)
 	}
+}
+
+// sameJSON reports whether two JSON texts hold the same value; jsonb output
+// spaces its text differently from the canonical form.
+func sameJSON(a, b string) bool {
+	var x, y any
+	return json.Unmarshal([]byte(a), &x) == nil && json.Unmarshal([]byte(b), &y) == nil && reflect.DeepEqual(x, y)
 }
