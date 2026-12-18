@@ -2,10 +2,10 @@ package com.kodbrew.openconsentry.android
 
 import com.kodbrew.openconsentry.ConsentClient
 import com.kodbrew.openconsentry.ConsentDocument
+import com.kodbrew.openconsentry.ConsentException
 import com.kodbrew.openconsentry.ConsentTheme
 import com.kodbrew.openconsentry.DecisionInput
 import com.kodbrew.openconsentry.GateResult
-import com.kodbrew.openconsentry.OpenConsentryException
 import com.kodbrew.openconsentry.Presentation
 import com.kodbrew.openconsentry.Receipt
 import com.kodbrew.openconsentry.isAllowed
@@ -18,30 +18,35 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
+import java.util.UUID
+
+/** Everything a recording sends but its idempotency key: two equal requests have the same body. */
+internal data class RecordRequest(
+    val decisions: List<DecisionInput>,
+    val gate: String,
+    val language: String?,
+    val metadata: JsonObject?,
+    val presentation: Presentation,
+)
 
 /** The two calls the gate makes; [ConsentClient] in the app, a fake in tests. */
 internal interface GateApi {
     suspend fun checkGate(gate: String, language: String?): GateResult
 
-    suspend fun record(
-        decisions: List<DecisionInput>,
-        gate: String,
-        language: String?,
-        metadata: JsonObject?,
-        presentation: Presentation,
-    ): Receipt
+    suspend fun record(request: RecordRequest, idempotencyKey: String): Receipt
 }
 
 internal class ClientApi(val client: ConsentClient) : GateApi {
     override suspend fun checkGate(gate: String, language: String?): GateResult = client.checkGate(gate, language)
 
-    override suspend fun record(
-        decisions: List<DecisionInput>,
-        gate: String,
-        language: String?,
-        metadata: JsonObject?,
-        presentation: Presentation,
-    ): Receipt = client.record(decisions, gate = gate, language = language, metadata = metadata, presentation = presentation)
+    override suspend fun record(request: RecordRequest, idempotencyKey: String): Receipt = client.record(
+        request.decisions,
+        gate = request.gate,
+        language = request.language,
+        idempotencyKey = idempotencyKey,
+        metadata = request.metadata,
+        presentation = request.presentation,
+    )
 }
 
 /** What the gate shows. */
@@ -157,6 +162,17 @@ internal class ConsentGateModel(private val scope: CoroutineScope) {
     private var checkJob: Job? = null
     private var submitJob: Job? = null
 
+    // The idempotency key of the last recording and the request it was for.
+    // Continue after a failed save sends the same request with the same key,
+    // so a save that reached the server is never recorded twice; any change
+    // of the request (a box, an opened document, metadata, language, gate)
+    // takes a new key, so the server never sees one key with two bodies.
+    private var recordKey: Pair<RecordRequest, String>? = null
+
+    private fun keyFor(request: RecordRequest): String =
+        recordKey?.takeIf { it.first == request }?.second
+            ?: UUID.randomUUID().toString().also { recordKey = request to it }
+
     /**
      * Checks once per [key] (client, gate, language, offerOptional).
      * Recomposition and rotation do not check again; a new key cancels what is
@@ -166,6 +182,7 @@ internal class ConsentGateModel(private val scope: CoroutineScope) {
         if (key == startedFor) return
         startedFor = key
         generation++
+        recordKey = null
         submitJob?.cancel()
         retry()
     }
@@ -276,8 +293,9 @@ internal class ConsentGateModel(private val scope: CoroutineScope) {
                     action = if (it.versionId in now.agreed) DecisionInput.ACCEPT else DecisionInput.DECLINE,
                 )
             }
+            val request = RecordRequest(decisions, asked, res.language, metadata, now.presentation())
             val receipt = try {
-                api.record(decisions, asked, res.language, metadata, now.presentation())
+                api.record(request, keyFor(request))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
@@ -293,6 +311,7 @@ internal class ConsentGateModel(private val scope: CoroutineScope) {
                 return
             }
             if (mine != generation) return // the key changed meanwhile: a newer check owns the state
+            recordKey = null // recorded: a later form is a new request
             // Use the gate's answer only when it is for the gate and customer
             // this form was shown for; otherwise ask again.
             val g = receipt.gate?.takeIf { it.gate == asked && it.customer == res.customer }
@@ -332,9 +351,10 @@ internal class ConsentGateModel(private val scope: CoroutineScope) {
 }
 
 /**
- * Whether a failed recording may succeed when tried again as it is: a network
- * failure, a timeout, a rate limit or a server error. A refusal (for example
- * 409 version_mismatch) is not; the gate then checks again.
+ * Whether a failed recording may succeed when tried again as it is: no usable
+ * answer (status 0: a network failure, a timeout, a bad answer), a rate limit
+ * or a server error. A refusal (for example 409 version_mismatch) is not; the
+ * gate then checks again.
  */
 internal fun retryable(e: Throwable): Boolean =
-    if (e is OpenConsentryException) e.status == 0 || e.status == 408 || e.status == 429 || e.status >= 500 else true
+    e is ConsentException && (e.status == 0 || e.status == 408 || e.status == 429 || e.status >= 500)

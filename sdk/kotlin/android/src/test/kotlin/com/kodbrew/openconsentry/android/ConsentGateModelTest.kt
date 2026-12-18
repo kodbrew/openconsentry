@@ -2,9 +2,9 @@ package com.kodbrew.openconsentry.android
 
 import com.kodbrew.openconsentry.ConsentClient
 import com.kodbrew.openconsentry.ConsentDocument
+import com.kodbrew.openconsentry.ConsentException
 import com.kodbrew.openconsentry.DecisionInput
 import com.kodbrew.openconsentry.GateResult
-import com.kodbrew.openconsentry.OpenConsentryException
 import com.kodbrew.openconsentry.Presentation
 import com.kodbrew.openconsentry.Receipt
 import kotlinx.coroutines.CompletableDeferred
@@ -22,7 +22,6 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.io.IOException
 
 private fun doc(key: String, version: String, required: Boolean = true) = ConsentDocument(
     document = key,
@@ -50,22 +49,18 @@ private fun gate(
 
 private val allow = gate(GateResult.ALLOW)
 
-private class Recorded(
-    val decisions: List<DecisionInput>,
-    val gate: String,
-    val language: String?,
-    val metadata: JsonObject?,
-    val presentation: Presentation,
-)
+/** What the client throws when the connection fails. */
+private fun offline() = ConsentException(0, ConsentException.NETWORK, "offline")
 
 /** Answers checks with [check] and recordings with [record]. */
 private class FakeApi(
     var check: suspend (Int) -> GateResult = { allow },
-    var record: suspend () -> Receipt = { throw OpenConsentryException(500, "http_error", "HTTP 500") },
+    var record: suspend () -> Receipt = { throw ConsentException(500, "http_error", "HTTP 500") },
 ) : GateApi {
     var checks = 0
     val checked = mutableListOf<Pair<String, String?>>()
-    val recorded = mutableListOf<Recorded>()
+    val recorded = mutableListOf<RecordRequest>()
+    val keys = mutableListOf<String>()
 
     override suspend fun checkGate(gate: String, language: String?): GateResult {
         checks++
@@ -73,14 +68,9 @@ private class FakeApi(
         return check(checks)
     }
 
-    override suspend fun record(
-        decisions: List<DecisionInput>,
-        gate: String,
-        language: String?,
-        metadata: JsonObject?,
-        presentation: Presentation,
-    ): Receipt {
-        recorded += Recorded(decisions, gate, language, metadata, presentation)
+    override suspend fun record(request: RecordRequest, idempotencyKey: String): Receipt {
+        recorded += request
+        keys += idempotencyKey
         return record()
     }
 }
@@ -302,7 +292,7 @@ class ConsentGateModelTest {
         var fail = true
         val api = FakeApi(
             check = { gate(GateResult.CONSENT_REQUIRED, listOf(terms)) },
-            record = { if (fail) throw IOException("offline") else Receipt(gate = allow) },
+            record = { if (fail) throw offline() else Receipt(gate = allow) },
         )
         val m = model(api)
         m.check()
@@ -311,26 +301,83 @@ class ConsentGateModelTest {
         assertTrue(m.ui.saveError)
         assertTrue("the form stays as it was", m.ui.ready)
         assertEquals(1, api.checks)
-        assertTrue(errors.single() is IOException)
+        assertEquals(ConsentException.NETWORK, (errors.single() as ConsentException).code)
         fail = false
         m.submit()
         assertEquals(GateState.Allowed, m.ui.state)
         assertFalse(m.ui.saveError)
+        assertEquals("Continue sends the same request with the same key", 1, api.keys.distinct().size)
+        assertEquals(api.recorded[0], api.recorded[1])
+    }
+
+    @Test
+    fun aChangedRequestTakesANewKey() = runTest {
+        val api = FakeApi(
+            check = { gate(GateResult.CONSENT_REQUIRED, listOf(terms), optional = listOf(news)) },
+            record = { throw offline() },
+        )
+        val m = model(api)
+        m.check()
+        m.acceptInReader(terms)
+        m.submit()
+        m.submit()
+        m.open(news)
+        m.markOpened(news) // the presentation now lists news as opened
+        m.submit()
+        m.toggle(news) // and now news is accepted
+        m.submit()
+        assertEquals(4, api.keys.size)
+        assertEquals(api.keys[0], api.keys[1])
+        assertEquals(3, api.keys.distinct().size)
+        assertEquals(listOf("terms", "news"), api.recorded[2].presentation.openedDocuments)
+    }
+
+    @Test
+    fun anotherGateOrClientResetsTheKey() = runTest(UnconfinedTestDispatcher()) {
+        val api = FakeApi(check = { gate(GateResult.CONSENT_REQUIRED, listOf(terms)) }, record = { throw offline() })
+        val m = model(api)
+        m.start(listOf("client-a", "signup"))
+        m.acceptInReader(terms)
+        m.submit()
+        m.start(listOf("client-b", "signup"))
+        m.acceptInReader(terms)
+        m.submit()
+        assertEquals("the same body", api.recorded[0], api.recorded[1])
+        assertEquals(2, api.keys.distinct().size)
+    }
+
+    @Test
+    fun aSavedRequestIsNeverSentAgainWithItsKey() = runTest {
+        var n = 0
+        val api = FakeApi(
+            check = { gate(GateResult.CONSENT_REQUIRED, listOf(terms)) },
+            record = { if (++n == 1) Receipt() else throw offline() },
+        )
+        val m = model(api)
+        m.check()
+        m.acceptInReader(terms)
+        m.submit() // saved; the receipt has no gate, so the gate checks again and shows the same form
+        m.acceptInReader(terms)
+        m.submit()
+        assertEquals(api.recorded[0], api.recorded[1])
+        assertEquals(2, api.keys.distinct().size)
     }
 
     @Test
     fun retryableFailures() {
-        assertTrue(retryable(IOException("offline")))
-        assertTrue(retryable(OpenConsentryException(503, "unavailable", "x")))
-        assertTrue(retryable(OpenConsentryException(429, "rate_limited", "x")))
-        assertFalse(retryable(OpenConsentryException(409, "version_mismatch", "x")))
-        assertFalse(retryable(OpenConsentryException(400, "invalid", "x")))
+        assertTrue(retryable(offline()))
+        assertTrue(retryable(ConsentException(0, ConsentException.TIMEOUT, "x")))
+        assertTrue(retryable(ConsentException(503, "unavailable", "x")))
+        assertTrue(retryable(ConsentException(429, "rate_limited", "x")))
+        assertFalse(retryable(ConsentException(409, "version_mismatch", "x")))
+        assertFalse(retryable(ConsentException(400, "invalid", "x")))
+        assertFalse(retryable(IllegalStateException("a bug")))
     }
 
     @Test
     fun theServerThemeIsKeptWhileCheckingAgain() = runTest {
         val theme = com.kodbrew.openconsentry.ConsentTheme(cornerRadius = 12.0)
-        val m = model(FakeApi(check = { n -> if (n == 1) gate(GateResult.CONSENT_REQUIRED, listOf(terms)).copy(theme = theme) else throw IOException("x") }))
+        val m = model(FakeApi(check = { n -> if (n == 1) gate(GateResult.CONSENT_REQUIRED, listOf(terms)).copy(theme = theme) else throw offline() }))
         m.check()
         assertEquals(theme, m.ui.theme)
         m.check()
@@ -456,13 +503,13 @@ class ConsentGateModelTest {
     fun recordErrorReportsAndChecksAgain() = runTest {
         val api = FakeApi(
             check = { gate(GateResult.CONSENT_REQUIRED, listOf(terms)) },
-            record = { throw OpenConsentryException(409, "version_mismatch", "gone") },
+            record = { throw ConsentException(409, "version_mismatch", "gone") },
         )
         val m = model(api)
         m.check()
         m.acceptInReader(m.ui.documents[0])
         m.submit()
-        assertEquals("version_mismatch", (errors.single() as OpenConsentryException).code)
+        assertEquals("version_mismatch", (errors.single() as ConsentException).code)
         assertNotNull("shown again after the new check", m.consent())
         assertTrue("the form starts over", m.ui.agreed.isEmpty())
         assertFalse(m.ui.busy)
@@ -471,7 +518,7 @@ class ConsentGateModelTest {
 
     @Test
     fun checkErrorKeepsGateClosedAndRetryWorks() = runTest {
-        val api = FakeApi(check = { n -> if (n == 1) throw OpenConsentryException(403, "forbidden", "no") else allow })
+        val api = FakeApi(check = { n -> if (n == 1) throw ConsentException(403, "forbidden", "no") else allow })
         val m = model(api)
         m.check()
         assertEquals(GateState.Error, m.ui.state)
@@ -484,10 +531,10 @@ class ConsentGateModelTest {
 
     @Test
     fun networkFailureFailsClosed() = runTest {
-        val m = model(FakeApi(check = { throw IOException("offline") }))
+        val m = model(FakeApi(check = { throw offline() }))
         m.check()
         assertEquals(GateState.Error, m.ui.state)
-        assertTrue(errors.single() is IOException)
+        assertEquals(ConsentException.NETWORK, (errors.single() as ConsentException).code)
     }
 
     @Test
@@ -517,7 +564,7 @@ class ConsentGateModelTest {
 
     @Test
     fun retryChecksAgain() = runTest(UnconfinedTestDispatcher()) {
-        val api = FakeApi(check = { n -> if (n == 1) throw IOException("offline") else allow })
+        val api = FakeApi(check = { n -> if (n == 1) throw offline() else allow })
         val m = model(api)
         m.start("k")
         assertEquals(GateState.Error, m.ui.state)
@@ -583,7 +630,7 @@ class ConsentGateModelTest {
         m.acceptInReader(m.ui.documents[0])
         val submitting = launch { m.submit() }
         m.start("b")
-        answer.completeExceptionally(IOException("offline"))
+        answer.completeExceptionally(offline())
         submitting.join()
         assertTrue("an error for the old key is not reported", errors.isEmpty())
         assertEquals(2, api.checks)
@@ -730,9 +777,27 @@ class ConsentGateModelTest {
     }
 
     @Test
-    fun holderKeyIsPerCallSiteOnly() {
-        assertEquals(holderKey("a"), holderKey("a"))
-        assertFalse(holderKey("a") == holderKey("b"))
+    fun aCallSiteKeepsItsModelUntilItLeaves() = runTest {
+        val models = ConsentGateModels(this)
+        val a = models.get("a")
+        assertTrue("a rotation finds the same model", a === models.get("a"))
+        assertFalse(a === models.get("b"))
+        models.release("a")
+        assertFalse("shown again: a new model", a === models.get("a"))
+    }
+
+    @Test
+    fun aGateThatLeftNeverReportsALateCheck() = runTest(UnconfinedTestDispatcher()) {
+        val answer = CompletableDeferred<GateResult>()
+        val models = ConsentGateModels(this)
+        val m = models.get("a").also {
+            it.api = FakeApi(check = { answer.await() })
+            it.onAllow = { res, receipt -> allowed += res to receipt }
+        }
+        m.start("signup")
+        models.release("a") // if (show) ConsentGate(…) turned false
+        answer.complete(allow)
+        assertTrue(allowed.isEmpty())
     }
 
     @Test

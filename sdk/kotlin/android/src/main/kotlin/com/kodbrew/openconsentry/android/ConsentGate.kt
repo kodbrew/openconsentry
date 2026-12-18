@@ -1,5 +1,8 @@
 package com.kodbrew.openconsentry.android
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -65,6 +68,7 @@ import com.kodbrew.openconsentry.ConsentClient
 import com.kodbrew.openconsentry.ConsentDocument
 import com.kodbrew.openconsentry.GateResult
 import com.kodbrew.openconsentry.Receipt
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.serialization.json.JsonObject
 import java.util.UUID
@@ -79,7 +83,10 @@ import java.util.UUID
  * Under 600 dp wide the gate fills its space and the reader the screen; from
  * 600 dp both are dialogs.
  *
- * @param client The client, with a client token from your backend.
+ * @param client The client, with a client token from your backend. Create it once, outside the
+ *   composable (your DI graph, a ViewModel, or a `remember` keyed by the signed-in user): every new
+ *   client starts a new check, so `ConsentGate(client = ConsentClient(…))` checks again on every
+ *   recomposition.
  * @param gate Gate key, for example `"signup"`.
  * @param language Language of the texts (default: the workspace's).
  * @param labels [ConsentLabels.En] (default), [ConsentLabels.Tr], or your own.
@@ -90,7 +97,7 @@ import java.util.UUID
  * @param requireScrollToEnd Whether a box unlocks only once its text was scrolled to the end (true) or as
  *   soon as it was opened (false). Null (default) follows the gate's setting in the panel.
  * @param onAllow Called once the gate allows, with the receipt when decisions were just recorded.
- * @param onError Called when the check or the recording fails. The gate stays closed.
+ * @param onError Called with a [com.kodbrew.openconsentry.ConsentException] when the check or the recording fails. The gate stays closed.
  * @param loading Shown while checking. Default (null): the gate's title with placeholder cards.
  * @param content Shown only after the server answers allow.
  */
@@ -187,22 +194,43 @@ public object ConsentGateDefaults {
 
 private data class StartKey(val client: ConsentClient, val gate: String, val language: String?, val offerOptional: Boolean)
 
-/** Keeps the model in a ViewModel when there is an owner, so a rotation keeps the form. */
-internal class ConsentGateHolder : ViewModel() {
-    val model = ConsentGateModel(viewModelScope)
+/**
+ * The gate models of one ViewModelStoreOwner (a screen), one per ConsentGate
+ * call site. A model lives while its call site is in the composition, and
+ * through a rotation; [release] drops it when the call site leaves.
+ */
+internal class ConsentGateModels(private val scope: CoroutineScope) {
+    private val models = HashMap<String, ConsentGateModel>()
 
-    override fun onCleared() {
-        model.dispose()
+    fun get(callSite: String): ConsentGateModel = models.getOrPut(callSite) { ConsentGateModel(scope) }
+
+    /** The call site is gone: its model stops, and nothing it still runs reports. */
+    fun release(callSite: String) {
+        models.remove(callSite)?.dispose()
+    }
+
+    fun clear() {
+        models.values.forEach { it.dispose() }
+        models.clear()
     }
 }
 
-/** The ViewModel key of one ConsentGate call site. It never depends on the gate, client or language. */
-internal fun holderKey(callSite: String): String = "openconsentry.ConsentGate:$callSite"
+/** Keeps the gate models in a ViewModel when there is an owner, so a rotation keeps the form. */
+internal class ConsentGateHolder : ViewModel() {
+    val models = ConsentGateModels(viewModelScope)
+
+    override fun onCleared() {
+        models.clear()
+    }
+}
 
 /**
- * One model per call site, for as long as the call site lives: an id saved
- * with the screen picks its ViewModel, so two gates on one screen never share
- * a model, and a rotation finds the same one. A change of client, gate,
+ * One model per call site, for as long as the call site is in the
+ * composition: an id saved with the screen picks it, so two gates on one
+ * screen never share a model, and a rotation finds the same one. When the
+ * call site leaves the composition for any other reason (`if (show)
+ * ConsentGate(…)`, navigating away), the model is dropped with what it still
+ * runs, so a late answer never calls onAllow. A change of client, gate,
  * language or offerOptional goes through [ConsentGateModel.start], which drops
  * everything still running for the old one.
  */
@@ -211,13 +239,28 @@ private fun rememberModel(): ConsentGateModel {
     val callSite = rememberSaveable { UUID.randomUUID().toString() }
     val owner = LocalViewModelStoreOwner.current
     return if (owner != null) {
-        viewModel(viewModelStoreOwner = owner, key = holderKey(callSite)) { ConsentGateHolder() }.model
+        val context = LocalContext.current
+        val models = viewModel(viewModelStoreOwner = owner, key = "openconsentry.ConsentGate") { ConsentGateHolder() }.models
+        val model = remember(models, callSite) { models.get(callSite) }
+        DisposableEffect(models, callSite) {
+            onDispose {
+                // A rotation recreates the screen and keeps the form.
+                if (context.findActivity()?.isChangingConfigurations != true) models.release(callSite)
+            }
+        }
+        model
     } else {
         val scope = rememberCoroutineScope()
         val model = remember { ConsentGateModel(scope) }
         DisposableEffect(model) { onDispose { model.dispose() } }
         model
     }
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
 }
 
 /** Width from which the gate and the reader are dialogs. */
