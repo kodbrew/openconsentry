@@ -27,7 +27,11 @@ This suits sign-up forms, checkout pages and settings screens.
 
    const client = createBrowserClient({
      baseUrl: 'https://consent.example.com',
-     token: () => fetch('/api/consent-token', { method: 'POST' }).then((r) => r.json()).then((j) => j.token),
+     token: async () => {
+       const r = await fetch('/api/consent-token', { method: 'POST' })
+       if (!r.ok) throw new Error(`consent token: HTTP ${r.status}`) // signed out, or your backend failed
+       return (await r.json()).token
+     },
    })
 
    <ConsentGate client={client} gate="checkout" labels={labelsTr}>

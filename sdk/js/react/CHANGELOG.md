@@ -1,0 +1,40 @@
+# Changelog
+
+`@openconsentry/react`. Released together with `@openconsentry/node` and `@openconsentry/react-native` (tags `sdk-js-vX.Y.Z`).
+
+## Unreleased
+
+### Breaking
+
+- The deprecated labels are removed: `ConsentLabels.updated` and `ConsentLabels.scrollHint`. The root's `labelsEn`, `labelsTr` and `ConsentLabels` are now those of `@openconsentry/react/labels`. Remove the two keys from your labels.
+- The package root no longer exports the theme's maths: `resolveTheme`, `mergeThemes`, `fromServerTheme`, `validateTheme`, `contrastRatio`, `contrastWarning`, `defaultTheme`, `mixColors`, `autoForeground`, `isHexColor`, `tokenNames`, `wireName`, and `fontStack`, `themeVariables`, `consentStylesheet`. Import the first twelve from `@openconsentry/react/theme`. The root keeps the theme's types (`ConsentTheme`, `ThemeColors`, `ServerTheme`, `ServerThemeColors`, `ColorScheme`, `ThemeProps`).
+- Every client failure is a `ConsentError`. Without an answer it has `status` 0 and `code` `network` or `timeout` (the original error in `cause`), instead of a raw `TypeError` or `AbortError`. A 2xx body that is not JSON throws `code` `bad_response` instead of resolving to `{}`. A redirect is not followed (`redirect: 'manual'`) and throws `code` `redirect`. `ConsentRequiresExplicitError` is unchanged.
+- The token must be a client token: a `token` string, or one the token function returns, that does not start with `oc_ct_` throws `ConsentError` with `code` `invalid_token` (from `createBrowserClient` for a string). A secret key must never be in a browser.
+- `language="tr"` on `ConsentGate` gives the Turkish labels; `labels` still overrides them. Before, the labels were English unless `labelsTr` was passed.
+
+### Added
+
+- `@openconsentry/react/headless`: `useConsentGate`, `useConsentForm`, `useDocumentReaderHost` and `useLate`, the gate and the reader without markup. `ConsentGate`, `DocumentReader` and the React Native SDK are built on them.
+- `accepting(d)` and `declining(d)`, as in the node SDK. `isAllowed` narrows to an allowed result.
+- `labelsFor(language)` in `@openconsentry/react/labels`.
+
+### Fixed
+
+- A save that reached the server before the connection dropped is no longer recorded twice: the gate keeps one idempotency key while the form is open and sends it again on Continue. Changed answers (decisions, presentation, metadata, language or gate) take a new key, and every new check drops it.
+- Calls that need a token at the same time share one call of the token function, and an expired token is refreshed once for all of them. The token function has its own timeout (`timeoutMs`); before, its time came out of the request's.
+- `onAllow` and `onError` are the ones of the latest render, not of the render the check started in.
+- `client.markDocumentOpened` is called as the required method it is.
+- `DocumentReader` settles the document it replaces outside React's state updaters.
+
+### Changed
+
+- The font warning (development builds) uses `document.fonts` only: a font declared with `@font-face` that did not load. A family with no `@font-face` is no longer measured on a canvas.
+
+## 0.2.0
+
+- The gate no longer shows each text in an inline scroll box. Each document has a Read button and opens in the reader; the box unlocks once the document was opened (or read to the end, when required).
+- The gate records an `explicit` presentation with every save.
+- New labels: `locale`, `read`, `reread`, `readDone`, `readFirst`, `acceptAndClose`, `scrollToEnd`, `progress`, `allAccepted`, `version`, `acceptedVersion`, `loadingDocument`, `errorMessage`, `documentErrorTitle`, `saveError`, `emptyTitle`, `emptyMessage`, `documentEmptyTitle`, `documentEmptyMessage`. `updated` and `scrollHint` deprecated and no longer shown. Turkish: the button reads "Devam" and the box "Okudum, kabul ediyorum.".
+- `DocumentReader`, `openDocument`, `getDocument`, `documentUrl`, `recordClickwrap`; documents carry `category` and `public_url`.
+- Theming: `theme`, `colorScheme`, `unstyled`, and the workspace's Appearance from the panel.
+- `DocumentReaderHost` is an interface with an optional `loading` hook; a plain function still works.

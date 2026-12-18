@@ -47,14 +47,15 @@ import { createClient, ConsentGate, labelsEn } from '@openconsentry/react-native
 
 const client = createClient({
   baseUrl: 'https://consent.example.com',
-  token: () =>
-    fetch('https://api.example.com/consent-token', {
+  token: async () => {
+    const r = await fetch('https://api.example.com/consent-token', {
       method: 'POST',
       // yourBackend is your app's existing login to its own backend, not part of OpenConsentry.
       headers: { Authorization: yourBackend.authHeader() },
     })
-      .then((r) => r.json())
-      .then((j) => j.token),
+    if (!r.ok) throw new Error(`consent token: HTTP ${r.status}`) // signed out, or your backend failed
+    return (await r.json()).token
+  },
 })
 
 export function SignupScreen() {
@@ -85,10 +86,9 @@ Props:
 |---|---|
 | `client`, `gate` | Required |
 | `language` | Language of the texts; the workspace default when omitted |
-| `labels` | `labelsEn` (default), `labelsTr`, or a partial override |
+| `labels` | A partial override of the built-in labels, which follow `language` (`labelsTr` for `tr`, `labelsEn` otherwise) |
 | `theme`, `colorScheme` | Colours, corner radius and font; see [Theming](#theming) |
 | `requireScrollToEnd` | Overrides the gate's "Require reading to the end" setting for this screen |
-| `accentColor` | Deprecated: set `light.accent` and `dark.accent` in `theme` instead |
 | `loading` | What to show while checking (default: skeleton cards after 150 ms) |
 | `onAllow(res, receipt?)`, `onError(err)` | Callbacks |
 | `metadata` | Stored with the decisions |
@@ -96,7 +96,7 @@ Props:
 | `style` | Style for the form |
 
 ::: warning Changed in 0.2.0
-Reading to the end used to be required for every document. It now follows the gate's setting in the panel (off by default), or the `requireScrollToEnd` prop; pass `requireScrollToEnd` to keep the old behaviour. The `error` label is now a title, with the hint in `errorMessage`. The Turkish Continue button now reads "Devam". `accentColor` still works but is deprecated.
+Reading to the end used to be required for every document. It now follows the gate's setting in the panel (off by default), or the `requireScrollToEnd` prop; pass `requireScrollToEnd` to keep the old behaviour. The `error` label is now a title, with the hint in `errorMessage`. The Turkish Continue button now reads "Devam". `accentColor` was deprecated; it is removed in the next release, so set `light.accent` and `dark.accent` in `theme`.
 :::
 
 ## Theming

@@ -176,7 +176,7 @@ if openconsentry.IsCode(err, "version_mismatch") {
 
 Other failures (network, timeout, decode) are ordinary errors. In every case the right reaction for a gate is the same: **not allowed**.
 
-Retries: a dropped connection, a timeout or a 502/503/504 is retried once, and writes keep their idempotency key. A 4xx is never retried. To change the timeout or transport, pass your own client:
+Retries: a dropped connection, a timeout or a 502/503/504 is retried once, and writes keep their idempotency key. A 4xx, a TLS certificate error and a redirect are never retried. Redirects are never followed, so the key never goes to another URL; a 3xx is an `*Error` with code `redirect`. The base URL must use `https`, except for `localhost`, `127.0.0.1` and `::1` or with `openconsentry.WithAllowInsecureHTTP()` (a private network); otherwise every call returns code `insecure_base_url`. To change the timeout or transport, pass your own client (the SDK uses a copy that does not follow redirects):
 
 ```go
 oc := openconsentry.New(baseURL, key, openconsentry.WithHTTPClient(&http.Client{Timeout: 3 * time.Second}))
