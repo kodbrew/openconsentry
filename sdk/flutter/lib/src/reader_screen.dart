@@ -98,11 +98,15 @@ class _ReaderScreenState extends State<ReaderScreen> {
     if (mounted) widget.gate?.onProgress?.call(p);
   }
 
-  void _reportShown() {
+  /// Reports, once, that the text is on screen; with [end], also that it was
+  /// read to the end (a document without text has nothing to scroll).
+  void _reportShown({bool end = false}) {
     if (_shown) return;
     _shown = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) widget.onShown?.call();
+      if (!mounted) return;
+      widget.onShown?.call();
+      if (end) _end();
     });
   }
 
@@ -128,6 +132,8 @@ class _ReaderScreenState extends State<ReaderScreen> {
           onAction: widget.onRetry,
         );
       case ReaderLoaded() when empty:
+        // Shown and read to the end, so Accept works for a required one.
+        _reportShown(end: true);
         body = StateView(
           kind: StateKind.empty,
           title: labels.documentEmptyTitle,
@@ -169,11 +175,11 @@ class _ReaderScreenState extends State<ReaderScreen> {
               Expanded(
                 child: SafeArea(
                   top: false,
-                  bottom: gate == null || doc == null || empty,
+                  bottom: gate == null || doc == null,
                   child: body,
                 ),
               ),
-              if (gate != null && doc != null && !empty)
+              if (gate != null && doc != null)
                 // Full width on phones; in the modal, label-sized on the right.
                 LayoutBuilder(
                   builder: (context, c) {

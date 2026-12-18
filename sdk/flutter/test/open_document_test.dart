@@ -41,7 +41,7 @@ void main() {
     }),
   );
 
-  /// An app with a button that opens [key]; errors land in [errors].
+  /// An app with a button that opens [key].
   Future<void> pumpApp(
     WidgetTester tester,
     ConsentClient client, {
@@ -51,7 +51,6 @@ void main() {
     ConsentLabels labels = ConsentLabels.en,
     ThemeData? theme,
     OpenConsentryTheme? ocTheme,
-    List<Object>? errors,
   }) => tester.pumpWidget(
     MaterialApp(
       theme: theme,
@@ -66,7 +65,7 @@ void main() {
               language: language,
               labels: labels,
               theme: ocTheme,
-            ).catchError((Object e) => errors?.add(e)),
+            ),
             child: const Text('open'),
           ),
         ),
@@ -167,13 +166,11 @@ void main() {
 
   testWidgets('a failed fetch shows the error with Try again', (tester) async {
     final client = makeClient();
-    final errors = <Object>[];
     answer = (_) => http.Response('', 404);
-    await pumpApp(tester, client, errors: errors);
+    await pumpApp(tester, client);
 
     await tester.tap(find.text('open'));
     await settle(tester);
-    expect(errors.single, isA<ConsentError>());
     expect(find.text('We could not load this document.'), findsOneWidget);
     expect(find.text('Close'), findsOneWidget);
     expect(client.openedDocuments, isEmpty);
@@ -183,7 +180,6 @@ void main() {
     await settle(tester);
     expect(find.text('document text'), findsOneWidget);
     expect(client.openedDocuments, {'terms'});
-    expect(errors, hasLength(1), reason: 'the future completed once');
   });
 
   testWidgets('a document without text says so', (tester) async {

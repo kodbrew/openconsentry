@@ -150,6 +150,31 @@ void main() {
     expect(receipts.single, isNotNull);
   });
 
+  testWidgets('a required document without text can be accepted', (
+    tester,
+  ) async {
+    server.checks.add(
+      gate(
+        'consent_required',
+        pending: [
+          {...doc('terms'), 'body_html': ' '},
+        ],
+        extra: {'require_scroll_to_end': true},
+      ),
+    );
+    server.records.add(receipt(gate: gate('allow')));
+    await pumpGate(tester);
+    await settle(tester);
+    await tester.tap(find.text('Read'));
+    await settle(tester);
+    expect(find.text('This document has no text yet.'), findsOneWidget);
+    await tester.tap(find.text('Accept'));
+    await settle(tester);
+    await tester.tap(find.text('Continue'));
+    await settle(tester);
+    expect(find.text('protected'), findsOneWidget);
+  });
+
   testWidgets('an unticked optional document is declined', (tester) async {
     server.checks.add(
       gate(
@@ -320,6 +345,23 @@ void main() {
     expect(readerNavigation('file:///etc/passwd'), ReaderNavigation.block);
     expect(readerNavigation('intent://x'), ReaderNavigation.block);
     expect(readerNavigation('about:srcdoc'), ReaderNavigation.block);
+  });
+
+  test('reader page allows only its own script', () {
+    final html = readerPage(
+      ConsentDocument.fromJson(doc('terms')),
+      nonce: 'n0nce',
+    );
+    expect(
+      html,
+      contains(
+        "content=\"default-src 'none'; style-src 'unsafe-inline'; "
+        "img-src https: data:; script-src 'nonce-n0nce'\"",
+      ),
+    );
+    expect(html, contains('<script nonce="n0nce">'));
+    final d = ConsentDocument.fromJson(doc('terms'));
+    expect(readerPage(d), readerPage(d), reason: 'a rebuild keeps the page');
   });
 
   test('reader page escapes the title and keeps the body', () {

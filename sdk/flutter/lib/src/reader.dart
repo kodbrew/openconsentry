@@ -1,3 +1,5 @@
+import 'dart:math';
+
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_flutter/webview_flutter.dart';
@@ -54,16 +56,24 @@ String? _cssFamily(String? name) {
 /// once the last element is on screen, so a screen reader moving through the
 /// text reaches it too.
 ///
+/// A Content-Security-Policy allows only the page's own styles, https or
+/// data images and the reader's script, by its [nonce] (one random value per
+/// run of the app, so a rebuild does not reload the page): no other script,
+/// not even an inline handler in the text.
+///
 /// [textScale] follows the app's text scaler.
 String readerPage(
   ConsentDocument d, {
   ResolvedTheme? theme,
   double textScale = 1,
+  String? nonce,
 }) {
+  final n = nonce ?? _nonce;
   final t = theme ?? _defaultTheme;
   final family = _cssFamily(t.fontFamily) ?? '';
   final scale = textScale.clamp(0.5, 4).toStringAsFixed(3);
   return '''<!doctype html><html lang="${_esc(d.language)}"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src https: data:; script-src 'nonce-$n'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
 :root{--oc-text:${t.tokens.text};--oc-surface:${t.tokens.surface};--oc-accent-text:${t.accentTextRgb};--oc-divider:${t.dividerRgb};--oc-subtle-fill:${t.subtleFillRgb};color-scheme:${t.dark ? 'dark' : 'light'};font-size:calc(16px * $scale)}
@@ -78,7 +88,7 @@ th{background:var(--oc-subtle-fill);font-weight:600}
 img{max-width:100%;height:auto}
 #oc-end{height:1px}
 </style></head><body><main>${d.bodyHtml ?? ''}</main><div id="oc-end" aria-hidden="true"></div>
-<script>(function(){var h=window.$readerChannel,sent=false,last=-1;
+<script nonce="$n">(function(){var h=window.$readerChannel,sent=false,last=-1;
 function check(){var e=document.scrollingElement||document.documentElement,max=e.scrollHeight-window.innerHeight;
 var p=max<=0?1:Math.min(1,Math.max(0,e.scrollTop/max)),m=document.getElementById('oc-end');
 if((m&&m.getBoundingClientRect().top<=window.innerHeight+1)||e.scrollTop+window.innerHeight>=e.scrollHeight-24){p=1;
@@ -202,3 +212,12 @@ class _ReaderWebViewState extends State<ReaderWebView> {
   @override
   Widget build(BuildContext context) => WebViewWidget(controller: _controller);
 }
+
+/// The reader pages' script-src nonce.
+final _nonce = () {
+  final random = Random.secure();
+  return [
+    for (var i = 0; i < 16; i++)
+      random.nextInt(256).toRadixString(16).padLeft(2, '0'),
+  ].join();
+}();
