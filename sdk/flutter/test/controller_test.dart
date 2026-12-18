@@ -293,6 +293,65 @@ void main() {
       },
     );
 
+    test(
+      'changed decisions after a lost save are recorded with a new key',
+      () async {
+        server.checks.add(
+          gate('consent_required', pending: [terms], optional: [news]),
+        );
+        server.records
+          ..add(
+            http.Response('', 503),
+          ) // both attempts land, their answers are lost
+          ..add(http.Response('', 503))
+          ..add(receipt(gate: gate('allow')));
+        final c = make();
+        await c.check();
+        readAndAccept(c, byKey(c, 'terms'));
+        readAndAccept(c, byKey(c, 'news'));
+        await c.submit();
+        c.toggle(byKey(c, 'news')); // marketing unticked: a new choice
+        await c.submit();
+        expect(c.state, isA<GateAllowed>());
+        expect(server.recorded, hasLength(3));
+        expect(keys()[2], isNot(keys()[0]));
+        final news2 = (server.recorded[2]['decisions'] as List<dynamic>)
+            .cast<Map<String, dynamic>>()
+            .firstWhere((d) => d['document'] == 'news');
+        expect(news2['action'], 'decline');
+      },
+    );
+
+    test(
+      'a landed save is never recorded again, even when the gate now asks for more',
+      () async {
+        final allows = <(GateResult, Receipt?)>[];
+        final privacy = doc('privacy');
+        server.checks.add(
+          gate('consent_required', pending: [terms], optional: [news]),
+        );
+        server.records
+          ..add(http.Response('', 502))
+          ..add(http.Response('', 502));
+        final c = make(allows: allows);
+        await c.check();
+        readAndAccept(c, byKey(c, 'terms'));
+        await c.submit();
+        final optional = byKey(c, 'news');
+        c
+          ..open(optional)
+          ..didOpen(optional)
+          ..close();
+        // The save landed; meanwhile a new required document was published.
+        server.checks.add(gate('consent_required', pending: [privacy]));
+        await c.submit();
+        expect(server.recorded, hasLength(2), reason: 'no second recording');
+        expect(c.state, isA<GateConsent>());
+        expect(c.documents.map((d) => d.document), ['privacy']);
+        expect(allows, isEmpty);
+      },
+    );
+
     test('opening another document takes a new key', () async {
       final c = await failedSave();
       server.checks.add(
