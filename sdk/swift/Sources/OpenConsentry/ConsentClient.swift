@@ -11,6 +11,7 @@ import Foundation
 /// `localhost`, `127.0.0.1` or `::1`, or you pass `allowInsecureHttp: true`.
 public final class ConsentClient: Sendable {
     private let base: String
+    /// Per request, in seconds.
     private let timeout: TimeInterval
     private let session: URLSession
     private let token: TokenSource
@@ -19,12 +20,12 @@ public final class ConsentClient: Sendable {
 
     /// - Parameters:
     ///   - baseURL: For example `https://consent.example.com`.
-    ///   - token: A fixed client token.
+    ///   - token: A fixed client token (`oc_ct_…`).
     ///   - timeout: Timeout per attempt in seconds (default 5). A failed attempt is retried once.
     ///   - session: The URL session to use (default `.shared`).
     ///   - allowInsecureHttp: Allow a plain `http` URL for a host other than localhost.
     /// - Throws: ``ConsentError`` `invalid_base_url` for a plain `http` URL that is not allowed or any
-    ///   other scheme.
+    ///   other scheme, `invalid_token` for a token that is not a client token, such as a secret key.
     public convenience init(
         baseURL: URL,
         token: String,
@@ -32,15 +33,20 @@ public final class ConsentClient: Sendable {
         session: URLSession = .shared,
         allowInsecureHttp: Bool = false
     ) throws {
+        try checkToken(token)
         try self.init(baseURL: baseURL, source: TokenSource(fixed: token), timeout: timeout, session: session,
                       allowInsecureHttp: allowInsecureHttp)
     }
 
     /// - Parameters:
     ///   - baseURL: For example `https://consent.example.com`.
-    ///   - tokenProvider: Fetches a fresh client token from your server. When the
-    ///     server answers 401, the token is replaced once and the call retried.
+    ///   - tokenProvider: Fetches a fresh client token (`oc_ct_…`) from your server. The token is
+    ///     kept until the server answers 401; then it is replaced once and the call retried. Calls
+    ///     that need a token at the same time share one provider call. A token that is not a client
+    ///     token fails as ``ConsentError`` `invalid_token`.
     ///   - timeout: Timeout per attempt in seconds (default 5). A failed attempt is retried once.
+    ///   - tokenTimeout: Timeout of a provider call in seconds (default 5), apart from `timeout`. The
+    ///     call is cancelled then and fails as ``ConsentError`` `timeout`.
     ///   - session: The URL session to use (default `.shared`).
     ///   - allowInsecureHttp: Allow a plain `http` URL for a host other than localhost.
     /// - Throws: ``ConsentError`` `invalid_base_url` for a plain `http` URL that is not allowed or any
@@ -49,11 +55,12 @@ public final class ConsentClient: Sendable {
         baseURL: URL,
         tokenProvider: @escaping @Sendable () async throws -> String,
         timeout: TimeInterval = 5,
+        tokenTimeout: TimeInterval = 5,
         session: URLSession = .shared,
         allowInsecureHttp: Bool = false
     ) throws {
-        try self.init(baseURL: baseURL, source: TokenSource(provider: tokenProvider), timeout: timeout, session: session,
-                      allowInsecureHttp: allowInsecureHttp)
+        try self.init(baseURL: baseURL, source: TokenSource(provider: tokenProvider, timeout: tokenTimeout),
+                      timeout: timeout, session: session, allowInsecureHttp: allowInsecureHttp)
     }
 
     private init(baseURL: URL, source: TokenSource, timeout: TimeInterval, session: URLSession, allowInsecureHttp: Bool) throws {
@@ -184,15 +191,7 @@ public final class ConsentClient: Sendable {
 
     private func request<T: Decodable, B: Encodable>(_ method: String, _ path: String, body: B?) async throws -> T {
         let data = try body.map { try JSONEncoder().encode($0) }
-        // One retry for a dropped connection, a timeout or an unavailable server.
-        // Writes carry an idempotency key, so a retry never records twice.
-        let answer: Data
-        do {
-            answer = try await once(method, path, data, retried: false)
-        } catch {
-            guard retryable(error), !Task.isCancelled else { throw error }
-            answer = try await once(method, path, data, retried: false)
-        }
+        let answer = try await attempt(method, path, data, retry: true, refused: nil)
         do {
             return try JSONDecoder().decode(T.self, from: answer.isEmpty ? Data("{}".utf8) : answer)
         } catch {
@@ -200,9 +199,27 @@ public final class ConsentClient: Sendable {
         }
     }
 
-    private func once(_ method: String, _ path: String, _ body: Data?, retried: Bool) async throws -> Data {
-        let (status, data) = try await withTimeout(timeout) { [self] in
-            let bearer = try await token.get(fresh: retried)
+    /// Sends the request; with `retry`, at most once more: after a dropped connection, a timeout or a
+    /// 502, 503 or 504, or, with a token provider, after a 401 with a new token. Writes carry an
+    /// idempotency key, so a retry never records twice.
+    ///
+    /// - Parameter refused: A token the server refused, to be replaced.
+    private func attempt(_ method: String, _ path: String, _ body: Data?, retry: Bool, refused: String?) async throws -> Data {
+        var bearer = ""
+        do {
+            bearer = try await token.get(replacing: refused)
+            return try await send(method, path, body, bearer: bearer)
+        } catch let e as ConsentError where retry && e.status == 401 && token.isProvider {
+            return try await attempt(method, path, body, retry: false, refused: bearer)
+        } catch {
+            guard retry, retryable(error), !Task.isCancelled else { throw error }
+            return try await attempt(method, path, body, retry: false, refused: nil)
+        }
+    }
+
+    /// One HTTP request within ``timeout``; any answer but a success throws.
+    private func send(_ method: String, _ path: String, _ body: Data?, bearer: String) async throws -> Data {
+        let (status, data) = try await withTimeout(timeout, "the server") { [self] in
             guard let url = URL(string: base + path) else { throw ConsentError.local("invalid_base_url", "bad URL \(base + path)") }
             var req = URLRequest(url: url, timeoutInterval: timeout)
             req.httpMethod = method
@@ -220,9 +237,6 @@ public final class ConsentClient: Sendable {
             } catch let e as URLError {
                 throw transportError(e)
             }
-        }
-        if status == 401 && !retried && token.isProvider {
-            return try await once(method, path, body, retried: true)
         }
         if (300..<400).contains(status) {
             throw ConsentError(status: status, code: "redirect",
@@ -323,49 +337,74 @@ private final class OpenedDocuments: @unchecked Sendable {
     }
 }
 
-/// A fixed token, or a provider whose last token is kept until the server refuses it.
-private final class TokenSource: Sendable {
+/// Refuses anything but a client token, so a secret key (`oc_live_`, `oc_test_`, `oc_mgmt_`) is caught
+/// before it is sent. The message never contains the token.
+func checkToken(_ token: String) throws {
+    guard token.hasPrefix("oc_ct_") else {
+        throw ConsentError.local("invalid_token", "the token is not a client token (oc_ct_…); "
+            + "never put a secret key in an app, have your backend issue a client token")
+    }
+}
+
+/// A fixed token, or a provider whose last token is kept until the server refuses it. Callers that
+/// need a new token at the same time share one provider call.
+private actor TokenSource {
     private let fixed: String?
     private let provider: (@Sendable () async throws -> String)?
-    private let cache = TokenCache()
+    private let timeout: TimeInterval
+    private var current: String?
+    private var pending: Task<String, Error>?
 
     init(fixed: String) {
         self.fixed = fixed
         self.provider = nil
+        self.timeout = 0
     }
 
-    init(provider: @escaping @Sendable () async throws -> String) {
+    init(provider: @escaping @Sendable () async throws -> String, timeout: TimeInterval) {
         self.fixed = nil
         self.provider = provider
+        self.timeout = timeout
     }
 
-    var isProvider: Bool { provider != nil }
+    nonisolated var isProvider: Bool { fixed == nil }
 
-    func get(fresh: Bool) async throws -> String {
-        if let fixed { return fixed }
-        if !fresh, let t = await cache.value { return t }
-        let t: String
-        do {
-            t = try await provider!()
-        } catch let e as URLError {
-            throw transportError(e)
-        }
-        await cache.set(t)
-        return t
+    /// The token to send. With `refused`, a token the server refused, a new one is fetched, unless
+    /// another call has replaced it already.
+    func get(replacing refused: String?) async throws -> String {
+        guard let provider else { return fixed ?? "" }
+        if let current, current != refused { return current }
+        if let pending { return try await pending.value }
+        let timeout = self.timeout
+        let call = Task { try await fetchToken(provider, timeout: timeout) }
+        pending = call
+        defer { pending = nil }
+        let token = try await call.value
+        current = token
+        return token
     }
 }
 
-private actor TokenCache {
-    var value: String?
-    func set(_ v: String) { value = v }
+/// One provider call within `timeout`; a network error or timeout of its own is a ``ConsentError``.
+private func fetchToken(_ provider: @escaping @Sendable () async throws -> String, timeout: TimeInterval) async throws -> String {
+    let token: String
+    do {
+        token = try await withTimeout(timeout, "the token provider") { try await provider() }
+    } catch let e as URLError {
+        throw transportError(e)
+    }
+    try checkToken(token)
+    return token
 }
 
-private func withTimeout<T: Sendable>(_ seconds: TimeInterval, _ op: @escaping @Sendable () async throws -> T) async throws -> T {
+/// Runs `op`, cancelling it after `seconds`: then it fails as ``ConsentError`` `timeout`.
+private func withTimeout<T: Sendable>(_ seconds: TimeInterval, _ what: String,
+                                      _ op: @escaping @Sendable () async throws -> T) async throws -> T {
     try await withThrowingTaskGroup(of: T.self) { group in
         group.addTask { try await op() }
         group.addTask {
             try await Task.sleep(nanoseconds: UInt64(max(seconds, 0) * 1_000_000_000))
-            throw ConsentError.local("timeout", "no answer within \(seconds) s")
+            throw ConsentError.local("timeout", "\(what) gave no answer within \(seconds) s")
         }
         defer { group.cancelAll() }
         guard let first = try await group.next() else { throw CancellationError() }

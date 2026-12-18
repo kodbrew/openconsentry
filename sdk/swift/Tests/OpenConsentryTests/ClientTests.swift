@@ -292,26 +292,26 @@ final class ClientTests: XCTestCase {
     func testTokenProviderRefreshesOnceOn401() async throws {
         let tokens = Counter()
         StubProtocol.set { seen in
-            seen.request.value(forHTTPHeaderField: "Authorization") == "Bearer t2"
+            seen.request.value(forHTTPHeaderField: "Authorization") == "Bearer oc_ct_2"
                 ? .respond(200, Fixtures.allow)
                 : .respond(401, #"{"error":{"code":"unauthorized","message":"expired"}}"#)
         }
-        let c = try! ConsentClient(baseURL: base, tokenProvider: { "t\(await tokens.next())" }, session: StubProtocol.session())
+        let c = try! ConsentClient(baseURL: base, tokenProvider: { "oc_ct_\(await tokens.next())" }, session: StubProtocol.session())
         let allowedRes = try await c.checkGate("signup")
         XCTAssertTrue(isAllowed(allowedRes))
-        XCTAssertEqual(StubProtocol.requests.map { $0.request.value(forHTTPHeaderField: "Authorization") }, ["Bearer t1", "Bearer t2"])
+        XCTAssertEqual(StubProtocol.requests.map { $0.request.value(forHTTPHeaderField: "Authorization") }, ["Bearer oc_ct_1", "Bearer oc_ct_2"])
 
         // The fresh token is kept for the next call.
         _ = try await c.checkGate("signup")
         let count = await tokens.value
         XCTAssertEqual(count, 2)
-        XCTAssertEqual(StubProtocol.requests.last?.request.value(forHTTPHeaderField: "Authorization"), "Bearer t2")
+        XCTAssertEqual(StubProtocol.requests.last?.request.value(forHTTPHeaderField: "Authorization"), "Bearer oc_ct_2")
     }
 
     func testTokenProviderRefreshesOnlyOnce() async {
         let tokens = Counter()
         StubProtocol.set { _ in .respond(401, #"{"error":{"code":"unauthorized","message":"expired"}}"#) }
-        let c = try! ConsentClient(baseURL: base, tokenProvider: { "t\(await tokens.next())" }, session: StubProtocol.session())
+        let c = try! ConsentClient(baseURL: base, tokenProvider: { "oc_ct_\(await tokens.next())" }, session: StubProtocol.session())
         do {
             _ = try await c.checkGate("signup")
             XCTFail("expected an error")
@@ -324,6 +324,87 @@ final class ClientTests: XCTestCase {
         XCTAssertEqual(StubProtocol.requests.count, 2)
         let count = await tokens.value
         XCTAssertEqual(count, 2)
+    }
+
+    func testCallsAtTheSameTimeShareOneProviderCall() async throws {
+        let tokens = Counter()
+        StubProtocol.set { _ in .respond(200, Fixtures.allow) }
+        let c = try ConsentClient(baseURL: base, tokenProvider: {
+            try await Task.sleep(nanoseconds: 100_000_000)
+            return "oc_ct_\(await tokens.next())"
+        }, session: StubProtocol.session())
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            for _ in 0..<5 { group.addTask { _ = try await c.checkGate("signup") } }
+            try await group.waitForAll()
+        }
+        let calls = await tokens.value
+        XCTAssertEqual(calls, 1)
+        XCTAssertEqual(Set(StubProtocol.requests.map { $0.request.value(forHTTPHeaderField: "Authorization") }), ["Bearer oc_ct_1"])
+    }
+
+    func testManyRefusedCallsShareOneRefresh() async throws {
+        let tokens = Counter()
+        StubProtocol.set { seen in
+            seen.request.value(forHTTPHeaderField: "Authorization") == "Bearer oc_ct_1"
+                ? .respond(401, #"{"error":{"code":"unauthorized","message":"expired"}}"#)
+                : .respond(200, Fixtures.allow)
+        }
+        let c = try ConsentClient(baseURL: base, tokenProvider: {
+            try await Task.sleep(nanoseconds: 50_000_000)
+            return "oc_ct_\(await tokens.next())"
+        }, session: StubProtocol.session())
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            for _ in 0..<4 { group.addTask { _ = try await c.checkGate("signup") } }
+            try await group.waitForAll()
+        }
+        let calls = await tokens.value
+        XCTAssertEqual(calls, 2, "one token at first, one refresh for every refused call")
+    }
+
+    func testTheTokenProviderHasItsOwnTimeout() async {
+        StubProtocol.set { _ in .respond(200, Fixtures.allow) }
+        let c = try! ConsentClient(baseURL: base, tokenProvider: {
+            try await Task.sleep(nanoseconds: 10_000_000_000)
+            return "oc_ct_late"
+        }, timeout: 5, tokenTimeout: 0.1, session: StubProtocol.session())
+        let started = Date()
+        do {
+            _ = try await c.checkGate("signup")
+            XCTFail("expected an error")
+        } catch let e as ConsentError {
+            XCTAssertEqual(e.status, 0)
+            XCTAssertEqual(e.code, "timeout")
+        } catch {
+            XCTFail("unexpected \(error)")
+        }
+        XCTAssertLessThan(Date().timeIntervalSince(started), 2)
+        XCTAssertTrue(StubProtocol.requests.isEmpty)
+    }
+
+    func testASecretKeyIsRefused() async {
+        XCTAssertThrowsError(try ConsentClient(baseURL: base, token: "oc_live_secret")) { error in
+            XCTAssertEqual((error as? ConsentError)?.code, "invalid_token")
+            XCTAssertFalse("\(error)".contains("oc_live_secret"), "the message never carries the token")
+        }
+        let calls = Counter()
+        StubProtocol.set { _ in .respond(200, Fixtures.allow) }
+        let c = try! ConsentClient(baseURL: base, tokenProvider: {
+            _ = await calls.next()
+            return "oc_test_secret"
+        }, session: StubProtocol.session())
+        do {
+            _ = try await c.checkGate("signup")
+            XCTFail("expected an error")
+        } catch let e as ConsentError {
+            XCTAssertEqual(e.status, 0)
+            XCTAssertEqual(e.code, "invalid_token")
+            XCTAssertFalse(e.message.contains("oc_test_secret"))
+        } catch {
+            XCTFail("unexpected \(error)")
+        }
+        let n = await calls.value
+        XCTAssertEqual(n, 1, "not retried")
+        XCTAssertTrue(StubProtocol.requests.isEmpty, "nothing is sent with it")
     }
 
     func testFixedTokenIsNotRetriedOn401() async {
@@ -389,13 +470,13 @@ final class ClientTests: XCTestCase {
         StubProtocol.set { _ in .respond(200, Fixtures.allow) }
         let c = try! ConsentClient(baseURL: base, tokenProvider: {
             if await calls.next() == 1 { throw URLError(.networkConnectionLost) }
-            return "t2"
+            return "oc_ct_2"
         }, session: StubProtocol.session())
         let res = try await c.checkGate("signup")
         XCTAssertTrue(isAllowed(res))
         let n = await calls.value
         XCTAssertEqual(n, 2)
-        XCTAssertEqual(StubProtocol.requests.map { $0.request.value(forHTTPHeaderField: "Authorization") }, ["Bearer t2"])
+        XCTAssertEqual(StubProtocol.requests.map { $0.request.value(forHTTPHeaderField: "Authorization") }, ["Bearer oc_ct_2"])
     }
 
     func testTokenProviderTransportErrorTwiceFailsWithoutAThirdTry() async {

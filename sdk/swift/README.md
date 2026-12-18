@@ -77,18 +77,24 @@ In the app, the token closure calls your backend's `/consent-token` with that sa
 ```swift
 import OpenConsentry
 
+struct NoConsentToken: Error {}
+
 let client = try ConsentClient(baseURL: URL(string: "https://consent.example.com")!) {
     var req = URLRequest(url: URL(string: "https://api.example.com/consent-token")!)
     req.httpMethod = "POST"
     // yourBackend is your app's existing login to its own backend, not part of OpenConsentry.
     req.setValue(await yourBackend.authHeader(), forHTTPHeaderField: "Authorization")
-    let (data, _) = try await URLSession.shared.data(for: req)
+    let (data, res) = try await URLSession.shared.data(for: req)
+    // Not signed in, or your backend failed: no token, so the gate stays closed.
+    guard (res as? HTTPURLResponse)?.statusCode == 200 else { throw NoConsentToken() }
     struct Answer: Decodable { let token: String }
     return try JSONDecoder().decode(Answer.self, from: data).token
 }
 ```
 
-A token lasts 15 minutes. With a provider, an expired token is replaced once and the call retried, so you do not refresh anything yourself. You can also pass a fixed token: `ConsentClient(baseURL:token:)`.
+A token lasts 15 minutes. With a provider, an expired token is replaced once and the call retried, so you do not refresh anything yourself. Calls that need a token at the same time share one call of your provider, which has its own timeout (`tokenTimeout`, default 5 s). You can also pass a fixed token: `ConsentClient(baseURL:token:)`.
+
+The client accepts only a client token: a token that does not start with `oc_ct_` (a secret key, say) fails as `ConsentError` `invalid_token` and is never sent.
 
 **No backend?** Without one there is nothing to hold the secret key or to say who the user is, so the app cannot record acceptance: a recorded decision must be tied to a verified user. What you can do is show a document read-only. Turn on **Public link** for the document in the panel, then link to its public page (`https://<your server>/doc/<workspace>/<document>`, the `public_url` the API returns). Anyone can open that page without a token.
 
@@ -303,7 +309,7 @@ do {
 }
 ```
 
-Requests time out after 5 s and are retried once on network errors, timeouts and 502/503/504. An expired token is replaced once. An error your token provider throws is retried once only when it is a `URLError` (a network error or a timeout); any other error is passed on at once.
+Requests time out after 5 s and are retried once on network errors, timeouts and 502/503/504; with a token provider, a 401 is retried once with a new token. A call makes at most two requests. An error your token provider throws is retried once only when it is a `URLError` (a network error or a timeout, which becomes a `ConsentError`); any other error is passed on at once, as it is.
 
 ## License
 

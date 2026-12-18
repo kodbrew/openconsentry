@@ -9,11 +9,15 @@ Breaking:
 
 - One error type: the client throws only `ConsentError` (an error your token provider throws is passed on as it is). `ConsentRequiresExplicitError` is gone: `recordClickwrap`'s check and the server's 422 are both `ConsentError` `consent_requires_explicit`; catch it with `catch let e as ConsentError where e.requiresExplicitConsent` and read `e.documents`. A network error, a timeout, a success that cannot be read (also one over 16 MiB) and a bad base URL used to be `URLError` or `DecodingError`; now they are a `ConsentError` with status 0 and `network`, `timeout`, `bad_response` or `invalid_base_url`. A redirect is `redirect` with its 3xx status.
 
+- The client accepts only client tokens: a fixed token or a provider's token that does not start with `oc_ct_` fails as `ConsentError` `invalid_token` and is never sent.
+
 Added:
+- Calls that need a token at the same time share one call of the token provider, which has its own timeout (`tokenTimeout:`, default 5 s) instead of using up the request's.
 - `JSONValue` accessors: `stringValue`, `numberValue`, `boolValue`, `arrayValue` and `objectValue`.
 - Requests send `User-Agent: openconsentry-swift/<version>`.
 
 Fixed:
+- A 401 is retried once with a new token, and that is the call's one retry: a call makes at most two requests (it could make four).
 - After a failed save, Continue sends the same idempotency key only while the whole request (decisions, presentation, metadata, language and gate) stays the same. Opening a document in between used to send the old key with a new presentation, which the server refuses (409 `idempotency_mismatch`). A new gate check starts with a new key.
 
 ## 0.1.0
