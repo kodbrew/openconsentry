@@ -32,7 +32,7 @@ jobs:
         with:
           go-version-file: go.mod
       - run: go vet ./...
-      - run: test -z "$(gofmt -l cmd internal sdk/go)"
+      - run: test -z "$(gofmt -l api cmd internal sdk/go)"
       - run: go test -race -count=1 ./...
       - run: cd sdk/go && go vet ./... && go test -race -count=1 ./...
 
@@ -109,6 +109,12 @@ jobs:
           node-version: '24'
           cache: npm
       - run: npm ci
+      # The management API's OpenAPI document; @redocly/cli is pinned here, outside package.json, like the TypeScript
+      # versions below.
+      - name: Lint the management API's OpenAPI document
+        env:
+          REDOCLY_TELEMETRY: 'off'
+        run: npx --yes @redocly/cli@2.87.0 lint --config api/openapi/redocly.yaml api/openapi/management.yaml
       - run: npx tsc -b web
       - run: npm run build --workspace web
       - run: npm test --workspace openconsentry-panel

@@ -4,6 +4,16 @@ The management API is what the panel itself uses, under `/api/v1`. Besides the p
 
 It is separate from the [consent API](./api) (`/v1`): a `/v1` key never works here, and a management token never works on `/v1`.
 
+## OpenAPI document
+
+Every route, with its request and response bodies, the token scope it needs (`x-oc-scope`) and the lowest panel role allowed (`x-oc-min-role`), is described in an OpenAPI 3.1 document: [`api/openapi/management.yaml`](https://github.com/kodbrew/openconsentry/blob/master/api/openapi/management.yaml). A running server also serves it, without authentication, at `GET /api/v1/openapi.yaml`:
+
+```sh
+curl -O https://consent.example.com/api/v1/openapi.yaml
+```
+
+The document is written by hand and checked against the server's route table on every build, so a route, a scope or a role cannot change in one without the other.
+
 ## Tokens
 
 A management token looks like `oc_mgmt_` followed by 43 characters (256 random bits). It is shown once, when it is created. The server keeps only its SHA-256 hash, as for `/v1` keys. A token is never deleted, only revoked, so the audit log keeps pointing at it.

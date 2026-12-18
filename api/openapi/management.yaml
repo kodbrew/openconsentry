@@ -1,0 +1,2522 @@
+openapi: 3.1.0
+# The management API under /api/v1, written by hand.
+#
+# internal/panel/routes.go is the source of truth for which routes exist and
+# who may call them. TestManagementRoutesMatchOpenAPI (internal/panel) fails
+# when this file and the route table disagree on a path, a method, the
+# security, x-oc-scope, x-oc-min-role or the Idempotency-Key parameter, so
+# change both together.
+#
+# Extensions on every operation:
+#   x-oc-scope     the management token scope the route needs; "cookie_only"
+#                  for routes closed to tokens, "self" for a token revoking
+#                  itself, "any" for every valid token, "public" for no
+#                  authentication at all.
+#   x-oc-min-role  the lowest panel role allowed with the session cookie:
+#                  "superadmin" (instance administrator), a workspace role
+#                  (viewer, editor, publisher, admin), or "none" when no
+#                  session opens the route.
+info:
+  title: OpenConsentry management API
+  version: v1
+  summary: Manage workspaces, documents, gates, keys and tokens of an OpenConsentry server.
+  description: |
+    The API the OpenConsentry panel itself uses. Scripts and provisioning
+    jobs call it with a management token (`Authorization: Bearer oc_mgmt_…`);
+    the panel calls it with its session cookie.
+
+    It is separate from the consent API under `/v1`: a `/v1` key never works
+    here, and a management token never works on `/v1`.
+
+    Every error has the shape `{"error": {"code", "message", "details"}}`.
+    See docs/reference/management-api.md for tokens, scopes, idempotency and
+    limits.
+  license:
+    name: AGPL-3.0-only
+    identifier: AGPL-3.0-only
+servers:
+  - url: /
+    description: The OpenConsentry server this document was fetched from.
+security: []
+tags:
+  - name: Spec
+    description: This document.
+  - name: Workspaces
+    description: Instance administration of workspaces.
+  - name: Users
+    description: Instance administration of panel accounts. Closed to tokens.
+  - name: Tokens
+    description: Management tokens. Created in the panel or with the server's command line; a token cannot create tokens.
+  - name: Settings
+    description: A workspace's overview, settings and appearance.
+  - name: Documents
+    description: Documents, their versions and drafts.
+  - name: Gates
+    description: Gates, the sets of documents an application checks.
+  - name: Customers
+    description: Customers and their consent events. Closed to tokens.
+  - name: Evidence
+    description: The evidence chain and the audit log.
+  - name: Keys
+    description: Application keys for the consent API under /v1.
+  - name: Members
+    description: Workspace members. Closed to tokens.
+
+paths:
+  /api/v1/openapi.yaml:
+    get:
+      operationId: getOpenAPISpec
+      summary: This OpenAPI document
+      tags: [Spec]
+      security: []
+      x-oc-scope: public
+      x-oc-min-role: none
+      responses:
+        '200':
+          description: The OpenAPI 3.1 document of the management API.
+          content:
+            application/yaml:
+              schema:
+                type: string
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  # ---- instance ----
+
+  /api/v1/workspaces:
+    get:
+      operationId: listWorkspaces
+      summary: List workspaces
+      description: |
+        An instance administrator sees every workspace. An instance token sees
+        the workspaces it created, a workspace token its own.
+      tags: [Workspaces]
+      security: [{mgmtToken: []}, {cookieSession: []}]
+      x-oc-scope: read
+      x-oc-min-role: superadmin
+      responses:
+        '200':
+          description: The workspaces.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [workspaces]
+                properties:
+                  workspaces:
+                    type: array
+                    items: {$ref: '#/components/schemas/WorkspaceWithRole'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+    post:
+      operationId: createWorkspace
+      summary: Create a workspace
+      description: |
+        A person who creates a workspace becomes its admin. A workspace made
+        by a token gets no member; the instance token that created it reaches it.
+      tags: [Workspaces]
+      security: [{mgmtToken: []}, {cookieSession: []}]
+      x-oc-scope: workspaces:write
+      x-oc-min-role: superadmin
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/WorkspaceInput'}
+      responses:
+        '201':
+          description: The new workspace.
+          headers:
+            Idempotent-Replayed: {$ref: '#/components/headers/IdempotentReplayed'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Workspace'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+
+  /api/v1/workspaces/{ws}:
+    patch:
+      operationId: updateWorkspace
+      summary: Change instance-level workspace settings
+      description: Today that is only whether machine translation is allowed.
+      tags: [Workspaces]
+      security: [{mgmtToken: []}, {cookieSession: []}]
+      x-oc-scope: workspaces:write
+      x-oc-min-role: superadmin
+      parameters:
+        - $ref: '#/components/parameters/Workspace'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [ai_translation]
+              properties:
+                ai_translation:
+                  type: boolean
+                  description: Whether editors may translate documents with a machine translation provider.
+      responses:
+        '200':
+          description: The workspace.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/WorkspaceResponse'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+
+  /api/v1/workspaces/{ws}/archive:
+    post:
+      operationId: archiveWorkspace
+      summary: Archive or restore a workspace
+      tags: [Workspaces]
+      security: [{mgmtToken: []}, {cookieSession: []}]
+      x-oc-scope: workspaces:write
+      x-oc-min-role: superadmin
+      parameters:
+        - $ref: '#/components/parameters/Workspace'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                archived:
+                  type: boolean
+                  description: true archives the workspace, false restores it.
+      responses:
+        '200': {$ref: '#/components/responses/OK'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+
+  /api/v1/users:
+    get:
+      operationId: listUsers
+      summary: List panel accounts
+      tags: [Users]
+      security: [{cookieSession: []}]
+      x-oc-scope: cookie_only
+      x-oc-min-role: superadmin
+      responses:
+        '200':
+          description: Every account.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [users]
+                properties:
+                  users:
+                    type: array
+                    items: {$ref: '#/components/schemas/User'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+    post:
+      operationId: createUser
+      summary: Create a panel account
+      tags: [Users]
+      security: [{cookieSession: []}]
+      x-oc-scope: cookie_only
+      x-oc-min-role: superadmin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [email]
+              properties:
+                email: {type: string, format: email}
+                name: {type: string}
+                is_superadmin: {type: boolean}
+      responses:
+        '201':
+          description: The account and its setup link.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [user, password_link]
+                properties:
+                  user: {$ref: '#/components/schemas/User'}
+                  password_link: {$ref: '#/components/schemas/PasswordLink'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+
+  /api/v1/users/{id}:
+    patch:
+      operationId: updateUser
+      summary: Change an account's instance administration or disable it
+      tags: [Users]
+      security: [{cookieSession: []}]
+      x-oc-scope: cookie_only
+      x-oc-min-role: superadmin
+      parameters:
+        - $ref: '#/components/parameters/ID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                is_superadmin: {type: boolean}
+                disabled: {type: boolean}
+      responses:
+        '200':
+          description: Done. A fresh link when the change revoked the account's earlier one.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, password_link]
+                properties:
+                  ok: {type: boolean, const: true}
+                  password_link: {$ref: '#/components/schemas/PasswordLink'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+
+  /api/v1/users/{id}/password-link:
+    post:
+      operationId: createUserPasswordLink
+      summary: Issue a password reset link for an account
+      tags: [Users]
+      security: [{cookieSession: []}]
+      x-oc-scope: cookie_only
+      x-oc-min-role: superadmin
+      parameters:
+        - $ref: '#/components/parameters/ID'
+      responses:
+        '200': {$ref: '#/components/responses/PasswordLink'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+
+  # ---- tokens ----
+
+  /api/v1/tokens:
+    get:
+      operationId: listInstanceTokens
+      summary: List instance tokens
+      tags: [Tokens]
+      security: [{cookieSession: []}]
+      x-oc-scope: cookie_only
+      x-oc-min-role: superadmin
+      responses:
+        '200': {$ref: '#/components/responses/TokenList'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+    post:
+      operationId: createInstanceToken
+      summary: Create an instance token
+      description: The answer holds the token under `secret`, once. A replay with the same Idempotency-Key answers 409 secret_not_replayable.
+      tags: [Tokens]
+      security: [{cookieSession: []}]
+      x-oc-scope: cookie_only
+      x-oc-min-role: superadmin
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/TokenInput'}
+      responses:
+        '201': {$ref: '#/components/responses/TokenCreated'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+
+  /api/v1/tokens/{id}:
+    delete:
+      operationId: revokeInstanceToken
+      summary: Revoke an instance token
+      description: An instance administrator revokes any instance token; a token (instance or workspace) revokes only itself.
+      tags: [Tokens]
+      security: [{mgmtToken: []}, {cookieSession: []}]
+      x-oc-scope: self
+      x-oc-min-role: superadmin
+      parameters:
+        - $ref: '#/components/parameters/ID'
+      responses:
+        '200': {$ref: '#/components/responses/OK'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+
+  /api/v1/tokens/self:
+    get:
+      operationId: getTokenSelf
+      summary: Describe the calling token
+      description: For management tokens only; no session opens it.
+      tags: [Tokens]
+      security: [{mgmtToken: []}]
+      x-oc-scope: any
+      x-oc-min-role: none
+      responses:
+        '200':
+          description: The calling token, without people's ids or emails.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [token]
+                properties:
+                  token: {$ref: '#/components/schemas/MgmtToken'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+
+  # ---- workspace: overview, settings, appearance ----
+
+  /api/v1/workspaces/{ws}/overview:
+    get:
+      operationId: getOverview
+      summary: Workspace overview
+      description: Counts for the dashboard. Tokens get no recent events, which carry customer data.
+      tags: [Settings]
+      security: [{mgmtToken: []}, {cookieSession: []}]
+      x-oc-scope: read
+      x-oc-min-role: viewer
+      parameters:
+        - $ref: '#/components/parameters/Workspace'
+        - $ref: '#/components/parameters/Mode'
+      responses:
+        '200':
+          description: The overview.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [stats, role]
+                properties:
+                  stats: {$ref: '#/components/schemas/Stats'}
+                  recent_events:
+                    description: The last few events; absent for tokens.
+                    type: array
+                    items: {$ref: '#/components/schemas/Event'}
+                  role: {$ref: '#/components/schemas/CallerRole'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+
+  /api/v1/workspaces/{ws}/settings:
+    get:
+      operationId: getSettings
+      summary: Workspace settings
+      tags: [Settings]
+      security: [{mgmtToken: []}, {cookieSession: []}]
+      x-oc-scope: read
+      x-oc-min-role: viewer
+      parameters:
+        - $ref: '#/components/parameters/Workspace'
+      responses:
+        '200':
+          description: The workspace and the caller's role in it.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [workspace, role]
+                properties:
+                  workspace: {$ref: '#/components/schemas/Workspace'}
+                  role: {$ref: '#/components/schemas/CallerRole'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+    patch:
+      operationId: updateSettings
+      summary: Change workspace settings
+      description: |
+        Replaces the name, languages, allowed origins and network data
+        retention. The slug never changes; one sent is ignored.
+      tags: [Settings]
+      security: [{mgmtToken: []}, {cookieSession: []}]
+      x-oc-scope: settings:write
+      x-oc-min-role: admin
+      parameters:
+        - $ref: '#/components/parameters/Workspace'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/WorkspaceInput'}
+      responses:
+        '200':
+          description: The workspace.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/WorkspaceResponse'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+
+  /api/v1/workspaces/{ws}/appearance:
+    get:
+      operationId: getAppearance
+      summary: Theme of the SDKs' consent screens
+      tags: [Settings]
+      security: [{mgmtToken: []}, {cookieSession: []}]
+      x-oc-scope: read
+      x-oc-min-role: viewer
+      parameters:
+        - $ref: '#/components/parameters/Workspace'
+      responses:
+        '200':
+          description: The theme.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [appearance]
+                properties:
+                  appearance: {$ref: '#/components/schemas/Appearance'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+    put:
+      operationId: updateAppearance
+      summary: Replace the theme
+      description: Every key is optional; a key left out is unset.
+      tags: [Settings]
+      security: [{mgmtToken: []}, {cookieSession: []}]
+      x-oc-scope: appearance:write
+      x-oc-min-role: publisher
+      parameters:
+        - $ref: '#/components/parameters/Workspace'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Appearance'}
+      responses:
+        '200':
+          description: The theme and the keys that changed.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [appearance, changed]
+                properties:
+                  appearance: {$ref: '#/components/schemas/Appearance'}
+                  changed:
+                    type: [array, 'null']
+                    items: {type: string}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+
+  # ---- documents ----
+
+  /api/v1/workspaces/{ws}/documents:
+    get:
+      operationId: listDocuments
+      summary: List documents
+      tags: [Documents]
+      security: [{mgmtToken: []}, {cookieSession: []}]
+      x-oc-scope: read
+      x-oc-min-role: viewer
+      parameters:
+        - $ref: '#/components/parameters/Workspace'
+        - name: archived
+          in: query
+          description: '`1` lists the archived documents instead.'
+          schema: {type: string, enum: ['1']}
+      responses:
+        '200':
+          description: The documents.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [documents]
+                properties:
+                  documents:
+                    type: array
+                    items: {$ref: '#/components/schemas/DocumentSummary'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+    post:
+      operationId: createDocument
+      summary: Create a document
+      description: Setting `category` needs the publisher role or the documents:publish scope.
+      tags: [Documents]
+      security: [{mgmtToken: []}, {cookieSession: []}]
+      x-oc-scope: documents:write
+      x-oc-min-role: editor
+      parameters:
+        - $ref: '#/components/parameters/Workspace'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/DocumentInput'}
+      responses:
+        '201':
+          description: The new document.
+          headers:
+            Idempotent-Replayed: {$ref: '#/components/headers/IdempotentReplayed'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Document'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+
+  /api/v1/workspaces/{ws}/documents/{id}:
+    get:
+      operationId: getDocument
+      summary: Get a document with its versions
+      tags: [Documents]
+      security: [{mgmtToken: []}, {cookieSession: []}]
+      x-oc-scope: read
+      x-oc-min-role: viewer
+      parameters:
+        - $ref: '#/components/parameters/Workspace'
+        - $ref: '#/components/parameters/ID'
+        - $ref: '#/components/parameters/Mode'
+      responses:
+        '200':
+          description: The document, its versions, the gates that use it and decision counts per version.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [document, versions, current_version_id, gates, stats, role]
+                properties:
+                  document: {$ref: '#/components/schemas/Document'}
+                  versions:
+                    type: array
+                    items: {$ref: '#/components/schemas/Version'}
+                  current_version_id:
+                    type: [string, 'null']
+                    format: uuid
+                  gates:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, key, name, required]
+                      properties:
+                        id: {type: string, format: uuid}
+                        key: {type: string}
+                        name: {type: string}
+                        required: {type: boolean}
+                  stats:
+                    type: [array, 'null']
+                    items: {$ref: '#/components/schemas/VersionStats'}
+                  role: {$ref: '#/components/schemas/CallerRole'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+    patch:
+      operationId: updateDocument
+      summary: Change a document's name, kind, description or category
+      description: Changing `category` needs the publisher role or the documents:publish scope.
+      tags: [Documents]
+      security: [{mgmtToken: []}, {cookieSession: []}]
+      x-oc-scope: documents:write
+      x-oc-min-role: editor
+      parameters:
+        - $ref: '#/components/parameters/Workspace'
+        - $ref: '#/components/parameters/ID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/DocumentInput'}
+      responses:
+        '200':
+          description: The document.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Document'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+
+  /api/v1/workspaces/{ws}/documents/{id}/archive:
+    post:
+      operationId: archiveDocument
+      summary: Archive a document
+      tags: [Documents]
+      security: [{mgmtToken: []}, {cookieSession: []}]
+      x-oc-scope: documents:publish
+      x-oc-min-role: publisher
+      parameters:
+        - $ref: '#/components/parameters/Workspace'
+        - $ref: '#/components/parameters/ID'
+      responses:
+        '200': {$ref: '#/components/responses/OK'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+
+  /api/v1/workspaces/{ws}/documents/{id}/restore:
+    post:
+      operationId: restoreDocument
+      summary: Restore an archived document
+      tags: [Documents]
+      security: [{mgmtToken: []}, {cookieSession: []}]
+      x-oc-scope: documents:publish
+      x-oc-min-role: publisher
+      parameters:
+        - $ref: '#/components/parameters/Workspace'
+        - $ref: '#/components/parameters/ID'
+      responses:
+        '200': {$ref: '#/components/responses/OK'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+
+  /api/v1/workspaces/{ws}/documents/{id}/public-link:
+    put:
+      operationId: setDocumentPublicLink
+      summary: Turn the public page on or off and set its slug
+      description: A new slug replaces the old address, which stops working at once.
+      tags: [Documents]
+      security: [{mgmtToken: []}, {cookieSession: []}]
+      x-oc-scope: documents:publish
+      x-oc-min-role: publisher
+      parameters:
+        - $ref: '#/components/parameters/Workspace'
+        - $ref: '#/components/parameters/ID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                enabled: {type: [boolean, 'null']}
+                slug: {type: [string, 'null']}
+      responses:
+        '200':
+          description: The document.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Document'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+
+  /api/v1/workspaces/{ws}/documents/{id}/versions/{n}:
+    get:
+      operationId: getDocumentVersion
+      summary: Get a version with its texts
+      tags: [Documents]
+      security: [{mgmtToken: []}, {cookieSession: []}]
+      x-oc-scope: read
+      x-oc-min-role: viewer
+      parameters:
+        - $ref: '#/components/parameters/Workspace'
+        - $ref: '#/components/parameters/ID'
+        - name: n
+          in: path
+          required: true
+          description: The version number.
+          schema: {type: integer, minimum: 1}
+      responses:
+        '200': {$ref: '#/components/responses/VersionWithContents'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+
+  /api/v1/workspaces/{ws}/documents/{id}/draft:
+    post:
+      operationId: startDraft
+      summary: Open a draft
+      description: Opens a draft from the current version, or returns the open one.
+      tags: [Documents]
+      security: [{mgmtToken: []}, {cookieSession: []}]
+      x-oc-scope: documents:write
+      x-oc-min-role: editor
+      parameters:
+        - $ref: '#/components/parameters/Workspace'
+        - $ref: '#/components/parameters/ID'
+      responses:
+        '200':
+          description: The draft.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Version'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+    put:
+      operationId: saveDraft
+      summary: Save the draft's texts
+      description: |
+        `revision` is the draft's current revision; a stale one answers
+        409 stale_revision. Bodies up to 4 MiB are accepted from tokens here.
+      tags: [Documents]
+      security: [{mgmtToken: []}, {cookieSession: []}]
+      x-oc-scope: documents:write
+      x-oc-min-role: editor
+      parameters:
+        - $ref: '#/components/parameters/Workspace'
+        - $ref: '#/components/parameters/ID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/DraftInput'}
+      responses:
+        '200': {$ref: '#/components/responses/VersionWithContents'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+    delete:
+      operationId: discardDraft
+      summary: Discard the draft
+      tags: [Documents]
+      security: [{mgmtToken: []}, {cookieSession: []}]
+      x-oc-scope: documents:write
+      x-oc-min-role: editor
+      parameters:
+        - $ref: '#/components/parameters/Workspace'
+        - $ref: '#/components/parameters/ID'
+      responses:
+        '200': {$ref: '#/components/responses/OK'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+
+  /api/v1/workspaces/{ws}/documents/{id}/draft/publish:
+    post:
+      operationId: publishDraft
+      summary: Publish the draft
+      description: |
+        Publishes now, or schedules the version when `effective_at` is in the
+        future. An `effective_at` in the past backdates it.
+      tags: [Documents]
+      security: [{mgmtToken: []}, {cookieSession: []}]
+      x-oc-scope: documents:publish
+      x-oc-min-role: publisher
+      parameters:
+        - $ref: '#/components/parameters/Workspace'
+        - $ref: '#/components/parameters/ID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [revision]
+              properties:
+                revision: {type: integer}
+                effective_at:
+                  type: [string, 'null']
+                  format: date-time
+      responses:
+        '200':
+          description: The published (or scheduled) version.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Version'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+
+  /api/v1/workspaces/{ws}/documents/{id}/translate:
+    post:
+      operationId: translateDocument
+      summary: Machine-translate a title and text
+      description: |
+        Translates the posted title and HTML from one workspace language into
+        another. It saves nothing. Needs machine translation allowed for the
+        workspace (403 translation_disabled) and a configured provider
+        (409 translation_not_configured).
+      tags: [Documents]
+      security: [{mgmtToken: []}, {cookieSession: []}]
+      x-oc-scope: documents:write
+      x-oc-min-role: editor
+      parameters:
+        - $ref: '#/components/parameters/Workspace'
+        - $ref: '#/components/parameters/ID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [from, to, provider]
+              properties:
+                from: {type: string, description: "Source language, a workspace language."}
+                to: {type: string, description: "Target language, a workspace language."}
+                provider: {type: string, description: "A provider configured on the server, such as deepl or openai."}
+                title: {type: string}
+                html: {type: string}
+      responses:
+        '200':
+          description: The translation, sanitized.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [title, html]
+                properties:
+                  title: {type: string}
+                  html: {type: string}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+        '502': {$ref: '#/components/responses/BadGateway'}
+
+  /api/v1/workspaces/{ws}/preview:
+    post:
+      operationId: previewHTML
+      summary: Sanitize HTML as a draft would keep it
+      tags: [Documents]
+      security: [{mgmtToken: []}, {cookieSession: []}]
+      x-oc-scope: documents:write
+      x-oc-min-role: editor
+      parameters:
+        - $ref: '#/components/parameters/Workspace'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                body_html: {type: string}
+      responses:
+        '200':
+          description: The sanitized HTML and its hash.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [body_html, sha256]
+                properties:
+                  body_html: {type: string}
+                  sha256: {type: string, description: Hex SHA-256 of the sanitized HTML.}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+
+  # ---- gates ----
+
+  /api/v1/workspaces/{ws}/gates:
+    get:
+      operationId: listGates
+      summary: List gates
+      tags: [Gates]
+      security: [{mgmtToken: []}, {cookieSession: []}]
+      x-oc-scope: read
+      x-oc-min-role: viewer
+      parameters:
+        - $ref: '#/components/parameters/Workspace'
+      responses:
+        '200':
+          description: The gates.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [gates]
+                properties:
+                  gates:
+                    type: array
+                    items: {$ref: '#/components/schemas/Gate'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+    post:
+      operationId: createGate
+      summary: Create a gate
+      tags: [Gates]
+      security: [{mgmtToken: []}, {cookieSession: []}]
+      x-oc-scope: gates:write
+      x-oc-min-role: publisher
+      parameters:
+        - $ref: '#/components/parameters/Workspace'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/GateInput'}
+      responses:
+        '201':
+          description: The new gate.
+          headers:
+            Idempotent-Replayed: {$ref: '#/components/headers/IdempotentReplayed'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Gate'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+
+  /api/v1/workspaces/{ws}/gates/{id}:
+    get:
+      operationId: getGate
+      summary: Get a gate
+      tags: [Gates]
+      security: [{mgmtToken: []}, {cookieSession: []}]
+      x-oc-scope: read
+      x-oc-min-role: viewer
+      parameters:
+        - $ref: '#/components/parameters/Workspace'
+        - $ref: '#/components/parameters/ID'
+      responses:
+        '200':
+          description: The gate.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Gate'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+    put:
+      operationId: updateGate
+      summary: Replace a gate
+      tags: [Gates]
+      security: [{mgmtToken: []}, {cookieSession: []}]
+      x-oc-scope: gates:write
+      x-oc-min-role: publisher
+      parameters:
+        - $ref: '#/components/parameters/Workspace'
+        - $ref: '#/components/parameters/ID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/GateInput'}
+      responses:
+        '200':
+          description: The gate.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Gate'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+    delete:
+      operationId: deleteGate
+      summary: Delete a gate
+      tags: [Gates]
+      security: [{mgmtToken: []}, {cookieSession: []}]
+      x-oc-scope: gates:write
+      x-oc-min-role: publisher
+      parameters:
+        - $ref: '#/components/parameters/Workspace'
+        - $ref: '#/components/parameters/ID'
+      responses:
+        '200': {$ref: '#/components/responses/OK'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+
+  /api/v1/workspaces/{ws}/gates/{id}/preview:
+    post:
+      operationId: previewGate
+      summary: Evaluate a gate without side effects
+      description: |
+        Answers what a gate check would answer, in a transaction that is
+        rolled back. Without `customer` it evaluates a new customer. Naming a
+        customer reads their decisions, which is customer data: tokens get
+        403 cookie_only for it.
+      tags: [Gates]
+      security: [{mgmtToken: []}, {cookieSession: []}]
+      x-oc-scope: read
+      x-oc-min-role: viewer
+      parameters:
+        - $ref: '#/components/parameters/Workspace'
+        - $ref: '#/components/parameters/ID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                customer: {type: string, description: A customer's external id; panel only.}
+                mode: {$ref: '#/components/schemas/Mode'}
+                language: {type: string}
+      responses:
+        '200':
+          description: The gate result.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/GateResult'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+
+  # ---- customers and events (closed to tokens) ----
+
+  /api/v1/workspaces/{ws}/customers:
+    get:
+      operationId: listCustomers
+      summary: List customers
+      tags: [Customers]
+      security: [{cookieSession: []}]
+      x-oc-scope: cookie_only
+      x-oc-min-role: viewer
+      parameters:
+        - $ref: '#/components/parameters/Workspace'
+        - $ref: '#/components/parameters/Mode'
+        - {name: q, in: query, description: "Search by external id, name or email.", schema: {type: string}}
+        - {name: status, in: query, schema: {type: string, enum: [outdated, current]}}
+        - {name: document, in: query, description: A document id., schema: {type: string, format: uuid}}
+        - name: doc_status
+          in: query
+          description: With `document`, the customer's state for that document.
+          schema: {type: string, enum: [accepted, outdated, declined, withdrawn, none]}
+        - {name: before, in: query, description: Page before this time (RFC 3339)., schema: {type: string, format: date-time}}
+        - {name: limit, in: query, schema: {type: integer, default: 50}}
+      responses:
+        '200':
+          description: The customers.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [customers]
+                properties:
+                  customers:
+                    type: array
+                    items: {$ref: '#/components/schemas/CustomerRow'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+
+  /api/v1/workspaces/{ws}/customers/{id}:
+    get:
+      operationId: getCustomer
+      summary: Get a customer with their decisions
+      tags: [Customers]
+      security: [{cookieSession: []}]
+      x-oc-scope: cookie_only
+      x-oc-min-role: viewer
+      parameters:
+        - $ref: '#/components/parameters/Workspace'
+        - $ref: '#/components/parameters/ID'
+      responses:
+        '200':
+          description: The customer, their state per document and their events, newest first.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [customer, documents, events]
+                properties:
+                  customer: {$ref: '#/components/schemas/Customer'}
+                  documents:
+                    type: [array, 'null']
+                    items: {$ref: '#/components/schemas/DocumentState'}
+                  events:
+                    type: array
+                    items: {$ref: '#/components/schemas/Event'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+
+  /api/v1/workspaces/{ws}/customers/{id}/export:
+    get:
+      operationId: exportCustomer
+      summary: Export a customer's evidence
+      description: The answer is sent as a file download (Content-Disposition attachment).
+      tags: [Customers]
+      security: [{cookieSession: []}]
+      x-oc-scope: cookie_only
+      x-oc-min-role: viewer
+      parameters:
+        - $ref: '#/components/parameters/Workspace'
+        - $ref: '#/components/parameters/ID'
+      responses:
+        '200':
+          description: The export.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CustomerExport'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+
+  /api/v1/workspaces/{ws}/customers/{id}/erase:
+    post:
+      operationId: eraseCustomer
+      summary: Erase a customer's personal data
+      tags: [Customers]
+      security: [{cookieSession: []}]
+      x-oc-scope: cookie_only
+      x-oc-min-role: admin
+      parameters:
+        - $ref: '#/components/parameters/Workspace'
+        - $ref: '#/components/parameters/ID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [confirm]
+              properties:
+                confirm: {type: string, const: erase}
+      responses:
+        '200':
+          description: Erased.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [erased]
+                properties:
+                  erased: {type: boolean, const: true}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+
+  /api/v1/workspaces/{ws}/events:
+    get:
+      operationId: listEvents
+      summary: List consent events
+      tags: [Customers]
+      security: [{cookieSession: []}]
+      x-oc-scope: cookie_only
+      x-oc-min-role: viewer
+      parameters:
+        - $ref: '#/components/parameters/Workspace'
+        - $ref: '#/components/parameters/Mode'
+        - {name: action, in: query, schema: {type: string, enum: [accepted, declined, withdrawn]}}
+        - {name: before, in: query, description: Page before this sequence number., schema: {type: integer, format: int64}}
+        - {name: days, in: query, description: Only the last N days., schema: {type: integer, minimum: 1, maximum: 3650}}
+        - {name: document, in: query, description: A document id., schema: {type: string, format: uuid}}
+        - {name: customer, in: query, description: A customer id., schema: {type: string, format: uuid}}
+        - {name: limit, in: query, schema: {type: integer, default: 50}}
+      responses:
+        '200':
+          description: The events, newest first.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [events]
+                properties:
+                  events:
+                    type: array
+                    items: {$ref: '#/components/schemas/Event'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+
+  /api/v1/workspaces/{ws}/events/{id}:
+    get:
+      operationId: getEvent
+      summary: Get a consent event
+      tags: [Customers]
+      security: [{cookieSession: []}]
+      x-oc-scope: cookie_only
+      x-oc-min-role: viewer
+      parameters:
+        - $ref: '#/components/parameters/Workspace'
+        - $ref: '#/components/parameters/ID'
+      responses:
+        '200':
+          description: The event.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Event'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+
+  # ---- evidence and audit ----
+
+  /api/v1/workspaces/{ws}/verify:
+    post:
+      operationId: verifyEvidenceChain
+      summary: Verify the evidence chain
+      tags: [Evidence]
+      security: [{mgmtToken: []}, {cookieSession: []}]
+      x-oc-scope: evidence:verify
+      x-oc-min-role: publisher
+      parameters:
+        - $ref: '#/components/parameters/Workspace'
+        - $ref: '#/components/parameters/Mode'
+      responses:
+        '200':
+          description: The report; `ok` is false when the chain is broken.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ChainReport'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+
+  /api/v1/workspaces/{ws}/audit:
+    get:
+      operationId: listAudit
+      summary: List the audit log
+      description: Tokens get entries without email addresses and without the targets of member, user and customer entries.
+      tags: [Evidence]
+      security: [{mgmtToken: []}, {cookieSession: []}]
+      x-oc-scope: audit:read
+      x-oc-min-role: admin
+      parameters:
+        - $ref: '#/components/parameters/Workspace'
+        - {name: before, in: query, description: Page before this entry id., schema: {type: integer, format: int64}}
+      responses:
+        '200':
+          description: Up to 50 entries, newest first.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [entries]
+                properties:
+                  entries:
+                    type: array
+                    items: {$ref: '#/components/schemas/AuditEntry'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+
+  # ---- keys ----
+
+  /api/v1/workspaces/{ws}/keys:
+    get:
+      operationId: listKeys
+      summary: List application keys
+      tags: [Keys]
+      security: [{mgmtToken: []}, {cookieSession: []}]
+      x-oc-scope: keys:write
+      x-oc-min-role: admin
+      parameters:
+        - $ref: '#/components/parameters/Workspace'
+      responses:
+        '200':
+          description: The keys, without their secrets.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [keys]
+                properties:
+                  keys:
+                    type: array
+                    items: {$ref: '#/components/schemas/APIKey'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+    post:
+      operationId: createKey
+      summary: Create an application key
+      description: |
+        The answer holds the key under `secret`, once. Tokens can create
+        application keys only; an import key needs a person in the panel.
+        A replay with the same Idempotency-Key answers 409 secret_not_replayable.
+      tags: [Keys]
+      security: [{mgmtToken: []}, {cookieSession: []}]
+      x-oc-scope: keys:write
+      x-oc-min-role: admin
+      parameters:
+        - $ref: '#/components/parameters/Workspace'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [mode]
+              properties:
+                name: {type: string}
+                mode: {$ref: '#/components/schemas/Mode'}
+                purpose:
+                  type: string
+                  enum: [app, import]
+                  default: app
+      responses:
+        '201':
+          description: The key and its secret.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [key, secret]
+                properties:
+                  key: {$ref: '#/components/schemas/APIKey'}
+                  secret:
+                    type: string
+                    description: The key, shown once.
+                    examples: [oc_live_xxxxxxxxxxxxxxxxxxxxxxxx]
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+
+  /api/v1/workspaces/{ws}/keys/{id}:
+    delete:
+      operationId: revokeKey
+      summary: Revoke an application key
+      tags: [Keys]
+      security: [{mgmtToken: []}, {cookieSession: []}]
+      x-oc-scope: keys:write
+      x-oc-min-role: admin
+      parameters:
+        - $ref: '#/components/parameters/Workspace'
+        - $ref: '#/components/parameters/ID'
+      responses:
+        '200': {$ref: '#/components/responses/OK'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+
+  # ---- workspace tokens ----
+
+  /api/v1/workspaces/{ws}/tokens:
+    get:
+      operationId: listWorkspaceTokens
+      summary: List workspace tokens
+      tags: [Tokens]
+      security: [{cookieSession: []}]
+      x-oc-scope: cookie_only
+      x-oc-min-role: admin
+      parameters:
+        - $ref: '#/components/parameters/Workspace'
+      responses:
+        '200': {$ref: '#/components/responses/TokenList'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+    post:
+      operationId: createWorkspaceToken
+      summary: Create a workspace token
+      description: |
+        A workspace admin hands out at most the scopes of their own role
+        (403 scope_escalation). The answer holds the token under `secret`, once.
+        A replay with the same Idempotency-Key answers 409 secret_not_replayable.
+      tags: [Tokens]
+      security: [{cookieSession: []}]
+      x-oc-scope: cookie_only
+      x-oc-min-role: admin
+      parameters:
+        - $ref: '#/components/parameters/Workspace'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/TokenInput'}
+      responses:
+        '201': {$ref: '#/components/responses/TokenCreated'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+
+  /api/v1/workspaces/{ws}/tokens/{id}:
+    delete:
+      operationId: revokeWorkspaceToken
+      summary: Revoke a workspace token
+      description: A workspace admin revokes any token of the workspace; a workspace token revokes only itself.
+      tags: [Tokens]
+      security: [{mgmtToken: []}, {cookieSession: []}]
+      x-oc-scope: self
+      x-oc-min-role: admin
+      parameters:
+        - $ref: '#/components/parameters/Workspace'
+        - $ref: '#/components/parameters/ID'
+      responses:
+        '200': {$ref: '#/components/responses/OK'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+
+  # ---- members (closed to tokens) ----
+
+  /api/v1/workspaces/{ws}/members:
+    get:
+      operationId: listMembers
+      summary: List members
+      tags: [Members]
+      security: [{cookieSession: []}]
+      x-oc-scope: cookie_only
+      x-oc-min-role: viewer
+      parameters:
+        - $ref: '#/components/parameters/Workspace'
+      responses:
+        '200':
+          description: The members and how people sign in.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [members, role, local_auth, oidc]
+                properties:
+                  members:
+                    type: array
+                    items: {$ref: '#/components/schemas/Member'}
+                  role: {$ref: '#/components/schemas/CallerRole'}
+                  local_auth: {type: boolean, description: Password sign-in is enabled.}
+                  oidc: {type: boolean, description: Single sign-on is configured.}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+    post:
+      operationId: addMember
+      summary: Add a member
+      description: Creates the account when the email has none.
+      tags: [Members]
+      security: [{cookieSession: []}]
+      x-oc-scope: cookie_only
+      x-oc-min-role: admin
+      parameters:
+        - $ref: '#/components/parameters/Workspace'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [email, role]
+              properties:
+                email: {type: string, format: email}
+                name: {type: string}
+                role: {$ref: '#/components/schemas/Role'}
+      responses:
+        '201':
+          description: The member and, for a new account, its setup link.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [user, role, password_link]
+                properties:
+                  user: {$ref: '#/components/schemas/User'}
+                  role: {$ref: '#/components/schemas/Role'}
+                  password_link: {$ref: '#/components/schemas/PasswordLink'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+
+  /api/v1/workspaces/{ws}/members/{user}:
+    patch:
+      operationId: updateMember
+      summary: Change a member's role
+      tags: [Members]
+      security: [{cookieSession: []}]
+      x-oc-scope: cookie_only
+      x-oc-min-role: admin
+      parameters:
+        - $ref: '#/components/parameters/Workspace'
+        - $ref: '#/components/parameters/User'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [role]
+              properties:
+                role: {$ref: '#/components/schemas/Role'}
+      responses:
+        '200': {$ref: '#/components/responses/OK'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+    delete:
+      operationId: removeMember
+      summary: Remove a member
+      tags: [Members]
+      security: [{cookieSession: []}]
+      x-oc-scope: cookie_only
+      x-oc-min-role: admin
+      parameters:
+        - $ref: '#/components/parameters/Workspace'
+        - $ref: '#/components/parameters/User'
+      responses:
+        '200': {$ref: '#/components/responses/OK'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+
+  /api/v1/workspaces/{ws}/members/{user}/password-link:
+    post:
+      operationId: createMemberPasswordLink
+      summary: Re-issue a setup link for a member who never signed in
+      tags: [Members]
+      security: [{cookieSession: []}]
+      x-oc-scope: cookie_only
+      x-oc-min-role: admin
+      parameters:
+        - $ref: '#/components/parameters/Workspace'
+        - $ref: '#/components/parameters/User'
+      responses:
+        '200': {$ref: '#/components/responses/PasswordLink'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+
+  /api/v1/workspaces/{ws}/members/{user}/created:
+    get:
+      operationId: listMemberCreated
+      summary: What a member created
+      description: The accounts a member invited and the keys and tokens they created that still work, for review when they leave.
+      tags: [Members]
+      security: [{cookieSession: []}]
+      x-oc-scope: cookie_only
+      x-oc-min-role: admin
+      parameters:
+        - $ref: '#/components/parameters/Workspace'
+        - $ref: '#/components/parameters/User'
+      responses:
+        '200':
+          description: The member's accounts, keys and tokens.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [accounts, keys, tokens]
+                properties:
+                  accounts:
+                    type: array
+                    items: {$ref: '#/components/schemas/CreatedAccount'}
+                  keys:
+                    type: array
+                    items: {$ref: '#/components/schemas/APIKey'}
+                  tokens:
+                    type: array
+                    items: {$ref: '#/components/schemas/MgmtToken'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+
+components:
+  securitySchemes:
+    mgmtToken:
+      type: http
+      scheme: bearer
+      bearerFormat: oc_mgmt_…
+      description: |
+        A management token, `Authorization: Bearer oc_mgmt_…`. Its scopes
+        must include the operation's `x-oc-scope`. A request with a Bearer
+        credential takes the token path only: no cookie is read and no CSRF
+        token is needed.
+    cookieSession:
+      type: apiKey
+      in: cookie
+      name: oc_session
+      description: |
+        The panel's session cookie (`__Host-oc_session` on https). Unsafe
+        methods also need the `X-CSRF-Token` header and a same-origin
+        `Origin`. The caller's role must be at least the operation's
+        `x-oc-min-role`.
+
+  parameters:
+    Workspace:
+      name: ws
+      in: path
+      required: true
+      description: The workspace's slug.
+      schema: {type: string, pattern: '^[a-z0-9-]{1,40}$'}
+    ID:
+      name: id
+      in: path
+      required: true
+      schema: {type: string, format: uuid}
+    User:
+      name: user
+      in: path
+      required: true
+      description: The member's user id.
+      schema: {type: string, format: uuid}
+    Mode:
+      name: mode
+      in: query
+      description: Live or test data; live by default.
+      schema: {$ref: '#/components/schemas/Mode'}
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      description: |
+        Makes the create safe to retry. The same key with the same request
+        returns the first answer again (with `Idempotent-Replayed: true`); with
+        another request it answers 409 idempotency_mismatch. A key belongs to
+        its caller and lives for 24 hours.
+      schema: {type: string, maxLength: 200}
+
+  headers:
+    IdempotentReplayed:
+      description: '`true` when the answer is a replay of an earlier request with the same Idempotency-Key.'
+      schema: {type: string, enum: ['true']}
+    RetryAfter:
+      description: Seconds to wait before trying again.
+      schema: {type: integer}
+
+  responses:
+    OK:
+      description: Done.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/OK'}
+    PasswordLink:
+      description: The link to set a password.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [password_link]
+            properties:
+              password_link: {$ref: '#/components/schemas/PasswordLink'}
+    TokenList:
+      description: The tokens, revoked ones last, with who created them and when each was last used.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [tokens]
+            properties:
+              tokens:
+                type: array
+                items: {$ref: '#/components/schemas/MgmtToken'}
+    TokenCreated:
+      description: The token and its secret.
+      headers:
+        Idempotent-Replayed: {$ref: '#/components/headers/IdempotentReplayed'}
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [token, secret]
+            properties:
+              token: {$ref: '#/components/schemas/MgmtToken'}
+              secret:
+                type: string
+                description: The token, shown once.
+                examples: [oc_mgmt_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx]
+    VersionWithContents:
+      description: The version and its text in each language.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [version, contents]
+            properties:
+              version: {$ref: '#/components/schemas/Version'}
+              contents:
+                type: [array, 'null']
+                items: {$ref: '#/components/schemas/Content'}
+    BadRequest:
+      description: The request is invalid (invalid_request, unsupported_media_type, effective_at_out_of_range, …).
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    Unauthorized:
+      description: |
+        No valid credential: unauthorized (no session), wrong_credential (a
+        /v1 key or client token, or a token on an old panel path),
+        token_invalid, token_expired.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    Forbidden:
+      description: |
+        forbidden (role too low, missing CSRF token, cross-origin request),
+        insufficient_scope (`details.required` names the scope),
+        cookie_only, scope_escalation, translation_disabled.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    NotFound:
+      description: not_found, also for a workspace the caller cannot reach.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    Conflict:
+      description: |
+        The state does not allow it: workspace_archived, slug_taken,
+        key_taken, stale_revision, document_archived, idempotency_mismatch,
+        idempotency_result_unknown, secret_not_replayable (`details.id` names
+        what was created), and others.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    TooLarge:
+      description: body_too_large; a token's writes are limited to 64 KiB except draft text, translation and preview (4 MiB).
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    RateLimited:
+      description: rate_limited.
+      headers:
+        Retry-After: {$ref: '#/components/headers/RetryAfter'}
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    BadGateway:
+      description: translation_failed; the translation provider failed.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              description: A stable, machine-readable code.
+              examples: [insufficient_scope, cookie_only, not_found, idempotency_mismatch]
+            message:
+              type: string
+              description: A human-readable explanation; do not parse it.
+            details:
+              type: object
+              additionalProperties: true
+              description: Extra facts, such as `required` (the missing scope) or `id` (what a create made).
+
+    OK:
+      type: object
+      required: [ok]
+      properties:
+        ok: {type: boolean, const: true}
+
+    Mode:
+      type: string
+      enum: [live, test]
+
+    Role:
+      type: string
+      enum: [viewer, editor, publisher, admin]
+
+    CallerRole:
+      type: string
+      description: The caller's role in the workspace; empty for a token.
+      enum: ['', viewer, editor, publisher, admin]
+
+    PasswordLink:
+      type: string
+      description: A one-time link to set a password; empty when password sign-in is disabled or no link was made.
+
+    Scope:
+      type: string
+      enum:
+        - read
+        - documents:write
+        - documents:publish
+        - gates:write
+        - appearance:write
+        - evidence:verify
+        - keys:write
+        - settings:write
+        - audit:read
+        - workspaces:write
+
+    Workspace:
+      type: object
+      required: [id, slug, name, default_language, languages, allowed_origins, network_retention_days,
+        ai_translation, appearance, created_at, archived_at]
+      properties:
+        id: {type: string, format: uuid}
+        slug: {type: string}
+        name: {type: string}
+        default_language: {type: string}
+        languages:
+          type: array
+          items: {type: string}
+        allowed_origins:
+          type: [array, 'null']
+          items: {type: string}
+        network_retention_days:
+          type: [integer, 'null']
+        ai_translation: {type: boolean}
+        appearance: {$ref: '#/components/schemas/Appearance'}
+        created_at: {type: string, format: date-time}
+        archived_at: {type: [string, 'null'], format: date-time}
+
+    WorkspaceWithRole:
+      allOf:
+        - $ref: '#/components/schemas/Workspace'
+        - type: object
+          required: [role]
+          properties:
+            role: {$ref: '#/components/schemas/CallerRole'}
+
+    WorkspaceResponse:
+      type: object
+      required: [workspace]
+      properties:
+        workspace: {$ref: '#/components/schemas/Workspace'}
+
+    WorkspaceInput:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        slug:
+          type: string
+          description: 1-40 lowercase letters, digits or dashes. Required on create; ignored on update.
+        name: {type: string, maxLength: 120}
+        default_language: {type: string, description: A two-letter code.}
+        languages:
+          type: [array, 'null']
+          items: {type: string}
+        allowed_origins:
+          type: [array, 'null']
+          items: {type: string}
+        network_retention_days:
+          type: [integer, 'null']
+
+    ThemeColors:
+      type: object
+      additionalProperties: false
+      properties:
+        accent: {type: string}
+        accent_foreground: {type: string}
+        background: {type: string}
+        surface: {type: string}
+        text: {type: string}
+        secondary_text: {type: string}
+        border: {type: string}
+        error: {type: string}
+
+    Appearance:
+      type: object
+      additionalProperties: false
+      description: Only the keys that are set; `{}` when none.
+      properties:
+        light: {$ref: '#/components/schemas/ThemeColors'}
+        dark: {$ref: '#/components/schemas/ThemeColors'}
+        corner_radius: {type: number}
+        font_family: {type: string}
+
+    Stats:
+      type: object
+      properties:
+        documents: {type: integer}
+        published_documents: {type: integer}
+        drafts: {type: integer}
+        gates: {type: integer}
+        customers: {type: integer}
+        customers_outdated: {type: integer}
+        events_30d: {type: integer}
+        accepted_30d: {type: integer}
+        declined_30d: {type: integer}
+        withdrawn_30d: {type: integer}
+        misconfigured_gates: {type: integer}
+        daily:
+          type: [array, 'null']
+          items:
+            type: object
+            properties:
+              day: {type: string}
+              accepted: {type: integer}
+              declined: {type: integer}
+
+    MgmtToken:
+      type: object
+      description: |
+        A management token, never its secret. Answers to tokens leave out
+        people's ids and emails (`created_by_user`, `created_by_email`,
+        `revoked_by_user`).
+      required: [id, workspace_id, name, prefix, scopes, created_via, created_at, expires_at, last_used_at, revoked_at]
+      properties:
+        id: {type: string, format: uuid}
+        workspace_id:
+          type: [string, 'null']
+          format: uuid
+          description: null for an instance token.
+        name: {type: string}
+        prefix: {type: string}
+        scopes:
+          type: array
+          items: {$ref: '#/components/schemas/Scope'}
+        created_by_user: {type: [string, 'null'], format: uuid}
+        created_by_email: {type: string}
+        created_via: {type: string, enum: [panel, token, cli]}
+        created_at: {type: string, format: date-time}
+        expires_at: {type: [string, 'null'], format: date-time}
+        last_used_at: {type: [string, 'null'], format: date-time}
+        revoked_at: {type: [string, 'null'], format: date-time}
+        revoked_by_user: {type: [string, 'null'], format: uuid}
+        revoked_by_token: {type: [string, 'null'], format: uuid}
+
+    TokenInput:
+      type: object
+      additionalProperties: false
+      required: [name, scopes]
+      properties:
+        name: {type: string}
+        scopes:
+          type: array
+          items: {$ref: '#/components/schemas/Scope'}
+        expires_at:
+          type: [string, 'null']
+          format: date-time
+          description: Optional; there is no default expiry.
+
+    Document:
+      type: object
+      required: [id, workspace_id, key, name, kind, description, category, category_confirmed_at, created_at,
+        archived_at, public_slug, public_enabled, public_url]
+      properties:
+        id: {type: string, format: uuid}
+        workspace_id: {type: string, format: uuid}
+        key: {type: string}
+        name: {type: string}
+        kind: {type: string}
+        description: {type: string}
+        category: {type: string, enum: [consent, contract, notice]}
+        category_confirmed_at: {type: [string, 'null'], format: date-time}
+        created_at: {type: string, format: date-time}
+        archived_at: {type: [string, 'null'], format: date-time}
+        public_slug: {type: [string, 'null']}
+        public_enabled: {type: boolean}
+        public_url: {type: [string, 'null'], description: The public page's address while it is enabled.}
+
+    DocumentSummary:
+      allOf:
+        - $ref: '#/components/schemas/Document'
+        - type: object
+          required: [current, draft, scheduled, gate_count, accepted_latest]
+          properties:
+            current: {oneOf: [{$ref: '#/components/schemas/Version'}, {type: 'null'}]}
+            draft: {oneOf: [{$ref: '#/components/schemas/Version'}, {type: 'null'}]}
+            scheduled: {oneOf: [{$ref: '#/components/schemas/Version'}, {type: 'null'}]}
+            gate_count: {type: integer}
+            accepted_latest: {type: integer}
+
+    DocumentInput:
+      type: object
+      additionalProperties: false
+      properties:
+        key: {type: string, description: Set on create; it never changes.}
+        name: {type: string}
+        kind: {type: string}
+        description: {type: string}
+        category:
+          type: string
+          enum: [consent, contract, notice]
+          description: Sets and confirms the category; needs the publisher role or documents:publish.
+
+    Version:
+      type: object
+      description: |
+        A version of a document. `published_by` and `updated_by` name a
+        person or `token: <name>`; answers to tokens leave a person's out.
+      required: [id, document_id, number, status, change_summary, revision, effective_at, published_at,
+        published_by, updated_by, created_at, updated_at, languages, backdated]
+      properties:
+        id: {type: string, format: uuid}
+        document_id: {type: string, format: uuid}
+        number: {type: integer}
+        status: {type: string, enum: [draft, published]}
+        change_summary: {type: string}
+        revision: {type: integer}
+        effective_at: {type: [string, 'null'], format: date-time}
+        published_at: {type: [string, 'null'], format: date-time}
+        published_by: {type: string}
+        updated_by: {type: string}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+        languages:
+          type: [array, 'null']
+          items: {type: string}
+        backdated: {type: boolean}
+
+    VersionStats:
+      type: object
+      required: [version_id, accepted, declined, withdrawn, standing]
+      properties:
+        version_id: {type: string, format: uuid}
+        accepted: {type: integer}
+        declined: {type: integer}
+        withdrawn: {type: integer}
+        standing: {type: integer, description: Customers whose standing decision is an acceptance of this version.}
+
+    Content:
+      type: object
+      required: [language, title, body_html]
+      properties:
+        language: {type: string}
+        title: {type: string}
+        body_html: {type: string}
+        sha256: {type: string, description: Hex SHA-256 of the sanitized HTML; set on answers.}
+
+    DraftInput:
+      type: object
+      additionalProperties: false
+      required: [revision]
+      properties:
+        revision: {type: integer}
+        change_summary: {type: string}
+        contents:
+          type: array
+          items: {$ref: '#/components/schemas/Content'}
+
+    Gate:
+      type: object
+      required: [id, workspace_id, key, name, description, require_scroll_to_end, created_at, updated_at, documents]
+      properties:
+        id: {type: string, format: uuid}
+        workspace_id: {type: string, format: uuid}
+        key: {type: string}
+        name: {type: string}
+        description: {type: string}
+        require_scroll_to_end: {type: boolean}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+        documents:
+          type: [array, 'null']
+          items:
+            type: object
+            required: [document_id, document_key, name, required, position]
+            properties:
+              document_id: {type: string, format: uuid}
+              document_key: {type: string}
+              name: {type: string}
+              required: {type: boolean}
+              position: {type: integer}
+
+    GateInput:
+      type: object
+      additionalProperties: false
+      properties:
+        key: {type: string}
+        name: {type: string}
+        description: {type: string}
+        documents:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [document_id]
+            properties:
+              document_id: {type: string, format: uuid}
+              required: {type: boolean}
+        require_scroll_to_end:
+          type: boolean
+          description: Absent keeps the current setting.
+
+    DocumentView:
+      type: object
+      description: A document as a gate check shows it.
+      properties:
+        document: {type: string}
+        document_id: {type: string, format: uuid}
+        name: {type: string}
+        kind: {type: string}
+        category: {type: string}
+        required: {type: boolean}
+        status: {type: string}
+        version_id: {type: string, format: uuid}
+        version: {type: integer}
+        effective_at: {type: string, format: date-time}
+        published_at: {type: string, format: date-time}
+        backdated: {type: boolean}
+        language: {type: string}
+        title: {type: string}
+        body_html: {type: string}
+        sha256: {type: string}
+        accepted_version: {type: integer}
+        public_url: {type: [string, 'null']}
+
+    GateResult:
+      type: object
+      required: [decision, gate, customer, mode, language, pending, optional_pending, documents, checked_at, theme,
+        require_scroll_to_end]
+      properties:
+        decision: {type: string}
+        gate: {type: string}
+        customer: {type: string, description: Empty for a preview without a customer.}
+        mode: {$ref: '#/components/schemas/Mode'}
+        language: {type: string}
+        pending:
+          type: [array, 'null']
+          items: {$ref: '#/components/schemas/DocumentView'}
+        optional_pending:
+          type: [array, 'null']
+          items: {$ref: '#/components/schemas/DocumentView'}
+        documents:
+          type: [array, 'null']
+          items: {$ref: '#/components/schemas/DocumentView'}
+        checked_at: {type: string, format: date-time}
+        theme: {$ref: '#/components/schemas/Appearance'}
+        require_scroll_to_end: {type: boolean}
+
+    Customer:
+      type: object
+      required: [id, workspace_id, mode, external_id, display_name, email, erased_at, created_at, last_seen_at]
+      properties:
+        id: {type: string, format: uuid}
+        workspace_id: {type: string, format: uuid}
+        mode: {$ref: '#/components/schemas/Mode'}
+        external_id: {type: string}
+        display_name: {type: string}
+        email: {type: string}
+        erased_at: {type: [string, 'null'], format: date-time}
+        created_at: {type: string, format: date-time}
+        last_seen_at: {type: string, format: date-time}
+
+    CustomerRow:
+      allOf:
+        - $ref: '#/components/schemas/Customer'
+        - type: object
+          required: [accepted, outdated, declined]
+          properties:
+            accepted: {type: integer}
+            outdated: {type: integer}
+            declined: {type: integer}
+
+    DocumentState:
+      type: object
+      properties:
+        document_id: {type: string, format: uuid}
+        document_key: {type: string}
+        document_name: {type: string}
+        action: {type: string, enum: [accepted, declined, withdrawn, '']}
+        version_id: {type: [string, 'null'], format: uuid}
+        version_number: {type: [integer, 'null']}
+        current_version: {type: [integer, 'null']}
+        is_current: {type: boolean}
+        event_id: {type: [string, 'null'], format: uuid}
+        decided_at: {type: [string, 'null'], format: date-time}
+
+    Event:
+      type: object
+      description: A consent event in the evidence chain.
+      properties:
+        id: {type: string, format: uuid}
+        workspace_id: {type: string, format: uuid}
+        mode: {$ref: '#/components/schemas/Mode'}
+        seq: {type: integer, format: int64}
+        customer_id: {type: string, format: uuid}
+        customer: {type: string, description: The customer's external id.}
+        document_id: {type: string, format: uuid}
+        document: {type: string, description: The document's key.}
+        version_id: {type: string, format: uuid}
+        version: {type: integer}
+        language: {type: string}
+        sha256: {type: string}
+        action: {type: string, enum: [accepted, declined, withdrawn]}
+        gate: {type: string}
+        source: {type: string}
+        ip: {type: string}
+        user_agent: {type: string}
+        subject_hash: {type: string}
+        ip_hash: {type: string}
+        ua_hash: {type: string}
+        metadata_hash: {type: string}
+        network_key: {type: string}
+        network_erased_at: {type: [string, 'null'], format: date-time}
+        personal_erased_at: {type: [string, 'null'], format: date-time}
+        occurred_at: {type: string, format: date-time}
+        recorded_at: {type: string, format: date-time}
+        prev_hash: {type: string}
+        hash: {type: string}
+        canonical: {type: string}
+        import_system: {type: string}
+        import_ref: {type: string}
+        import_id: {type: string}
+        presentation_method: {type: string}
+        action_label: {type: string}
+        surface: {type: string}
+        document_opened: {type: boolean}
+        document_scrolled_to_end: {type: boolean}
+        scroll_required: {type: boolean}
+        document_name: {type: string}
+        gate_name: {type: string}
+        presentation_text: {type: string}
+
+    ChainReport:
+      type: object
+      required: [scope, mode, events, head_seq, head_hash, ok, personal_checked, checked_at]
+      properties:
+        scope: {type: string}
+        mode: {$ref: '#/components/schemas/Mode'}
+        events: {type: integer, format: int64}
+        head_seq: {type: integer, format: int64}
+        head_hash: {type: string}
+        ok: {type: boolean}
+        first_bad_seq: {type: integer, format: int64}
+        personal_checked: {type: integer, format: int64}
+        problem: {type: string}
+        state_customer_id: {type: string}
+        state_document: {type: string}
+        checked_at: {type: string}
+        links:
+          type: array
+          items:
+            type: object
+            properties:
+              seq: {type: integer, format: int64}
+              prev_event_hash: {type: string}
+              next_prev_hash: {type: string}
+        neighbours:
+          type: array
+          items:
+            type: object
+            properties:
+              seq: {type: integer, format: int64}
+              hash: {type: string}
+
+    CustomerExport:
+      type: object
+      description: Everything the server holds about a customer, with the evidence to check it.
+      required: [format, generated_at, workspace, mode, customer, customer_salt, current_state, events, versions,
+        version_history, chain, verification]
+      properties:
+        format: {type: string}
+        generated_at: {type: string, format: date-time}
+        workspace:
+          type: object
+          properties:
+            id: {type: string, format: uuid}
+            slug: {type: string}
+            name: {type: string}
+        mode: {$ref: '#/components/schemas/Mode'}
+        customer: {$ref: '#/components/schemas/Customer'}
+        customer_salt: {type: string}
+        current_state:
+          type: [array, 'null']
+          items: {$ref: '#/components/schemas/DocumentState'}
+        events:
+          type: [array, 'null']
+          items: {$ref: '#/components/schemas/Event'}
+        versions:
+          type: [array, 'null']
+          items:
+            type: object
+            properties:
+              version_id: {type: string, format: uuid}
+              document: {type: string}
+              document_id: {type: string, format: uuid}
+              name: {type: string}
+              version: {type: integer}
+              effective_at: {type: [string, 'null'], format: date-time}
+              published_at: {type: [string, 'null'], format: date-time}
+              backdated: {type: boolean}
+              contents:
+                type: [array, 'null']
+                items: {$ref: '#/components/schemas/Content'}
+        version_history:
+          type: [array, 'null']
+          items:
+            type: object
+            properties:
+              document: {type: string}
+              document_id: {type: string, format: uuid}
+              version_id: {type: string, format: uuid}
+              version: {type: integer}
+              effective_at: {type: string, format: date-time}
+              published_at: {type: string, format: date-time}
+              backdated: {type: boolean}
+        chain: {$ref: '#/components/schemas/ChainReport'}
+        verification:
+          type: [array, 'null']
+          items: {type: string}
+
+    APIKey:
+      type: object
+      description: An application key for /v1, never its secret. Answers to tokens leave out `created_by`.
+      required: [id, workspace_id, mode, name, purpose, prefix, created_by, created_by_token, created_at, last_used_at,
+        revoked_at]
+      properties:
+        id: {type: string, format: uuid}
+        workspace_id: {type: string, format: uuid}
+        mode: {$ref: '#/components/schemas/Mode'}
+        name: {type: string}
+        purpose: {type: string, enum: [app, import]}
+        prefix: {type: string}
+        created_by: {type: [string, 'null'], format: uuid}
+        created_by_token: {type: [string, 'null'], format: uuid}
+        created_at: {type: string, format: date-time}
+        last_used_at: {type: [string, 'null'], format: date-time}
+        revoked_at: {type: [string, 'null'], format: date-time}
+
+    User:
+      type: object
+      required: [id, email, name, has_password, is_superadmin, sso, disabled_at, last_login_at, created_at]
+      properties:
+        id: {type: string, format: uuid}
+        email: {type: string}
+        name: {type: string}
+        has_password: {type: boolean}
+        is_superadmin: {type: boolean}
+        sso: {type: boolean}
+        disabled_at: {type: [string, 'null'], format: date-time}
+        last_login_at: {type: [string, 'null'], format: date-time}
+        created_at: {type: string, format: date-time}
+
+    Member:
+      type: object
+      required: [user, role, created_at]
+      properties:
+        user: {$ref: '#/components/schemas/User'}
+        role: {$ref: '#/components/schemas/Role'}
+        created_at: {type: string, format: date-time}
+
+    CreatedAccount:
+      type: object
+      required: [id, email, name, created_at, last_login_at, still_member]
+      properties:
+        id: {type: string, format: uuid}
+        email: {type: string}
+        name: {type: string}
+        created_at: {type: string, format: date-time}
+        last_login_at: {type: [string, 'null'], format: date-time}
+        still_member: {type: boolean}
+
+    AuditEntry:
+      type: object
+      required: [id, user_email, actor, action, target, details, created_at]
+      properties:
+        id: {type: integer, format: int64}
+        user_email: {type: string, description: Empty in answers to tokens.}
+        actor:
+          type: object
+          required: [type]
+          properties:
+            type: {type: string, enum: [user, token, system]}
+            email: {type: string}
+            token_id: {type: string, format: uuid}
+            token_name: {type: string}
+            token_prefix: {type: string}
+        via: {type: string, enum: [panel, token, cli, api, system]}
+        action: {type: string, examples: [document.created, mgmt_token.revoked]}
+        target: {type: string}
+        details:
+          type: [object, 'null']
+          additionalProperties: true
+        created_at: {type: string, format: date-time}

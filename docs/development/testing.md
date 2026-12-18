@@ -15,7 +15,7 @@ make test     # Go and JavaScript tests
 | `make test` | `test-go` and `test-js` |
 | `make test-go` | `go test -race -count=1 ./...` in the repository root with `OC_TEST_DATABASE_URL` set to the local database, then the same in `sdk/go` |
 | `make test-js` | `npm test --workspace @openconsentry/node`, then builds `@openconsentry/react` and `@openconsentry/react-native` (a type check) |
-| `make check` | `go vet` (root and `sdk/go`), `gofmt -l` on `cmd`, `internal` and `sdk/go` (fails if it lists anything), `npx tsc -b web`, and builds of the three SDK packages |
+| `make check` | `go vet` (root and `sdk/go`), `gofmt -l` on `api`, `cmd`, `internal` and `sdk/go` (fails if it lists anything), `npx tsc -b web`, and builds of the three SDK packages |
 
 ## Go tests
 
@@ -96,7 +96,7 @@ Playwright starts the example backend (port 5198) and Vite (port 5199) itself. I
 | Job | Steps |
 |---|---|
 | `go` | PostgreSQL 17 service, `go vet ./...`, `gofmt` check, `go test -race -count=1 ./...`, then vet and test in `sdk/go` |
-| `js` | Node 24, `npm ci`, `npx tsc -b web`, build the panel, test the Node, React and React Native SDKs |
+| `js` | Node 24, `npm ci`, lint of `api/openapi/management.yaml` with Redocly CLI, `npx tsc -b web`, build the panel, test the Node, React and React Native SDKs |
 | `image` | `docker build` of the image |
 | `kotlin` | Temurin 21, `./gradlew -Popenconsentry.jvmOnly=true build test` in `sdk/kotlin` (the core alone) |
 | `android` | Temurin 21 and the runner's Android SDK: Animal Sniffer on the core, then build, unit tests and lint of `sdk/kotlin/android` |

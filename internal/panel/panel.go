@@ -102,6 +102,7 @@ func (s *Server) Routes(mux *http.ServeMux) {
 
 	// Workspaces, users and everything inside a workspace: see routes.go.
 	s.registerManagement(mux)
+	mux.HandleFunc(OpenAPIPattern, serveOpenAPI)
 
 	mux.Handle("/api/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, r, s.Log, apperr.NotFound("route"))
