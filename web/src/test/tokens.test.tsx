@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { setCsrf } from '@/lib/api'
-import { I18nProvider, type Locale } from '@/i18n'
+import { I18nProvider, useI18n, type Locale, type PluralKey } from '@/i18n'
 import {
   allowedScopes,
   createStep,
@@ -120,6 +120,13 @@ describe('create form', () => {
   it('warns about keys:write', () => {
     const v = html(<TokenFields id="f" kind="workspace" role="admin" form={{ ...emptyForm('workspace', 'admin'), scopes: presetScopes('admin') }} onChange={() => {}} onSubmit={() => {}} />)
     expect(v).toContain(en['tokens.keysWarning'])
+    // The keys:write row is marked in amber, like its badge in the list.
+    expect(v).toMatch(/bg-amber-wash[^>]*><input[^>]*>(<[^>]*>)*<code class="[^"]*text-amber[^"]*">keys:write</)
+  })
+
+  it('keeps every checkbox its full size when the description wraps', () => {
+    const v = html(<TokenFields id="f" kind="workspace" role="admin" form={emptyForm('workspace', 'admin')} onChange={() => {}} onSubmit={() => {}} />)
+    for (const m of v.match(/type="checkbox" class="[^"]*"/g) ?? []) expect(m).toContain('shrink-0')
   })
 })
 
@@ -162,14 +169,21 @@ describe('token list', () => {
         ]}
       />,
     )
+    // Each token is rendered twice: as a card (narrow screens) and as a table row.
+    expect(v).toContain('md:hidden')
+    expect(v).toContain('hidden md:block')
     expect(v).toContain('owner@example.org')
     expect(v).toContain('>CLI<')
-    expect(v).toContain('Never')
-    expect(v).toContain('>Active<')
-    expect(v).toContain('>Expired<')
-    expect(v).toContain('>Revoked<')
+    // "Never" is for last use only; no expiry has its own words.
+    expect(v.match(/>Never</g)).toHaveLength(6)
+    expect(v.match(/>No expiry</g)).toHaveLength(4)
+    expect(v.match(/>Active</g)).toHaveLength(2)
+    expect(v.match(/>Expired</g)).toHaveLength(2)
+    expect(v.match(/>Revoked</g)).toHaveLength(2)
     // Active and expired tokens can be revoked; a revoked one cannot.
-    expect(v.match(/>Revoke</g)).toHaveLength(2)
+    expect(v.match(/>Revoke</g)).toHaveLength(4)
+    // Dates do not wrap.
+    expect(v).toMatch(/whitespace-nowrap[^"]*">10 Dec 2026</)
   })
 
   it('tells the status', () => {
@@ -229,5 +243,24 @@ describe('audit actor', () => {
   it('labels the channel', () => {
     expect(html(<ViaLabel via="cli" />)).toContain('CLI')
     expect(html(<ViaLabel via="token" />, 'tr')).toContain('token')
+  })
+})
+
+describe('plural messages', () => {
+  const Count = ({ k, n }: { k: PluralKey; n: number }) => <>{useI18n().tn(k, n)}</>
+
+  it('uses the singular for one and the plural otherwise', () => {
+    expect(html(<Count k="tokens.memberReview" n={1} />)).toContain('created 1 management token that still works')
+    expect(html(<Count k="tokens.memberReview" n={2} />)).toContain('created 2 management tokens that still work')
+    expect(html(<Count k="tokens.memberReview" n={0} />)).toContain('created 0 management tokens')
+    expect(html(<Count k="team.keysReview" n={1} />)).toContain('created 1 API key that still works')
+    expect(html(<Count k="team.keysReview" n={3} />)).toContain('created 3 API keys that still work')
+    expect(html(<Count k="team.createdReview" n={1} />)).toContain('created 1 account that is still a member')
+    expect(html(<Count k="team.createdReview" n={4} />)).toContain('created 4 accounts that are still members')
+    expect(html(<Count k="tokens.memberReview" n={2} />, 'tr')).toContain('2 yönetim token’ı')
+  })
+
+  it('has no "(s)" left in these messages', () => {
+    for (const [k, v] of Object.entries(en)) if (/^(tokens\.memberReview|team\.keysReview|team\.createdReview)/.test(k)) expect(v).not.toContain('(s)')
   })
 })

@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useRef, useState, type FormEvent } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { KeyRound, Plus } from 'lucide-react'
@@ -33,6 +33,7 @@ function Keys() {
   const qc = useQueryClient()
   const [creating, setCreating] = useState(false)
   const [revoking, setRevoking] = useState<ApiKey | null>(null)
+  const cancelRevoke = useRef<HTMLButtonElement>(null)
   const q = useQuery({ queryKey: ['keys', api.slug], queryFn: () => get<{ keys: ApiKey[] }>(api.path('/keys')) })
   const keys = q.data?.keys ?? []
   return (
@@ -123,9 +124,12 @@ function Keys() {
         onOpenChange={(o) => !o && setRevoking(null)}
         title={t('dev.revokeTitle', { name: revoking?.name ?? '' })}
         description={t('dev.revokeHint')}
+        initialFocus={cancelRevoke}
         footer={
           <>
-            <Button onClick={() => setRevoking(null)}>{t('common.cancel')}</Button>
+            <Button ref={cancelRevoke} onClick={() => setRevoking(null)}>
+              {t('common.cancel')}
+            </Button>
             <Button
               variant="danger"
               onClick={async () => {

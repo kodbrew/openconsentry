@@ -10,7 +10,8 @@ const variants: Record<Variant, string> = {
   primary: 'bg-ink text-paper hover:bg-ink/90 border border-ink',
   secondary: 'bg-sheet text-ink border border-rule-strong hover:bg-wash',
   ghost: 'text-ink-2 hover:bg-wash hover:text-ink border border-transparent',
-  danger: 'bg-rose text-white border border-rose hover:bg-rose/90',
+  // Dark mode's rose is light, so it takes dark text (white on it is only 2.8:1).
+  danger: 'bg-rose text-white dark:text-paper border border-rose hover:bg-rose/90',
   dangerOutline: 'bg-sheet text-rose border border-rose/50 hover:bg-rose/10',
   seal: 'bg-seal text-white border border-seal hover:bg-seal/90',
 }

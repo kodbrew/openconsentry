@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useRef, useState, type FormEvent } from 'react'
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { Link2, MoreHorizontal, Plus, UserMinus } from 'lucide-react'
@@ -12,6 +12,7 @@ import { en, type MessageKey } from '@/i18n/en'
 import { PageHeader } from '@/components/shell'
 import { Table, TableSkeleton, Td, Th, Tr } from '@/components/table'
 import { SecretBox } from '@/components/copy'
+import { ScopeBadges } from '@/components/tokens'
 import { Button } from '@/components/ui/button'
 import { Dialog } from '@/components/ui/dialog'
 import { Field, Input } from '@/components/ui/field'
@@ -189,7 +190,7 @@ export function TeamPage() {
 }
 
 function RemoveMember({ member, onClose, onRemoved }: { member: Member; onClose: () => void; onRemoved: () => void }) {
-  const { t, date, relative } = useI18n()
+  const { t, tn, date, relative } = useI18n()
   const api = useWsApi()
   const qc = useQueryClient()
   const created = useQuery({
@@ -201,15 +202,20 @@ function RemoveMember({ member, onClose, onRemoved }: { member: Member; onClose:
   const accounts = created.data?.accounts.filter((a) => a.still_member) ?? []
   const keys = created.data?.keys ?? []
   const tokens = created.data?.tokens ?? []
+  const cancel = useRef<HTMLButtonElement>(null)
+  const hasBody = keys.length > 0 || tokens.length > 0 || accounts.length > 0
   return (
     <Dialog
       open
       onOpenChange={(o) => !o && onClose()}
       title={t('team.removeTitle', { email: member.user.email })}
       description={t('team.removeHint')}
+      initialFocus={cancel}
       footer={
         <>
-          <Button onClick={onClose}>{t('common.cancel')}</Button>
+          <Button ref={cancel} onClick={onClose}>
+            {t('common.cancel')}
+          </Button>
           <Button
             variant="danger"
             onClick={async () => {
@@ -227,81 +233,88 @@ function RemoveMember({ member, onClose, onRemoved }: { member: Member; onClose:
         </>
       }
     >
-      {keys.length > 0 && (
-        <div className="mb-4 space-y-2 text-[13.5px]">
-          <p className="text-amber">{t('team.keysReview', { n: keys.length })}</p>
-          <ul className="divide-y divide-rule rounded-md border border-rule">
-            {keys.map((k) => (
-              <li key={k.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
-                <span>
-                  {k.name} <Mono className="text-muted">{k.prefix}…</Mono> <span className="text-[12.5px] text-muted">{t(`mode.${k.mode}` as MessageKey)}</span>
-                </span>
-                <Button
-                  size="sm"
-                  variant="dangerOutline"
-                  onClick={async () => {
-                    try {
-                      await del(api.path(`/keys/${k.id}`))
-                      toast.success(t('dev.revoked'))
-                      created.refetch()
-                    } catch (e) {
-                      toast.error((e as Error).message)
-                    }
-                  }}
-                >
-                  {t('dev.revoke')}
-                </Button>
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
-      {tokens.length > 0 && (
-        <div className="mb-4 space-y-2 text-[13.5px]">
-          <p className="text-amber">{t('tokens.memberReview', { n: tokens.length })}</p>
-          <ul className="divide-y divide-rule rounded-md border border-rule">
-            {tokens.map((tok) => (
-              <li key={tok.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
-                <span>
-                  {tok.name} <Mono className="text-muted">{tok.prefix}…</Mono>{' '}
-                  <span className="text-[12.5px] text-muted">
-                    {tok.scopes.join(', ')} · {tok.last_used_at ? t('tokens.lastUsedAgo', { when: relative(tok.last_used_at) }) : t('tokens.neverUsed')}
-                  </span>
-                </span>
-                <Button
-                  size="sm"
-                  variant="dangerOutline"
-                  onClick={async () => {
-                    try {
-                      await revokeToken('workspace', tok.id, api.slug)
-                      toast.success(t('tokens.revokedToast'))
-                      created.refetch()
-                      qc.invalidateQueries({ queryKey: ['tokens', api.slug] })
-                    } catch (e) {
-                      toast.error((e as Error).message)
-                    }
-                  }}
-                >
-                  {t('dev.revoke')}
-                </Button>
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
-      {accounts.length > 0 && (
-        <div className="space-y-2 text-[13.5px]">
-          <p className="text-amber">{t('team.createdReview', { n: accounts.length })}</p>
-          <ul className="divide-y divide-rule rounded-md border border-rule">
-            {accounts.map((a) => (
-              <li key={a.id} className="flex flex-wrap justify-between gap-2 px-3 py-2">
-                <Mono>{a.email}</Mono>
-                <span className="text-[12.5px] text-muted">
-                  {t('team.createdOn', { when: date(a.created_at) })} · {a.last_login_at ? t('team.lastSignInAgo', { when: relative(a.last_login_at) }) : t('team.neverSignedIn')}
-                </span>
-              </li>
-            ))}
-          </ul>
+      {hasBody && (
+        <div className="space-y-4">
+          {keys.length > 0 && (
+            <div className="space-y-2 text-[13.5px]">
+              <p className="text-amber">{tn('team.keysReview', keys.length)}</p>
+              <ul className="divide-y divide-rule rounded-md border border-rule">
+                {keys.map((k) => (
+                  <li key={k.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+                    <span>
+                      {k.name} <Mono className="text-muted">{k.prefix}…</Mono> <span className="text-[12.5px] text-muted">{t(`mode.${k.mode}` as MessageKey)}</span>
+                    </span>
+                    <Button
+                      size="sm"
+                      variant="dangerOutline"
+                      onClick={async () => {
+                        try {
+                          await del(api.path(`/keys/${k.id}`))
+                          toast.success(t('dev.revoked'))
+                          created.refetch()
+                        } catch (e) {
+                          toast.error((e as Error).message)
+                        }
+                      }}
+                    >
+                      {t('dev.revoke')}
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {tokens.length > 0 && (
+            <div className="space-y-2 text-[13.5px]">
+              <p className="text-amber">{tn('tokens.memberReview', tokens.length)}</p>
+              <ul className="divide-y divide-rule rounded-md border border-rule">
+                {tokens.map((tok) => (
+                  <li key={tok.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+                    <div className="min-w-0 space-y-1">
+                      <div>
+                        <span className="font-medium">{tok.name}</span> <Mono className="text-muted">{tok.prefix}…</Mono>
+                      </div>
+                      <ScopeBadges scopes={tok.scopes} />
+                      <div className="text-[12.5px] text-muted">
+                        {tok.last_used_at ? t('tokens.lastUsedAgo', { when: relative(tok.last_used_at) }) : t('tokens.neverUsed')}
+                      </div>
+                    </div>
+                    <Button
+                      size="sm"
+                      variant="dangerOutline"
+                      onClick={async () => {
+                        try {
+                          await revokeToken('workspace', tok.id, api.slug)
+                          toast.success(t('tokens.revokedToast'))
+                          created.refetch()
+                          qc.invalidateQueries({ queryKey: ['tokens', api.slug] })
+                        } catch (e) {
+                          toast.error((e as Error).message)
+                        }
+                      }}
+                    >
+                      {t('dev.revoke')}
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {accounts.length > 0 && (
+            <div className="space-y-2 text-[13.5px]">
+              <p className="text-amber">{tn('team.createdReview', accounts.length)}</p>
+              <ul className="divide-y divide-rule rounded-md border border-rule">
+                {accounts.map((a) => (
+                  <li key={a.id} className="flex flex-wrap justify-between gap-2 px-3 py-2">
+                    <Mono>{a.email}</Mono>
+                    <span className="text-[12.5px] text-muted">
+                      {t('team.createdOn', { when: date(a.created_at) })} · {a.last_login_at ? t('team.lastSignInAgo', { when: relative(a.last_login_at) }) : t('team.neverSignedIn')}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
         </div>
       )}
     </Dialog>

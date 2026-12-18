@@ -17,10 +17,17 @@ function initialLocale(): Locale {
 
 type Vars = Record<string, string | number>
 
+/** A message with a `.one` and an `.other` form, picked by count with Intl.PluralRules. */
+export type PluralKey = {
+  [K in MessageKey]: K extends `${infer B}.one` ? (`${B}.other` extends MessageKey ? B : never) : never
+}[MessageKey]
+
 interface I18n {
   locale: Locale
   setLocale: (l: Locale) => void
   t: (key: MessageKey, vars?: Vars) => string
+  /** The singular or plural form of a message for `n`, with {n} filled in. */
+  tn: (key: PluralKey, n: number, vars?: Vars) => string
   date: (iso: string | null | undefined) => string
   dateTime: (iso: string | null | undefined) => string
   relative: (iso: string | null | undefined) => string
@@ -48,14 +55,17 @@ export function I18nProvider({ children, locale: fixed }: { children: ReactNode;
     const dtFmt = new Intl.DateTimeFormat(tag, { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })
     const rel = new Intl.RelativeTimeFormat(tag, { numeric: 'auto' })
     const num = new Intl.NumberFormat(tag)
+    const plural = new Intl.PluralRules(tag)
+    const t = (key: MessageKey, vars?: Vars) => {
+      let s: string = dict[key] ?? en[key] ?? key
+      if (vars) for (const [k, v] of Object.entries(vars)) s = s.replaceAll(`{${k}}`, String(v))
+      return s
+    }
     return {
       locale,
       setLocale,
-      t: (key, vars) => {
-        let s = dict[key] ?? en[key] ?? key
-        if (vars) for (const [k, v] of Object.entries(vars)) s = s.replaceAll(`{${k}}`, String(v))
-        return s
-      },
+      t,
+      tn: (key, n, vars) => t(`${key}.${plural.select(n) === 'one' ? 'one' : 'other'}`, { n, ...vars }),
       date: (iso) => (iso ? dateFmt.format(new Date(iso)) : '—'),
       dateTime: (iso) => (iso ? dtFmt.format(new Date(iso)) : '—'),
       relative: (iso) => {
