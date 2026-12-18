@@ -26,7 +26,7 @@ const token = (p: Partial<MgmtToken> = {}): MgmtToken => ({
   id: '00000000-0000-4000-8000-000000000001',
   workspace_id: null,
   name: 'provisioner',
-  prefix: 'oc_mgmt_Ab12Cd',
+  prefix: 'oc_mgmt_aaaaaa',
   scopes: ['read', 'documents:write'],
   created_by_user: '00000000-0000-4000-8000-0000000000aa',
   created_by_email: 'owner@example.org',
@@ -144,7 +144,7 @@ describe('show once', () => {
 
   it('never shows a secret in the list, only the prefix', () => {
     const v = html(<TokenTable tokens={[token()]} onRevoke={() => {}} now={now} />)
-    expect(v).toContain('oc_mgmt_Ab12Cd…')
+    expect(v).toContain('oc_mgmt_aaaaaa…')
     expect(v).not.toContain(secret)
   })
 })
@@ -220,8 +220,8 @@ describe('audit actor', () => {
   it('names a person, a token or the system', () => {
     const t = (k: string, v?: Record<string, string>) => (k === 'audit.actorToken' ? `token: ${v!.name} (${v!.prefix})` : k)
     expect(auditActor({ user_email: 'a@example.org', actor: { type: 'user', email: 'a@example.org' } }, t)).toBe('a@example.org')
-    expect(auditActor({ user_email: '', actor: { type: 'token', token_name: 'provisioner', token_prefix: 'oc_mgmt_Ab12Cd' } }, t)).toBe(
-      'token: provisioner (oc_mgmt_Ab12Cd…)',
+    expect(auditActor({ user_email: '', actor: { type: 'token', token_name: 'provisioner', token_prefix: 'oc_mgmt_aaaaaa' } }, t)).toBe(
+      'token: provisioner (oc_mgmt_aaaaaa…)',
     )
     expect(auditActor({ user_email: '', actor: { type: 'system' } }, t)).toBe('team.system')
   })

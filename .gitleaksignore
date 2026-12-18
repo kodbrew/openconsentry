@@ -1,0 +1,3 @@
+# False positives, checked by hand. Format: commit:file:rule:line.
+# A test's display prefix (six characters after oc_mgmt_), not a secret; the value was changed in a later commit.
+43693e4756e3475c163bcc1285057601dda1ce71:web/src/test/tokens.test.tsx:generic-api-key:223
