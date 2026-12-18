@@ -81,7 +81,7 @@ export function TokensPanel({ kind, slug, role }: { kind: TokenKind; slug?: stri
       <PanelHeader
         title={t(kind === 'instance' ? 'tokens.instanceTitle' : 'tokens.title')}
         description={t(kind === 'instance' ? 'tokens.instanceHint' : 'tokens.hint')}
-        actions={newButton}
+        actions={q.data && tokens.length === 0 ? undefined : newButton}
       />
       {q.isError ? (
         <div className="p-4">
