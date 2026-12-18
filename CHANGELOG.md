@@ -1,0 +1,18 @@
+# Changelog
+
+Changes to the server. The SDKs keep their own changelogs under `sdk/`.
+
+## Unreleased
+
+### Added
+
+- Management tokens (`oc_mgmt_…`) for the management API under `/api/v1`: workspace tokens and instance tokens with explicit scopes, created in the panel API or with `openconsentry token create|list|revoke`. See [Management API](docs/reference/management-api.md).
+- `Idempotency-Key` on the management API's create routes (workspaces, documents, gates, keys, tokens).
+- The audit log records who acted (person, token or system) and how (`panel`, `token`, `cli`, `api`, `system`).
+- Migration 0004: `mgmt_tokens`, `mgmt_requests`, and token columns on the audit log, workspaces, keys and document versions.
+
+### Changed
+
+- `/v1` refuses management tokens and `/api/v1` refuses `/v1` keys and client tokens, with `401 wrong_credential`.
+- Bodies sent with a token are limited to 64 KiB, except draft text, translation and preview.
+- Creating keys and tokens is limited to 20 an hour per creator.

@@ -10,6 +10,8 @@ Version 1. Every path starts with `/v1`. Bodies are JSON. Unknown fields are rej
 | A one-off migration | An import key (`oc_live_…`/`oc_test_…` created with use "Import") | Only `POST /v1/import/events`. Application keys cannot import, and import keys can do nothing else. |
 | A browser or mobile app | `Authorization: Bearer oc_ct_…` (client token) | One customer of that workspace and mode, for 15 minutes by default (`OC_CLIENT_TOKEN_TTL`), from allowed origins only |
 
+Management tokens (`oc_mgmt_…`) are refused here with 401; they work only on the [management API](./management-api).
+
 Secret keys are created in the panel (Developers) and shown once. Client tokens come from `POST /v1/client-tokens`. Revoking a key also kills the client tokens it issued.
 
 Live and test data are fully separate: customers, decisions and the evidence chain. Documents and gates are shared.

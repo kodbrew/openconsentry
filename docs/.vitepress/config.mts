@@ -119,6 +119,7 @@ export default defineConfig({
         text: 'Reference',
         items: [
           { text: 'HTTP API', link: '/reference/api' },
+          { text: 'Management API', link: '/reference/management-api' },
           { text: 'Configuration', link: '/reference/configuration' },
           { text: 'Deployment', link: '/reference/deployment' },
           { text: 'Architecture', link: '/reference/architecture' },

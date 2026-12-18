@@ -137,8 +137,13 @@ The old paths, `/api/admin/…` and `/api/w/{ws}/…`, still answer from the sam
 handlers until the next minor version, so panel tabs opened before an update
 keep working; new code uses `/api/v1`.
 
-Cookie session, `SameSite=Lax`, CSRF token header on unsafe methods, exact
-Origin check. Roles per workspace:
+Two authenticators share that table. A request with an `Authorization`
+header takes the token path only: it must carry a management token
+(`oc_mgmt_…`), the route's scope is checked and cookies are never read. Every
+other request takes the cookie path: cookie session, `SameSite=Lax`, CSRF
+token header on unsafe methods, exact Origin check. Neither path sends CORS
+headers. Routes for members, users, customers, events and token creation are
+cookie-only. See [Management API](./management-api). Roles per workspace:
 
 | Role | Can |
 | --- | --- |
