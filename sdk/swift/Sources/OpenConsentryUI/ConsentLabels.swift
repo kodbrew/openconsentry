@@ -159,24 +159,42 @@ extension ConsentLabels {
     func upper(_ s: String) -> String { s.uppercased(with: localeValue) }
 
     func progressLine(accepted: Int, required: Int) -> String {
-        String(format: progress, locale: localeValue, accepted, required)
+        formatLabel(progress, accepted, required)
     }
 
     /// "VERSION 4 · YOU ACCEPTED V3", upper-cased for the label style.
     func versionLine(_ version: Int, accepted: Int?) -> String {
-        var s = String(format: self.version, locale: localeValue, version)
+        var s = formatLabel(self.version, version)
         if let accepted, accepted != version {
-            s += " · " + String(format: acceptedVersion, locale: localeValue, accepted)
+            s += " · " + formatLabel(acceptedVersion, accepted)
         }
         return upper(s)
     }
 
     /// "VERSION 3 · ENGLISH" in the reader's header.
     func readerLine(_ version: Int, language: String) -> String {
-        var s = String(format: self.version, locale: localeValue, version)
+        var s = formatLabel(self.version, version)
         if !language.isEmpty, let name = localeValue.localizedString(forLanguageCode: language) {
             s += " · " + name
         }
         return upper(s)
     }
+}
+
+/// Puts the numbers in place of `%1$d`, `%2$d` and so on, and of each `%d` in order. Anything else is
+/// left as written: unlike `String(format:)`, a label with another placeholder (`%@`, say) never crashes.
+func formatLabel(_ template: String, _ numbers: Int...) -> String {
+    var s = template
+    for (i, n) in numbers.enumerated() {
+        s = s.replacingOccurrences(of: "%\(i + 1)$d", with: String(n))
+    }
+    var out = ""
+    var rest = Substring(s)
+    var next = 0
+    while let r = rest.range(of: "%d"), next < numbers.count {
+        out += rest[..<r.lowerBound] + String(numbers[next])
+        next += 1
+        rest = rest[r.upperBound...]
+    }
+    return out + rest
 }

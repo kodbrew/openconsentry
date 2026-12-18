@@ -123,8 +123,10 @@ struct SignupScreen: View {
 - **Optional documents never block.** They carry an **Optional** badge and are unticked boxes; an unticked one is recorded as declined.
 - **Continue needs every required box.** The footer says "1 of 2 required accepted"; Continue is grey with an outline until all required boxes are ticked, and then saves the decisions with the documents opened and read to the end.
 - **A failed save keeps the answers.** A banner says so and Continue tries again with the same idempotency key, as long as the request is the same; once anything in it changes (another document opened, say), it takes a new key.
-- **Links open outside the app.** Links in a text open in the system browser.
+- **Links open outside the app.** A tapped link in a text opens with the app's `openURL` (the system browser by default). The text runs no scripts of its own and loads nothing but its images; the web view keeps no data.
+- **A document without text** says so, and its box can be ticked once it was opened.
 - **Errors keep the gate closed.** They show a message with **Try again**, and the content stays hidden.
+- **Leaving the screen stops the gate.** A check or a save still on its way is cancelled, so `onAllow` and `onError` are not called after the gate is gone.
 - **New versions are caught.** If a newer version took effect meanwhile, the gate shows it instead of passing.
 
 Parameters:
@@ -184,14 +186,14 @@ struct TermsLink: View {
 
     var body: some View {
         Button("Terms of use") {
-            Task { try? await reader.openDocument("terms") }
+            reader.openDocument("terms")
         }
         .documentReaderSheet(reader, labels: .en)
     }
 }
 ```
 
-- `openDocument(_:version:language:)` shows the reader at once with a loading state and fetches the text with `client.getDocument(...)`. When the fetch fails, the reader shows the error with **Try again**, and the error is thrown.
+- `openDocument(_:version:language:)` shows the reader at once with a loading state and fetches the text with `client.getDocument(...)`. When the fetch fails, the reader shows the error with **Try again**. Closing the reader, or opening another document, cancels the fetch.
 - Once the text is on screen, the key is added to `client.openedDocuments`. A purchase button sends these as evidence (below).
 - `documentReaderSheet(_:labels:)` takes the same `labels` as `ConsentGate`, and the theme from `.openConsentryTheme(_:)`.
 
@@ -228,7 +230,7 @@ struct Paywall: View {
                     .environment(\.openURL, OpenURLAction { url in
                         guard let i = Int(url.absoluteString.dropFirst(4)), docs.indices.contains(i) else { return .systemAction }
                         let doc = docs[i]
-                        Task { try? await reader.openDocument(doc.document, version: doc.version, language: doc.language) }
+                        reader.openDocument(doc.document, version: doc.version, language: doc.language)
                         return .handled
                     })
             }

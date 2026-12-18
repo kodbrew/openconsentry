@@ -57,8 +57,13 @@ struct Reader: View {
                     StateView(kind: .error, title: labels.documentErrorTitle, message: labels.errorMessage,
                               actionLabel: onRetry == nil ? nil : labels.retry, actionIcon: "arrow.clockwise",
                               action: onRetry)
-                case .loaded(let d) where (d.bodyHtml ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty:
+                case .loaded(let d) where !hasText(d):
                     StateView(kind: .done, title: labels.documentEmptyTitle, message: labels.documentEmptyMessage)
+                        .onAppear {
+                            // Nothing to scroll: shown and read to the end, so Accept works.
+                            gate?.onShown()
+                            gate?.onEnd()
+                        }
                 case .loaded(let d):
                     ReaderWebView(html: readerPage(d, theme: theme, textScale: bodySize / 16),
                                   onEnd: { gate?.onEnd() },
@@ -67,7 +72,7 @@ struct Reader: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            if let gate, case .loaded(let d) = content, !(d.bodyHtml ?? "").isEmpty {
+            if let gate, case .loaded = content {
                 footer(gate)
             }
         }
@@ -157,6 +162,11 @@ struct Reader: View {
         .background(theme.surface.ignoresSafeArea(edges: .bottom))
         .overlay(alignment: .top) { Rectangle().fill(theme.divider.color).frame(height: 1) }
     }
+}
+
+/// Whether the document has text to show; whitespace alone is none.
+func hasText(_ d: ConsentDocument) -> Bool {
+    !(d.bodyHtml ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
 }
 
 /// Lays the reader out full screen under 600 pt wide, else as a 760 pt modal on the scrim.
