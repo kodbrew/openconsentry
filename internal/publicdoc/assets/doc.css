@@ -301,6 +301,28 @@ h1 {
   white-space: nowrap;
 }
 
+.ph-note {
+  margin: 20px 0 0;
+  padding: 10px 14px;
+  border: 1px solid var(--divider);
+  border-radius: 8px;
+  background: var(--bg-soft);
+  color: var(--text-2);
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+/* A placeholder of the template, such as [price]: filled in per customer, never here. */
+.oc-ph {
+  padding: 0 4px;
+  border-radius: 4px;
+  background: var(--code-bg);
+  color: var(--heading);
+  font-family: var(--mono);
+  font-size: 0.86em;
+  white-space: nowrap;
+}
+
 /* ---- the legal text (what the sanitizer allows) ---- */
 
 .legal {

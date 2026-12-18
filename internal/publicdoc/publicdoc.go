@@ -26,6 +26,7 @@ import (
 	"github.com/kodbrew/openconsentry/internal/apperr"
 	"github.com/kodbrew/openconsentry/internal/httpx"
 	"github.com/kodbrew/openconsentry/internal/obs"
+	"github.com/kodbrew/openconsentry/internal/placeholder"
 	"github.com/kodbrew/openconsentry/internal/store"
 )
 
@@ -204,6 +205,9 @@ type pageData struct {
 	CSS         string
 	Icon        string
 	SiteURL     string
+
+	// Placeholders is true when the text has {{name}} placeholders, shown as [name] labels.
+	Placeholders bool
 }
 
 type pageInput struct {
@@ -253,11 +257,12 @@ func buildPage(in pageInput) pageData {
 		Effective: l.date(eff), EffectiveAt: eff.Format("2006-01-02 15:04") + " UTC", ISO: eff.Format(time.RFC3339),
 		IsCurrent:   in.shown.ID == in.versions[0].ID,
 		CurrentHref: href(0, keepLang),
-		Body:        template.HTML(in.content.BodyHTML), // sanitized when it was saved (htmlsafe)
+		Body:        template.HTML(placeholder.Labels(in.shown.Placeholders, in.content.BodyHTML)), // sanitized when saved; placeholders are [name] labels
 		CSS:         assetPath("doc.css"), Icon: assetPath("mark.svg"),
 		SiteURL:  siteURL,
 		PrintURL: in.base + href(in.shown.Number, keepLang),
 	}
+	d.Placeholders = !in.shown.Placeholders.Empty()
 	for _, c := range store.SortLanguages(languagesOf(in.contents), in.ws.DefaultLanguage) {
 		d.Languages = append(d.Languages, langLink{Code: c, Name: languageName(c), Href: href(pinnedV, c), Active: c == lang})
 	}
