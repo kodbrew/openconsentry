@@ -58,6 +58,7 @@ Scripts, styles, images, iframes, event handlers and anything else are removed. 
 
 ## Placeholders
 
+::: v-pre
 A version's text can contain placeholders such as `{{price}}`, for a text whose details change per transaction: a sales contract with the product, the price and the billing period. The server alone fills them in. Placeholders are new: the server checks and stores them, and recording a decision about a version with placeholders is refused (`400 render_required`) until server rendering arrives in a later release.
 
 ### The declaration
@@ -142,6 +143,7 @@ Machine translation keeps placeholders: each one is sent as a marker the provide
 ### In the API
 
 `GET /v1/documents/{key}`, `GET /v1/client/documents/{key}` and the documents of a gate check carry `placeholders` for a version that has them. `body_html` is then the template with its `{{name}}` placeholders, not a text to show to a customer. The fingerprint is that of the template.
+:::
 
 ## The fingerprint
 

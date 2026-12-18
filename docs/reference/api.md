@@ -214,7 +214,9 @@ Each event has:
 | `GET /v1/documents/{key}/versions/{n}?language=tr` | A specific published version |
 | `GET /v1/client/documents/{key}?version=&language=` | For a client token: a document to show in the app's own reader |
 
+::: v-pre
 The text comes in the requested language when the version has it, otherwise in the workspace default. Every document response has `category` and `public_url`. A version with [placeholders](../system/documents.md#placeholders) also has `placeholders`, its declaration, and its `body_html` is the template with `{{name}}` in it, not a text to show; documents without placeholders have no `placeholders` field.
+:::
 
 `GET /v1/client/documents/{key}` returns the version in effect, or with `version=n` that version, as a [gate check's](#gates) document, plus every version that has taken effect, newest first:
 
