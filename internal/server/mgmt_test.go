@@ -915,11 +915,11 @@ func TestMgmtRateLimits(t *testing.T) {
 	m := newMgmtEnv(t, newEnv(t))
 	tok, _ := m.mgmtToken(m.wsID("tokshop"), store.ScopeSettingsWrite, store.ScopeRead)
 	for i := 0; i < 60; i++ {
-		if r := tcall(m.env, tok, "PATCH", "/api/v1/workspaces/tokshop/settings", "{}", nil); r.status != 400 {
+		if r := tcall(m.env, tok, "PATCH", "/api/v1/workspaces/tokshop/settings", `{"name":""}`, nil); r.status != 400 {
 			t.Fatalf("write %d: %s", i, r)
 		}
 	}
-	r := tcall(m.env, tok, "PATCH", "/api/v1/workspaces/tokshop/settings", "{}", nil)
+	r := tcall(m.env, tok, "PATCH", "/api/v1/workspaces/tokshop/settings", `{"name":""}`, nil)
 	if r.status != 429 || r.code != "rate_limited" || r.header.Get("Retry-After") != "60" {
 		t.Fatalf("61st write: %s", r)
 	}
@@ -1130,4 +1130,56 @@ func TestMgmtTokensNeverLogged(t *testing.T) {
 	if tokenRe.MatchString(out) {
 		t.Errorf("the log carries a token:\n%s", out)
 	}
+}
+
+// TestSettingsPatchKeepsUnsentFields: PATCH settings changes only the fields
+// it is sent. Before, a body without allowed_origins wiped the list, and an
+// unsent default language, languages or retention were reset.
+func TestSettingsPatchKeepsUnsentFields(t *testing.T) {
+	m := newMgmtEnv(t, newEnv(t))
+	tok, _ := m.mgmtToken(m.wsID("tokshop"), store.ScopeSettingsWrite, store.ScopeRead)
+	const path = "/api/v1/workspaces/tokshop/settings"
+	ws := func(r tresp) map[string]any {
+		t.Helper()
+		if r.status != 200 {
+			t.Fatalf("settings: %s", r)
+		}
+		return r.json["workspace"].(map[string]any)
+	}
+	full := map[string]any{"name": "Token shop", "default_language": "tr", "languages": []string{"tr", "en"},
+		"allowed_origins": []string{"https://app.example.com"}, "network_retention_days": 30}
+	ws(tcall(m.env, tok, "PATCH", path, full, nil))
+
+	check := func(label string, w map[string]any, name, lang string, langs, origins []string, days any) {
+		t.Helper()
+		got := fmt.Sprint(w["name"], w["default_language"], w["languages"], w["allowed_origins"], w["network_retention_days"])
+		want := fmt.Sprint(name, lang, toAny(langs), toAny(origins), days)
+		if got != want {
+			t.Errorf("%s: got %s, want %s", label, got, want)
+		}
+	}
+	check("name only", ws(tcall(m.env, tok, "PATCH", path, map[string]any{"name": "Renamed"}, nil)),
+		"Renamed", "tr", []string{"tr", "en"}, []string{"https://app.example.com"}, float64(30))
+	check("empty body", ws(tcall(m.env, tok, "PATCH", path, "{}", nil)),
+		"Renamed", "tr", []string{"tr", "en"}, []string{"https://app.example.com"}, float64(30))
+	check("slug ignored", ws(tcall(m.env, tok, "PATCH", path, map[string]any{"slug": "other"}, nil)),
+		"Renamed", "tr", []string{"tr", "en"}, []string{"https://app.example.com"}, float64(30))
+	check("origins null clears", ws(tcall(m.env, tok, "PATCH", path, `{"allowed_origins":null}`, nil)),
+		"Renamed", "tr", []string{"tr", "en"}, []string{}, float64(30))
+	check("retention null keeps forever", ws(tcall(m.env, tok, "PATCH", path, `{"network_retention_days":null}`, nil)),
+		"Renamed", "tr", []string{"tr", "en"}, []string{}, nil)
+	if r := tcall(m.env, tok, "PATCH", path, map[string]any{"allowed_origins": []string{"not an origin"}}, nil); r.status != 400 {
+		t.Errorf("a bad value is still refused: %s", r)
+	}
+	if got := ws(tcall(m.env, tok, "GET", path, nil, nil)); got["slug"] != "tokshop" {
+		t.Errorf("slug changed: %v", got["slug"])
+	}
+}
+
+func toAny(ss []string) []any {
+	out := make([]any, len(ss))
+	for i, s := range ss {
+		out[i] = s
+	}
+	return out
 }

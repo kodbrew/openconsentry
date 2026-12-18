@@ -68,14 +68,14 @@ func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request) error {
-	var in store.WorkspaceInput
+	var in store.WorkspacePatch
 	if err := httpx.Decode(r, &in); err != nil {
 		return err
 	}
 	var ws store.Workspace
 	err := s.tx(r, func(tx pgx.Tx) error {
 		var err error
-		if ws, err = s.Store.UpdateWorkspace(r.Context(), tx, currentWS(r).ID, in); err != nil {
+		if ws, err = s.Store.PatchWorkspace(r.Context(), tx, currentWS(r).ID, in); err != nil {
 			return err
 		}
 		return s.audit(r, tx, "workspace.updated", ws.Slug, map[string]any{

@@ -20,6 +20,10 @@ Changes to the server. The SDKs keep their own changelogs under `sdk/`.
 - Go SDK: `Render(ctx, key, values, language, opts)`, `Money`, `AcceptingRender`, `DecliningRender`, and `RenderID` on decisions.
 - Migration 0007: `document_renders`, `event_evidence` (changed only by erasure, guarded by a trigger), `consent_events.rendered_hash` and `values_hash`, `documents.values_from_server_only`.
 
+### Fixed
+
+- `PATCH …/settings` changes only the fields it is sent. Before, a field left out was reset: allowed origins were wiped, the default language became `en`, languages collapsed and network data retention went back to forever. `null` still clears allowed origins and sets retention to keep forever; `slug` is ignored as before.
+
 ### Changed
 
 - A decision about a version with placeholders needs a server render (`400 render_required` without one); importing one is refused with `400 render_required`. Documents without placeholders record exactly as before: the same canonical form and hashes.

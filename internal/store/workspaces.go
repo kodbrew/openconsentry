@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"regexp"
 	"strings"
 	"time"
@@ -141,6 +142,58 @@ func (s *Store) UpdateWorkspace(ctx context.Context, q Q, id uuid.UUID, in Works
 	w, err := scanWS(q.QueryRow(ctx, `UPDATE workspaces SET name = $2, default_language = $3, languages = $4, allowed_origins = $5,
 		network_retention_days = $6 WHERE id = $1 RETURNING `+wsCols, id, in.Name, in.DefaultLanguage, in.Languages, in.AllowedOrigins, in.RetentionDays))
 	return w, notFound(err, "workspace")
+}
+
+// Opt is a field of a partial update: Set is true when the field was sent,
+// even as null, so "not sent" and "sent as null" can be told apart.
+type Opt[T any] struct {
+	Set bool
+	V   T
+}
+
+// UnmarshalJSON marks the field as sent and decodes its value; null leaves
+// the zero value.
+func (o *Opt[T]) UnmarshalJSON(b []byte) error {
+	o.Set = true
+	return json.Unmarshal(b, &o.V)
+}
+
+// WorkspacePatch is a partial update of a workspace's settings. A field that
+// is not sent keeps its current value; a slug that is sent is ignored.
+type WorkspacePatch struct {
+	Slug            json.RawMessage `json:"slug"`
+	Name            Opt[string]     `json:"name"`
+	DefaultLanguage Opt[string]     `json:"default_language"`
+	Languages       Opt[[]string]   `json:"languages"`
+	AllowedOrigins  Opt[[]string]   `json:"allowed_origins"`
+	RetentionDays   Opt[*int]       `json:"network_retention_days"`
+}
+
+// PatchWorkspace changes only the settings p sends. The row is locked while
+// the new values are worked out, so two partial updates never undo each other.
+func (s *Store) PatchWorkspace(ctx context.Context, q Q, id uuid.UUID, p WorkspacePatch) (Workspace, error) {
+	cur, err := scanWS(q.QueryRow(ctx, `SELECT `+wsCols+` FROM workspaces WHERE id = $1 FOR UPDATE`, id))
+	if err != nil {
+		return cur, notFound(err, "workspace")
+	}
+	in := WorkspaceInput{Name: cur.Name, DefaultLanguage: cur.DefaultLanguage, Languages: cur.Languages,
+		AllowedOrigins: cur.AllowedOrigins, RetentionDays: cur.RetentionDays}
+	if p.Name.Set {
+		in.Name = p.Name.V
+	}
+	if p.DefaultLanguage.Set {
+		in.DefaultLanguage = p.DefaultLanguage.V
+	}
+	if p.Languages.Set {
+		in.Languages = p.Languages.V
+	}
+	if p.AllowedOrigins.Set {
+		in.AllowedOrigins = p.AllowedOrigins.V
+	}
+	if p.RetentionDays.Set {
+		in.RetentionDays = p.RetentionDays.V
+	}
+	return s.UpdateWorkspace(ctx, q, id, in)
 }
 
 // SetWorkspaceArchived archives or restores a workspace.
