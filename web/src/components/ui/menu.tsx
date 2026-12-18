@@ -5,12 +5,24 @@ import { cn } from '@/lib/utils'
 export const Menu = M.Root
 export const MenuTrigger = M.Trigger
 
-export function MenuContent({ children, align = 'end', className }: { children: ReactNode; align?: 'start' | 'end'; className?: string }) {
+export function MenuContent({
+  children,
+  align = 'end',
+  className,
+  collisionPadding,
+}: {
+  children: ReactNode
+  align?: 'start' | 'end'
+  className?: string
+  /** The least distance kept from the screen's edges. */
+  collisionPadding?: number
+}) {
   return (
     <M.Portal>
       <M.Content
         align={align}
         sideOffset={6}
+        collisionPadding={collisionPadding}
         className={cn('z-50 min-w-48 rounded-md border border-rule bg-sheet p-1 shadow-lg shadow-ink/10', className)}
       >
         {children}

@@ -46,7 +46,15 @@ const contract: Declaration = {
       ],
       example: 'month_3',
     },
-    { name: 'buyer', type: 'text', required: true, personal: true, max_length: 200, example: 'Ayşe Yılmaz' },
+    {
+      name: 'buyer',
+      type: 'text',
+      required: true,
+      personal: true,
+      max_length: 200,
+      example: 'Ayşe Yılmaz',
+      labels: { tr: 'Alıcı adı', en: 'Buyer name' },
+    },
   ],
 }
 
@@ -110,6 +118,39 @@ describe('declaration form', () => {
     expect(opts([{ id: 'a', key: 'k', tr: 'x', en: '' }, { id: 'b', key: 'k', tr: 'y', en: '' }])).toHaveProperty(['options.1.key'])
     expect(one({ type: 'enum', options: [{ id: 'a', key: 'k', tr: 'x', en: 'x' }], example: 'other' }).example).toEqual({ key: 'ph.err.exampleEnum' })
   })
+
+  it('checks labels like the server and keeps only the workspace’s languages', () => {
+    const label = (tr: string) => {
+      const f = form({ labels: { tr, en: '' } })
+      return validateItems([f])[f.id]?.['labels.tr']
+    }
+    expect(label('')).toBeUndefined()
+    expect(label('Alıcı adı')).toBeUndefined()
+    const bad = { key: 'ph.err.itemLabel', vars: { n: 60 } }
+    expect(label('x'.repeat(61))).toEqual(bad)
+    expect(label('Alıcı' + String.fromCharCode(7))).toEqual(bad)
+    expect(label('Alıcı {{buyer}}')).toEqual(bad)
+    expect(label(' Alıcı')).toEqual(bad)
+    const buyer = toForm(contract.items[5])
+    expect(buyer.labels).toEqual({ tr: 'Alıcı adı', en: 'Buyer name' })
+    expect(fromForm(buyer, ['tr']).labels).toEqual({ tr: 'Alıcı adı' })
+    expect(fromForm({ ...buyer, labels: { tr: '', en: '' } }).labels).toBeUndefined()
+  })
+
+  it('has a label input per language of the workspace', () => {
+    const f = toForm(contract.items[5])
+    const card = (langs: string[]) =>
+      html(<ItemCard form={f} open onToggle={() => {}} errors={{}} readOnly={false} locked={false} used={[]} langs={langs} onChange={() => {}} onRemove={() => {}} />, 'tr')
+    const both = card(['tr', 'en'])
+    expect(both).toContain('>Türkçe<')
+    expect(both).toContain('>İngilizce<')
+    expect(both).toContain('value="Alıcı adı"')
+    expect(both).toContain('value="Buyer name"')
+    const tr = card(['tr', 'de'])
+    expect(tr).toContain('>Türkçe<')
+    expect(tr).not.toContain('value="Buyer name"')
+    expect(tr).not.toContain('Almanca')
+  })
 })
 
 describe('server errors', () => {
@@ -126,6 +167,10 @@ describe('server errors', () => {
     expect(mapServerError(cur, forms)).toMatchObject({ id: id('price'), field: 'currencies', error: { key: 'ph.err.currencies' } })
     const ex = new ApiError(400, 'placeholder_declaration_invalid', 'x', { field: 'items[1].example', name: 'seats' })
     expect(mapServerError(ex, forms)).toMatchObject({ id: id('seats'), field: 'example' })
+    const label = new ApiError(400, 'placeholder_declaration_invalid', 'x', { field: 'items[5].labels.en', name: 'buyer', language: 'en', reason: 'too_long' })
+    expect(mapServerError(label, forms)).toMatchObject({ id: id('buyer'), field: 'labels.en', error: { key: 'ph.err.itemLabel', vars: { n: 60 } } })
+    const lang = new ApiError(400, 'placeholder_declaration_invalid', 'x', { field: 'items[5].labels', name: 'buyer', language: 'tr' })
+    expect(mapServerError(lang, forms)).toMatchObject({ id: id('buyer'), field: 'labels.tr', error: { key: 'ph.err.itemLabelLang', vars: { lang: 'tr' } } })
     const list = new ApiError(400, 'placeholder_declaration_invalid', 'at most 30 placeholders per version', { field: 'items' })
     expect(mapServerError(list, forms)).toEqual({ id: null, field: 'items', error: { text: 'at most 30 placeholders per version' } })
   })
@@ -186,12 +231,14 @@ describe('published versions', () => {
     expect(out).toContain('every 3 months')
   })
 
-  it('labels each variable of a published text as [name]', () => {
-    const body = '<p>Fiyat {{price}}, <b>{{period}}</b> ödenir. {{ x }}</p>'
-    expect(labelTokens(body, contract)).toBe(
-      '<p>Fiyat <span class="oc-ph">[price]</span>, <b><span class="oc-ph">[period]</span></b> ödenir. {{ x }}</p>',
+  it('labels each variable of a published text as [label] or [name]', () => {
+    const body = '<p>Fiyat {{price}}, <b>{{period}}</b> ödenir. {{ x }} {{buyer}}</p>'
+    expect(labelTokens(body, contract, 'tr')).toBe(
+      '<p>Fiyat <span class="oc-ph">[price]</span>, <b><span class="oc-ph">[period]</span></b> ödenir. {{ x }} <span class="oc-ph">[Alıcı adı]</span></p>',
     )
-    expect(labelTokens(body, null)).toBe(body)
-    expect(usedNames(body)).toEqual(['price', 'period'])
+    expect(labelTokens(body, null, 'tr')).toBe(body)
+    const odd: Declaration = { format_version: 1, items: [{ name: 'buyer', type: 'text', required: true, personal: false, labels: { en: 'A <b>&</b>' } }] }
+    expect(labelTokens('<p>{{buyer}}</p>', odd, 'en')).toBe('<p><span class="oc-ph">[A &lt;b&gt;&amp;&lt;/b&gt;]</span></p>')
+    expect(usedNames(body)).toEqual(['price', 'period', 'buyer'])
   })
 })

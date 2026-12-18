@@ -12,8 +12,9 @@ Changes to the server. The SDKs keep their own changelogs under `sdk/`.
 - Machine translation sends placeholders as markers the provider leaves alone and puts them back.
 - Migration 0006: `document_versions.placeholders`.
 - Panel: variables in the editor. **Insert variable** in the toolbar puts a variable in the text as a chip that formatting cannot split; it is saved as `{{name}}`, and typed or pasted `{{name}}` becomes a chip too. A **Variables** side panel declares a draft's variables (type, required, personal data, the type's rules, Turkish and English option labels, an example value), checks them before saving and shows a refusal from the server at the variable and field it is about. A published version's variables are read-only. See [In the panel](docs/system/documents.md#in-the-panel).
-- Panel: the customer view of a version with variables is filled in with the example values by the server's renderer, through `POST /api/panel/workspaces/{ws}/placeholder-preview` (session cookie only, writes nothing, rate limited per person); personal data in it is marked as a sample.
-- The public document page and the panel's version view show each variable as a `[name]` label, never raw braces.
+- Panel: the customer view of a version with variables is filled in with the example values by the server's renderer, through `POST /api/panel/workspaces/{ws}/placeholder-preview` (session cookie only, writes nothing, rate limited per person). Its legend lists each value as the server formatted it; personal data in it is marked as a sample.
+- The public document page and the panel's version view show each variable as a `[label]` in the page's language, or `[name]` without one, never raw braces.
+- Placeholders: an optional `labels` per item, by language (the workspace's languages, up to 60 characters), naming the variable for readers. The declaration stays `format_version` 1 and declarations without labels stay valid.
 
 ### Changed
 

@@ -2,15 +2,14 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { Editor } from '@tiptap/core'
 import { legalExtensions } from '@/components/editor'
-import { chipHTML, storedHTML, VARIABLE, type DeclaredNames } from '@/components/variable-node'
+import { chipHTML, refreshChips, storedHTML, VARIABLE, type DeclaredNames } from '@/components/variable-node'
 
 const editors: Editor[] = []
 afterEach(() => {
   for (const e of editors.splice(0)) e.destroy()
 })
 
-function open(html: string, names: string[] | null = null) {
-  const declared: DeclaredNames = { names: names && new Set(names), undeclaredHint: 'not declared' }
+function open(html: string, names: string[] | null = null, declared: DeclaredNames = { names: names && new Set(names), labels: new Map(), undeclaredHint: 'not declared' }) {
   const element = document.createElement('div')
   document.body.append(element)
   const editor = new Editor({ element, extensions: legalExtensions(declared), content: chipHTML(html) })
@@ -91,5 +90,27 @@ describe('variable chips', () => {
       ['price', false],
       ['total', true],
     ])
+  })
+
+  it('shows nothing as undeclared while nothing is declared', () => {
+    const e = open('<p>{{price}} {{total}}</p>', null)
+    expect(e.view.dom.querySelectorAll('.oc-chip-undeclared').length).toBe(0)
+  })
+
+  it('shows a declared label on the chip and still saves {{name}}', () => {
+    const declared: DeclaredNames = { names: new Set(['buyer', 'price']), labels: new Map(), undeclaredHint: 'not declared' }
+    const e = open('<p>{{buyer}} pays {{price}}.</p>', null, declared)
+    const shown = () => Array.from(e.view.dom.querySelectorAll('.oc-chip')).map((el) => [el.textContent, el.getAttribute('title')])
+    expect(shown()).toEqual([
+      ['{ }buyer', null],
+      ['{ }price', null],
+    ])
+    declared.labels = new Map([['buyer', 'Alıcı adı']])
+    refreshChips(e)
+    expect(shown()).toEqual([
+      ['{ }Alıcı adı', '{{buyer}}'],
+      ['{ }price', null],
+    ])
+    expect(saved(e)).toBe('<p>{{buyer}} pays {{price}}.</p>')
   })
 })

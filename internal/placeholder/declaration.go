@@ -36,6 +36,8 @@ const (
 	MaxOptions = 50
 	// MaxLabelLength is the longest enum label, in characters.
 	MaxLabelLength = 200
+	// MaxItemLabelLength is the longest label of a placeholder, in characters.
+	MaxItemLabelLength = 60
 	// MaxCurrencies is the most currencies a money placeholder may allow.
 	MaxCurrencies = 20
 )
@@ -55,6 +57,9 @@ const (
 	DisplayLong     = "long"     // date: 10 December 2026
 	DisplayISO      = "iso"      // date: 2026-12-10
 )
+
+// ReasonBraces is why a placeholder label with {{ or }} is refused.
+const ReasonBraces = "braces"
 
 var nameRe = regexp.MustCompile(`^[a-z][a-z0-9_]{0,39}$`)
 
@@ -90,6 +95,10 @@ type Item struct {
 	Display string `json:"display,omitempty"`
 	// Options are the keys an enum value may take, with a label per language.
 	Options []Option `json:"options,omitempty"`
+	// Labels name the placeholder for readers, per language ("Buyer name"):
+	// a page that shows the template shows [label] instead of [name].
+	// Optional; a language without one shows the name.
+	Labels map[string]string `json:"labels,omitempty"`
 }
 
 // Option is one value of an enum placeholder.
@@ -247,6 +256,24 @@ func (it *Item) normalize(f string) *apperr.Error {
 	default:
 		return declErr(f+".type", "type must be text, integer, money, date or enum")
 	}
+	if len(it.Labels) == 0 {
+		it.Labels = nil
+	}
+	for _, lang := range slices.Sorted(maps.Keys(it.Labels)) {
+		if !Supported(lang) {
+			return declErr(f+".labels", "labels are for the languages %s", strings.Join(SupportedLanguages, " and ")).
+				With("language", lang)
+		}
+		reason := textProblem(it.Labels[lang], MaxItemLabelLength)
+		if reason == "" && (strings.Contains(it.Labels[lang], "{{") || strings.Contains(it.Labels[lang], "}}")) {
+			// A label is shown where the placeholder stands: it must not look like one.
+			reason = ReasonBraces
+		}
+		if reason != "" {
+			return declErr(f+".labels."+lang, "the %s label of {{%s}} is not valid (%s)", lang, it.Name, reason).
+				With("reason", reason).With("language", lang)
+		}
+	}
 	if len(it.Example) > 0 && !bytes.Equal(bytes.TrimSpace(it.Example), []byte("null")) {
 		v, reason := it.parse(it.Example)
 		if reason != "" {
@@ -255,6 +282,24 @@ func (it *Item) normalize(f string) *apperr.Error {
 		it.Example = v.json()
 	} else {
 		it.Example = nil
+	}
+	return nil
+}
+
+// CheckLabelLanguages reports a placeholder label in a language that is not
+// one of langs (the workspace's languages) as 400
+// placeholder_declaration_invalid. Normalize checks everything else.
+func (d *Declaration) CheckLabelLanguages(langs []string) error {
+	if d == nil {
+		return nil
+	}
+	for i, it := range d.Items {
+		for _, lang := range slices.Sorted(maps.Keys(it.Labels)) {
+			if !slices.Contains(langs, lang) {
+				return declErr(fmt.Sprintf("items[%d].labels", i), "%s is not a language of this workspace", lang).
+					With("name", it.Name).With("language", lang)
+			}
+		}
 	}
 	return nil
 }

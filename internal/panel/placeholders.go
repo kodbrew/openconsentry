@@ -29,7 +29,9 @@ const (
 // version) with the example values of its declaration, through
 // placeholder.Render, the only code that fills placeholders. The text is
 // sanitized and checked exactly as a save would, so what the panel shows is
-// what a render of the saved text gives. Nothing is stored.
+// what a render of the saved text gives. The answer also has each value as
+// it was written into the text ("values", by name, unescaped), for the
+// panel's list of examples. Nothing is stored.
 //
 // Errors are those of a save (400 placeholder_declaration_invalid, 422
 // placeholder_malformed) and of Render: 400 placeholder_missing when a
@@ -54,10 +56,13 @@ func (s *Server) placeholderPreview(w http.ResponseWriter, r *http.Request) erro
 	decl := b.Placeholders
 	if decl == nil || decl.Empty() {
 		// No placeholders: the text is shown as it is saved.
-		httpx.JSON(w, 200, map[string]any{"body_html": clean})
+		httpx.JSON(w, 200, map[string]any{"body_html": clean, "values": map[string]string{}})
 		return nil
 	}
 	if err := decl.Normalize(); err != nil {
+		return err
+	}
+	if err := decl.CheckLabelLanguages(currentWS(r).Languages); err != nil {
 		return err
 	}
 	if _, err := placeholder.Check(decl, b.Language, b.Title, clean); err != nil {
@@ -71,7 +76,13 @@ func (s *Server) placeholderPreview(w http.ResponseWriter, r *http.Request) erro
 	if err != nil {
 		return err
 	}
-	httpx.JSON(w, 200, map[string]any{"body_html": string(out.HTML)})
+	// Each value as Render wrote it into the text (before escaping), so the
+	// panel can list them without formatting anything itself.
+	formatted, err := placeholder.Formatted(decl, values, b.Language)
+	if err != nil {
+		return err
+	}
+	httpx.JSON(w, 200, map[string]any{"body_html": string(out.HTML), "values": formatted})
 	return nil
 }
 
