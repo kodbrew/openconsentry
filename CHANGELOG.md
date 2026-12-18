@@ -6,7 +6,7 @@ Changes to the server. The SDKs keep their own changelogs under `sdk/`.
 
 ### Added
 
-- Placeholders in document texts (`{{price}}`), first part. A version declares them in `placeholders` (`format_version` 1; types `text`, `integer`, `money`, `date` and `enum`; `required`, `personal`, `example`; at most 30), saved with the draft through `PUT …/documents/{id}/draft` and frozen when the version is published. Texts are checked on save and on publish: `422 placeholder_malformed` for an undeclared, unclosed, split or misplaced placeholder, `422 placeholder_language_mismatch` when a language does not use every declared one. A bad declaration is `400 placeholder_declaration_invalid`. See [Placeholders](docs/system/documents.md#placeholders).
+- Placeholders in document texts (`{{price}}`), first part. A version declares them in `placeholders` (`format_version` 1; types `text`, `integer`, `money`, `date` and `enum`; `required`, `personal`, `example`; at most 30), saved with the draft through `PUT …/documents/{id}/draft` and frozen when the version is published. Texts of a version that declares placeholders are checked on save and on publish (texts without a declaration are not checked): `422 placeholder_malformed` for an undeclared, unclosed, split or misplaced placeholder, `422 placeholder_language_mismatch` when a language does not use every declared one. A bad declaration is `400 placeholder_declaration_invalid`. See [Placeholders](docs/system/documents.md#placeholders).
 - `GET /v1/documents/{key}`, `GET /v1/client/documents/{key}`, gate checks and the management API's version answers carry `placeholders` for a version that has them; `body_html` is then the template.
 - The server's render package (`internal/placeholder`): it checks values, formats them for English and Turkish from fixed tables, escapes them and fills the text in one pass. The render request that uses it comes in a later release.
 - Machine translation sends placeholders as markers the provider leaves alone and puts them back.
@@ -15,7 +15,7 @@ Changes to the server. The SDKs keep their own changelogs under `sdk/`.
 ### Changed
 
 - A decision about a version with placeholders, recorded or imported, is refused with `400 render_required` until server rendering arrives. Documents without placeholders record exactly as before: the same canonical form and hashes.
-- A draft text with `{{` or `}}` that is not a declared placeholder can no longer be saved; there is no way to write them literally.
+- A version with placeholders can be published, but decisions about it cannot be recorded until server rendering lands. Do not publish such versions to documents in use before then.
 
 ## 0.2.0 (2026-12-18)
 

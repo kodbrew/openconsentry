@@ -1980,8 +1980,9 @@ components:
     Unprocessable:
       description: |
         A text breaks the placeholder rules. placeholder_malformed: an
-        undeclared, unclosed, unopened or split `{{name}}`, or one in a tag,
-        an attribute or the title. placeholder_language_mismatch (publishing):
+        undeclared, unclosed, unopened or split `{{name}}`, one in a tag, an
+        attribute or the title, or more than 200 in one text. Texts of a
+        version without a declaration are not checked. placeholder_language_mismatch (publishing):
         a language does not use every declared placeholder, is not a language
         placeholders are formatted in (en, tr), or lacks an enum label.
         `details` carry `reason`, `language` and, when there is one, `name`.
