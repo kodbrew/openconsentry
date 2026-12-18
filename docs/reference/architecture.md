@@ -75,7 +75,8 @@ hide a withdrawal.
 ## 3. Components
 
 ```
-cmd/openconsentry        single binary: serve, migrate, user, version
+cmd/openconsentry        single binary: serve, migrate, user, token, version, and
+                         the management API commands (api, ws, doc, draft, …)
 internal/config          environment configuration
 internal/db              pgx pool, embedded SQL migrations
 internal/store           data access, transactions, hash chain
@@ -83,6 +84,9 @@ internal/consent         gate evaluation and recording rules
 internal/auth            panel sessions, password hashing, OIDC, roles
 internal/api             public REST API (/v1), API key + client tokens, CORS
 internal/panel           panel REST API (/api, /api/v1) and embedded SPA
+internal/mgmtclient      HTTP client of /api/v1 for the command line
+internal/mgmtcli         the command line's management API commands
+api/openapi              OpenAPI 3.1 document of /api/v1 (embedded)
 internal/obs             slog JSON logging, optional OpenTelemetry
 web/                     panel SPA (React, Vite, TanStack Router + Query, Tailwind)
 sdk/js                   @openconsentry/node (server), @openconsentry/react,
@@ -127,7 +131,7 @@ honoured only from `OC_TRUSTED_PROXIES`; `OC_CLIENT_IP_HEADER` picks
 `x-forwarded-for` (right-most untrusted hop), `cf-connecting-ip`, `x-real-ip` or
 `true-client-ip`.
 
-### 4.3 Panel API (`/api`)
+### 4.3 Panel and management API (`/api`, `/api/v1`)
 
 Sign-in and account routes stay at `/api/auth/*` and `/api/me*`. The
 management routes are under `/api/v1`: instance routes at `/api/v1/workspaces`

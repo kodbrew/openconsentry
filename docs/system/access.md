@@ -34,6 +34,8 @@ An instance **superadmin** creates workspaces and manages all accounts. With SSO
 
 Every change made in the panel is logged with who and when: documents, versions, gates (and their scroll setting, `gate.scroll_setting_changed`), keys, members, settings, the appearance of the consent screens (`workspace.appearance_changed`, with the keys that changed), erasures, and the machine translation permission. Imports are logged too, and so is every machine translation (provider and languages, never the text), even when the person lost their role while the provider was working. Account events are logged as well: the first administrator created on the setup screen (`user.created` with `via: first_run`, the client IP and the user agent), a password set from a link (`user.setup_completed`, in the workspace whose admin issued the link), a password change (`user.password_changed`), and a change of instance administrator rights (`user.superadmin_changed`, from the panel or from the single sign-on admin group). Admins see the workspace's entries under **Team**.
 
+Each entry records its actor (a person, a [management token](#management-tokens) or the system) and how the change came, as `via`: `panel` (a person in the panel), `token` (a management token), `cli` (the server's command line, such as `openconsentry token create`), `api` (a `/v1` key) or `system`. Work done by a token is written to the token, never to the person who created it.
+
 ## API keys
 
 | Kind | Looks like | Can |
@@ -57,6 +59,19 @@ It can't name a different customer, read documents in bulk, export or erase.
 
 **Browsers** are limited to the workspace's **allowed origins**: requests from any other site are refused, and CORS only answers allowed origins. **Mobile apps** send no origin, so for them the token alone is the limit.
 
+## Management tokens
+
+A management token (`oc_mgmt_…`) lets a script or a provisioning job use the management API under `/api/v1`, the API the panel itself uses, without a person signing in. It never works on `/v1`, and `/v1` keys never work on `/api/v1`.
+
+- **Two kinds:** a **workspace token** reaches its own workspace. An **instance token** reaches only the workspaces it created itself, not the others on the instance.
+- **Created by:** workspace admins (workspace tokens) and superadmins (instance tokens) in the panel, or the server's command line (`openconsentry token create`), which is how the first instance token is made. A token cannot create tokens.
+- **Scopes:** a token holds an explicit list of scopes, never a role: `read`, `documents:write`, `documents:publish`, `gates:write`, `appearance:write`, `evidence:verify`, `keys:write`, `settings:write`, `audit:read`, and `workspaces:write` for instance tokens. A person can grant only the scopes of their own role. `keys:write` reaches customer data through the application keys it creates; give it only to the job that hands keys to applications.
+- **Closed to tokens:** members, user accounts, password links, customers and events, and creating tokens. Answers to tokens leave out people's emails and ids.
+- **Storage:** shown once when created; only its hash is stored. Its last use is recorded.
+- **Lifetime:** an expiry is optional. A token keeps working when its creator leaves; the list shows who created each token, and the remove-member dialog lists the tokens that person created, so they can be revoked.
+
+See [Management API](../reference/management-api) for the scope table, errors and limits.
+
 ## Network
 
 - **Client IP:** forwarded headers are trusted only from the proxies you list in `OC_TRUSTED_PROXIES`. Otherwise the connection's address is used, so a client can't fake its IP.
@@ -66,5 +81,5 @@ It can't name a different customer, read documents in bulk, export or erase.
 ## Known limits
 
 - **Accounts created by a workspace admin outlive that admin.** Removing the admin doesn't remove those accounts. Review members when an admin leaves.
-- **API keys outlive their creator.** They keep working after the person who created them leaves, until revoked.
+- **API keys and management tokens outlive their creator.** They keep working after the person who created them leaves, until revoked.
 - **The per-account sign-in limit can be abused.** The limit (10 attempts in 10 minutes) also blocks the right password, so someone who knows an email can keep that account's password sign-in blocked. SSO is unaffected.
