@@ -96,7 +96,7 @@ Mobile requests carry no browser origin, so the workspace's allowed origins don'
 - **Continue needs every required box.** It is enabled once all required boxes are ticked, and then saves the decisions with `presentation: { method: 'explicit', opened_documents, scrolled_documents, scroll_required }`. Scroll evidence belongs to one gate session: reaching the end earlier in the same session still counts after the reader is reopened and closed early, and it never carries over a new gate, a reload or an app restart.
 - **Links open outside the app.** Links in a text open in the system browser.
 - **Errors keep the gate closed.** A failed check shows a message with **Try again**, and the children stay hidden. A failed save keeps the answers and shows a banner.
-- **A save is recorded once.** The form keeps one idempotency key while it is open: Continue after a failed save sends the same answers with the same key, so a save that reached the server before the connection dropped is not recorded twice. Changed answers take a new key.
+- **A save is recorded once.** The form keeps one idempotency key while it is open: Continue after a failed save sends the same answers with the same key, so a save that reached the server before the connection dropped is not recorded twice. If the answers changed in between, the gate is checked first: when the documents are no longer pending, the first save landed and counts; otherwise the new answers are sent with a new key.
 - **New versions are caught.** If a newer version took effect meanwhile, the gate shows it instead of passing.
 
 Props:

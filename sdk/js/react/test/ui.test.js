@@ -441,6 +441,72 @@ test('one idempotency key while the form is open: the same answers reuse it, cha
   assert.ok(screen.getByTestId('content'))
 })
 
+test('after a save with no answer, changed answers check first: a save that landed counts, and nothing is recorded again', async () => {
+  let landed = false
+  const client = fakeClient({
+    check: async () => (landed ? allow() : gateRes({ pending: [terms], optional_pending: [marketing] })),
+    record: async () => {
+      landed = true // the server stored it, but the answer never came
+      throw new ConsentError(0, 'timeout', 'no answer')
+    },
+  })
+  const allowed = []
+  await show({ client, onAllow: (res, receipt) => allowed.push([res, receipt]) })
+  await readAndAccept('Terms of Use')
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Continue' })))
+  assert.equal(client.calls.record.length, 1)
+  // Opening the optional document changes the presentation, so the body changes.
+  await act(async () => fireEvent.click(within(card('Marketing emails')).getByRole('button', { name: /^Read/ })))
+  await act(async () => fireEvent.click(within(dialog()).getByRole('button', { name: 'Close' })))
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Continue' })))
+  assert.equal(client.calls.check, 2, 'the gate was asked again')
+  assert.equal(client.calls.record.length, 1, 'no second recording')
+  assert.equal(allowed.length, 1)
+  assert.equal(allowed[0][0].decision, 'allow')
+  assert.ok(screen.getByTestId('content'))
+})
+
+test('after a save with no answer, changed answers that are still pending are sent with a new key', async () => {
+  let n = 0
+  const client = fakeClient({
+    check: async () => gateRes({ pending: [terms], optional_pending: [marketing] }),
+    record: async () => {
+      if (++n === 1) throw new ConsentError(503, 'unavailable', 'try later')
+      return { events: [], replayed: false, gate: allow() }
+    },
+  })
+  await show({ client })
+  await readAndAccept('Terms of Use')
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Continue' })))
+  await readAndAccept('Marketing emails')
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Continue' })))
+  assert.equal(client.calls.check, 2, 'asked once before the new key')
+  const [a, b] = client.calls.record
+  assert.ok(b, 'still pending, so it was sent')
+  assert.notEqual(a.idempotency_key, b.idempotency_key)
+  assert.ok(screen.getByTestId('content'))
+})
+
+test('metadata with a timestamp: a retry after no answer does not record twice', async () => {
+  let landed = false
+  const client = fakeClient({
+    check: async () => (landed ? allow() : gateRes({ pending: [terms], optional_pending: [] })),
+    record: async () => {
+      landed = true
+      throw new ConsentError(0, 'network', 'connection dropped')
+    },
+  })
+  const { rerender } = await show({ client, metadata: { at: '2026-12-19T10:00:00Z' } })
+  await readAndAccept('Terms of Use')
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Continue' })))
+  await act(async () =>
+    rerender(h(ConsentGate, { client, gate: 'signup', metadata: { at: '2026-12-19T10:00:05Z' } }, h('p', { 'data-testid': 'content' }, 'content'))),
+  )
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Continue' })))
+  assert.equal(client.calls.record.length, 1, 'the new timestamp did not cause a second recording')
+  assert.ok(screen.getByTestId('content'))
+})
+
 test('a new check starts with a new idempotency key', async () => {
   let n = 0
   const client = fakeClient({

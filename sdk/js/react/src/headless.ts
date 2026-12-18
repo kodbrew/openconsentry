@@ -70,6 +70,10 @@ const sameKey = (a: Key, b: Key) => a.client === b.client && a.gate === b.gate &
 /** A recording failure worth retrying as it is; anything else means the server's state changed. */
 const keepAnswers = (e: unknown) => !(e instanceof ConsentError) || e.status === 0 || e.status >= 500 || e.status === 408 || e.status === 429
 
+/** A recording failure after which the server may have stored the decisions anyway. */
+const ambiguous = (e: unknown) =>
+  e instanceof ConsentError && (e.status >= 500 || (e.status === 0 && (e.code === 'network' || e.code === 'timeout' || e.code === 'bad_response')))
+
 /**
  * The gate's state: it checks the gate, and checks again when the client,
  * gate, language or offerOptional changes. Answers that arrive after one of
@@ -78,7 +82,11 @@ const keepAnswers = (e: unknown) => !(e instanceof ConsentError) || e.status ===
  *
  * One idempotency key is kept while the form is on screen. It changes when
  * the request would change (decisions, presentation, metadata, language or
- * gate) and is dropped after a recording and on every new check.
+ * gate) and is dropped after a recording and on every new check. When a save
+ * failed without a clear answer (no answer, a broken body or a 5xx) and the
+ * request then changes, the gate is checked first: if the documents are no
+ * longer pending, the first save landed and counts as the recording, so the
+ * decisions are not stored twice under a new key.
  */
 export function useConsentGate(o: ConsentGateOptions): ConsentGateHandle {
   const { client, gate, language, metadata } = o
@@ -96,7 +104,7 @@ export function useConsentGate(o: ConsentGateOptions): ConsentGateHandle {
   const run = useRef(0)
   const live = useRef({ client, gate })
   live.current = { client, gate }
-  const idempotency = useRef<{ body: string; key: string } | null>(null)
+  const idempotency = useRef<{ body: string; key: string; unsure: boolean } | null>(null)
 
   const check = useCallback(async () => {
     const mine = ++run.current
@@ -138,12 +146,28 @@ export function useConsentGate(o: ConsentGateOptions): ConsentGateHandle {
     const stale = () => mine !== run.current || live.current.client !== client || live.current.gate !== gate
     const input = { gate, language: shown.language, decisions, metadata, presentation }
     const body = JSON.stringify(input)
-    if (idempotency.current?.body !== body) idempotency.current = { body, key: newKey() }
     let receipt: Receipt
     try {
+      if (idempotency.current?.body !== body) {
+        if (idempotency.current?.unsure) {
+          // The last save may have landed. A new key would record it again, so ask first.
+          const now = await client.checkGate(gate, { language })
+          if (stale()) return
+          const asked = new Set([...shown.pending, ...shown.optional_pending].map((d) => d.version_id))
+          const open = [...now.pending, ...now.optional_pending].some((d) => asked.has(d.version_id))
+          if (isAllowed(now) && !open) {
+            idempotency.current = null
+            setStored({ kind: 'allowed', key })
+            callbacks.current.onAllow?.(now)
+            return
+          }
+        }
+        idempotency.current = { body, key: newKey(), unsure: false }
+      }
       receipt = await client.record({ ...input, idempotency_key: idempotency.current.key })
     } catch (e) {
       if (stale()) return
+      if (idempotency.current?.body === body && ambiguous(e)) idempotency.current.unsure = true
       callbacks.current.onError?.(e)
       if (keepAnswers(e)) throw e // the form shows "not saved" and keeps the answers
       await check()

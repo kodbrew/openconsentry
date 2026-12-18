@@ -17,7 +17,7 @@
 
 ### Fixed
 
-- A save that reached the server before the connection dropped is no longer recorded twice: one idempotency key while the form is open (see `@openconsentry/react`).
+- A save that reached the server before the answer was lost is no longer recorded twice: one idempotency key while the form is open, and a check of the gate before changed answers are sent with a new key (see `@openconsentry/react`).
 - The token function is called once for concurrent calls and has its own timeout.
 - `onAllow` and `onError` are the ones of the latest render.
 - The reader's page has a Content Security Policy: only its own script runs (by a nonce), only images are fetched, and forms post nowhere.
