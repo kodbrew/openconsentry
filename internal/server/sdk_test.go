@@ -19,7 +19,7 @@ func TestGoSDK(t *testing.T) {
 	root := e.login("root@example.com", "correct horse battery")
 	root.must("POST", "/api/v1/workspaces", map[string]any{"slug": "shop", "name": "Shop", "default_language": "tr", "languages": []string{"en"}}, nil)
 	var doc store.Document
-	root.must("POST", "/api/v1/workspaces/shop/documents", map[string]any{"key": "terms", "name": "Koşullar"}, &doc)
+	root.must("POST", "/api/v1/workspaces/shop/documents", map[string]any{"key": "terms", "name": "Koşullar", "category": "contract"}, &doc)
 	publish := func(body string, effectiveAt any) {
 		var d store.Version
 		root.must("POST", "/api/v1/workspaces/shop/documents/"+doc.ID.String()+"/draft", nil, &d)
@@ -34,8 +34,10 @@ func TestGoSDK(t *testing.T) {
 	// The first text was shown by an earlier system since 2023, so decisions
 	// from then can be imported below.
 	publish("<p>Birinci sürüm</p>", "2023-01-01T00:00:00Z")
-	root.must("POST", "/api/v1/workspaces/shop/gates", map[string]any{"key": "signup", "name": "Kayıt",
+	root.must("POST", "/api/v1/workspaces/shop/gates", map[string]any{"key": "signup", "name": "Kayıt", "require_scroll_to_end": true,
 		"documents": []map[string]any{{"document_id": doc.ID, "required": true}}}, nil)
+	root.must("PUT", "/api/v1/workspaces/shop/appearance", map[string]any{"light": map[string]any{"accent": "#2563eb"}, "corner_radius": 12}, nil)
+	root.must("PUT", "/api/v1/workspaces/shop/documents/"+doc.ID.String()+"/public-link", map[string]any{"enabled": true}, nil)
 	var key struct {
 		Secret string `json:"secret"`
 	}
@@ -51,10 +53,37 @@ func TestGoSDK(t *testing.T) {
 	if p := res.Pending[0]; !p.Backdated || p.PublishedAt == nil || p.EffectiveAt == nil || !p.EffectiveAt.Before(*p.PublishedAt) {
 		t.Fatalf("backdated version in the SDK: %+v", p)
 	}
+	// The category, the public link, the theme and the gate's scroll setting
+	// reach the SDK.
+	if p := res.Pending[0]; p.Category != openconsentry.CategoryContract || p.PublicURL == nil || *p.PublicURL != e.srv.URL+"/doc/shop/terms" {
+		t.Fatalf("category and public_url in the SDK: %+v", p)
+	}
+	if th := res.Theme; !res.RequireScrollToEnd || th.Light == nil || th.Light.Accent != "#2563EB" || th.CornerRadius == nil || *th.CornerRadius != 12 {
+		t.Fatalf("theme and scroll setting in the SDK: %+v", res)
+	}
+	// A clickwrap decision with the scroll evidence is stored on the event.
+	scrolled, required := []string{"terms"}, true
 	rec, err := oc.Record(ctx, openconsentry.RecordInput{Customer: "u-1", Gate: "signup",
-		Decisions: []openconsentry.Decision{openconsentry.Accepting(res.Pending[0])}, IP: "203.0.113.9"})
+		Decisions: []openconsentry.Decision{openconsentry.Accepting(res.Pending[0])}, IP: "203.0.113.9",
+		Presentation: &openconsentry.Presentation{Method: openconsentry.PresentationClickwrap, ActionLabel: "Kayıt ol", Surface: "signup",
+			OpenedDocuments: []string{"terms"}, ScrolledDocuments: &scrolled, ScrollRequired: &required}})
 	if err != nil || len(rec.Events) != 1 || !rec.Gate.Allowed(nil) {
 		t.Fatalf("record: %+v %v", rec, err)
+	}
+	evs, err := oc.CustomerEvents(ctx, "u-1")
+	if err != nil || len(evs) != 1 {
+		t.Fatalf("events: %+v %v", evs, err)
+	}
+	for _, ev := range []openconsentry.Event{rec.Events[0], evs[0]} {
+		if ev.PresentationMethod != openconsentry.PresentationClickwrap || ev.ActionLabel != "Kayıt ol" || ev.Surface != "signup" ||
+			ev.DocumentOpened == nil || !*ev.DocumentOpened || ev.DocumentScrolledToEnd == nil || !*ev.DocumentScrolledToEnd ||
+			ev.ScrollRequired == nil || !*ev.ScrollRequired || ev.PresentationText == "" {
+			t.Fatalf("presentation on the event: %+v", ev)
+		}
+		if ev.SubjectHash == "" || ev.IPHash == "" || ev.UAHash == "" || ev.MetadataHash == "" || ev.Canonical == "" ||
+			ev.NetworkErasedAt != nil || ev.PersonalErasedAt != nil || ev.ImportSystem != "" {
+			t.Fatalf("hash, erase and import fields on the event: %+v", ev)
+		}
 	}
 	if res, err = oc.CheckGate(ctx, "signup", openconsentry.CheckInput{Customer: "u-1"}); !res.Allowed(err) {
 		t.Fatalf("after accept: %+v %v", res, err)
@@ -119,6 +148,12 @@ func TestGoSDK(t *testing.T) {
 		if err != nil || r.Imported != want || len(r.Events) != 1 {
 			t.Fatalf("import run %d: %+v %v", i, r, err)
 		}
+	}
+	// The imported decision carries its source.
+	evs, err = oc.CustomerEvents(ctx, "u-old")
+	if err != nil || len(evs) != 1 || evs[0].Source != "import" || evs[0].ImportSystem != "legacy" || evs[0].ImportRef == "" ||
+		evs[0].ImportID != "old-1" || evs[0].PresentationMethod != "" {
+		t.Fatalf("imported event: %+v %v", evs, err)
 	}
 }
 

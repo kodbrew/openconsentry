@@ -70,6 +70,36 @@ export interface GateResult {
   optional_pending: ConsentDocument[]
   documents: ConsentDocument[]
   checked_at: string
+  /** The workspace's appearance for consent screens: only the values set in the panel. Missing on an older server. */
+  theme?: ServerTheme
+  /**
+   * The gate's setting: a document's checkbox unlocks only once the customer
+   * reached the end of its text. Your screen may override it; send the rule
+   * you applied as presentation.scroll_required. Missing on an older server.
+   */
+  require_scroll_to_end?: boolean
+}
+
+/** One mode's colours as the server sends them, each "#RRGGBB": only the keys set in the panel. */
+export interface ServerThemeColors {
+  accent?: string
+  accent_foreground?: string
+  background?: string
+  surface?: string
+  text?: string
+  secondary_text?: string
+  border?: string
+  error?: string
+}
+
+/** A workspace's appearance for consent screens, as the server sends it: only the keys set in the panel, {} when none. */
+export interface ServerTheme {
+  light?: ServerThemeColors
+  dark?: ServerThemeColors
+  /** Corner radius in dp, pt or px: 0 to 24. */
+  corner_radius?: number
+  /** A font family the app already has. */
+  font_family?: string
 }
 
 export interface DecisionInput {
@@ -92,6 +122,18 @@ export interface Presentation {
   surface?: string
   /** Keys of the documents the customer opened; each must be one of the request's documents. Sent as [] when omitted. */
   opened_documents?: string[]
+  /**
+   * Keys of the opened documents whose end the customer reached in the
+   * reader; each must also be in opened_documents. Leave it out when your
+   * screen does not track scrolling; [] means none was read to the end.
+   */
+  scrolled_documents?: string[]
+  /**
+   * Whether the screen required reading to the end before accepting (the
+   * gate's require_scroll_to_end or your override). The server records it;
+   * it does not enforce it.
+   */
+  scroll_required?: boolean
 }
 
 export interface RecordInput {
@@ -145,12 +187,33 @@ export interface ConsentEvent {
   surface?: string
   /** Whether this event's document was among the presentation's opened_documents. */
   document_opened?: boolean
+  /** Only when the request listed scrolled_documents: whether this event's document was among them. */
+  document_scrolled_to_end?: boolean
+  /** Only when the request sent it: whether the screen required reading to the end. */
+  scroll_required?: boolean
   /** The presentation in one sentence, for display. */
   presentation_text?: string
+  /** Imported events only: the source system, the HMAC of the system and source id held by the chain, and the source id (empty once the customer is erased). */
+  import_system?: string
+  import_ref?: string
+  import_id?: string
   occurred_at: string
   recorded_at: string
   prev_hash: string
   hash: string
+  /** The event's fixed-order JSON; hash is its SHA-256. */
+  canonical: string
+  /** HMACs of the personal fields, which the chain covers instead of the values. */
+  subject_hash: string
+  ip_hash: string
+  ua_hash: string
+  metadata_hash: string
+  /** When the network data (IP, user agent) and the other personal data were erased; null until then. */
+  network_erased_at: string | null
+  personal_erased_at: string | null
+  /** Only on decisions recorded with a server render. */
+  rendered_hash?: string
+  values_hash?: string
 }
 
 export interface Receipt {
@@ -401,6 +464,8 @@ function wirePresentation(p: Presentation) {
     ...(p.action_label !== undefined ? { action_label: p.action_label } : {}),
     ...(p.surface !== undefined ? { surface: p.surface } : {}),
     opened_documents: p.opened_documents ?? [],
+    ...(p.scrolled_documents !== undefined ? { scrolled_documents: p.scrolled_documents } : {}),
+    ...(p.scroll_required !== undefined ? { scroll_required: p.scroll_required } : {}),
   }
 }
 

@@ -96,6 +96,44 @@ Withdraw a consent:
 _, err := oc.Withdraw(ctx, openconsentry.WithdrawInput{Customer: userID, Document: "marketing"})
 ```
 
+### How the decision was asked for
+
+`RecordInput.Presentation` is stored with each event as evidence. Send it when your own screen recorded a purchase-button acceptance ([clickwrap](./clickwrap)), or to note which documents an explicit form had opened:
+
+```go
+var ds []openconsentry.Decision
+for _, d := range res.Pending {
+	if d.Category == openconsentry.CategoryContract || d.Category == openconsentry.CategoryNotice {
+		ds = append(ds, openconsentry.Accepting(d))
+	}
+}
+scrolled, required := []string{"terms"}, res.RequireScrollToEnd
+_, err := oc.Record(ctx, openconsentry.RecordInput{
+	Customer:       userID,
+	Gate:           "checkout",
+	Decisions:      ds,
+	IdempotencyKey: "order-" + orderID,
+	IP:             clientIP,
+	UserAgent:      r.UserAgent(),
+	Presentation: &openconsentry.Presentation{
+		Method:            openconsentry.PresentationClickwrap,
+		ActionLabel:       "Satın al",
+		Surface:           "checkout",
+		OpenedDocuments:   []string{"terms"},
+		ScrolledDocuments: &scrolled,
+		ScrollRequired:    &required,
+	},
+})
+if openconsentry.IsCode(err, "consent_requires_explicit") {
+	// a consent document needs its own explicit choice; nothing was recorded
+}
+```
+
+- `ActionLabel` is the button's words exactly as shown (at most 80 characters, required for clickwrap); `Surface` is at most 40 characters of `a-z`, `0-9`, `_` and `-`; `OpenedDocuments` must be among the request's documents and is sent as `[]` when nil.
+- `ScrolledDocuments` (the opened documents read to the end) and `ScrollRequired` (the rule your screen applied, usually the gate's `RequireScrollToEnd`) are optional pointers. Leave `ScrolledDocuments` nil when you do not track scrolling; a pointer to an empty slice means none was read to the end.
+- With `PresentationClickwrap` every decision must be an accept and every document a contract or notice; otherwise the answer is 422 `consent_requires_explicit`, with the keys in `Details["documents"]`.
+- The events in the receipt and in `CustomerEvents` carry `PresentationMethod`, `ActionLabel`, `Surface`, `DocumentOpened`, `DocumentScrolledToEnd`, `ScrollRequired` and `PresentationText`.
+
 ## Other calls
 
 ```go

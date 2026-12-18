@@ -64,7 +64,33 @@ _, err = oc.Record(ctx, openconsentry.RecordInput{Customer: userID, IdempotencyK
 
 A render is good for one decision for 24 hours. After `render_expired` or `render_used`, render again. Contracts take values only from a server render made for the customer, so pass `Customer`.
 
-API errors are `*openconsentry.Error`, with `Status`, `Code` and `Message`. Test them with `openconsentry.IsCode(err, "version_mismatch")`.
+### Presentation and clickwrap
+
+`RecordInput.Presentation` says how the decisions were asked for, and is stored with each event as evidence. A backend that records a clickwrap acceptance (the customer pressed "Buy" next to the linked terms) sends:
+
+```go
+scrolled, required := []string{"terms"}, true
+_, err = oc.Record(ctx, openconsentry.RecordInput{Customer: userID, Decisions: ds, IP: ip, UserAgent: ua,
+	Presentation: &openconsentry.Presentation{
+		Method:            openconsentry.PresentationClickwrap,
+		ActionLabel:       "Satın al", // the button's words, exactly as shown
+		Surface:           "checkout",
+		OpenedDocuments:   []string{"terms"},
+		ScrolledDocuments: &scrolled, // optional; nil when you do not track scrolling
+		ScrollRequired:    &required, // optional; the rule your screen applied
+	}})
+if openconsentry.IsCode(err, "consent_requires_explicit") {
+	// a consent document was in ds: ask for it with an explicit choice
+}
+```
+
+- `Method` is `PresentationExplicit` or `PresentationClickwrap`. Clickwrap needs `ActionLabel` (at most 80 characters), records acceptances only, and accepts only documents whose `Category` is `CategoryContract` or `CategoryNotice`; otherwise the answer is 422 `consent_requires_explicit` with the keys in `Details["documents"]`, and nothing is recorded.
+- `OpenedDocuments` is sent as `[]` when nil. `ScrolledDocuments` must be a subset of it; a pointer to an empty slice means none was read to the end.
+- Without a `Presentation`, nothing about it is stored.
+
+Documents carry `Category` and `PublicURL` (nil while the public link is off). A `GateResult` carries the workspace's `Theme` and the gate's `RequireScrollToEnd`. Events carry the presentation (`PresentationMethod`, `ActionLabel`, `Surface`, `DocumentOpened`, `DocumentScrolledToEnd`, `ScrollRequired`, `PresentationText`), the import source (`ImportSystem`, `ImportRef`, `ImportID`), the chain's hashes (`SubjectHash`, `IPHash`, `UAHash`, `MetadataHash`, `RenderedHash`, `ValuesHash`) and the erase times (`NetworkErasedAt`, `PersonalErasedAt`).
+
+API errors are `*openconsentry.Error`, with `Status`, `Code`, `Message` and `Details`. Test them with `openconsentry.IsCode(err, "version_mismatch")`.
 
 ## Timeouts
 
