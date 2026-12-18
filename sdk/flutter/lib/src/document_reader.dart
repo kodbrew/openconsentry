@@ -33,11 +33,9 @@ Future<void> openDocument(
   String? language,
   ConsentLabels labels = ConsentLabels.en,
   OpenConsentryTheme? theme,
-  @Deprecated('Use theme: OpenConsentryTheme.accent(color) instead.')
-  Color? accentColor,
 }) {
   final done = Completer<void>();
-  final code = codeTheme(context, theme, accentColor);
+  final code = codeTheme(context, theme);
   Navigator.of(context)
       .push(
         readerRoute(

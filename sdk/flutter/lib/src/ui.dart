@@ -27,21 +27,10 @@ class OcScope extends InheritedWidget {
 }
 
 /// The code-side theme of a widget: the app `Theme`'s [OpenConsentryTheme]
-/// extension, then the widget's own `theme`, then the deprecated
-/// `accentColor`, each set token winning over the one before.
-OpenConsentryTheme? codeTheme(
-  BuildContext context,
-  OpenConsentryTheme? param,
-  Color? accentColor,
-) {
+/// extension with the widget's own `theme` on top.
+OpenConsentryTheme? codeTheme(BuildContext context, OpenConsentryTheme? param) {
   final ext = Theme.of(context).extension<OpenConsentryTheme>();
-  var t = ext == null ? param : ext.merge(param);
-  if (accentColor != null) {
-    t = (t ?? const OpenConsentryTheme()).merge(
-      OpenConsentryTheme.accent(accentColor),
-    );
-  }
-  return t;
+  return ext == null ? param : ext.merge(param);
 }
 
 /// The type scale of the design. Every size scales with the text scaler.

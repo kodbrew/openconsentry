@@ -51,7 +51,6 @@ void main() {
     ConsentLabels labels = ConsentLabels.en,
     ThemeData? theme,
     OpenConsentryTheme? ocTheme,
-    Color? accent,
     List<Object>? errors,
   }) => tester.pumpWidget(
     MaterialApp(
@@ -67,8 +66,6 @@ void main() {
               language: language,
               labels: labels,
               theme: ocTheme,
-              // ignore: deprecated_member_use, deprecated_member_use_from_same_package
-              accentColor: accent,
             ).catchError((Object e) => errors?.add(e)),
             child: const Text('open'),
           ),
@@ -140,15 +137,6 @@ void main() {
     await settle(tester);
     expect(find.text('Kapat'), findsOneWidget);
     expect(find.text('SÜRÜM 2 · İNGİLİZCE'), findsOneWidget);
-    expect(pages.last, contains('--oc-accent-text:#2563EB'));
-  });
-
-  testWidgets('the deprecated accentColor still sets the accent', (
-    tester,
-  ) async {
-    await pumpApp(tester, makeClient(), accent: const Color(0xFF2563EB));
-    await tester.tap(find.text('open'));
-    await settle(tester);
     expect(pages.last, contains('--oc-accent-text:#2563EB'));
   });
 

@@ -144,7 +144,6 @@ Parameters:
 - **`onAllow`** and **`onError`**: callbacks. `onAllow` gets the receipt when decisions were just recorded.
 - **`metadata`**: stored with the decisions, for example `{'screen': 'signup'}`.
 - **`offerOptional`**: also offer optional documents when the gate already allows.
-- **`accentColor`**: deprecated; use `theme: OpenConsentryTheme.accent(color)`.
 
 ```dart
 ConsentGate(

@@ -35,18 +35,8 @@ class ConsentGate extends StatefulWidget {
     this.requireScrollToEnd,
     this.metadata,
     this.theme,
-    @Deprecated('Use theme: OpenConsentryTheme.accent(color) instead.')
-    this.accentColor,
     required this.child,
   });
-
-  /// #0E7A6D, the default accent in light mode.
-  @Deprecated('The accent is part of OpenConsentryTheme now.')
-  static const defaultAccentColor = Color(0xFF0E7A6D);
-
-  /// #3FB9A7, the default accent in dark mode.
-  @Deprecated('The accent is part of OpenConsentryTheme now.')
-  static const defaultAccentColorDark = Color(0xFF3FB9A7);
 
   /// The client, with a client token from your backend.
   final ConsentClient client;
@@ -87,10 +77,6 @@ class ConsentGate extends StatefulWidget {
   /// workspace's appearance, then from the defaults.
   final OpenConsentryTheme? theme;
 
-  /// The accent in both modes. Use [theme] instead.
-  @Deprecated('Use theme: OpenConsentryTheme.accent(color) instead.')
-  final Color? accentColor;
-
   /// Shown only after the server answers allow.
   final Widget child;
 
@@ -101,9 +87,6 @@ class ConsentGate extends StatefulWidget {
 class _ConsentGateState extends State<ConsentGate> {
   late final ConsentGateController _controller;
   Route<void>? _reader;
-
-  // ignore: deprecated_member_use_from_same_package
-  Color? get _accentColor => widget.accentColor;
 
   @override
   void initState() {
@@ -155,7 +138,7 @@ class _ConsentGateState extends State<ConsentGate> {
     final doc = _controller.openDocument;
     final open = _reader;
     if (doc != null && open == null) {
-      final code = codeTheme(context, widget.theme, _accentColor);
+      final code = codeTheme(context, widget.theme);
       final route = readerRoute(
         (context) => ListenableBuilder(
           listenable: _controller,
@@ -207,7 +190,7 @@ class _ConsentGateState extends State<ConsentGate> {
   @override
   Widget build(BuildContext context) {
     final labels = widget.labels;
-    final code = codeTheme(context, widget.theme, _accentColor);
+    final code = codeTheme(context, widget.theme);
     final brightness = Theme.of(context).brightness;
     return ListenableBuilder(
       listenable: _controller,
