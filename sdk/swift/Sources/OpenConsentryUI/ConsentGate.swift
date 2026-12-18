@@ -150,12 +150,7 @@ public enum ConsentGateDefaults {
     /// spinner with "Loading documents…".
     public struct LoadingView: View {
         let labels: ConsentLabels
-        @State private var showSkeleton: Bool
-
-        init(labels: ConsentLabels, skeletonAtOnce: Bool = false) {
-            self.labels = labels
-            _showSkeleton = State(initialValue: skeletonAtOnce)
-        }
+        @State private var showSkeleton = false
 
         @Environment(\.ocResolved) private var theme
 
@@ -213,7 +208,6 @@ struct GatePage<Main: View, Footer: View>: View {
     let footer: ((Bool) -> Footer)?
     let main: Main
     @Environment(\.ocResolved) private var theme
-    @Environment(\.ocStaticLayout) private var staticLayout
 
     init(labels: ConsentLabels, header: Bool, footer: ((Bool) -> Footer)?, @ViewBuilder main: () -> Main) {
         self.labels = labels
@@ -255,7 +249,7 @@ struct GatePage<Main: View, Footer: View>: View {
             if wide {
                 modal
             } else {
-                Scroller(isStatic: staticLayout) { content(wide: false) }
+                ScrollView { content(wide: false) }
                     .safeAreaInset(edge: .bottom, spacing: 0) { footerBar(wide: false) }
             }
         } else if wide {
@@ -286,7 +280,7 @@ struct GatePage<Main: View, Footer: View>: View {
 
     private var scrolling: some View {
         VStack(spacing: 0) {
-            Scroller(isStatic: staticLayout) { content(wide: true) }
+            ScrollView { content(wide: true) }
             footerBar(wide: true)
         }
     }
@@ -320,32 +314,6 @@ struct GatePage<Main: View, Footer: View>: View {
 extension GatePage where Footer == EmptyView {
     init(labels: ConsentLabels, header: Bool, @ViewBuilder main: () -> Main) {
         self.init(labels: labels, header: header, footer: nil, main: main)
-    }
-}
-
-/// A vertical ScrollView, or (for snapshot tests, where ImageRenderer draws no scroll view) a clipped stack.
-struct Scroller<C: View>: View {
-    let isStatic: Bool
-    @ViewBuilder let content: C
-
-    var body: some View {
-        if isStatic {
-            GeometryReader { _ in content }.clipped()
-        } else {
-            ScrollView { content }
-        }
-    }
-}
-
-private struct StaticLayoutKey: EnvironmentKey {
-    static let defaultValue = false
-}
-
-extension EnvironmentValues {
-    /// Snapshot tests lay pages out without scroll views.
-    var ocStaticLayout: Bool {
-        get { self[StaticLayoutKey.self] }
-        set { self[StaticLayoutKey.self] = newValue }
     }
 }
 

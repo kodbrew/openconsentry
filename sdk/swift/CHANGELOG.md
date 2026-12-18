@@ -17,6 +17,9 @@ Added:
 - `JSONValue` accessors: `stringValue`, `numberValue`, `boolValue`, `arrayValue` and `objectValue`.
 - Requests send `User-Agent: openconsentry-swift/<version>`.
 
+Removed:
+- The snapshot tests and their 24 PNGs: CI never compared them (they matched only on the macOS version they were recorded on), and `swift build` warned about the unhandled files. The test-only hooks they needed are gone from the library.
+
 Fixed:
 - A 401 is retried once with a new token, and that is the call's one retry: a call makes at most two requests (it could make four).
 - After a failed save, Continue sends the same idempotency key only while the whole request (decisions, presentation, metadata, language and gate) stays the same. Opening a document in between used to send the old key with a new presentation, which the server refuses (409 `idempotency_mismatch`). A new gate check starts with a new key.

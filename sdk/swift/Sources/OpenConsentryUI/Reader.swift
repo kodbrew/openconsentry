@@ -34,8 +34,6 @@ struct Reader: View {
     var gate: ReaderGateOptions?
     let onClose: () -> Void
     var onRetry: (() -> Void)?
-    /// Test hook: the reading progress to start from (0 to 1).
-    var initialProgress: Double = 0
     @Environment(\.ocResolved) private var theme
     @Environment(\.ocReaderModal) private var modal
     @ScaledMetric(relativeTo: .body) private var bodySize: CGFloat = 16
@@ -47,8 +45,6 @@ struct Reader: View {
         case .failed: return nil
         }
     }
-
-    private var shownProgress: Double { max(gate?.progress ?? 0, initialProgress) }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -114,7 +110,7 @@ struct Reader: View {
                 if gate != nil, case .loaded = content {
                     GeometryReader { g in
                         Rectangle().fill(theme.accentLine.color)
-                            .frame(width: g.size.width * shownProgress, height: 3)
+                            .frame(width: g.size.width * (gate?.progress ?? 0), height: 3)
                     }
                     .frame(height: 3)
                     .offset(y: -1)

@@ -41,13 +41,14 @@ private struct Vector: Decodable {
 final class ThemeTests: XCTestCase {
     private func vectors() throws -> [Vector] {
         // In this repository: sdk/swift/Tests/OpenConsentryTests/ThemeTests.swift -> sdk/theme-vectors.json.
-        // In the openconsentry-swift mirror, which has no sdk/ folder, a copy sits next to this file.
-        let here = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-        let copy = here.appendingPathComponent("theme-vectors.json")
+        // In the openconsentry-swift mirror, which has no sdk/ folder, a copy sits at the package root, outside
+        // every target (a file inside the test target would be an unhandled file).
+        let package = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let copy = package.appendingPathComponent("theme-vectors.json")
         let url = FileManager.default.fileExists(atPath: copy.path)
             ? copy
-            : here.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-                .appendingPathComponent("theme-vectors.json")
+            : package.deletingLastPathComponent().appendingPathComponent("theme-vectors.json")
         // Keys are snake_case, as on the wire; nothing else is read.
         return try JSONDecoder().decode([Vector].self, from: Data(contentsOf: url))
     }
