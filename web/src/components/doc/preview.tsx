@@ -55,6 +55,8 @@ export function CustomerPreview({
   const [clean, setClean] = useState<string | null>(fetching ? null : html)
   const [failed, setFailed] = useState(false)
   const [phError, setPhError] = useState<PhError | null>(null)
+  /** Each example as the server wrote it into the text. */
+  const [values, setValues] = useState<Record<string, string> | null>(null)
   const declKey = filled ? JSON.stringify(placeholders) : ''
 
   useEffect(() => {
@@ -70,18 +72,25 @@ export function CustomerPreview({
       // ever rendered: if that fails, the preview says so instead of showing
       // the raw draft.
       const req = filled
-        ? post<{ body_html: string }>(placeholderPreviewPath(api.slug), { language, title, body_html: html, placeholders })
-        : post<{ body_html: string }>(api.path('/preview'), { body_html: html })
+        ? post<{ body_html: string; values?: Record<string, string> }>(placeholderPreviewPath(api.slug), {
+            language,
+            title,
+            body_html: html,
+            placeholders,
+          })
+        : post<{ body_html: string; values?: Record<string, string> }>(api.path('/preview'), { body_html: html })
       req
         .then((r) => {
           if (!live) return
           setClean(r.body_html)
+          setValues(r.values ?? null)
           setFailed(false)
           setPhError(null)
         })
         .catch((e) => {
           if (!live) return
           setClean(null)
+          setValues(null)
           setFailed(true)
           setPhError(isPlaceholderError(e) ? (mapServerError(e, [])?.error ?? null) : null)
         })
@@ -126,7 +135,7 @@ export function CustomerPreview({
         </span>
       </div>
       <p className="text-[12.5px] text-muted">{frame === 'gate' ? t('doc.previewGateHint') : t('doc.previewPageHint')}</p>
-      {filled && <PreviewSamples declaration={placeholders} language={language} />}
+      {filled && !failed && <PreviewSamples declaration={placeholders} language={language} values={values} />}
 
       <div className="rounded-lg border border-dashed border-rule-strong bg-wash/50 px-3 py-8 sm:px-8">
         {frame === 'gate' ? (

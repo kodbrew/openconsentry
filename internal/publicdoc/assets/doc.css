@@ -318,8 +318,7 @@ h1 {
   border-radius: 4px;
   background: var(--code-bg);
   color: var(--heading);
-  font-family: var(--mono);
-  font-size: 0.86em;
+  font-size: 0.94em;
   white-space: nowrap;
 }
 

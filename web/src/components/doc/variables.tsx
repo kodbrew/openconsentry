@@ -8,9 +8,10 @@ import {
   CURRENCIES,
   emptyItem,
   mapServerError,
-  minorToAmount,
   missingLabels,
+  PH_LANGS,
   PH_TYPES,
+  phLabel,
   toDeclaration,
   toForm,
   usedNames,
@@ -20,6 +21,7 @@ import {
   type ItemForm,
   type PhError,
   type PhItem,
+  type PhLang,
   type PhType,
 } from '@/lib/placeholders'
 import { Button } from '@/components/ui/button'
@@ -230,7 +232,7 @@ export function VariablesSheet({
       return
     }
     setApplied(true)
-    onApply(toDeclaration(forms), forms.map((f) => f.name.trim()).filter((n) => !original.current.has(n)))
+    onApply(toDeclaration(forms, langs), forms.map((f) => f.name.trim()).filter((n) => !original.current.has(n)))
   }
   const noLabels = missingLabels(forms, langs)
   const failed = applied && !!saveError && !server ? { text: saveError instanceof Error ? saveError.message : String(saveError) } : undefined
@@ -285,6 +287,7 @@ export function VariablesSheet({
                   readOnly={readOnly}
                   locked={readOnly || (original.current.has(f.name) && used.length > 0)}
                   used={used}
+                  langs={langs}
                   onChange={(n) => update(f.id, n)}
                   onRemove={() => remove(f.id)}
                 />
@@ -338,6 +341,7 @@ export function ItemCard({
   readOnly,
   locked,
   used,
+  langs = PH_LANGS,
   onChange,
   onRemove,
 }: {
@@ -349,10 +353,15 @@ export function ItemCard({
   /** The name cannot change and the variable cannot be removed: the text uses it. */
   locked: boolean
   used: string[]
+  /** The workspace's languages: a label input for each one variables are written in. */
+  langs?: readonly string[]
   onChange: (f: ItemForm) => void
   onRemove: () => void
 }) {
   const { t, locale } = useI18n()
+  const labelLangs = langs.filter((l): l is PhLang => (PH_LANGS as string[]).includes(l))
+  // A label in a language the workspace no longer has: there is no input for it.
+  const strayLabel = Object.entries(errors).find(([k]) => k.startsWith('labels.') && !(labelLangs as string[]).includes(k.slice(7)))?.[1]
   const set = (p: Partial<ItemForm>) => onChange({ ...f, ...p })
   const bad = Object.keys(errors).length > 0
   const usedNote = used.length > 0 ? t('ph.usedIn', { langs: used.map((l) => languageName(l, locale)).join(', ') }) : t('ph.unused')
@@ -406,6 +415,40 @@ export function ItemCard({
             <SwitchRow label={t('ph.required')} hint={t('ph.requiredHint')} checked={f.required} disabled={readOnly} onChange={(required) => set({ required })} />
             <SwitchRow label={t('ph.personal')} hint={t('ph.personalHint')} checked={f.personal} disabled={readOnly} onChange={(personal) => set({ personal })} />
           </div>
+
+          {labelLangs.length > 0 && (
+            <div className="space-y-1.5">
+              <p className="text-[13px] font-medium">{t('ph.labels')}</p>
+              <div className="grid gap-3 sm:grid-cols-2">
+                {labelLangs.map((l) => {
+                  const err = errors[`labels.${l}`]
+                  return (
+                    <Field key={l} label={languageName(l, locale)} error={err && <FieldError error={err} />}>
+                      {(id) => (
+                        <Input
+                          id={id}
+                          lang={l}
+                          value={f.labels[l]}
+                          disabled={readOnly}
+                          aria-invalid={!!err || undefined}
+                          placeholder={f.name.trim() || undefined}
+                          autoComplete="off"
+                          onChange={(e) => set({ labels: { ...f.labels, [l]: e.target.value } })}
+                        />
+                      )}
+                    </Field>
+                  )
+                })}
+              </div>
+              {strayLabel ? (
+                <p className="text-[13px]">
+                  <FieldError error={strayLabel} />
+                </p>
+              ) : (
+                <p className="text-[12px] text-muted">{t('ph.labelsHint', { name: f.name.trim() || 'name' })}</p>
+              )}
+            </div>
+          )}
 
           {f.type === 'text' && (
             <Field label={t('ph.maxLength')} error={errors.max_length && <FieldError error={errors.max_length} />} className="max-w-48">
@@ -683,25 +726,21 @@ function ExampleField({ form: f, error, readOnly, onChange }: { form: ItemForm; 
 }
 
 /** An example value as the legend of the preview names it (the text itself is filled by the server). */
-function exampleShown(it: PhItem, lang: string): string | null {
-  const ex = it.example
-  if (ex === undefined || ex === null || ex === '') return null
-  if (it.type === 'money' && typeof ex === 'object') {
-    const m = ex as { minor: number; currency: string }
-    return `${minorToAmount(m.minor, m.currency)} ${m.currency}`
-  }
-  if (it.type === 'enum') {
-    const o = it.options?.find((x) => x.key === ex)
-    return o?.labels[lang as 'en' | 'tr'] ?? String(ex)
-  }
-  return String(ex)
-}
-
 /**
- * The legend of a preview filled in with example values: which variable got
- * which example, and that personal data is a sample, not anyone's.
+ * The example values a preview was filled in with, each exactly as the server
+ * wrote it into the text (values, from the preview route); personal ones are
+ * marked as samples. Nothing is formatted here.
  */
-export function PreviewSamples({ declaration, language }: { declaration: Declaration; language: string }) {
+export function PreviewSamples({
+  declaration,
+  language,
+  values,
+}: {
+  declaration: Declaration
+  language: string
+  /** The server's formatted values by name; null until the first preview answers. */
+  values: Record<string, string> | null
+}) {
   const { t } = useI18n()
   return (
     <div className="rounded-md border border-rule bg-sheet px-3 py-2.5 text-[12.5px]">
@@ -711,11 +750,16 @@ export function PreviewSamples({ declaration, language }: { declaration: Declara
       </p>
       <ul className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1">
         {declaration.items.map((it) => {
-          const shown = exampleShown(it, language)
+          const shown = values?.[it.name] || null
+          const label = phLabel(declaration, it.name, language)
           return (
             <li key={it.name} className="flex min-w-0 items-center gap-1.5">
-              <span className="font-mono text-muted">{it.name}</span>
-              <span className="truncate text-ink">{shown ?? <span className="text-muted italic">{t('ph.previewEmpty')}</span>}</span>
+              <span className={cn('text-muted', label === it.name && 'font-mono')} title={label === it.name ? undefined : it.name}>
+                {label}
+              </span>
+              <span className="truncate text-ink">
+                {values === null ? '…' : (shown ?? <span className="text-muted italic">{t('ph.previewEmpty')}</span>)}
+              </span>
               {it.personal && shown && <Badge tone="amber">{t('ph.sample')}</Badge>}
             </li>
           )

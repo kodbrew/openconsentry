@@ -257,7 +257,7 @@ func buildPage(in pageInput) pageData {
 		Effective: l.date(eff), EffectiveAt: eff.Format("2006-01-02 15:04") + " UTC", ISO: eff.Format(time.RFC3339),
 		IsCurrent:   in.shown.ID == in.versions[0].ID,
 		CurrentHref: href(0, keepLang),
-		Body:        template.HTML(placeholder.Labels(in.shown.Placeholders, in.content.BodyHTML)), // sanitized when saved; placeholders are [name] labels
+		Body:        template.HTML(placeholder.Labels(in.shown.Placeholders, in.content.BodyHTML, lang)), // sanitized when saved; placeholders are [label] labels
 		CSS:         assetPath("doc.css"), Icon: assetPath("mark.svg"),
 		SiteURL:  siteURL,
 		PrintURL: in.base + href(in.shown.Number, keepLang),

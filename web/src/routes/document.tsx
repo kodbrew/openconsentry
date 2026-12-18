@@ -536,21 +536,26 @@ function DraftView({
             readOnly={readOnly}
             onChange={(html) => model.setBody(lang, html)}
             onWords={setWords}
-            variables={{ items: model.placeholders?.items ?? [], onNew: readOnly ? undefined : (insert) => onVariables(true, insert) }}
+            variables={{ items: model.placeholders?.items ?? [], language: lang, onNew: readOnly ? undefined : (insert) => onVariables(true, insert) }}
             placeholder={t('doc.bodyPlaceholder')}
             stickyClassName="top-14 lg:top-[108px] rounded-t-lg"
             bodyClassName="px-5 pb-16 sm:px-12"
             toolbarEnd={canTranslate ? <TranslateMenu providers={mt.providers} def={def} lang={lang} flow={flow} /> : undefined}
             header={
               <div className="mx-auto max-w-[68ch] px-5 pt-8 pb-4 sm:box-content sm:px-12 sm:pt-10">
-                <input
+                {/* One line of text that wraps, so a long title stays inside the page on a phone. */}
+                <textarea
                   aria-label={t('doc.title')}
+                  rows={1}
                   value={c.title}
                   readOnly={readOnly}
-                  onChange={(e) => model.setTitle(lang, e.target.value)}
+                  onChange={(e) => model.setTitle(lang, e.target.value.replace(/[\r\n]+/g, ' '))}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') e.preventDefault()
+                  }}
                   placeholder={t('doc.titlePlaceholder')}
                   className={cn(
-                    'w-full bg-transparent font-serif text-[26px] leading-tight font-semibold text-ink outline-none placeholder:text-muted/60 sm:text-[30px]',
+                    'field-sizing-content block w-full resize-none overflow-hidden bg-transparent font-serif text-[24px] leading-tight font-semibold text-ink outline-none placeholder:text-muted/60 sm:text-[30px]',
                     model.state.kind === 'needsTitle' && model.state.language === lang && 'placeholder:text-rose/70',
                   )}
                 />
@@ -697,7 +702,7 @@ function ReadView({
             <div className="mx-auto max-w-[68ch]">
               <h2 className="mb-6 font-serif text-[26px] leading-tight font-semibold sm:text-[30px]">{c.title || t('doc.untitled')}</h2>
               {c.body_html ? (
-                <div className="legal" dangerouslySetInnerHTML={{ __html: labelTokens(c.body_html, q.data?.version.placeholders) }} />
+                <div className="legal" dangerouslySetInnerHTML={{ __html: labelTokens(c.body_html, q.data?.version.placeholders, c.language) }} />
               ) : (
                 <p className="text-muted">{t('doc.emptyBody')}</p>
               )}

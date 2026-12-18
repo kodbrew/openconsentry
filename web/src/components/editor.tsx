@@ -60,6 +60,8 @@ export function countWords(text: string) {
 /** The variables of the draft, for the toolbar's Insert variable menu and the chips. */
 export interface EditorVariables {
   items: PhItem[]
+  /** The language of the text: chips show the variable's label in it. */
+  language?: string
   /** Opens the form for a new variable; insert puts the new one at the cursor once it is declared. */
   onNew?: (insert: (name: string) => void) => void
 }
@@ -108,7 +110,7 @@ export function LegalEditor({
   onWordsRef.current = onWords
   const [initial] = useState(value)
   const [initialEditable] = useState(!readOnly)
-  const [declared] = useState<DeclaredNames>(() => ({ names: null, undeclaredHint: '' }))
+  const [declared] = useState<DeclaredNames>(() => ({ names: null, labels: new Map(), undeclaredHint: '' }))
   const [extensions] = useState(() => legalExtensions(declared))
 
   const editor = useEditor({
@@ -142,13 +144,20 @@ export function LegalEditor({
     editor?.setEditable(!readOnly, false)
   }, [editor, readOnly])
 
-  // Chips of names the declaration does not have are marked.
-  const names = variables ? variables.items.map((i) => i.name).join(' ') : null
+  // Chips show their label, and chips of names the declaration does not have
+  // are marked once something is declared: before that every chip is plain.
+  const lang = variables?.language ?? ''
+  const shown =
+    variables && variables.items.length > 0
+      ? JSON.stringify(variables.items.map((i) => [i.name, i.labels?.[lang as keyof NonNullable<PhItem['labels']>] ?? '']))
+      : null
   useEffect(() => {
-    declared.names = names === null ? null : new Set(names.split(' ').filter(Boolean))
+    const pairs: [string, string][] = shown === null ? [] : JSON.parse(shown)
+    declared.names = shown === null ? null : new Set(pairs.map(([n]) => n))
+    declared.labels = new Map(pairs.filter(([, l]) => l !== ''))
     declared.undeclaredHint = t('ph.chipUndeclared')
     if (editor && !editor.isDestroyed) refreshChips(editor)
-  }, [editor, names, declared, t])
+  }, [editor, shown, declared, t])
 
   const empty = useEditorState({ editor, selector: ({ editor: e }) => e?.isEmpty ?? true })
 
@@ -230,10 +239,12 @@ function Toolbar({ editor, end, className, variables }: { editor: Editor; end?: 
       <Tool label={t('editor.numbers')} active={s.ol} onClick={() => chain().toggleOrderedList().run()} icon={<ListOrdered />} />
       <TableTool editor={editor} inTable={s.table} />
       {variables && (
-        <>
-          <Sep />
+        // First and pinned to the left on a phone, so it is always in reach;
+        // at the end of the row on a wider screen.
+        <span className="sticky left-0 z-[1] order-first -ml-2 flex shrink-0 items-center border-r border-rule bg-sheet pr-1 pl-2 sm:static sm:order-none sm:ml-0 sm:border-r-0 sm:bg-transparent sm:p-0">
+          <Sep className="hidden sm:block" />
           <VariableTool editor={editor} variables={variables} />
-        </>
+        </span>
       )}
       {end && (
         <>
@@ -388,7 +399,7 @@ function VariableTool({ editor, variables }: { editor: Editor; variables: Editor
           </button>
         </MenuTrigger>
       </Tip>
-      <MenuContent align="start">
+      <MenuContent align="start" collisionPadding={16}>
         {variables.items.length === 0 && <p className="max-w-60 px-2 py-1.5 text-[12.5px] text-muted">{t('ph.insertNone')}</p>}
         {variables.items.map((it) => (
           <MenuItem key={it.name} onSelect={() => insertVariable(editor, it.name)}>
@@ -410,8 +421,8 @@ function VariableTool({ editor, variables }: { editor: Editor; variables: Editor
   )
 }
 
-function Sep() {
-  return <span className="mx-1 h-5 w-px shrink-0 bg-rule" />
+function Sep({ className }: { className?: string }) {
+  return <span className={cn('mx-1 h-5 w-px shrink-0 bg-rule', className)} />
 }
 
 const toolClass = (active?: boolean) =>

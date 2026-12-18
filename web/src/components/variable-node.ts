@@ -12,6 +12,8 @@ export const VARIABLE = 'ocVariable'
 /** The names the editor knows as declared; null shows every chip as plain. */
 export interface DeclaredNames {
   names: Set<string> | null
+  /** The label a chip shows instead of its name, by name. */
+  labels: Map<string, string>
   /** The tooltip of a chip whose name is not declared. */
   undeclaredHint: string
 }
@@ -78,12 +80,20 @@ export function refreshChips(editor: Editor) {
   editor.view.dispatch(editor.state.tr.setMeta(marksKey, true).setMeta('addToHistory', false))
 }
 
+/**
+ * The marks of each chip: undeclared ones, and the label a chip shows (as
+ * data-label, so a changed label redraws the chip through the node view's update).
+ */
 function chipMarks(doc: PMNode, declared: DeclaredNames): DecorationSet {
-  if (!declared.names) return DecorationSet.empty
+  if (!declared.names && declared.labels.size === 0) return DecorationSet.empty
   const decos: Decoration[] = []
   doc.descendants((node, pos) => {
-    if (node.type.name === VARIABLE && !declared.names!.has(node.attrs.name as string)) {
+    if (node.type.name !== VARIABLE) return
+    const name = node.attrs.name as string
+    if (declared.names && !declared.names.has(name)) {
       decos.push(Decoration.node(pos, pos + node.nodeSize, { class: 'oc-chip-undeclared', title: declared.undeclaredHint }))
+    } else if (declared.labels.has(name)) {
+      decos.push(Decoration.node(pos, pos + node.nodeSize, { 'data-label': declared.labels.get(name)!, title: `{{${name}}}` }))
     }
   })
   return DecorationSet.create(doc, decos)
@@ -132,8 +142,24 @@ export function variableNode(declared: DeclaredNames) {
         brace.className = 'oc-chip-brace'
         brace.setAttribute('aria-hidden', 'true')
         brace.textContent = '{ }'
-        dom.append(brace, document.createTextNode(node.attrs.name as string))
-        return { dom }
+        const text = document.createTextNode('')
+        dom.append(brace, text)
+        // A declared variable with a label in this language shows the label.
+        const draw = (n: PMNode) => {
+          const name = n.attrs.name as string
+          const label = declared.names?.has(name) ? declared.labels.get(name) : undefined
+          text.data = label ?? name
+          dom.classList.toggle('oc-chip-label', !!label)
+        }
+        draw(node)
+        return {
+          dom,
+          update: (n: PMNode) => {
+            if (n.type.name !== VARIABLE) return false
+            draw(n)
+            return true
+          },
+        }
       }
     },
 

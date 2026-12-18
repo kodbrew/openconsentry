@@ -9,18 +9,17 @@ import (
 const LabelClass = "oc-ph"
 
 // Labels shows the placeholders of a version's text without filling them:
-// every {{name}} becomes a visible label, <span class="oc-ph">[name]</span>,
+// every {{name}} becomes a visible label, <span class="oc-ph">[label]</span>,
 // so a reader who sees the template (the public page, the panel's version
-// view) never sees raw braces. It is not a fill: no value is read and the
-// declaration is only used to tell a version with placeholders from one
-// without.
+// view) never sees raw braces. The label is the placeholder's label in lang,
+// or its name when it has none. It is not a fill: no value is read.
 //
 // The body is the sanitized HTML of a version whose syntax was checked
 // (Check), so tokens are only in text nodes. The text is scanned once, left
 // to right, and the inserted labels are never scanned again. A version
 // without a declaration is returned unchanged: its braces are plain text.
 // Something between braces that is not a name is left as it is.
-func Labels(d *Declaration, bodyHTML string) string {
+func Labels(d *Declaration, bodyHTML, lang string) string {
 	if d.Empty() || !strings.Contains(bodyHTML, "{{") {
 		return bodyHTML
 	}
@@ -47,9 +46,20 @@ func Labels(d *Declaration, bodyHTML string) string {
 		}
 		b.WriteString(rest[:i])
 		b.WriteString(`<span class="` + LabelClass + `">[`)
-		b.WriteString(html.EscapeString(name))
+		b.WriteString(html.EscapeString(d.Label(name, lang)))
 		b.WriteString(`]</span>`)
 		rest = rest[i+2+end+2:]
 	}
 	return b.String()
+}
+
+// Label is how a reader is shown the placeholder called name in lang: its
+// label in lang, or else its name.
+func (d *Declaration) Label(name, lang string) string {
+	if it, ok := d.Item(name); ok {
+		if l := it.Labels[lang]; l != "" {
+			return l
+		}
+	}
+	return name
 }

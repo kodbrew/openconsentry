@@ -28,6 +28,8 @@ export interface PhItem {
   currencies?: string[]
   display?: 'standard' | 'long' | 'iso'
   options?: PhOption[]
+  /** What readers are shown for the variable, per language; [name] without one. */
+  labels?: Partial<Record<PhLang, string>>
 }
 
 export interface Declaration {
@@ -41,6 +43,8 @@ export const DEFAULT_MAX_LENGTH = 200
 export const MAX_MAX_LENGTH = 1000
 export const MAX_OPTIONS = 50
 export const MAX_LABEL = 200
+/** The longest label of a variable. */
+export const MAX_ITEM_LABEL = 60
 export const MAX_CURRENCIES = 20
 const MAX_INTEGER = 2 ** 53
 
@@ -65,14 +69,23 @@ export function usedNames(html: string): string[] {
   return out
 }
 
+/** How readers are shown a variable in lang: its label there, or its name. */
+export function phLabel(d: Declaration | null | undefined, name: string, lang: string): string {
+  const it = d?.items.find((i) => i.name === name)
+  return it?.labels?.[lang as PhLang] || name
+}
+
+const escapeHTML = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;')
+
 /**
- * Shows each {{name}} of a declared version as a [name] label, as the public
- * page does on the server. The text is a stored, checked version: tokens are
- * only in text nodes. One pass, left to right; nothing is filled in.
+ * Shows each {{name}} of a declared version as a [label] label (the name when
+ * the language has no label), as the public page does on the server. The text
+ * is a stored, checked version: tokens are only in text nodes. One pass, left
+ * to right; nothing is filled in.
  */
-export function labelTokens(html: string, d: Declaration | null | undefined): string {
+export function labelTokens(html: string, d: Declaration | null | undefined, lang: string): string {
   if (!hasPlaceholders(d)) return html
-  return html.replace(TOKEN_RE, (_, name: string) => `<span class="oc-ph">[${name}]</span>`)
+  return html.replace(TOKEN_RE, (_, name: string) => `<span class="oc-ph">[${escapeHTML(phLabel(d, name, lang))}]</span>`)
 }
 
 // ---- the form ----
@@ -89,6 +102,8 @@ export interface ItemForm {
   currencies: string[]
   display: 'long' | 'iso'
   options: { id: string; key: string; tr: string; en: string }[]
+  /** The label per language; '' is none. */
+  labels: Record<PhLang, string>
   /** The example: text, integer, money amount (149.90), date (YYYY-MM-DD) or option key. */
   example: string
   exampleCurrency: string
@@ -108,6 +123,7 @@ export function emptyItem(type: PhType = 'text'): ItemForm {
     currencies: ['TRY'],
     display: 'long',
     options: [{ id: nextId(), key: '', tr: '', en: '' }],
+    labels: { en: '', tr: '' },
     example: '',
     exampleCurrency: 'TRY',
   }
@@ -142,6 +158,7 @@ export function toForm(it: PhItem): ItemForm {
   }
   if (it.display === 'iso' || it.display === 'long') f.display = it.display
   if (it.options) f.options = it.options.map((o) => ({ id: nextId(), key: o.key, tr: o.labels.tr ?? '', en: o.labels.en ?? '' }))
+  f.labels = { en: it.labels?.en ?? '', tr: it.labels?.tr ?? '' }
   const ex = it.example
   if (ex !== undefined && ex !== null) {
     if (it.type === 'money' && typeof ex === 'object') {
@@ -155,9 +172,15 @@ export function toForm(it: PhItem): ItemForm {
   return f
 }
 
-/** The declaration item a form stands for. Call it on a form that passed validateItems. */
-export function fromForm(f: ItemForm): PhItem {
+/**
+ * The declaration item a form stands for. Call it on a form that passed
+ * validateItems. Labels are kept for langs only (the workspace's languages).
+ */
+export function fromForm(f: ItemForm, langs: readonly string[] = PH_LANGS): PhItem {
   const it: PhItem = { name: f.name.trim(), type: f.type, required: f.required, personal: f.personal }
+  const labels: PhItem['labels'] = {}
+  for (const l of PH_LANGS) if (langs.includes(l) && f.labels[l] !== '') labels[l] = f.labels[l]
+  if (Object.keys(labels).length > 0) it.labels = labels
   switch (f.type) {
     case 'text':
       it.max_length = Number(f.maxLength)
@@ -192,14 +215,17 @@ export function fromForm(f: ItemForm): PhItem {
   return it
 }
 
-export const toDeclaration = (forms: ItemForm[]): Declaration => ({ format_version: 1, items: forms.map(fromForm) })
+export const toDeclaration = (forms: ItemForm[], langs: readonly string[] = PH_LANGS): Declaration => ({
+  format_version: 1,
+  items: forms.map((f) => fromForm(f, langs)),
+})
 
 // ---- checks ----
 
 /** A message for a field: a key to translate, or the server's own words. */
 export type PhError = { key: MessageKey; vars?: Record<string, string | number> } | { text: string }
 
-/** Field names: name, type, max_length, currencies, options, options.N.key, options.N.labels, example. */
+/** Field names: name, type, max_length, currencies, options, options.N.key, options.N.labels, labels.LANG, example. */
 export type FieldErrors = Record<string, PhError>
 
 // Control characters (C0, DEL, C1, U+2028/9), format characters (Cf) and U+FFFD.
@@ -280,6 +306,11 @@ export function validateItems(forms: ItemForm[]): Record<string, FieldErrors> {
         break
       }
     }
+    for (const l of PH_LANGS) {
+      const label = f.labels[l]
+      if (label !== '' && (textProblem(label, MAX_ITEM_LABEL) || label.includes('{{') || label.includes('}}')))
+        add(f.id, `labels.${l}`, { key: 'ph.err.itemLabel', vars: { n: MAX_ITEM_LABEL } })
+    }
     const ex = exampleError(f)
     if (ex) add(f.id, 'example', ex)
   }
@@ -321,10 +352,15 @@ export const isPlaceholderError = (e: unknown): e is ApiError => e instanceof Ap
 
 const str = (v: unknown) => (typeof v === 'string' ? v : '')
 
-/** The form field a declaration error's details.field names: items[2].options[0].labels.tr -> options.0.labels. */
-export function formField(sub: string): string {
+/**
+ * The form field a declaration error's details.field names:
+ * items[2].options[0].labels.tr -> options.0.labels, items[1].labels.en -> labels.en.
+ */
+export function formField(sub: string, language?: string): string {
   const opt = /^options\[(\d+)\]\.(key|labels)/.exec(sub)
   if (opt) return `options.${opt[1]}.${opt[2]}`
+  const label = /^labels(?:\.([a-z]+))?$/.exec(sub)
+  if (label) return `labels.${label[1] ?? language ?? 'en'}`
   const base = sub.replace(/\[.*$/, '').replace(/\..*$/, '')
   return ['name', 'type', 'max_length', 'currencies', 'display', 'options', 'example'].includes(base) ? base : 'name'
 }
@@ -355,10 +391,14 @@ export function mapServerError(e: unknown, forms: ItemForm[]): PhServerError | n
       const field = str(d.field)
       const m = /^items\[(\d+)\](?:\.(.+))?$/.exec(field)
       if (!m) return { id: null, field: 'items', error: { text: e.message } }
-      const f = formField(m[2] ?? 'name')
+      const f = formField(m[2] ?? 'name', language)
       const msg: PhError = f.startsWith('options.')
         ? { key: f.endsWith('.key') ? 'ph.err.optionKey' : 'ph.err.label', vars: { n: MAX_LABEL } }
-        : { key: fieldMessage[f] ?? 'ph.err.name', vars: { n: f === 'max_length' ? MAX_MAX_LENGTH : MAX_OPTIONS, token } }
+        : f.startsWith('labels.')
+          ? m[2] === 'labels'
+            ? { key: 'ph.err.itemLabelLang', vars: { lang: language ?? '' } }
+            : { key: 'ph.err.itemLabel', vars: { n: MAX_ITEM_LABEL } }
+          : { key: fieldMessage[f] ?? 'ph.err.name', vars: { n: f === 'max_length' ? MAX_MAX_LENGTH : MAX_OPTIONS, token } }
       return { id: forms[Number(m[1])]?.id ?? byName(name), field: f, error: msg }
     }
     case 'placeholder_malformed':
