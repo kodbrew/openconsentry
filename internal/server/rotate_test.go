@@ -424,9 +424,9 @@ func TestMgmtRotationChainDepth(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	chain, more, err := m.st.MgmtTokenChain(ctx, m.st.Pool, cyc[0])
-	if err != nil || len(chain) != store.RotationDepth+1 || !more || !slices.Equal(chain, cyc[:4]) {
-		t.Errorf("chain of a cycle: %v %v %v", chain, more, err)
+	chain, stop, err := m.st.MgmtTokenChain(ctx, m.st.Pool, cyc[0])
+	if err != nil || len(chain) != store.RotationDepth+1 || stop != store.ChainTooLong || !slices.Equal(chain, cyc[:4]) {
+		t.Errorf("chain of a cycle: %v %v %v", chain, stop, err)
 	}
 	done := make(chan tresp, 1)
 	go func() { done <- tcall(m.env, secret, "GET", "/api/v1/workspaces/tokshop/settings", nil, nil) }()
@@ -441,6 +441,84 @@ func TestMgmtRotationChainDepth(t *testing.T) {
 	if r := tcall(m.env, secret, "POST", "/api/v1/workspaces", map[string]any{"slug": "cyc", "name": "Cycle"}, nil); r.status != 409 || r.code != "rotation_chain_too_long" {
 		t.Errorf("create into a cycle: %s", r)
 	}
+}
+
+// TestMgmtRotateInactiveSuccessor: access is borrowed only through active
+// successors. Once the token an old one was rotated to is revoked or has
+// expired, the old one reaches nothing through it, even within its own
+// overlap, and cannot create workspaces.
+func TestMgmtRotateInactiveSuccessor(t *testing.T) {
+	ctx := context.Background()
+	reaches := func(m *mgmtEnv, tok string) int {
+		t.Helper()
+		return tcall(m.env, tok, "GET", "/api/v1/workspaces/tokshop/settings", nil, nil).status
+	}
+	create := func(m *mgmtEnv, tok, slug string) tresp {
+		t.Helper()
+		return tcall(m.env, tok, "POST", "/api/v1/workspaces", map[string]any{"slug": slug, "name": slug}, nil)
+	}
+
+	t.Run("revoked", func(t *testing.T) {
+		m := newMgmtEnv(t, newEnv(t))
+		b := rotate(t, m.root, instRotate(m.instTok.ID), nil)
+		if reaches(m, m.inst) != 200 {
+			t.Fatal("A before B is revoked")
+		}
+		m.root.must("DELETE", "/api/v1/tokens/"+b.Token.ID.String(), nil, nil)
+		if st := reaches(m, m.inst); st != 404 {
+			t.Errorf("A after B was revoked: %d", st)
+		}
+		if got := slugsOf(t, m.env, m.inst); len(got) != 0 {
+			t.Errorf("A lists %v", got)
+		}
+		if r := create(m, m.inst, "after-revoke"); r.status != 409 || r.code != "rotation_successor_inactive" {
+			t.Errorf("A creates: %s", r)
+		}
+		// A itself is still valid: its own routes work.
+		if r := tcall(m.env, m.inst, "GET", "/api/v1/tokens/self", nil, nil); r.status != 200 {
+			t.Errorf("A self: %s", r)
+		}
+	})
+
+	t.Run("expired", func(t *testing.T) {
+		m := newMgmtEnv(t, newEnv(t))
+		b := rotate(t, m.root, instRotate(m.instTok.ID), nil)
+		if _, err := m.st.Pool.Exec(ctx, `UPDATE mgmt_tokens SET expires_at = now() - interval '1 second' WHERE id = $1`, b.Token.ID); err != nil {
+			t.Fatal(err)
+		}
+		if st := reaches(m, m.inst); st != 404 {
+			t.Errorf("A after B expired: %d", st)
+		}
+		if r := tcall(m.env, m.inst, "POST", "/api/v1/workspaces/tokshop/documents", map[string]any{"key": "x", "name": "x"}, nil); r.status != 404 {
+			t.Errorf("A writes after B expired: %s", r)
+		}
+		if r := create(m, m.inst, "after-expiry"); r.status != 409 || r.code != "rotation_successor_inactive" {
+			t.Errorf("A creates: %s", r)
+		}
+	})
+
+	t.Run("revoked in the middle", func(t *testing.T) {
+		m := newMgmtEnv(t, newEnv(t))
+		b := rotate(t, m.root, instRotate(m.instTok.ID), nil)
+		c := rotate(t, m.root, instRotate(b.Token.ID), nil)
+		if reaches(m, m.inst) != 200 || reaches(m, b.Secret) != 200 || reaches(m, c.Secret) != 200 {
+			t.Fatal("A, B and C before B is revoked")
+		}
+		m.root.must("DELETE", "/api/v1/tokens/"+b.Token.ID.String(), nil, nil)
+		if st := reaches(m, m.inst); st != 404 {
+			t.Errorf("A after B was revoked: %d", st)
+		}
+		if st := reaches(m, c.Secret); st != 200 {
+			t.Errorf("C after B was revoked: %d", st)
+		}
+		if r := create(m, m.inst, "via-revoked"); r.status != 409 || r.code != "rotation_successor_inactive" {
+			t.Errorf("A creates: %s", r)
+		}
+		chain, stop, err := m.st.MgmtTokenChain(ctx, m.st.Pool, m.instTok.ID)
+		if err != nil || len(chain) != 1 || stop != store.ChainInactive {
+			t.Errorf("chain: %v %v %v", chain, stop, err)
+		}
+	})
 }
 
 // TestMgmtRotateAuditedFromWorkspace: a workspace token's rotation is

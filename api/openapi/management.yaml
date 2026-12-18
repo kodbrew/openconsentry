@@ -382,8 +382,9 @@ paths:
         in one transaction. The workspaces the old token owns move to the new
         one. The old token keeps working until the end of the overlap (7 days
         by default, `0` ends it at once, an earlier expiry is kept) and, until
-        then, still reaches those workspaces; a workspace it creates meanwhile
-        belongs to the new token. Audited as `mgmt_token.rotated`.
+        then, still reaches those workspaces while the new token is active
+        (revoking or expiring the new token ends that); a workspace it creates
+        meanwhile belongs to the new token. Audited as `mgmt_token.rotated`.
 
         Closed to tokens (a token cannot create tokens, so it cannot rotate
         one). A rotated token cannot be rotated again: 409 already_rotated

@@ -80,12 +80,13 @@ In one transaction, a rotation:
 3. links the old token to the new one (`rotated_to`, `rotated_at`) and sets its `expires_at` to the end of the **overlap**: 7 days by default, at most 90 days (`72h`, `30d`, …; `0` ends it at once). An earlier expiry the old token already had is kept;
 4. writes the audit entry `mgmt_token.rotated` with the old and new token ids and prefixes, the overlap and how many workspaces moved.
 
-During the overlap the old token keeps working as before: an old instance token still reaches the workspaces it handed over, and a workspace it creates belongs to the new token, so nothing is left behind when the old token ends. After the overlap, or once you revoke the old token, it gets `401` and reaches nothing.
+During the overlap the old token keeps working as before: an old instance token still reaches the workspaces it handed over (as long as its successor is active, see below), and a workspace it creates belongs to the new token, so nothing is left behind when the old token ends. After the overlap, or once you revoke the old token, it gets `401` and reaches nothing.
 
 Rules:
 
 - Who may rotate is who may create that kind of token: instance administrators for instance tokens, workspace admins for workspace tokens (within their role's scopes, `403 scope_escalation`). A token cannot rotate any token, not even itself (`403 cookie_only`).
 - Only an active token can be rotated (`409 token_inactive` for a revoked or expired one), and only once (`409 already_rotated`, with `details.rotated_to`): rotate its successor instead.
+- Access is borrowed only through active successors. If the token an old one was rotated to is revoked or expires (say the new token leaked and you revoked it), the old token no longer reaches anything through it, even within its own overlap, and creating a workspace with it answers `409 rotation_successor_inactive`. The same holds further down a chain: with A → B → C, revoking B also cuts A off from C's workspaces. A successor rotated again with a shorter overlap therefore ends its predecessors' borrowed access when that overlap ends.
 - An old token reaches its successors' workspaces through at most three rotations. A token four or more rotations old reaches none of them, and creating a workspace with it answers `409 rotation_chain_too_long`.
 - Rotation routes are create routes: they take an `Idempotency-Key` and a replay answers `409 secret_not_replayable`. They count toward the limit of 20 keys and tokens an hour.
 
@@ -146,7 +147,7 @@ The shape is the same as everywhere: `{"error": {"code", "message", "details"}}`
 | 404 | `not_found` | Also for a workspace the token cannot reach |
 | 409 | `workspace_archived` | A write to an archived workspace |
 | 409 | `already_rotated`, `token_inactive` | Rotating a token that was already rotated, or is revoked or expired |
-| 409 | `rotation_chain_too_long` | A workspace created by a token more than three rotations old |
+| 409 | `rotation_chain_too_long`, `rotation_successor_inactive` | A workspace created by a token more than three rotations old, or one whose successor is revoked or expired |
 | 409 | `idempotency_mismatch`, `idempotency_result_unknown`, `secret_not_replayable` | See below |
 | 413 | `body_too_large` | See limits |
 | 429 | `rate_limited` | With `Retry-After` |

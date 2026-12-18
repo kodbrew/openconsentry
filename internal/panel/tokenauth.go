@@ -170,7 +170,8 @@ func tokenLogID(id uuid.UUID) string { return "mt_" + id.String() }
 // tokenReaches reports whether t may act in ws: a workspace token in its own
 // workspace, an instance token in the workspaces it owns. A rotated instance
 // token, until it expires, also reaches the workspaces of the tokens its
-// rotated_to links lead to (at most store.RotationDepth links).
+// rotated_to links lead to: at most store.RotationDepth links, and only
+// through successors that are still active.
 func (s *Server) tokenReaches(r *http.Request, t store.MgmtToken, ws store.Workspace) (bool, error) {
 	if t.WorkspaceID != nil {
 		return *t.WorkspaceID == ws.ID, nil
@@ -186,7 +187,7 @@ func (s *Server) tokenReaches(r *http.Request, t store.MgmtToken, ws store.Works
 	return slices.Contains(chain, *by), nil
 }
 
-// tokenChain is t and the tokens it was rotated to, as far as
+// tokenChain is t and the active tokens it was rotated to, as far as
 // store.RotationDepth links. A token that was never rotated costs no query.
 func (s *Server) tokenChain(r *http.Request, t store.MgmtToken) ([]uuid.UUID, error) {
 	if t.RotatedTo == nil {

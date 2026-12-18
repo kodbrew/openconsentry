@@ -19,7 +19,9 @@ import (
 // does, reaches those workspaces through its rotated_to link. A rotated
 // token cannot be rotated again and the new token is always a fresh one, so
 // the links form chains without cycles. Only RotationDepth links are ever
-// followed, so a long rotation history costs every request the same.
+// followed, and only to successors that are still active, so a long rotation
+// history costs every request the same and revoking a successor also ends
+// the access borrowed through it.
 
 // RotationDepth is how many rotated_to links are followed from a token.
 const RotationDepth = 3
@@ -60,50 +62,87 @@ func ParseRotationOverlap(v string) (time.Duration, error) {
 	return d, nil
 }
 
+// ChainStop tells why a rotation chain ends where it does.
+type ChainStop int
+
+const (
+	// ChainEnd: the last token was not rotated; it owns the workspaces.
+	ChainEnd ChainStop = iota
+	// ChainInactive: the last token was rotated to a token that is revoked
+	// or expired. Nothing is reached through an inactive successor.
+	ChainInactive
+	// ChainTooLong: the chain goes on beyond RotationDepth links.
+	ChainTooLong
+)
+
+// activeAt is the SQL test that token alias a is neither revoked nor
+// expired at $2.
+func activeAt(a string) string {
+	return a + ".revoked_at IS NULL AND (" + a + ".expires_at IS NULL OR " + a + ".expires_at > $2)"
+}
+
 // MgmtTokenChain returns id followed by the tokens its rotated_to links
-// reach, at most RotationDepth links, and whether the chain goes on beyond
-// them. It is one query of a fixed number of primary key lookups.
-func (s *Store) MgmtTokenChain(ctx context.Context, q Q, id uuid.UUID) ([]uuid.UUID, bool, error) {
-	var hops [RotationDepth + 1]*uuid.UUID
-	err := q.QueryRow(ctx, `SELECT t0.rotated_to, t1.rotated_to, t2.rotated_to, t3.rotated_to
+// reach, and why the chain stops there. A link is followed only to an active
+// successor (not revoked, not expired), and at most RotationDepth links. It
+// is one query of a fixed number of primary key lookups, so a long history
+// or even a cycle written by hand costs the same.
+func (s *Store) MgmtTokenChain(ctx context.Context, q Q, id uuid.UUID) ([]uuid.UUID, ChainStop, error) {
+	var next [RotationDepth + 1]*uuid.UUID   // rotated_to of t0..t3
+	var active [RotationDepth + 1]*uuid.UUID // the active successor t1..t4
+	err := q.QueryRow(ctx, `SELECT t0.rotated_to, t1.id, t1.rotated_to, t2.id, t2.rotated_to, t3.id, t3.rotated_to, t4.id
 		FROM mgmt_tokens t0
-		LEFT JOIN mgmt_tokens t1 ON t1.id = t0.rotated_to
-		LEFT JOIN mgmt_tokens t2 ON t2.id = t1.rotated_to
-		LEFT JOIN mgmt_tokens t3 ON t3.id = t2.rotated_to
-		WHERE t0.id = $1`, id).Scan(&hops[0], &hops[1], &hops[2], &hops[3])
+		LEFT JOIN mgmt_tokens t1 ON t1.id = t0.rotated_to AND `+activeAt("t1")+`
+		LEFT JOIN mgmt_tokens t2 ON t2.id = t1.rotated_to AND `+activeAt("t2")+`
+		LEFT JOIN mgmt_tokens t3 ON t3.id = t2.rotated_to AND `+activeAt("t3")+`
+		LEFT JOIN mgmt_tokens t4 ON t4.id = t3.rotated_to AND `+activeAt("t4")+`
+		WHERE t0.id = $1`, id, s.Now()).
+		Scan(&next[0], &active[0], &next[1], &active[1], &next[2], &active[2], &next[3], &active[3])
 	if err != nil {
-		return nil, false, notFound(err, "token")
+		return nil, ChainEnd, notFound(err, "token")
 	}
 	chain := []uuid.UUID{id}
-	for _, h := range hops[:RotationDepth] {
-		if h == nil {
-			return chain, false, nil
+	for i := 0; i <= RotationDepth; i++ {
+		switch {
+		case next[i] == nil:
+			return chain, ChainEnd, nil
+		case active[i] == nil:
+			return chain, ChainInactive, nil
+		case i == RotationDepth:
+			return chain, ChainTooLong, nil
 		}
-		chain = append(chain, *h)
+		chain = append(chain, *active[i])
 	}
-	return chain, hops[RotationDepth] != nil, nil
+	return chain, ChainTooLong, nil // not reached
 }
 
 // workspaceOwner is the token that owns a workspace an instance token
-// creates: the token itself, or the end of its rotation chain while it is in
-// its overlap, so no workspace is left to a token on its way out. The end is
-// share-locked, so a rotation of it waits for the creating transaction and
-// then moves the new workspace along with the others.
+// creates: the token itself, or the end of its active rotation chain while
+// it is in its overlap, so no workspace is left to a token on its way out.
+// The end is share-locked, so a rotation or revocation of it waits for the
+// creating transaction, and a rotation then moves the new workspace along
+// with the others.
 func (s *Store) workspaceOwner(ctx context.Context, q Q, tokenID uuid.UUID) (uuid.UUID, error) {
 	for range 3 {
-		chain, more, err := s.MgmtTokenChain(ctx, q, tokenID)
+		chain, stop, err := s.MgmtTokenChain(ctx, q, tokenID)
 		if err != nil {
 			return uuid.Nil, err
 		}
-		if more {
+		switch stop {
+		case ChainTooLong:
 			return uuid.Nil, errChainTooLong()
+		case ChainInactive:
+			return uuid.Nil, errSuccessorInactive()
 		}
 		end := chain[len(chain)-1]
-		var next *uuid.UUID
-		if err := q.QueryRow(ctx, `SELECT rotated_to FROM mgmt_tokens WHERE id = $1 FOR SHARE`, end).Scan(&next); err != nil {
+		var cur MgmtToken
+		if err := q.QueryRow(ctx, `SELECT rotated_to, revoked_at, expires_at FROM mgmt_tokens WHERE id = $1 FOR SHARE`, end).
+			Scan(&cur.RotatedTo, &cur.RevokedAt, &cur.ExpiresAt); err != nil {
 			return uuid.Nil, err
 		}
-		if next == nil {
+		if end != tokenID && (cur.RevokedAt != nil || cur.Expired(s.Now())) {
+			return uuid.Nil, errSuccessorInactive()
+		}
+		if cur.RotatedTo == nil {
 			return end, nil
 		}
 		// The end was rotated while we looked; follow the new link.
@@ -114,6 +153,11 @@ func (s *Store) workspaceOwner(ctx context.Context, q Q, tokenID uuid.UUID) (uui
 func errChainTooLong() error {
 	return apperr.Conflict("rotation_chain_too_long",
 		"this token was replaced more than %d rotations ago; use its current successor", RotationDepth)
+}
+
+func errSuccessorInactive() error {
+	return apperr.Conflict("rotation_successor_inactive",
+		"the token that replaced this one is revoked or expired, so this token cannot create workspaces")
 }
 
 // RotateMgmtToken is what rotating a token needs.
