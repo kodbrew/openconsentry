@@ -15,7 +15,14 @@ Android 7.0 (API 24) or newer, Jetpack Compose. It brings the [Kotlin client](..
 
 ## 1. Get a token from your backend
 
-An app must never contain a secret key. Your backend issues a client token for the signed-in user and returns it to the app. In Kotlin that is `createClientToken`, see [Kotlin and Java services](./kotlin#issue-client-tokens-for-apps); the Express version is:
+An app must never contain a secret key (`oc_live_…` or `oc_test_…`): it can do everything in your workspace, and anyone can pull it out of an app file. Your own backend, which already knows who is signed in, issues a short-lived client token (`oc_ct_…`) for that user instead.
+
+1. The app calls your backend's `/consent-token`, with the login it already uses for your other API calls (a session cookie or your own bearer token). This is not an OpenConsentry login.
+2. Your backend checks that login, then calls OpenConsentry `POST /v1/client-tokens` with `{ "customer": "<user id>" }` and the secret key.
+3. OpenConsentry returns the token, and your backend passes it to the app.
+4. The app calls OpenConsentry with the token. It works for that one customer, for 15 minutes.
+
+In Kotlin that is `createClientToken`, see [Kotlin and Java services](./kotlin#issue-client-tokens-for-apps); the Express version is:
 
 ```ts
 app.post('/consent-token', requireLogin, async (req, res) => {
@@ -24,7 +31,7 @@ app.post('/consent-token', requireLogin, async (req, res) => {
 })
 ```
 
-The token names one customer and lasts 15 minutes by default (`OC_CLIENT_TOKEN_TTL`). Mobile apps send no browser origin, so the workspace's allowed origins do not limit them: **the token is the limit**. Issue one only for a user who is signed in, and take the customer from your session.
+The token names one customer and lasts 15 minutes by default (`OC_CLIENT_TOKEN_TTL`). Mobile apps send no browser origin, so the workspace's allowed origins do not limit them: **the token is the limit**. Issue one only for a user who is signed in, and take the customer from your backend's own sign-in, never from the request.
 
 ## 2. Create the client
 
@@ -32,7 +39,9 @@ The token names one customer and lasts 15 minutes by default (`OC_CLIENT_TOKEN_T
 import com.kodbrew.openconsentry.ConsentClient
 
 val client = ConsentClient("https://consent.example.com") {
-    api.consentToken() // a suspend call to your backend's /consent-token
+    // yourBackend is your app's existing login and API client, not part of OpenConsentry.
+    // This suspend call does POST /consent-token with that login and returns the "token" field.
+    yourBackend.consentToken()
 }
 ```
 
