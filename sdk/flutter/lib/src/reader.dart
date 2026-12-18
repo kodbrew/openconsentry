@@ -101,9 +101,17 @@ typedef ReaderViewBuilder = Widget Function(
   ValueChanged<double> onProgress,
 );
 
-/// The reader's text view. Tests replace it, since a web view needs a device.
-ReaderViewBuilder readerViewBuilder = (context, html, onEnd, onProgress) =>
-    ReaderWebView(html: html, onEnd: onEnd, onProgress: onProgress);
+/// The reader's text view in a web view.
+Widget webReaderView(
+  BuildContext context,
+  String html,
+  VoidCallback onEnd,
+  ValueChanged<double> onProgress,
+) => ReaderWebView(html: html, onEnd: onEnd, onProgress: onProgress);
+
+/// The reader's text view. Tests swap it, since a web view needs a device,
+/// and set it back to [webReaderView] afterwards.
+ReaderViewBuilder readerViewBuilder = webReaderView;
 
 /// Reads a message of the page's script: `end`, or `p:NN`.
 @visibleForTesting

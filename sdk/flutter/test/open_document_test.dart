@@ -14,6 +14,7 @@ void main() {
   late List<String> pages;
   late FutureOr<http.Response> Function(http.Request) answer;
 
+  tearDown(() => readerViewBuilder = webReaderView);
   setUp(() {
     requests = [];
     pages = [];

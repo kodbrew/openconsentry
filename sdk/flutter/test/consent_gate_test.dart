@@ -38,6 +38,7 @@ class Server {
 
 void main() {
   late Server server;
+  tearDown(() => readerViewBuilder = webReaderView);
   setUp(() {
     server = Server();
     // A web view needs a device; this stand-in reaches the end on a tap.
