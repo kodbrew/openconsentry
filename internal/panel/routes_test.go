@@ -74,10 +74,12 @@ var newRoutes = []string{
 	"GET /api/v1/tokens",
 	"POST /api/v1/tokens",
 	"DELETE /api/v1/tokens/{id}",
+	"POST /api/v1/tokens/{id}/rotate",
 	"GET /api/v1/tokens/self",
 	"GET /api/v1/workspaces/{ws}/tokens",
 	"POST /api/v1/workspaces/{ws}/tokens",
 	"DELETE /api/v1/workspaces/{ws}/tokens/{id}",
+	"POST /api/v1/workspaces/{ws}/tokens/{id}/rotate",
 }
 
 func TestRouteTableKeepsLegacyRoutesAndRoles(t *testing.T) {
@@ -136,7 +138,7 @@ func TestRouteTablePaths(t *testing.T) {
 
 // cookieOnlyRoutes are closed to management tokens (403 cookie_only): users
 // and members (people's personal data), password links, customer data, and
-// token creation.
+// token creation and rotation.
 var cookieOnlyRoutes = []string{
 	"GET /api/v1/users",
 	"POST /api/v1/users",
@@ -144,6 +146,7 @@ var cookieOnlyRoutes = []string{
 	"POST /api/v1/users/{id}/password-link",
 	"GET /api/v1/tokens",
 	"POST /api/v1/tokens",
+	"POST /api/v1/tokens/{id}/rotate",
 	"GET /api/v1/workspaces/{ws}/customers",
 	"GET /api/v1/workspaces/{ws}/customers/{id}",
 	"GET /api/v1/workspaces/{ws}/customers/{id}/export",
@@ -152,6 +155,7 @@ var cookieOnlyRoutes = []string{
 	"GET /api/v1/workspaces/{ws}/events/{id}",
 	"GET /api/v1/workspaces/{ws}/tokens",
 	"POST /api/v1/workspaces/{ws}/tokens",
+	"POST /api/v1/workspaces/{ws}/tokens/{id}/rotate",
 	"GET /api/v1/workspaces/{ws}/members",
 	"POST /api/v1/workspaces/{ws}/members",
 	"PATCH /api/v1/workspaces/{ws}/members/{user}",
@@ -165,10 +169,12 @@ var cookieOnlyRoutes = []string{
 var createRoutes = []string{
 	"POST /api/v1/workspaces",
 	"POST /api/v1/tokens *",
+	"POST /api/v1/tokens/{id}/rotate *",
 	"POST /api/v1/workspaces/{ws}/documents",
 	"POST /api/v1/workspaces/{ws}/gates",
 	"POST /api/v1/workspaces/{ws}/keys *",
 	"POST /api/v1/workspaces/{ws}/tokens *",
+	"POST /api/v1/workspaces/{ws}/tokens/{id}/rotate *",
 }
 
 // TestRouteScopes checks the token side of the table: which routes are closed

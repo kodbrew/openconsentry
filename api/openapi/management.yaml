@@ -46,7 +46,7 @@ tags:
   - name: Users
     description: Instance administration of panel accounts. Closed to tokens.
   - name: Tokens
-    description: Management tokens. Created in the panel or with the server's command line; a token cannot create tokens.
+    description: Management tokens. Created and rotated in the panel or with the server's command line; a token cannot create or rotate tokens.
   - name: Settings
     description: A workspace's overview, settings and appearance.
   - name: Documents
@@ -371,6 +371,45 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+
+  /api/v1/tokens/{id}/rotate:
+    post:
+      operationId: rotateInstanceToken
+      summary: Rotate an instance token
+      description: |
+        Replaces an active instance token with a new one with the same scopes,
+        in one transaction. The workspaces the old token owns move to the new
+        one. The old token keeps working until the end of the overlap (7 days
+        by default, `0` ends it at once, an earlier expiry is kept) and, until
+        then, still reaches those workspaces while the new token is active
+        (revoking or expiring the new token ends that); a workspace it creates
+        meanwhile belongs to the new token. Audited as `mgmt_token.rotated`.
+
+        Closed to tokens (a token cannot create tokens, so it cannot rotate
+        one). A rotated token cannot be rotated again: 409 already_rotated
+        (rotate its successor). A revoked or expired token: 409 token_inactive.
+        The answer holds the new token under `secret`, once; a replay with the
+        same Idempotency-Key answers 409 secret_not_replayable.
+      tags: [Tokens]
+      security: [{cookieSession: []}]
+      x-oc-scope: cookie_only
+      x-oc-min-role: superadmin
+      parameters:
+        - $ref: '#/components/parameters/ID'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/TokenRotateInput'}
+      responses:
+        '201': {$ref: '#/components/responses/TokenRotated'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
         '429': {$ref: '#/components/responses/RateLimited'}
 
   /api/v1/tokens/self:
@@ -1550,6 +1589,43 @@ paths:
         '409': {$ref: '#/components/responses/Conflict'}
         '429': {$ref: '#/components/responses/RateLimited'}
 
+  /api/v1/workspaces/{ws}/tokens/{id}/rotate:
+    post:
+      operationId: rotateWorkspaceToken
+      summary: Rotate a workspace token
+      description: |
+        Replaces an active token of the workspace with a new one with the same
+        scopes; the old one keeps working until the end of the overlap (7 days
+        by default, `0` ends it at once, an earlier expiry is kept). A
+        workspace admin rotates tokens within the scopes of their role (403
+        scope_escalation). Audited as `mgmt_token.rotated`.
+
+        Closed to tokens. A rotated token cannot be rotated again: 409
+        already_rotated. A revoked or expired token: 409 token_inactive. The
+        answer holds the new token under `secret`, once; a replay with the
+        same Idempotency-Key answers 409 secret_not_replayable.
+      tags: [Tokens]
+      security: [{cookieSession: []}]
+      x-oc-scope: cookie_only
+      x-oc-min-role: admin
+      parameters:
+        - $ref: '#/components/parameters/Workspace'
+        - $ref: '#/components/parameters/ID'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/TokenRotateInput'}
+      responses:
+        '201': {$ref: '#/components/responses/TokenRotated'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+
   # ---- members (closed to tokens) ----
 
   /api/v1/workspaces/{ws}/members:
@@ -1820,6 +1896,27 @@ components:
                 type: string
                 description: The token, shown once.
                 examples: [oc_mgmt_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx]
+    TokenRotated:
+      description: The new token and its secret, and the old token after the rotation.
+      headers:
+        Idempotent-Replayed: {$ref: '#/components/headers/IdempotentReplayed'}
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [token, secret, rotated_from, workspaces_moved]
+            properties:
+              token: {$ref: '#/components/schemas/MgmtToken'}
+              secret:
+                type: string
+                description: The new token, shown once.
+                examples: [oc_mgmt_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx]
+              rotated_from:
+                $ref: '#/components/schemas/MgmtToken'
+                description: The old token, with `rotated_to` set and `expires_at` at the end of the overlap.
+              workspaces_moved:
+                type: integer
+                description: How many workspaces moved from the old token to the new one (always 0 for a workspace token).
     VersionWithContents:
       description: The version and its text in each language.
       content:
@@ -2050,7 +2147,8 @@ components:
         A management token, never its secret. Answers to tokens leave out
         people's ids and emails (`created_by_user`, `created_by_email`,
         `revoked_by_user`).
-      required: [id, workspace_id, name, prefix, scopes, created_via, created_at, expires_at, last_used_at, revoked_at]
+      required: [id, workspace_id, name, prefix, scopes, created_via, created_at, expires_at, last_used_at, revoked_at,
+        rotated_to, rotated_at, rotated_to_name]
       properties:
         id: {type: string, format: uuid}
         workspace_id:
@@ -2071,6 +2169,14 @@ components:
         revoked_at: {type: [string, 'null'], format: date-time}
         revoked_by_user: {type: [string, 'null'], format: uuid}
         revoked_by_token: {type: [string, 'null'], format: uuid}
+        rotated_to:
+          type: [string, 'null']
+          format: uuid
+          description: The token that replaced this one by a rotation. This one works until `expires_at`.
+        rotated_at: {type: [string, 'null'], format: date-time}
+        rotated_to_name:
+          type: [string, 'null']
+          description: The name of the `rotated_to` token.
 
     TokenInput:
       type: object
@@ -2085,6 +2191,29 @@ components:
           type: [string, 'null']
           format: date-time
           description: Optional; there is no default expiry.
+
+    TokenRotateInput:
+      type: object
+      additionalProperties: false
+      properties:
+        overlap:
+          type: string
+          description: |
+            How long the old token keeps working: days (`7d`), or hours,
+            minutes and seconds (`72h`, `90m`). `0` ends it at once. Default
+            `7d`, at most `90d`. An earlier expiry of the old token is kept.
+          examples: ['7d', '72h', '0']
+        name:
+          type: string
+          description: Name of the new token; `<old name> (rotated)` by default.
+        expires_at:
+          type: [string, 'null']
+          format: date-time
+          description: |
+            Expiry of the new token. Optional: by default the new token keeps
+            the old token's lifetime (the time between its creation and its
+            original expiry, counted from now), or has no expiry when the old
+            token had none.
 
     Document:
       type: object

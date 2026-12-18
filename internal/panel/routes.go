@@ -136,6 +136,7 @@ func (s *Server) managementRoutes() []Route {
 		noAlias(inst(get, "/tokens", cookie, s.listInstanceTokens)),
 		secret(noAlias(inst(post, "/tokens", cookie, s.createInstanceToken))),
 		noAlias(inst(del, "/tokens/{id}", ScopeSelf, s.revokeInstanceToken)),
+		secret(noAlias(inst(post, "/tokens/{id}/rotate", cookie, s.rotateInstanceToken))),
 		{Method: get, Path: "/tokens/self", Scope: ScopeAnyToken, Auth: AuthToken, h: s.tokenSelf},
 
 		ws(get, "viewer", "/overview", read, s.overview),
@@ -180,6 +181,7 @@ func (s *Server) managementRoutes() []Route {
 		noAlias(ws(get, "admin", "/tokens", cookie, s.listWorkspaceTokens)),
 		secret(noAlias(ws(post, "admin", "/tokens", cookie, s.createWorkspaceToken))),
 		noAlias(ws(del, "admin", "/tokens/{id}", ScopeSelf, s.revokeWorkspaceToken)),
+		secret(noAlias(ws(post, "admin", "/tokens/{id}/rotate", cookie, s.rotateWorkspaceToken))),
 		ws(get, "viewer", "/members", cookie, s.listMembers),
 		ws(post, "admin", "/members", cookie, s.addMember),
 		ws(patch, "admin", "/members/{user}", cookie, s.updateMember),

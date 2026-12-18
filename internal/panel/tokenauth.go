@@ -5,6 +5,7 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -167,16 +168,33 @@ func (s *Server) authToken(w http.ResponseWriter, r *http.Request) (store.MgmtTo
 func tokenLogID(id uuid.UUID) string { return "mt_" + id.String() }
 
 // tokenReaches reports whether t may act in ws: a workspace token in its own
-// workspace, an instance token in the workspaces it created.
+// workspace, an instance token in the workspaces it owns. A rotated instance
+// token, until it expires, also reaches the workspaces of the tokens its
+// rotated_to links lead to: at most store.RotationDepth links, and only
+// through successors that are still active.
 func (s *Server) tokenReaches(r *http.Request, t store.MgmtToken, ws store.Workspace) (bool, error) {
 	if t.WorkspaceID != nil {
 		return *t.WorkspaceID == ws.ID, nil
 	}
 	by, err := s.Store.WorkspaceCreator(r.Context(), s.Store.Pool, ws.ID)
+	if err != nil || by == nil {
+		return false, err
+	}
+	chain, err := s.tokenChain(r, t)
 	if err != nil {
 		return false, err
 	}
-	return by != nil && *by == t.ID, nil
+	return slices.Contains(chain, *by), nil
+}
+
+// tokenChain is t and the active tokens it was rotated to, as far as
+// store.RotationDepth links. A token that was never rotated costs no query.
+func (s *Server) tokenChain(r *http.Request, t store.MgmtToken) ([]uuid.UUID, error) {
+	if t.RotatedTo == nil {
+		return []uuid.UUID{t.ID}, nil
+	}
+	chain, _, err := s.Store.MgmtTokenChain(r.Context(), s.Store.Pool, t.ID)
+	return chain, err
 }
 
 // tokenGuard is the management token path of a route.
@@ -286,7 +304,8 @@ func actorKey(r *http.Request) uuid.UUID {
 
 // recheckToken re-reads the request's token under a share lock: a revocation
 // or expiry committed since the request arrived refuses it, and a revocation
-// that comes later waits for this transaction.
+// that comes later waits for this transaction. For a rotated token it also
+// locks the successors that its access to the workspace goes through.
 func (s *Server) recheckToken(r *http.Request, tx pgx.Tx, scope string) error {
 	t, _ := currentToken(r)
 	cur, err := s.Store.LockMgmtToken(r.Context(), tx, t.ID)
@@ -304,6 +323,22 @@ func (s *Server) recheckToken(r *http.Request, tx pgx.Tx, scope string) error {
 	}
 	if scope != "" && scope != ScopeSelf && scope != ScopeAnyToken && !cur.Has(scope) {
 		return apperr.New(http.StatusForbidden, "insufficient_scope", "this needs the %s scope", scope).With("required", scope)
+	}
+	// A rotated instance token acting in a workspace it reaches through its
+	// rotation chain: check that again here, with the successors locked, so
+	// revoking one of them cannot let a write through after it commits.
+	if slug := r.PathValue("ws"); slug != "" && cur.WorkspaceID == nil && cur.RotatedTo != nil {
+		ws, err := s.Store.WorkspaceBySlug(r.Context(), tx, slug)
+		if err != nil {
+			return apperr.NotFound("workspace")
+		}
+		ok, err := s.Store.LockBorrowedReach(r.Context(), tx, t.ID, ws.ID)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return apperr.NotFound("workspace")
+		}
 	}
 	return nil
 }

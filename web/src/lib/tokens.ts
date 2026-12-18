@@ -2,7 +2,7 @@
 // of React so the rules can be tested on their own. They mirror the server's
 // rules in internal/store/mgmt.go; the server checks them again.
 
-import { del } from './api'
+import { del, post } from './api'
 import type { Role } from './types'
 
 export type Scope =
@@ -110,13 +110,19 @@ export interface MgmtToken {
   expires_at: string | null
   last_used_at: string | null
   revoked_at: string | null
+  /** The token that replaced this one; this one works until expires_at. */
+  rotated_to?: string | null
+  rotated_at?: string | null
+  rotated_to_name?: string | null
 }
 
-export type TokenStatus = 'active' | 'expired' | 'revoked'
+/** "rotating": rotated, and still working until its overlap ends. */
+export type TokenStatus = 'active' | 'rotating' | 'expired' | 'revoked'
 
-export function tokenStatus(t: Pick<MgmtToken, 'expires_at' | 'revoked_at'>, now: number = Date.now()): TokenStatus {
+export function tokenStatus(t: Pick<MgmtToken, 'expires_at' | 'revoked_at' | 'rotated_to'>, now: number = Date.now()): TokenStatus {
   if (t.revoked_at) return 'revoked'
   if (t.expires_at && new Date(t.expires_at).getTime() <= now) return 'expired'
+  if (t.rotated_to) return 'rotating'
   return 'active'
 }
 
@@ -162,4 +168,59 @@ export type CreateAction = { type: 'created'; secret: string; token: MgmtToken }
 
 export function createStep(_: CreateStep, a: CreateAction): CreateStep {
   return a.type === 'created' ? { step: 'shown', secret: a.secret, token: a.token } : { step: 'form' }
+}
+
+/**
+ * How long the old token keeps working after a rotation. The server's
+ * default is 7 days and its maximum 90 days; 0 ends the old token at once.
+ */
+export type OverlapChoice = '1d' | '7d' | '30d' | 'custom'
+export type OverlapUnit = 'h' | 'd'
+
+export const overlapChoices: OverlapChoice[] = ['1d', '7d', '30d', 'custom']
+
+/** The most hours or days an overlap may last. */
+export const maxOverlap: Record<OverlapUnit, number> = { h: 90 * 24, d: 90 }
+
+/**
+ * The overlap to send ("7d", "36h", "0"), or undefined for a custom amount
+ * that is not a whole number from 0 up to 90 days.
+ */
+export function overlapValue(choice: OverlapChoice, amount: string, unit: OverlapUnit): string | undefined {
+  if (choice !== 'custom') return choice
+  const v = amount.trim()
+  if (!/^\d+$/.test(v)) return undefined
+  const n = Number(v)
+  if (n > maxOverlap[unit]) return undefined
+  return n === 0 ? '0' : `${n}${unit}`
+}
+
+/** When the old token stops working for an overlap ("7d", "36h", "0"), as the server sets it. */
+export function overlapEnd(overlap: string, now: number = Date.now()): number {
+  const m = /^(\d+)([hd])$/.exec(overlap)
+  if (!m) return now
+  return now + Number(m[1]) * (m[2] === 'd' ? 86400_000 : 3600_000)
+}
+
+/** The server's default name of a rotated token's successor: "<name> (rotated)", within 80 characters. */
+export function rotatedName(name: string): string {
+  const suffix = ' (rotated)'
+  if (name.endsWith(suffix)) return name
+  return name.slice(0, 80 - suffix.length).trim() + suffix
+}
+
+export interface Rotated {
+  token: MgmtToken
+  secret: string
+  rotated_from: MgmtToken
+  workspaces_moved: number
+}
+
+/**
+ * Rotates a token: a new one with the same scopes replaces it, takes over
+ * its workspaces, and the old one works on for the overlap. The new secret
+ * is in the answer once.
+ */
+export function rotateToken(kind: TokenKind, id: string, slug: string | undefined, body: { overlap: string; name?: string }) {
+  return post<Rotated>(`${tokensPath(kind, slug)}/${encodeURIComponent(id)}/rotate`, body)
 }

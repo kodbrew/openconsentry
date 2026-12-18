@@ -35,7 +35,7 @@ There are two kinds:
 
 A workspace that a token creates gets no member. Instance administrators see and manage it in the panel like any other.
 
-A token cannot create tokens. A token can revoke itself: `DELETE /api/v1/tokens/{its id}` (or `DELETE /api/v1/workspaces/{ws}/tokens/{its id}` for a workspace token). `GET /api/v1/tokens/self` tells a token what it is.
+A token cannot create tokens, so it cannot rotate one either (see [Rotating a token](#rotating-a-token)). A token can revoke itself: `DELETE /api/v1/tokens/{its id}` (or `DELETE /api/v1/workspaces/{ws}/tokens/{its id}` for a workspace token). `GET /api/v1/tokens/self` tells a token what it is.
 
 ### Creating the first token
 
@@ -45,9 +45,10 @@ On the server, with the same configuration as `serve`:
 openconsentry token create --instance --name provisioner --scopes workspaces:write,documents:write,documents:publish,gates:write,keys:write,read
 openconsentry token list                      # instance tokens; --workspace SLUG for a workspace's
 openconsentry token revoke --id <token id>
+openconsentry token rotate <token id> [--overlap 7d] [--name N] [--expires-in 90d]
 ```
 
-`token create` prints the token once on standard output. `--expires-in 90d` sets an expiry; there is none by default. Every change is written to the audit log with `via: cli`. These three work on the database, not through the API; the other management commands of the binary call the API with a token (see [Command line](#command-line)).
+`token create` prints the token once on standard output. `--expires-in 90d` sets an expiry; there is none by default. Every change is written to the audit log with `via: cli`. These four work on the database, not through the API; the other management commands of the binary call the API with a token (see [Command line](#command-line)).
 
 In the panel: instance tokens with `POST /api/v1/tokens` (instance administrators), workspace tokens with `POST /api/v1/workspaces/{ws}/tokens` (workspace admins). Body: `{"name": "…", "scopes": ["…"], "expires_at": "2027-01-01T00:00:00Z"}` (`expires_at` is optional). The answer holds the token under `secret`, once. `GET` on the same paths lists the tokens with who created them, how (`created_via`) and when each was last used.
 
@@ -64,6 +65,33 @@ The token is shown once, with a copy button, and is gone when the dialog closes.
 
 When a member is removed (*Team*, *Remove from workspace*), the dialog lists the tokens and API keys they created that still work, each with a revoke button. The *Activity* log names a token as `token: name (prefix)` and marks every entry with how it came (`panel`, `token`, `cli`, `api`, `system`).
 
+### Rotating a token
+
+Rotating replaces a token with a new one without downtime: the job switches to the new secret while the old one still works.
+
+- In the panel: **Rotate** on an active token, in *Tokens* (workspace tokens, workspace admins) or *Instance tokens* (instance administrators).
+- On the server: `openconsentry token rotate <token id> [--overlap 7d] [--name N] [--expires-in 90d]`. It prints the new token once.
+- Through the API, with the panel session only: `POST /api/v1/tokens/{id}/rotate` (instance tokens) and `POST /api/v1/workspaces/{ws}/tokens/{id}/rotate` (workspace tokens). The body is optional: `{"overlap": "7d", "name": "…", "expires_at": "…"}`. The answer holds the new token under `token` and `secret` (shown once), the old one under `rotated_from`, and `workspaces_moved`.
+
+In one transaction, a rotation:
+
+1. creates a new token of the same kind, workspace and scopes, named `<old name> (rotated)` unless you give a name. It keeps the old token's lifetime: if the old token was created to expire after, say, 90 days, the new one expires 90 days after the rotation (counted from the old token's original expiry, not the end of the overlap); if the old token had no expiry, neither has the new one. Give `expires_at` (or `--expires-in` on the command line) to set another expiry;
+2. moves every workspace the old instance token owns to the new token;
+3. links the old token to the new one (`rotated_to`, `rotated_at`) and sets its `expires_at` to the end of the **overlap**: 7 days by default, at most 90 days (`72h`, `30d`, …; `0` ends it at once). An earlier expiry the old token already had is kept;
+4. writes the audit entry `mgmt_token.rotated` with the old and new token ids and prefixes, the overlap and how many workspaces moved.
+
+During the overlap the old token keeps working as before: an old instance token still reaches the workspaces it handed over (as long as its successor is active, see below), and a workspace it creates belongs to the new token, so nothing is left behind when the old token ends. After the overlap, or once you revoke the old token, it gets `401` and reaches nothing.
+
+Rules:
+
+- Who may rotate is who may create that kind of token: instance administrators for instance tokens, workspace admins for workspace tokens (within their role's scopes, `403 scope_escalation`). A token cannot rotate any token, not even itself (`403 cookie_only`).
+- Only an active token can be rotated (`409 token_inactive` for a revoked or expired one), and only once (`409 already_rotated`, with `details.rotated_to`): rotate its successor instead.
+- Access is borrowed only through active successors. If the token an old one was rotated to is revoked or expires (say the new token leaked and you revoked it), the old token no longer reaches anything through it, even within its own overlap, and creating a workspace with it answers `409 rotation_successor_inactive`. The same holds further down a chain: with A → B → C, revoking B also cuts A off from C's workspaces. A successor rotated again with a shorter overlap therefore ends its predecessors' borrowed access when that overlap ends.
+- An old token reaches its successors' workspaces through at most three rotations. A token four or more rotations old reaches none of them, and creating a workspace with it answers `409 rotation_chain_too_long`.
+- Rotation routes are create routes: they take an `Idempotency-Key` and a replay answers `409 secret_not_replayable`. They count toward the limit of 20 keys and tokens an hour.
+
+The panel lists an old token as *Rotating* with "Rotated → *new name*, expires *date*" until it expires.
+
 ### Lifetime and people leaving
 
 These are deliberate decisions:
@@ -75,7 +103,7 @@ What keeps this in check:
 
 - Every token is listed with its creator and its last use (`last_used_at`, written at most once a minute).
 - Workspace admins revoke any token of their workspace, instance administrators any instance token. When a member is about to be removed, `GET /api/v1/workspaces/{ws}/members/{user}/created` lists the tokens they created, next to their keys and the accounts they invited.
-- Creating and revoking a token are audited (`mgmt_token.created`, `mgmt_token.revoked`), and so is everything a token does.
+- Creating, rotating and revoking a token are audited (`mgmt_token.created`, `mgmt_token.rotated`, `mgmt_token.revoked`), and so is everything a token does.
 
 ## Scopes
 
@@ -98,7 +126,7 @@ A token holds an explicit list of scopes, never a role, so a scope added in a la
 
 ### Closed to tokens
 
-These answer `403 cookie_only` to every token, whatever its scopes: users and members (including the member list), password links, customers and events, and creating tokens. The panel still uses them with the session cookie.
+These answer `403 cookie_only` to every token, whatever its scopes: users and members (including the member list), password links, customers and events, and creating and rotating tokens. The panel still uses them with the session cookie.
 
 Answers to tokens also leave out personal data: the overview has no recent events, versions show no person's email (work done by a token shows as `token: <name>`), keys and tokens show no person's id, and audit entries show no email addresses and no targets of member, user or customer entries.
 
@@ -118,6 +146,8 @@ The shape is the same as everywhere: `{"error": {"code", "message", "details"}}`
 | 403 | `cookie_only` | The route is closed to tokens |
 | 404 | `not_found` | Also for a workspace the token cannot reach |
 | 409 | `workspace_archived` | A write to an archived workspace |
+| 409 | `already_rotated`, `token_inactive` | Rotating a token that was already rotated, or is revoked or expired |
+| 409 | `rotation_chain_too_long`, `rotation_successor_inactive` | A workspace created by a token more than three rotations old, or one whose successor is revoked or expired |
 | 409 | `idempotency_mismatch`, `idempotency_result_unknown`, `secret_not_replayable` | See below |
 | 413 | `body_too_large` | See limits |
 | 429 | `rate_limited` | With `Retry-After` |
@@ -126,7 +156,7 @@ Rights are checked when the request arrives and again inside the write's own dat
 
 ## Idempotency
 
-The create routes accept an `Idempotency-Key` header (up to 200 characters): `POST /api/v1/workspaces`, `POST …/documents`, `POST …/gates`, `POST …/keys`, and the token creation routes. A key belongs to its caller (token or user) and lives for 24 hours.
+The create routes accept an `Idempotency-Key` header (up to 200 characters): `POST /api/v1/workspaces`, `POST …/documents`, `POST …/gates`, `POST …/keys`, and the token creation and rotation routes. A key belongs to its caller (token or user) and lives for 24 hours.
 
 - The same key with the same request returns the first answer again, with `Idempotent-Replayed: true`. Parallel requests with one key run once.
 - The same key with another request: `409 idempotency_mismatch`.
