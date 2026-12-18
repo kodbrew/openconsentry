@@ -109,7 +109,7 @@ The URLs of providers that have a key must use `https` and must not point to a l
 
 **OpenAI** gets fixed instructions (translate faithfully, keep every tag and attribute, return only the result) and the text, through the Responses API with `store: false`.
 
-A translation call may take up to two minutes. If a reverse proxy sits in front of OpenConsentry, give `/api/w/*/documents/*/translate` a read timeout of at least that.
+A translation call may take up to two minutes. If a reverse proxy sits in front of OpenConsentry, give `/api/v1/workspaces/*/documents/*/translate` (and, until the next minor version, the old path `/api/w/*/documents/*/translate`) a read timeout of at least that.
 
 ## Tracing and outbound traffic
 

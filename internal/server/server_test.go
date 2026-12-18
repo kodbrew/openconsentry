@@ -158,7 +158,7 @@ func TestEndToEnd(t *testing.T) {
 	// CSRF and auth guards.
 	noCSRF := *admin
 	noCSRF.csrf = ""
-	if st, _ := noCSRF.do("POST", "/api/admin/workspaces", map[string]any{"slug": "x", "name": "x"}, nil); st != 403 {
+	if st, _ := noCSRF.do("POST", "/api/v1/workspaces", map[string]any{"slug": "x", "name": "x"}, nil); st != 403 {
 		t.Fatalf("missing CSRF must be rejected, got %d", st)
 	}
 	anon := &client{e: e, http: &http.Client{}}
@@ -167,42 +167,42 @@ func TestEndToEnd(t *testing.T) {
 	}
 
 	var ws store.Workspace
-	admin.must("POST", "/api/admin/workspaces", map[string]any{"slug": "shop", "name": "Shop", "default_language": "tr",
+	admin.must("POST", "/api/v1/workspaces", map[string]any{"slug": "shop", "name": "Shop", "default_language": "tr",
 		"languages": []string{"en"}, "allowed_origins": []string{"https://shop.example.com"}}, &ws)
 
 	var doc store.Document
-	admin.must("POST", "/api/w/shop/documents", map[string]any{"key": "terms", "name": "Kullanım Koşulları", "kind": "terms"}, &doc)
+	admin.must("POST", "/api/v1/workspaces/shop/documents", map[string]any{"key": "terms", "name": "Kullanım Koşulları", "kind": "terms"}, &doc)
 	var draft store.Version
-	admin.must("POST", "/api/w/shop/documents/"+doc.ID.String()+"/draft", nil, &draft)
+	admin.must("POST", "/api/v1/workspaces/shop/documents/"+doc.ID.String()+"/draft", nil, &draft)
 	var saved struct {
 		Version store.Version `json:"version"`
 	}
-	admin.must("PUT", "/api/w/shop/documents/"+doc.ID.String()+"/draft", map[string]any{
+	admin.must("PUT", "/api/v1/workspaces/shop/documents/"+doc.ID.String()+"/draft", map[string]any{
 		"revision": draft.Revision, "change_summary": "ilk sürüm",
 		"contents": []map[string]any{{"language": "tr", "title": "Kullanım Koşulları", "body_html": `<p>Metin <script>alert(1)</script><b>kalın</b></p>`}},
 	}, &saved)
 	// A stale revision is rejected.
-	if st, _ := admin.do("PUT", "/api/w/shop/documents/"+doc.ID.String()+"/draft", map[string]any{
+	if st, _ := admin.do("PUT", "/api/v1/workspaces/shop/documents/"+doc.ID.String()+"/draft", map[string]any{
 		"revision": draft.Revision, "contents": []map[string]any{{"language": "tr", "title": "x", "body_html": "<p>x</p>"}}}, nil); st != 409 {
 		t.Fatalf("stale revision: %d", st)
 	}
 	var ver struct {
 		Contents []store.Content `json:"contents"`
 	}
-	admin.must("GET", "/api/w/shop/documents/"+doc.ID.String()+"/versions/1", nil, &ver)
+	admin.must("GET", "/api/v1/workspaces/shop/documents/"+doc.ID.String()+"/versions/1", nil, &ver)
 	if strings.Contains(ver.Contents[0].BodyHTML, "script") || !strings.Contains(ver.Contents[0].BodyHTML, "<b>kalın</b>") {
 		t.Fatalf("not sanitized: %s", ver.Contents[0].BodyHTML)
 	}
-	admin.must("POST", "/api/w/shop/documents/"+doc.ID.String()+"/draft/publish", map[string]any{"revision": saved.Version.Revision}, nil)
+	admin.must("POST", "/api/v1/workspaces/shop/documents/"+doc.ID.String()+"/draft/publish", map[string]any{"revision": saved.Version.Revision}, nil)
 
 	var gate store.Gate
-	admin.must("POST", "/api/w/shop/gates", map[string]any{"key": "signup", "name": "Kayıt",
+	admin.must("POST", "/api/v1/workspaces/shop/gates", map[string]any{"key": "signup", "name": "Kayıt",
 		"documents": []map[string]any{{"document_id": doc.ID, "required": true}}}, &gate)
 
 	var key struct {
 		Secret string `json:"secret"`
 	}
-	admin.must("POST", "/api/w/shop/keys", map[string]any{"name": "backend", "mode": "live"}, &key)
+	admin.must("POST", "/api/v1/workspaces/shop/keys", map[string]any{"name": "backend", "mode": "live"}, &key)
 	if !strings.HasPrefix(key.Secret, "oc_live_") {
 		t.Fatalf("secret: %q", key.Secret)
 	}
@@ -256,12 +256,12 @@ func TestEndToEnd(t *testing.T) {
 	var custs struct {
 		Customers []store.CustomerRow `json:"customers"`
 	}
-	admin.must("GET", "/api/w/shop/customers?q=user-4", nil, &custs)
+	admin.must("GET", "/api/v1/workspaces/shop/customers?q=user-4", nil, &custs)
 	if len(custs.Customers) != 1 || custs.Customers[0].Accepted != 1 {
 		t.Fatalf("customers: %+v", custs.Customers)
 	}
 	var rep store.ChainReport
-	admin.must("POST", "/api/w/shop/verify?mode=live", nil, &rep)
+	admin.must("POST", "/api/v1/workspaces/shop/verify?mode=live", nil, &rep)
 	if !rep.OK || rep.Events != 1 {
 		t.Fatalf("verify: %+v", rep)
 	}
@@ -269,15 +269,15 @@ func TestEndToEnd(t *testing.T) {
 	var evs struct {
 		Events []store.Event `json:"events"`
 	}
-	admin.must("GET", "/api/w/shop/events?mode=live&days=30", nil, &evs)
+	admin.must("GET", "/api/v1/workspaces/shop/events?mode=live&days=30", nil, &evs)
 	if len(evs.Events) != 1 {
 		t.Fatalf("events in 30 days: %d", len(evs.Events))
 	}
-	admin.must("GET", "/api/w/shop/events?mode=live&days=30&action=withdrawn", nil, &evs)
+	admin.must("GET", "/api/v1/workspaces/shop/events?mode=live&days=30&action=withdrawn", nil, &evs)
 	if len(evs.Events) != 0 {
 		t.Fatalf("withdrawn in 30 days: %d", len(evs.Events))
 	}
-	if st, _ := admin.do("GET", "/api/w/shop/events?mode=live&days=0", nil, nil); st != 400 {
+	if st, _ := admin.do("GET", "/api/v1/workspaces/shop/events?mode=live&days=0", nil, nil); st != 400 {
 		t.Fatalf("days=0 must be rejected: %d", st)
 	}
 
@@ -285,7 +285,7 @@ func TestEndToEnd(t *testing.T) {
 	var added struct {
 		PasswordLink string `json:"password_link"`
 	}
-	admin.must("POST", "/api/w/shop/members", map[string]any{"email": "viewer@example.com", "role": "viewer"}, &added)
+	admin.must("POST", "/api/v1/workspaces/shop/members", map[string]any{"email": "viewer@example.com", "role": "viewer"}, &added)
 	if !strings.Contains(added.PasswordLink, "/setup#") {
 		t.Fatalf("setup link: %q", added.PasswordLink)
 	}
@@ -298,8 +298,8 @@ func TestEndToEnd(t *testing.T) {
 		t.Fatalf("setup link must be single use: %d", st)
 	}
 	viewer := e.login("viewer@example.com", "viewer password 1")
-	viewer.must("GET", "/api/w/shop/documents", nil, nil)
-	if st, _ := viewer.do("POST", "/api/w/shop/documents/"+doc.ID.String()+"/draft", nil, nil); st != 403 {
+	viewer.must("GET", "/api/v1/workspaces/shop/documents", nil, nil)
+	if st, _ := viewer.do("POST", "/api/v1/workspaces/shop/documents/"+doc.ID.String()+"/draft", nil, nil); st != 403 {
 		t.Fatalf("viewer must not edit: %d", st)
 	}
 }
@@ -311,25 +311,25 @@ func TestRoles(t *testing.T) {
 	e.user("out@example.com", "outsider password", false)
 	admin := e.login("root@example.com", "correct horse battery")
 	var ws store.Workspace
-	admin.must("POST", "/api/admin/workspaces", map[string]any{"slug": "shop", "name": "Shop"}, &ws)
-	admin.must("POST", "/api/w/shop/members", map[string]any{"email": "ed@example.com", "role": "editor"}, nil)
+	admin.must("POST", "/api/v1/workspaces", map[string]any{"slug": "shop", "name": "Shop"}, &ws)
+	admin.must("POST", "/api/v1/workspaces/shop/members", map[string]any{"email": "ed@example.com", "role": "editor"}, nil)
 	var doc store.Document
-	admin.must("POST", "/api/w/shop/documents", map[string]any{"key": "terms", "name": "Terms"}, &doc)
+	admin.must("POST", "/api/v1/workspaces/shop/documents", map[string]any{"key": "terms", "name": "Terms"}, &doc)
 
 	ed := e.login("ed@example.com", "editor password 1")
 	var draft store.Version
-	ed.must("POST", "/api/w/shop/documents/"+doc.ID.String()+"/draft", nil, &draft)
-	if st, _ := ed.do("POST", "/api/w/shop/documents/"+doc.ID.String()+"/draft/publish", map[string]any{"revision": draft.Revision}, nil); st != 403 {
+	ed.must("POST", "/api/v1/workspaces/shop/documents/"+doc.ID.String()+"/draft", nil, &draft)
+	if st, _ := ed.do("POST", "/api/v1/workspaces/shop/documents/"+doc.ID.String()+"/draft/publish", map[string]any{"revision": draft.Revision}, nil); st != 403 {
 		t.Fatalf("editor must not publish: %d", st)
 	}
-	if st, _ := ed.do("POST", "/api/w/shop/keys", map[string]any{"name": "k", "mode": "live"}, nil); st != 403 {
+	if st, _ := ed.do("POST", "/api/v1/workspaces/shop/keys", map[string]any{"name": "k", "mode": "live"}, nil); st != 403 {
 		t.Fatalf("editor must not create keys: %d", st)
 	}
-	if st, _ := ed.do("GET", "/api/admin/users", nil, nil); st != 403 {
+	if st, _ := ed.do("GET", "/api/v1/users", nil, nil); st != 403 {
 		t.Fatalf("editor must not see instance admin: %d", st)
 	}
 	out := e.login("out@example.com", "outsider password")
-	if st, _ := out.do("GET", "/api/w/shop/documents", nil, nil); st != 404 {
+	if st, _ := out.do("GET", "/api/v1/workspaces/shop/documents", nil, nil); st != 404 {
 		t.Fatalf("outsider must get 404: %d", st)
 	}
 	var me struct {
@@ -343,10 +343,10 @@ func TestRoles(t *testing.T) {
 	var members struct {
 		Members []store.Member `json:"members"`
 	}
-	admin.must("GET", "/api/w/shop/members", nil, &members)
+	admin.must("GET", "/api/v1/workspaces/shop/members", nil, &members)
 	for _, m := range members.Members {
 		if m.Role == "admin" {
-			if st, _ := admin.do("PATCH", "/api/w/shop/members/"+m.User.ID.String(), map[string]any{"role": "viewer"}, nil); st != 409 {
+			if st, _ := admin.do("PATCH", "/api/v1/workspaces/shop/members/"+m.User.ID.String(), map[string]any{"role": "viewer"}, nil); st != 409 {
 				t.Fatalf("last admin demotion: %d", st)
 			}
 		}
@@ -373,35 +373,35 @@ func TestWorkspaceLinksCannotOutliveAccountChanges(t *testing.T) {
 	e.user("root@example.com", "correct horse battery", true)
 	e.user("wsadmin@example.com", "workspace admin pw", false)
 	root := e.login("root@example.com", "correct horse battery")
-	root.must("POST", "/api/admin/workspaces", map[string]any{"slug": "w1", "name": "W1"}, nil)
-	root.must("POST", "/api/admin/workspaces", map[string]any{"slug": "w2", "name": "W2"}, nil)
-	root.must("POST", "/api/w/w1/members", map[string]any{"email": "wsadmin@example.com", "role": "admin"}, nil)
-	root.must("POST", "/api/w/w2/members", map[string]any{"email": "wsadmin@example.com", "role": "admin"}, nil)
+	root.must("POST", "/api/v1/workspaces", map[string]any{"slug": "w1", "name": "W1"}, nil)
+	root.must("POST", "/api/v1/workspaces", map[string]any{"slug": "w2", "name": "W2"}, nil)
+	root.must("POST", "/api/v1/workspaces/w1/members", map[string]any{"email": "wsadmin@example.com", "role": "admin"}, nil)
+	root.must("POST", "/api/v1/workspaces/w2/members", map[string]any{"email": "wsadmin@example.com", "role": "admin"}, nil)
 	wa := e.login("wsadmin@example.com", "workspace admin pw")
 
 	var added struct {
 		User         store.User `json:"user"`
 		PasswordLink string     `json:"password_link"`
 	}
-	wa.must("POST", "/api/w/w1/members", map[string]any{"email": "victim@example.com", "role": "viewer"}, &added)
+	wa.must("POST", "/api/v1/workspaces/w1/members", map[string]any{"email": "victim@example.com", "role": "viewer"}, &added)
 	var again struct {
 		PasswordLink string `json:"password_link"`
 	}
-	wa.must("POST", "/api/w/w1/members/"+added.User.ID.String()+"/password-link", nil, &again)
+	wa.must("POST", "/api/v1/workspaces/w1/members/"+added.User.ID.String()+"/password-link", nil, &again)
 	anon := e.anon()
 	anon.must("POST", "/api/auth/setup", map[string]any{"token": linkToken(added.PasswordLink), "password": "victim password 1"}, nil)
 	if st, _ := anon.do("POST", "/api/auth/setup", map[string]any{"token": linkToken(again.PasswordLink), "password": "attacker password"}, nil); st != 400 {
 		t.Fatalf("second link still valid after setup: %d", st)
 	}
 	// Joining a second workspace through a workspace admin is refused.
-	if st, _ := wa.do("POST", "/api/w/w2/members", map[string]any{"email": "victim@example.com", "role": "viewer"}, nil); st != 409 {
+	if st, _ := wa.do("POST", "/api/v1/workspaces/w2/members", map[string]any{"email": "victim@example.com", "role": "viewer"}, nil); st != 409 {
 		t.Fatalf("workspace-origin account added elsewhere: %d", st)
 	}
 	// Promotion by an instance admin voids the password and returns a fresh link.
 	var upd struct {
 		PasswordLink string `json:"password_link"`
 	}
-	root.must("PATCH", "/api/admin/users/"+added.User.ID.String(), map[string]any{"is_superadmin": true}, &upd)
+	root.must("PATCH", "/api/v1/users/"+added.User.ID.String(), map[string]any{"is_superadmin": true}, &upd)
 	if upd.PasswordLink == "" {
 		t.Fatal("promotion must return a fresh link")
 	}
@@ -409,7 +409,7 @@ func TestWorkspaceLinksCannotOutliveAccountChanges(t *testing.T) {
 		t.Fatalf("old password survived promotion: %d", st)
 	}
 	anon.must("POST", "/api/auth/setup", map[string]any{"token": linkToken(upd.PasswordLink), "password": "victim password 2"}, nil)
-	e.login("victim@example.com", "victim password 2").must("GET", "/api/admin/users", nil, nil)
+	e.login("victim@example.com", "victim password 2").must("GET", "/api/v1/users", nil, nil)
 }
 
 // A workspace link dies when the pending account moves to another workspace.
@@ -418,17 +418,17 @@ func TestWorkspaceLinkDiesWhenAccountMoves(t *testing.T) {
 	e.user("root@example.com", "correct horse battery", true)
 	e.user("wsadmin@example.com", "workspace admin pw", false)
 	root := e.login("root@example.com", "correct horse battery")
-	root.must("POST", "/api/admin/workspaces", map[string]any{"slug": "w1", "name": "W1"}, nil)
-	root.must("POST", "/api/admin/workspaces", map[string]any{"slug": "w2", "name": "W2"}, nil)
-	root.must("POST", "/api/w/w1/members", map[string]any{"email": "wsadmin@example.com", "role": "admin"}, nil)
+	root.must("POST", "/api/v1/workspaces", map[string]any{"slug": "w1", "name": "W1"}, nil)
+	root.must("POST", "/api/v1/workspaces", map[string]any{"slug": "w2", "name": "W2"}, nil)
+	root.must("POST", "/api/v1/workspaces/w1/members", map[string]any{"email": "wsadmin@example.com", "role": "admin"}, nil)
 	wa := e.login("wsadmin@example.com", "workspace admin pw")
 	var added struct {
 		User         store.User `json:"user"`
 		PasswordLink string     `json:"password_link"`
 	}
-	wa.must("POST", "/api/w/w1/members", map[string]any{"email": "pending@example.com", "role": "viewer"}, &added)
-	root.must("POST", "/api/w/w2/members", map[string]any{"email": "pending@example.com", "role": "admin"}, nil)
-	root.must("DELETE", "/api/w/w1/members/"+added.User.ID.String(), nil, nil)
+	wa.must("POST", "/api/v1/workspaces/w1/members", map[string]any{"email": "pending@example.com", "role": "viewer"}, &added)
+	root.must("POST", "/api/v1/workspaces/w2/members", map[string]any{"email": "pending@example.com", "role": "admin"}, nil)
+	root.must("DELETE", "/api/v1/workspaces/w1/members/"+added.User.ID.String(), nil, nil)
 	if st, _ := e.anon().do("POST", "/api/auth/setup", map[string]any{"token": linkToken(added.PasswordLink), "password": "attacker password"}, nil); st != 400 {
 		t.Fatalf("link survived the move to another workspace: %d", st)
 	}
@@ -441,9 +441,9 @@ func TestReturnedLinksWork(t *testing.T) {
 	e.user("root@example.com", "correct horse battery", true)
 	e.user("wsadmin@example.com", "workspace admin pw", false)
 	root := e.login("root@example.com", "correct horse battery")
-	root.must("POST", "/api/admin/workspaces", map[string]any{"slug": "w1", "name": "W1"}, nil)
-	root.must("POST", "/api/admin/workspaces", map[string]any{"slug": "w2", "name": "W2"}, nil)
-	root.must("POST", "/api/w/w1/members", map[string]any{"email": "wsadmin@example.com", "role": "admin"}, nil)
+	root.must("POST", "/api/v1/workspaces", map[string]any{"slug": "w1", "name": "W1"}, nil)
+	root.must("POST", "/api/v1/workspaces", map[string]any{"slug": "w2", "name": "W2"}, nil)
+	root.must("POST", "/api/v1/workspaces/w1/members", map[string]any{"email": "wsadmin@example.com", "role": "admin"}, nil)
 	wa := e.login("wsadmin@example.com", "workspace admin pw")
 	anon := e.anon()
 	type linkResp struct {
@@ -453,10 +453,10 @@ func TestReturnedLinksWork(t *testing.T) {
 
 	// Superadmin adds a workspace-origin account elsewhere: old password void, new link works.
 	var v linkResp
-	wa.must("POST", "/api/w/w1/members", map[string]any{"email": "v@example.com", "role": "viewer"}, &v)
+	wa.must("POST", "/api/v1/workspaces/w1/members", map[string]any{"email": "v@example.com", "role": "viewer"}, &v)
 	anon.must("POST", "/api/auth/setup", map[string]any{"token": linkToken(v.PasswordLink), "password": "v password 1111"}, nil)
 	var moved linkResp
-	root.must("POST", "/api/w/w2/members", map[string]any{"email": "v@example.com", "role": "viewer"}, &moved)
+	root.must("POST", "/api/v1/workspaces/w2/members", map[string]any{"email": "v@example.com", "role": "viewer"}, &moved)
 	if moved.PasswordLink == "" {
 		t.Fatal("re-secure must return a link")
 	}
@@ -468,20 +468,20 @@ func TestReturnedLinksWork(t *testing.T) {
 	// Promotion revokes the old invite and returns a fresh one; an instance invite
 	// survives a new membership.
 	var x linkResp
-	root.must("POST", "/api/admin/users", map[string]any{"email": "x@example.com"}, &x)
+	root.must("POST", "/api/v1/users", map[string]any{"email": "x@example.com"}, &x)
 	var promoted linkResp
-	root.must("PATCH", "/api/admin/users/"+x.User.ID.String(), map[string]any{"is_superadmin": true}, &promoted)
+	root.must("PATCH", "/api/v1/users/"+x.User.ID.String(), map[string]any{"is_superadmin": true}, &promoted)
 	if st, _ := anon.do("POST", "/api/auth/setup/peek", map[string]any{"token": linkToken(x.PasswordLink)}, nil); st != 400 {
 		t.Fatalf("pre-promotion invite survived: %d", st)
 	}
-	wa.must("POST", "/api/w/w1/members", map[string]any{"email": "x@example.com", "role": "viewer"}, nil)
+	wa.must("POST", "/api/v1/workspaces/w1/members", map[string]any{"email": "x@example.com", "role": "viewer"}, nil)
 	anon.must("POST", "/api/auth/setup", map[string]any{"token": linkToken(promoted.PasswordLink), "password": "x password 1111"}, nil)
 
 	// Disabling kills links; a disabled account cannot set a password.
 	var y linkResp
-	root.must("POST", "/api/admin/users", map[string]any{"email": "y@example.com"}, &y)
-	root.must("PATCH", "/api/admin/users/"+y.User.ID.String(), map[string]any{"disabled": true}, nil)
-	root.must("PATCH", "/api/admin/users/"+y.User.ID.String(), map[string]any{"disabled": false}, nil)
+	root.must("POST", "/api/v1/users", map[string]any{"email": "y@example.com"}, &y)
+	root.must("PATCH", "/api/v1/users/"+y.User.ID.String(), map[string]any{"disabled": true}, nil)
+	root.must("PATCH", "/api/v1/users/"+y.User.ID.String(), map[string]any{"disabled": false}, nil)
 	if st, _ := anon.do("POST", "/api/auth/setup", map[string]any{"token": linkToken(y.PasswordLink), "password": "y password 1111"}, nil); st != 400 {
 		t.Fatalf("link survived disabling: %d", st)
 	}
@@ -492,17 +492,17 @@ func TestAccountsCreatedByAdmin(t *testing.T) {
 	e.user("root@example.com", "correct horse battery", true)
 	e.user("wsadmin@example.com", "workspace admin pw", false)
 	root := e.login("root@example.com", "correct horse battery")
-	root.must("POST", "/api/admin/workspaces", map[string]any{"slug": "w1", "name": "W1"}, nil)
+	root.must("POST", "/api/v1/workspaces", map[string]any{"slug": "w1", "name": "W1"}, nil)
 	var m struct {
 		User store.User `json:"user"`
 	}
-	root.must("POST", "/api/w/w1/members", map[string]any{"email": "wsadmin@example.com", "role": "admin"}, &m)
+	root.must("POST", "/api/v1/workspaces/w1/members", map[string]any{"email": "wsadmin@example.com", "role": "admin"}, &m)
 	wa := e.login("wsadmin@example.com", "workspace admin pw")
-	wa.must("POST", "/api/w/w1/members", map[string]any{"email": "made@example.com", "role": "viewer"}, nil)
+	wa.must("POST", "/api/v1/workspaces/w1/members", map[string]any{"email": "made@example.com", "role": "viewer"}, nil)
 	var out struct {
 		Accounts []store.CreatedAccount `json:"accounts"`
 	}
-	root.must("GET", "/api/w/w1/members/"+m.User.ID.String()+"/created", nil, &out)
+	root.must("GET", "/api/v1/workspaces/w1/members/"+m.User.ID.String()+"/created", nil, &out)
 	if len(out.Accounts) != 1 || out.Accounts[0].Email != "made@example.com" || !out.Accounts[0].StillMember {
 		t.Fatalf("created accounts: %+v", out.Accounts)
 	}
@@ -523,7 +523,7 @@ func TestSessionsFollowAuthEpoch(t *testing.T) {
 	}
 	// A credential check done before the change cannot mint a session after it.
 	stale := xu
-	root.must("PATCH", "/api/admin/users/"+xu.ID.String(), map[string]any{"is_superadmin": true}, nil)
+	root.must("PATCH", "/api/v1/users/"+xu.ID.String(), map[string]any{"is_superadmin": true}, nil)
 	if err := e.st.CreateSession(ctx, e.st.Pool, []byte("racing-session-hash-000000000000"), stale, "csrf", time.Hour); err == nil {
 		t.Fatal("stale sign-in got a session")
 	}
@@ -548,16 +548,16 @@ func TestWorkspaceAdminCannotClaimInstanceInvite(t *testing.T) {
 	e.user("root@example.com", "correct horse battery", true)
 	e.user("wsadmin@example.com", "workspace admin pw", false)
 	root := e.login("root@example.com", "correct horse battery")
-	root.must("POST", "/api/admin/workspaces", map[string]any{"slug": "w1", "name": "W1"}, nil)
-	root.must("POST", "/api/w/w1/members", map[string]any{"email": "wsadmin@example.com", "role": "admin"}, nil)
+	root.must("POST", "/api/v1/workspaces", map[string]any{"slug": "w1", "name": "W1"}, nil)
+	root.must("POST", "/api/v1/workspaces/w1/members", map[string]any{"email": "wsadmin@example.com", "role": "admin"}, nil)
 	var owner struct {
 		User         store.User `json:"user"`
 		PasswordLink string     `json:"password_link"`
 	}
-	root.must("POST", "/api/admin/users", map[string]any{"email": "owner@example.com"}, &owner)
-	root.must("POST", "/api/w/w1/members", map[string]any{"email": "owner@example.com", "role": "viewer"}, nil)
+	root.must("POST", "/api/v1/users", map[string]any{"email": "owner@example.com"}, &owner)
+	root.must("POST", "/api/v1/workspaces/w1/members", map[string]any{"email": "owner@example.com", "role": "viewer"}, nil)
 	wa := e.login("wsadmin@example.com", "workspace admin pw")
-	if st, _ := wa.do("POST", "/api/w/w1/members/"+owner.User.ID.String()+"/password-link", nil, nil); st != 403 {
+	if st, _ := wa.do("POST", "/api/v1/workspaces/w1/members/"+owner.User.ID.String()+"/password-link", nil, nil); st != 403 {
 		t.Fatalf("workspace admin got a link for an instance invite: %d", st)
 	}
 	e.anon().must("POST", "/api/auth/setup", map[string]any{"token": linkToken(owner.PasswordLink), "password": "owner password 1"}, nil)
@@ -602,7 +602,7 @@ func TestPasswordChangeLosesRaceWithPromotion(t *testing.T) {
 	}
 	promoted := make(chan int, 1)
 	go func() {
-		st, _ := root.do("PATCH", "/api/admin/users/"+xu.ID.String(), map[string]any{"is_superadmin": true}, nil)
+		st, _ := root.do("PATCH", "/api/v1/users/"+xu.ID.String(), map[string]any{"is_superadmin": true}, nil)
 		promoted <- st
 	}()
 	waitLockWaiters(t, e, 1)
@@ -634,15 +634,15 @@ func TestStalledRequestDoesNotOutliveRemoval(t *testing.T) {
 	e.user("root@example.com", "correct horse battery", true)
 	e.user("a@example.com", "admin a password", false)
 	root := e.login("root@example.com", "correct horse battery")
-	root.must("POST", "/api/admin/workspaces", map[string]any{"slug": "w1", "name": "W1"}, nil)
-	root.must("POST", "/api/w/w1/members", map[string]any{"email": "a@example.com", "role": "admin"}, nil)
+	root.must("POST", "/api/v1/workspaces", map[string]any{"slug": "w1", "name": "W1"}, nil)
+	root.must("POST", "/api/v1/workspaces/w1/members", map[string]any{"email": "a@example.com", "role": "admin"}, nil)
 	a := e.login("a@example.com", "admin a password")
 	au, err := e.st.UserByEmail(ctx, e.st.Pool, "a@example.com")
 	if err != nil {
 		t.Fatal(err)
 	}
 	pr, pw := io.Pipe()
-	req, _ := http.NewRequest("POST", e.srv.URL+"/api/w/w1/members", pr)
+	req, _ := http.NewRequest("POST", e.srv.URL+"/api/v1/workspaces/w1/members", pr)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-CSRF-Token", a.csrf)
 	req.Header.Set("Origin", e.srv.URL)
@@ -660,7 +660,7 @@ func TestStalledRequestDoesNotOutliveRemoval(t *testing.T) {
 		t.Fatal(err)
 	}
 	time.Sleep(200 * time.Millisecond) // the server is now waiting for the rest
-	root.must("DELETE", "/api/w/w1/members/"+au.ID.String(), nil, nil)
+	root.must("DELETE", "/api/v1/workspaces/w1/members/"+au.ID.String(), nil, nil)
 	if _, err := pw.Write([]byte(`"role":"admin"}`)); err != nil {
 		t.Fatal(err)
 	}
@@ -681,8 +681,8 @@ func TestRemovalWaitsForInFlightErase(t *testing.T) {
 	e.user("root@example.com", "correct horse battery", true)
 	e.user("a@example.com", "admin a password", false)
 	root := e.login("root@example.com", "correct horse battery")
-	root.must("POST", "/api/admin/workspaces", map[string]any{"slug": "w1", "name": "W1"}, nil)
-	root.must("POST", "/api/w/w1/members", map[string]any{"email": "a@example.com", "role": "admin"}, nil)
+	root.must("POST", "/api/v1/workspaces", map[string]any{"slug": "w1", "name": "W1"}, nil)
+	root.must("POST", "/api/v1/workspaces/w1/members", map[string]any{"email": "a@example.com", "role": "admin"}, nil)
 	a := e.login("a@example.com", "admin a password")
 	au, _ := e.st.UserByEmail(ctx, e.st.Pool, "a@example.com")
 	ws, err := e.st.WorkspaceBySlug(ctx, e.st.Pool, "w1")
@@ -702,13 +702,13 @@ func TestRemovalWaitsForInFlightErase(t *testing.T) {
 	}
 	erased := make(chan int, 1)
 	go func() {
-		st, _ := a.do("POST", "/api/w/w1/customers/"+c.ID.String()+"/erase", map[string]any{"confirm": "erase"}, nil)
+		st, _ := a.do("POST", "/api/v1/workspaces/w1/customers/"+c.ID.String()+"/erase", map[string]any{"confirm": "erase"}, nil)
 		erased <- st
 	}()
 	waitLockWaiters(t, e, 1)
 	removed := make(chan int, 1)
 	go func() {
-		st, _ := root.do("DELETE", "/api/w/w1/members/"+au.ID.String(), nil, nil)
+		st, _ := root.do("DELETE", "/api/v1/workspaces/w1/members/"+au.ID.String(), nil, nil)
 		removed <- st
 	}()
 	waitLockWaiters(t, e, 2) // the removal waits for the erase
@@ -743,32 +743,32 @@ func TestImportKeys(t *testing.T) {
 	e := newEnv(t)
 	e.user("root@example.com", "correct horse battery", true)
 	admin := e.login("root@example.com", "correct horse battery")
-	admin.must("POST", "/api/admin/workspaces", map[string]any{"slug": "shop", "name": "Shop", "default_language": "tr"}, nil)
+	admin.must("POST", "/api/v1/workspaces", map[string]any{"slug": "shop", "name": "Shop", "default_language": "tr"}, nil)
 	var doc store.Document
-	admin.must("POST", "/api/w/shop/documents", map[string]any{"key": "terms", "name": "Terms", "kind": "terms"}, &doc)
+	admin.must("POST", "/api/v1/workspaces/shop/documents", map[string]any{"key": "terms", "name": "Terms", "kind": "terms"}, &doc)
 	var draft store.Version
-	admin.must("POST", "/api/w/shop/documents/"+doc.ID.String()+"/draft", nil, &draft)
+	admin.must("POST", "/api/v1/workspaces/shop/documents/"+doc.ID.String()+"/draft", nil, &draft)
 	var saved struct {
 		Version store.Version `json:"version"`
 	}
-	admin.must("PUT", "/api/w/shop/documents/"+doc.ID.String()+"/draft", map[string]any{
+	admin.must("PUT", "/api/v1/workspaces/shop/documents/"+doc.ID.String()+"/draft", map[string]any{
 		"revision": draft.Revision, "contents": []map[string]any{{"language": "tr", "title": "Terms", "body_html": "<p>old</p>"}}}, &saved)
 	// The text was in effect in the earlier system since 2024.
-	admin.must("POST", "/api/w/shop/documents/"+doc.ID.String()+"/draft/publish",
+	admin.must("POST", "/api/v1/workspaces/shop/documents/"+doc.ID.String()+"/draft/publish",
 		map[string]any{"revision": saved.Version.Revision, "effective_at": "2024-01-01T00:00:00Z"}, nil)
-	admin.must("POST", "/api/w/shop/gates", map[string]any{"key": "signup", "name": "Signup",
+	admin.must("POST", "/api/v1/workspaces/shop/gates", map[string]any{"key": "signup", "name": "Signup",
 		"documents": []map[string]any{{"document_id": doc.ID, "required": true}}}, nil)
 
 	var app, imp struct {
 		Secret string       `json:"secret"`
 		Key    store.APIKey `json:"key"`
 	}
-	admin.must("POST", "/api/w/shop/keys", map[string]any{"name": "backend", "mode": "live"}, &app)
-	admin.must("POST", "/api/w/shop/keys", map[string]any{"name": "migration", "mode": "live", "purpose": "import"}, &imp)
+	admin.must("POST", "/api/v1/workspaces/shop/keys", map[string]any{"name": "backend", "mode": "live"}, &app)
+	admin.must("POST", "/api/v1/workspaces/shop/keys", map[string]any{"name": "migration", "mode": "live", "purpose": "import"}, &imp)
 	if app.Key.Purpose != "app" || imp.Key.Purpose != "import" {
 		t.Fatalf("purposes: %q %q", app.Key.Purpose, imp.Key.Purpose)
 	}
-	if st, _ := admin.do("POST", "/api/w/shop/keys", map[string]any{"name": "x", "mode": "live", "purpose": "root"}, nil); st != 400 {
+	if st, _ := admin.do("POST", "/api/v1/workspaces/shop/keys", map[string]any{"name": "x", "mode": "live", "purpose": "root"}, nil); st != 400 {
 		t.Fatalf("unknown purpose: %d", st)
 	}
 
@@ -894,25 +894,25 @@ func TestAccountChangesAreAudited(t *testing.T) {
 	e := newEnv(t)
 	e.user("root@example.com", "correct horse battery", true)
 	root := e.login("root@example.com", "correct horse battery")
-	root.must("POST", "/api/admin/workspaces", map[string]any{"slug": "w1", "name": "W1"}, nil)
+	root.must("POST", "/api/v1/workspaces", map[string]any{"slug": "w1", "name": "W1"}, nil)
 	var created struct {
 		User         store.User `json:"user"`
 		PasswordLink string     `json:"password_link"`
 	}
-	root.must("POST", "/api/admin/users", map[string]any{"email": "x@example.com"}, &created)
+	root.must("POST", "/api/v1/users", map[string]any{"email": "x@example.com"}, &created)
 	e.anon().must("POST", "/api/auth/setup", map[string]any{"token": linkToken(created.PasswordLink), "password": "x password 1111"}, nil)
 	x := e.login("x@example.com", "x password 1111")
 	x.must("POST", "/api/me/password", map[string]any{"current": "x password 1111", "new": "x password 2222"}, nil)
-	root.must("PATCH", "/api/admin/users/"+created.User.ID.String(), map[string]any{"is_superadmin": true}, nil)
-	root.must("PATCH", "/api/admin/users/"+created.User.ID.String(), map[string]any{"is_superadmin": false}, nil)
+	root.must("PATCH", "/api/v1/users/"+created.User.ID.String(), map[string]any{"is_superadmin": true}, nil)
+	root.must("PATCH", "/api/v1/users/"+created.User.ID.String(), map[string]any{"is_superadmin": false}, nil)
 
 	// A workspace admin's invite is logged in that workspace.
 	var m struct {
 		PasswordLink string `json:"password_link"`
 	}
 	e.user("wsadmin@example.com", "workspace admin pw", false)
-	root.must("POST", "/api/w/w1/members", map[string]any{"email": "wsadmin@example.com", "role": "admin"}, nil)
-	e.login("wsadmin@example.com", "workspace admin pw").must("POST", "/api/w/w1/members", map[string]any{"email": "v@example.com", "role": "viewer"}, &m)
+	root.must("POST", "/api/v1/workspaces/w1/members", map[string]any{"email": "wsadmin@example.com", "role": "admin"}, nil)
+	e.login("wsadmin@example.com", "workspace admin pw").must("POST", "/api/v1/workspaces/w1/members", map[string]any{"email": "v@example.com", "role": "viewer"}, &m)
 	e.anon().must("POST", "/api/auth/setup", map[string]any{"token": linkToken(m.PasswordLink), "password": "v password 1111"}, nil)
 
 	for action, want := range map[string]int{"user.setup_completed": 2, "user.password_changed": 1, "user.superadmin_changed": 2} {

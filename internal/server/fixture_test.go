@@ -22,12 +22,12 @@ func newShop(t *testing.T, adjust func(*config.Config)) *shop {
 	e := newEnvWith(t, adjust)
 	e.user("root@example.com", "correct horse battery", true)
 	admin := e.login("root@example.com", "correct horse battery")
-	admin.must("POST", "/api/admin/workspaces", map[string]any{"slug": "shop", "name": "Örnek Mağaza", "default_language": "tr",
+	admin.must("POST", "/api/v1/workspaces", map[string]any{"slug": "shop", "name": "Örnek Mağaza", "default_language": "tr",
 		"languages": []string{"tr", "en"}, "allowed_origins": []string{"https://shop.example.com"}}, nil)
 	var key struct {
 		Secret string `json:"secret"`
 	}
-	admin.must("POST", "/api/w/shop/keys", map[string]any{"name": "backend", "mode": "live"}, &key)
+	admin.must("POST", "/api/v1/workspaces/shop/keys", map[string]any{"name": "backend", "mode": "live"}, &key)
 	return &shop{t: t, e: e, admin: admin, key: key.Secret}
 }
 
@@ -39,7 +39,7 @@ func (s *shop) doc(key, name, category string) store.Document {
 		body["category"] = category
 	}
 	var d store.Document
-	s.admin.must("POST", "/api/w/shop/documents", body, &d)
+	s.admin.must("POST", "/api/v1/workspaces/shop/documents", body, &d)
 	return d
 }
 
@@ -48,7 +48,7 @@ func (s *shop) doc(key, name, category string) store.Document {
 func (s *shop) publish(d store.Document, texts map[string][2]string, eff *time.Time) store.Version {
 	s.t.Helper()
 	var draft store.Version
-	s.admin.must("POST", "/api/w/shop/documents/"+d.ID.String()+"/draft", nil, &draft)
+	s.admin.must("POST", "/api/v1/workspaces/shop/documents/"+d.ID.String()+"/draft", nil, &draft)
 	var contents []map[string]any
 	for lang, tb := range texts {
 		contents = append(contents, map[string]any{"language": lang, "title": tb[0], "body_html": tb[1]})
@@ -56,13 +56,13 @@ func (s *shop) publish(d store.Document, texts map[string][2]string, eff *time.T
 	var saved struct {
 		Version store.Version `json:"version"`
 	}
-	s.admin.must("PUT", "/api/w/shop/documents/"+d.ID.String()+"/draft", map[string]any{"revision": draft.Revision, "contents": contents}, &saved)
+	s.admin.must("PUT", "/api/v1/workspaces/shop/documents/"+d.ID.String()+"/draft", map[string]any{"revision": draft.Revision, "contents": contents}, &saved)
 	body := map[string]any{"revision": saved.Version.Revision}
 	if eff != nil {
 		body["effective_at"] = eff.UTC().Format(time.RFC3339Nano)
 	}
 	var v store.Version
-	s.admin.must("POST", "/api/w/shop/documents/"+d.ID.String()+"/draft/publish", body, &v)
+	s.admin.must("POST", "/api/v1/workspaces/shop/documents/"+d.ID.String()+"/draft/publish", body, &v)
 	return v
 }
 
@@ -73,7 +73,7 @@ func (s *shop) gate(key string, docs ...store.Document) {
 	for _, d := range docs {
 		ds = append(ds, map[string]any{"document_id": d.ID, "required": true})
 	}
-	s.admin.must("POST", "/api/w/shop/gates", map[string]any{"key": key, "name": key, "documents": ds}, nil)
+	s.admin.must("POST", "/api/v1/workspaces/shop/gates", map[string]any{"key": key, "name": key, "documents": ds}, nil)
 }
 
 // clientToken returns a client token for a customer.
@@ -96,7 +96,7 @@ func (s *shop) api(method, path string, body any) (int, map[string]any) {
 func (s *shop) member(email, role string) *client {
 	s.t.Helper()
 	s.e.user(email, "member password 1", false)
-	s.admin.must("POST", "/api/w/shop/members", map[string]any{"email": email, "role": role}, nil)
+	s.admin.must("POST", "/api/v1/workspaces/shop/members", map[string]any{"email": email, "role": role}, nil)
 	return s.e.login(email, "member password 1")
 }
 

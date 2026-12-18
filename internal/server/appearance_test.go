@@ -52,14 +52,14 @@ func TestAppearance(t *testing.T) {
 		"font with a comma": map[string]any{"font_family": "Inter, sans-serif"},
 		"font too long":     map[string]any{"font_family": strings.Repeat("a", 101)},
 	} {
-		if st, g := s.admin.do("PUT", "/api/w/shop/appearance", body, nil); st != 400 || errCode(g) != "invalid_request" {
+		if st, g := s.admin.do("PUT", "/api/v1/workspaces/shop/appearance", body, nil); st != 400 || errCode(g) != "invalid_request" {
 			t.Fatalf("%s: %d %v", name, st, g)
 		}
 	}
 
 	// A viewer may read it, not change it; a publisher may change it.
 	viewer := s.member("viewer@example.com", "viewer")
-	if st, g := viewer.do("PUT", "/api/w/shop/appearance", map[string]any{"corner_radius": 4}, nil); st != 403 {
+	if st, g := viewer.do("PUT", "/api/v1/workspaces/shop/appearance", map[string]any{"corner_radius": 4}, nil); st != 403 {
 		t.Fatalf("viewer put: %d %v", st, g)
 	}
 	publisher := s.member("publisher@example.com", "publisher")
@@ -67,7 +67,7 @@ func TestAppearance(t *testing.T) {
 		Appearance store.Appearance `json:"appearance"`
 		Changed    []string         `json:"changed"`
 	}
-	publisher.must("PUT", "/api/w/shop/appearance", map[string]any{
+	publisher.must("PUT", "/api/v1/workspaces/shop/appearance", map[string]any{
 		"light":         map[string]any{"accent": "#2563eb", "text": ""},
 		"dark":          map[string]any{},
 		"corner_radius": 12, "font_family": " Inter ",
@@ -77,13 +77,13 @@ func TestAppearance(t *testing.T) {
 		t.Fatalf("put: %+v", put)
 	}
 	var got map[string]any
-	viewer.must("GET", "/api/w/shop/appearance", nil, &got)
+	viewer.must("GET", "/api/v1/workspaces/shop/appearance", nil, &got)
 	want := `{"corner_radius":12,"font_family":"Inter","light":{"accent":"#2563EB"}}`
 	if b, _ := json.Marshal(got["appearance"]); string(b) != want {
 		t.Fatalf("get: %s", b)
 	}
 	// Saving the same again changes nothing and is not audited twice.
-	publisher.must("PUT", "/api/w/shop/appearance", map[string]any{"light": map[string]any{"accent": "#2563EB"}, "corner_radius": 12,
+	publisher.must("PUT", "/api/v1/workspaces/shop/appearance", map[string]any{"light": map[string]any{"accent": "#2563EB"}, "corner_radius": 12,
 		"font_family": "Inter"}, &put)
 	if len(put.Changed) != 0 {
 		t.Fatalf("unchanged put: %v", put.Changed)
@@ -127,7 +127,7 @@ func TestAppearance(t *testing.T) {
 
 	// Reset: an empty body clears everything.
 	var reset map[string]any
-	publisher.must("PUT", "/api/w/shop/appearance", map[string]any{}, &reset)
+	publisher.must("PUT", "/api/v1/workspaces/shop/appearance", map[string]any{}, &reset)
 	if b, _ := json.Marshal(reset); string(b) != `{"appearance":{},"changed":["light.accent","corner_radius","font_family"]}` {
 		t.Fatalf("reset: %s", b)
 	}
@@ -141,13 +141,13 @@ func TestGateScrollSetting(t *testing.T) {
 	var list struct {
 		Gates []store.Gate `json:"gates"`
 	}
-	s.admin.must("GET", "/api/w/shop/gates", nil, &list)
+	s.admin.must("GET", "/api/v1/workspaces/shop/gates", nil, &list)
 	g := list.Gates[0]
 	if g.RequireScrollToEnd {
 		t.Fatal("a new gate asks for scrolling")
 	}
 	docs := []map[string]any{{"document_id": terms.ID, "required": true}}
-	path := "/api/w/shop/gates/" + g.ID.String()
+	path := "/api/v1/workspaces/shop/gates/" + g.ID.String()
 
 	viewer := s.member("viewer@example.com", "viewer")
 	if st, _ := viewer.do("PUT", path, map[string]any{"key": "signup", "name": "signup", "documents": docs, "require_scroll_to_end": true}, nil); st != 403 {
@@ -186,7 +186,7 @@ func TestGateScrollSetting(t *testing.T) {
 	}
 	// Created with it on.
 	var created store.Gate
-	s.admin.must("POST", "/api/w/shop/gates", map[string]any{"key": "checkout", "name": "Checkout", "documents": docs, "require_scroll_to_end": true}, &created)
+	s.admin.must("POST", "/api/v1/workspaces/shop/gates", map[string]any{"key": "checkout", "name": "Checkout", "documents": docs, "require_scroll_to_end": true}, &created)
 	if !created.RequireScrollToEnd {
 		t.Fatalf("created: %+v", created)
 	}
@@ -293,12 +293,12 @@ func TestScrollEvidence(t *testing.T) {
 
 	// The chain verifies, the panel and the export carry the fields.
 	var rep store.ChainReport
-	s.admin.must("POST", "/api/w/shop/verify?mode=live", nil, &rep)
+	s.admin.must("POST", "/api/v1/workspaces/shop/verify?mode=live", nil, &rep)
 	if !rep.OK {
 		t.Fatalf("verify: %+v", rep)
 	}
 	var ev store.Event
-	s.admin.must("GET", "/api/w/shop/events/"+byDoc["terms"]["id"].(string), nil, &ev)
+	s.admin.must("GET", "/api/v1/workspaces/shop/events/"+byDoc["terms"]["id"].(string), nil, &ev)
 	if ev.DocumentScrolledToEnd == nil || !*ev.DocumentScrolledToEnd || ev.ScrollRequired == nil || !*ev.ScrollRequired {
 		t.Fatalf("panel event: %+v", ev)
 	}
@@ -321,7 +321,7 @@ func TestThemeKeysSnakeCase(t *testing.T) {
 	s.gate("signup", terms)
 	all := map[string]any{"accent": "#2563EB", "accent_foreground": "#FFFFFF", "background": "#F5F6F8",
 		"surface": "#FFFFFF", "text": "#18203A", "secondary_text": "#596178", "border": "#7A8297", "error": "#B4233C"}
-	s.admin.must("PUT", "/api/w/shop/appearance", map[string]any{
+	s.admin.must("PUT", "/api/v1/workspaces/shop/appearance", map[string]any{
 		"light": all, "dark": all, "corner_radius": 12, "font_family": "Inter",
 	}, nil)
 

@@ -231,7 +231,7 @@ function CategoryBanner({ ws }: { ws: Workspace }) {
   const path = useRouterState({ select: (s) => s.location.pathname })
   const q = useQuery({
     queryKey: ['documents', ws.slug, 'active'],
-    queryFn: () => get<{ documents: DocumentSummary[] }>(`/api/w/${encodeURIComponent(ws.slug)}/documents`),
+    queryFn: () => get<{ documents: DocumentSummary[] }>(`/api/v1/workspaces/${encodeURIComponent(ws.slug)}/documents`),
     staleTime: 30_000,
   })
   const n = q.data?.documents.filter((d) => !d.category_confirmed_at).length ?? 0

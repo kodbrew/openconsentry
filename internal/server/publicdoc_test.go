@@ -38,14 +38,14 @@ func fetch(t *testing.T, method, url string, headers map[string]string) page {
 func (s *shop) setLink(d store.Document, on bool) *string {
 	s.t.Helper()
 	var out store.Document
-	s.admin.must("PUT", "/api/w/shop/documents/"+d.ID.String()+"/public-link", map[string]any{"enabled": on}, &out)
+	s.admin.must("PUT", "/api/v1/workspaces/shop/documents/"+d.ID.String()+"/public-link", map[string]any{"enabled": on}, &out)
 	return out.PublicURL
 }
 
 // setSlug changes a document's public slug and returns the answer.
 func (s *shop) setSlug(d store.Document, slug string) (int, map[string]any) {
 	s.t.Helper()
-	return s.admin.do("PUT", "/api/w/shop/documents/"+d.ID.String()+"/public-link", map[string]any{"slug": slug}, nil)
+	return s.admin.do("PUT", "/api/v1/workspaces/shop/documents/"+d.ID.String()+"/public-link", map[string]any{"slug": slug}, nil)
 }
 
 func (s *shop) panelDoc(d store.Document) store.Document {
@@ -53,7 +53,7 @@ func (s *shop) panelDoc(d store.Document) store.Document {
 	var out struct {
 		Document store.Document `json:"document"`
 	}
-	s.admin.must("GET", "/api/w/shop/documents/"+d.ID.String(), nil, &out)
+	s.admin.must("GET", "/api/v1/workspaces/shop/documents/"+d.ID.String(), nil, &out)
 	return out.Document
 }
 
@@ -206,9 +206,9 @@ func TestPublicPage(t *testing.T) {
 	}
 
 	// Archived: the 404; restored: back. An archived document cannot be turned on.
-	s.admin.must("POST", "/api/w/shop/documents/"+d.ID.String()+"/archive", nil, nil)
+	s.admin.must("POST", "/api/v1/workspaces/shop/documents/"+d.ID.String()+"/archive", nil, nil)
 	same404("archived document", fetch(t, "GET", moved, nil))
-	s.admin.must("POST", "/api/w/shop/documents/"+d.ID.String()+"/restore", nil, nil)
+	s.admin.must("POST", "/api/v1/workspaces/shop/documents/"+d.ID.String()+"/restore", nil, nil)
 	if p := fetch(t, "GET", moved, nil); p.status != 200 {
 		t.Fatalf("restored: %d", p.status)
 	}
@@ -221,16 +221,16 @@ func TestPublicPage(t *testing.T) {
 	if pd := s.panelDoc(d); pd.PublicURL != nil || pd.PublicEnabled || pd.PublicSlug == nil || *pd.PublicSlug != "kullanim-kosullari" {
 		t.Fatalf("after off: %+v", pd)
 	}
-	s.admin.must("POST", "/api/w/shop/documents/"+d.ID.String()+"/archive", nil, nil)
-	if st, g := s.admin.do("PUT", "/api/w/shop/documents/"+d.ID.String()+"/public-link", map[string]any{"enabled": true}, nil); st != 409 ||
+	s.admin.must("POST", "/api/v1/workspaces/shop/documents/"+d.ID.String()+"/archive", nil, nil)
+	if st, g := s.admin.do("PUT", "/api/v1/workspaces/shop/documents/"+d.ID.String()+"/public-link", map[string]any{"enabled": true}, nil); st != 409 ||
 		errCode(g) != "document_archived" {
 		t.Fatalf("turning on an archived document: %d %v", st, g)
 	}
-	s.admin.must("POST", "/api/w/shop/documents/"+d.ID.String()+"/restore", nil, nil)
+	s.admin.must("POST", "/api/v1/workspaces/shop/documents/"+d.ID.String()+"/restore", nil, nil)
 	if on := s.setLink(d, true); on == nil || *on != moved {
 		t.Fatalf("on again: %v", on)
 	}
-	if st, _ := s.admin.do("PUT", "/api/w/shop/documents/"+d.ID.String()+"/public-link", map[string]any{}, nil); st != 400 {
+	if st, _ := s.admin.do("PUT", "/api/v1/workspaces/shop/documents/"+d.ID.String()+"/public-link", map[string]any{}, nil); st != 400 {
 		t.Fatalf("an empty change: %d", st)
 	}
 	for action, want := range map[string]int{"document.public_link_enabled": 3, "document.public_slug_changed": 1, "document.public_link_disabled": 1} {
@@ -251,7 +251,7 @@ func TestPublicPage(t *testing.T) {
 
 	// So is every page of an archived workspace.
 	live := s.panelDoc(d).PublicURL
-	s.admin.must("POST", "/api/admin/workspaces/shop/archive", map[string]any{"archived": true}, nil)
+	s.admin.must("POST", "/api/v1/workspaces/shop/archive", map[string]any{"archived": true}, nil)
 	same404("archived workspace", fetch(t, "GET", *live, nil))
 }
 
@@ -260,17 +260,17 @@ func TestPublicLinkRolesAndAssets(t *testing.T) {
 	d := s.doc("terms", "Terms", "contract")
 	s.publish(d, trTerms, nil)
 	ed := s.member("ed@example.com", "editor")
-	if st, _ := ed.do("PUT", "/api/w/shop/documents/"+d.ID.String()+"/public-link", map[string]any{"enabled": true}, nil); st != 403 {
+	if st, _ := ed.do("PUT", "/api/v1/workspaces/shop/documents/"+d.ID.String()+"/public-link", map[string]any{"enabled": true}, nil); st != 403 {
 		t.Fatalf("editor turned the link on: %d", st)
 	}
 	pub := s.member("pub@example.com", "publisher")
-	pub.must("PUT", "/api/w/shop/documents/"+d.ID.String()+"/public-link", map[string]any{"enabled": true}, nil)
-	if st, _ := ed.do("PUT", "/api/w/shop/documents/"+d.ID.String()+"/public-link", map[string]any{"slug": "other"}, nil); st != 403 {
+	pub.must("PUT", "/api/v1/workspaces/shop/documents/"+d.ID.String()+"/public-link", map[string]any{"enabled": true}, nil)
+	if st, _ := ed.do("PUT", "/api/v1/workspaces/shop/documents/"+d.ID.String()+"/public-link", map[string]any{"slug": "other"}, nil); st != 403 {
 		t.Fatalf("editor changed the slug: %d", st)
 	}
 
 	// "assets" is the files' path, so no workspace may have it as its slug.
-	if st, g := s.admin.do("POST", "/api/admin/workspaces", map[string]any{"slug": "assets", "name": "Assets"}, nil); st != 400 ||
+	if st, g := s.admin.do("POST", "/api/v1/workspaces", map[string]any{"slug": "assets", "name": "Assets"}, nil); st != 400 ||
 		errCode(g) != "invalid_request" {
 		t.Fatalf("workspace slug assets: %d %v", st, g)
 	}

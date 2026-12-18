@@ -3,7 +3,7 @@ import { useWorkspace } from './session'
 /** Panel API helpers for the current workspace. */
 export function useWsApi() {
   const { ws, mode } = useWorkspace()
-  const root = `/api/w/${encodeURIComponent(ws.slug)}`
+  const root = `/api/v1/workspaces/${encodeURIComponent(ws.slug)}`
   return {
     slug: ws.slug,
     mode,

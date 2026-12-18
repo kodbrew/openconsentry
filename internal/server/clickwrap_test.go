@@ -115,7 +115,7 @@ func TestClickwrap(t *testing.T) {
 		t.Fatalf("offending keys: %v", keys)
 	}
 	// Even once the category is confirmed as consent.
-	s.admin.must("PATCH", "/api/w/shop/documents/"+marketing.ID.String(), map[string]any{"key": "marketing", "name": marketing.Name, "category": "consent"}, nil)
+	s.admin.must("PATCH", "/api/v1/workspaces/shop/documents/"+marketing.ID.String(), map[string]any{"key": "marketing", "name": marketing.Name, "category": "consent"}, nil)
 	ctc := s.clientToken("c3")
 	if st, g := apiCall(t, s.e.srv.URL, ctc, "POST", "/v1/client/consents", map[string]any{"gate": "signup", "idempotency_key": "s-2",
 		"decisions": []any{decision(p3["marketing"], "accept")}, "presentation": clickwrap}, origin); st != 422 || errCode(g) != "consent_requires_explicit" {
@@ -183,12 +183,12 @@ func TestClickwrap(t *testing.T) {
 
 	// The chain still verifies, the panel shows the fields and the export carries them.
 	var rep store.ChainReport
-	s.admin.must("POST", "/api/w/shop/verify?mode=live", nil, &rep)
+	s.admin.must("POST", "/api/v1/workspaces/shop/verify?mode=live", nil, &rep)
 	if !rep.OK || rep.Events != 10 {
 		t.Fatalf("verify: %+v", rep)
 	}
 	var ev store.Event
-	s.admin.must("GET", "/api/w/shop/events/"+byDoc["terms"]["id"].(string), nil, &ev)
+	s.admin.must("GET", "/api/v1/workspaces/shop/events/"+byDoc["terms"]["id"].(string), nil, &ev)
 	if ev.PresentationMethod != "clickwrap" || ev.ActionLabel != "Satın al" || ev.DocumentOpened == nil || !*ev.DocumentOpened {
 		t.Fatalf("panel event: %+v", ev)
 	}
@@ -212,8 +212,8 @@ func TestClickwrap(t *testing.T) {
 	var c1 struct {
 		Customers []store.CustomerRow `json:"customers"`
 	}
-	s.admin.must("GET", "/api/w/shop/customers?q=c1", nil, &c1)
-	s.admin.must("GET", "/api/w/shop/customers/"+c1.Customers[0].ID.String()+"/export", nil, &panelExp)
+	s.admin.must("GET", "/api/v1/workspaces/shop/customers?q=c1", nil, &c1)
+	s.admin.must("GET", "/api/v1/workspaces/shop/customers/"+c1.Customers[0].ID.String()+"/export", nil, &panelExp)
 	if b, _ := json.Marshal(panelExp["events"]); !strings.Contains(string(b), `"presentation_text":"Clickwrap: 'Satın al' on paywall. Kullanım Koşulları opened."`) {
 		t.Fatalf("panel export: %s", b)
 	}

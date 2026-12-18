@@ -1,5 +1,6 @@
-// Package panel serves the administration panel: its JSON API under /api,
-// the OIDC endpoints under /auth and the single-page application.
+// Package panel serves the administration panel: its JSON API (session and
+// account routes under /api/auth and /api/me, management routes under
+// /api/v1), the OIDC endpoints under /auth and the single-page application.
 package panel
 
 import (
@@ -95,63 +96,8 @@ func (s *Server) Routes(mux *http.ServeMux) {
 	mux.Handle("PATCH /api/me", u(s.updateMe))
 	mux.Handle("POST /api/me/password", u(s.changePassword))
 
-	a := s.superadmin
-	mux.Handle("GET /api/admin/workspaces", a(s.adminListWorkspaces))
-	mux.Handle("POST /api/admin/workspaces", a(s.adminCreateWorkspace))
-	mux.Handle("PATCH /api/admin/workspaces/{ws}", a(s.adminUpdateWorkspace))
-	mux.Handle("POST /api/admin/workspaces/{ws}/archive", a(s.adminArchiveWorkspace))
-	mux.Handle("GET /api/admin/users", a(s.adminListUsers))
-	mux.Handle("POST /api/admin/users", a(s.adminCreateUser))
-	mux.Handle("PATCH /api/admin/users/{id}", a(s.adminUpdateUser))
-	mux.Handle("POST /api/admin/users/{id}/password-link", a(s.adminPasswordLink))
-
-	w := func(role string, h handler) http.Handler { return s.workspace(role, h) }
-	mux.Handle("GET /api/w/{ws}/overview", w("viewer", s.overview))
-	mux.Handle("GET /api/w/{ws}/settings", w("viewer", s.getSettings))
-	mux.Handle("PATCH /api/w/{ws}/settings", w("admin", s.updateSettings))
-	mux.Handle("GET /api/w/{ws}/appearance", w("viewer", s.getAppearance))
-	mux.Handle("PUT /api/w/{ws}/appearance", w("publisher", s.updateAppearance))
-
-	mux.Handle("GET /api/w/{ws}/documents", w("viewer", s.listDocuments))
-	mux.Handle("POST /api/w/{ws}/documents", w("editor", s.createDocument))
-	mux.Handle("GET /api/w/{ws}/documents/{id}", w("viewer", s.getDocument))
-	mux.Handle("PATCH /api/w/{ws}/documents/{id}", w("editor", s.updateDocument))
-	mux.Handle("POST /api/w/{ws}/documents/{id}/archive", w("publisher", s.archiveDocument))
-	mux.Handle("POST /api/w/{ws}/documents/{id}/restore", w("publisher", s.restoreDocument))
-	mux.Handle("PUT /api/w/{ws}/documents/{id}/public-link", w("publisher", s.publicLink))
-	mux.Handle("GET /api/w/{ws}/documents/{id}/versions/{n}", w("viewer", s.getVersion))
-	mux.Handle("POST /api/w/{ws}/documents/{id}/draft", w("editor", s.startDraft))
-	mux.Handle("PUT /api/w/{ws}/documents/{id}/draft", w("editor", s.saveDraft))
-	mux.Handle("DELETE /api/w/{ws}/documents/{id}/draft", w("editor", s.discardDraft))
-	mux.Handle("POST /api/w/{ws}/documents/{id}/draft/publish", w("publisher", s.publishDraft))
-	mux.Handle("POST /api/w/{ws}/documents/{id}/translate", w("editor", s.translateDocument))
-	mux.Handle("POST /api/w/{ws}/preview", w("editor", s.preview))
-
-	mux.Handle("GET /api/w/{ws}/gates", w("viewer", s.listGates))
-	mux.Handle("POST /api/w/{ws}/gates", w("publisher", s.createGate))
-	mux.Handle("GET /api/w/{ws}/gates/{id}", w("viewer", s.getGate))
-	mux.Handle("PUT /api/w/{ws}/gates/{id}", w("publisher", s.updateGate))
-	mux.Handle("DELETE /api/w/{ws}/gates/{id}", w("publisher", s.deleteGate))
-	mux.Handle("POST /api/w/{ws}/gates/{id}/preview", w("viewer", s.previewGate))
-
-	mux.Handle("GET /api/w/{ws}/customers", w("viewer", s.listCustomers))
-	mux.Handle("GET /api/w/{ws}/customers/{id}", w("viewer", s.getCustomer))
-	mux.Handle("GET /api/w/{ws}/customers/{id}/export", w("viewer", s.exportCustomer))
-	mux.Handle("POST /api/w/{ws}/customers/{id}/erase", w("admin", s.eraseCustomer))
-	mux.Handle("GET /api/w/{ws}/events", w("viewer", s.listEvents))
-	mux.Handle("GET /api/w/{ws}/events/{id}", w("viewer", s.getEvent))
-	mux.Handle("POST /api/w/{ws}/verify", w("publisher", s.verifyChain))
-
-	mux.Handle("GET /api/w/{ws}/keys", w("admin", s.listKeys))
-	mux.Handle("POST /api/w/{ws}/keys", w("admin", s.createKey))
-	mux.Handle("DELETE /api/w/{ws}/keys/{id}", w("admin", s.revokeKey))
-	mux.Handle("GET /api/w/{ws}/members", w("viewer", s.listMembers))
-	mux.Handle("POST /api/w/{ws}/members", w("admin", s.addMember))
-	mux.Handle("PATCH /api/w/{ws}/members/{user}", w("admin", s.updateMember))
-	mux.Handle("DELETE /api/w/{ws}/members/{user}", w("admin", s.removeMember))
-	mux.Handle("POST /api/w/{ws}/members/{user}/password-link", w("admin", s.memberPasswordLink))
-	mux.Handle("GET /api/w/{ws}/members/{user}/created", w("admin", s.membersCreatedBy))
-	mux.Handle("GET /api/w/{ws}/audit", w("admin", s.listAudit))
+	// Workspaces, users and everything inside a workspace: see routes.go.
+	s.registerManagement(mux)
 
 	mux.Handle("/api/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, r, s.Log, apperr.NotFound("route"))

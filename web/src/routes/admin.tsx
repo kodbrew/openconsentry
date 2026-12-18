@@ -52,11 +52,11 @@ function Workspaces() {
   const providers = me.translation_providers ?? []
   const [creating, setCreating] = useState(false)
   const [toggling, setToggling] = useState<string | null>(null)
-  const q = useQuery({ queryKey: ['admin-workspaces'], queryFn: () => get<{ workspaces: Workspace[] }>('/api/admin/workspaces') })
+  const q = useQuery({ queryKey: ['admin-workspaces'], queryFn: () => get<{ workspaces: Workspace[] }>('/api/v1/workspaces') })
   const setTranslation = async (w: Workspace, on: boolean) => {
     setToggling(w.id)
     try {
-      await patch(`/api/admin/workspaces/${w.slug}`, { ai_translation: on })
+      await patch(`/api/v1/workspaces/${w.slug}`, { ai_translation: on })
       await qc.invalidateQueries({ queryKey: ['admin-workspaces'] })
       qc.invalidateQueries({ queryKey: ['me'] })
       toast.success(t(on ? 'admin.aiTranslationTurnedOn' : 'admin.aiTranslationTurnedOff', { name: w.name }))
@@ -68,7 +68,7 @@ function Workspaces() {
   }
   const archive = async (w: Workspace, archived: boolean) => {
     try {
-      await post(`/api/admin/workspaces/${w.slug}/archive`, { archived })
+      await post(`/api/v1/workspaces/${w.slug}/archive`, { archived })
       qc.invalidateQueries({ queryKey: ['admin-workspaces'] })
       qc.invalidateQueries({ queryKey: ['me'] })
     } catch (e) {
@@ -177,7 +177,7 @@ function CreateWorkspace({ open, onOpenChange }: { open: boolean; onOpenChange: 
   const submit = async (e: FormEvent) => {
     e.preventDefault()
     try {
-      const w = await post<Workspace>('/api/admin/workspaces', { name, slug, default_language: lang, languages: [lang] })
+      const w = await post<Workspace>('/api/v1/workspaces', { name, slug, default_language: lang, languages: [lang] })
       await qc.invalidateQueries({ queryKey: ['me'] })
       await qc.invalidateQueries({ queryKey: ['admin-workspaces'] })
       onOpenChange(false)
@@ -220,10 +220,10 @@ function Users({ onLink }: { onLink: (email: string, url: string) => void }) {
   const me = useMe().data!
   const qc = useQueryClient()
   const [creating, setCreating] = useState(false)
-  const q = useQuery({ queryKey: ['admin-users'], queryFn: () => get<{ users: User[] }>('/api/admin/users') })
+  const q = useQuery({ queryKey: ['admin-users'], queryFn: () => get<{ users: User[] }>('/api/v1/users') })
   const update = async (u: User, body: Record<string, boolean>) => {
     try {
-      const r = await patch<{ password_link?: string }>(`/api/admin/users/${u.id}`, body)
+      const r = await patch<{ password_link?: string }>(`/api/v1/users/${u.id}`, body)
       qc.invalidateQueries({ queryKey: ['admin-users'] })
       if (r.password_link) onLink(u.email, r.password_link)
     } catch (e) {
@@ -232,7 +232,7 @@ function Users({ onLink }: { onLink: (email: string, url: string) => void }) {
   }
   const resetLink = async (u: User) => {
     try {
-      const r = await post<{ password_link: string }>(`/api/admin/users/${u.id}/password-link`)
+      const r = await post<{ password_link: string }>(`/api/v1/users/${u.id}/password-link`)
       onLink(u.email, r.password_link)
     } catch (e) {
       toast.error((e as Error).message)
@@ -346,7 +346,7 @@ function CreateUser({ open, onOpenChange, onCreated }: { open: boolean; onOpenCh
   const submit = async (e: FormEvent) => {
     e.preventDefault()
     try {
-      const r = await post<{ password_link: string }>('/api/admin/users', { email, name, is_superadmin: superadmin })
+      const r = await post<{ password_link: string }>('/api/v1/users', { email, name, is_superadmin: superadmin })
       qc.invalidateQueries({ queryKey: ['admin-users'] })
       onOpenChange(false)
       onCreated(email, r.password_link)
