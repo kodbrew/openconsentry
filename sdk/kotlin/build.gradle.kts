@@ -2,6 +2,7 @@ import com.vanniktech.maven.publish.JavadocJar
 import com.vanniktech.maven.publish.KotlinJvm
 import com.vanniktech.maven.publish.SourcesJar
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import org.jetbrains.kotlin.gradle.dsl.KotlinVersion
 
 plugins {
     kotlin("jvm") version "2.4.21"
@@ -14,7 +15,8 @@ group = "com.kodbrew"
 version = "0.1.0"
 
 dependencies {
-    api("org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0")
+    // 1.9 is built for Kotlin 2.2 (1.13 for 2.4), so apps on Kotlin 2.1 can use the SDK.
+    api("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0")
 
     testImplementation(platform("org.junit:junit-bom:5.14.4"))
@@ -28,10 +30,16 @@ java {
     targetCompatibility = JavaVersion.VERSION_11
 }
 
+// Built with a newer compiler, but for Kotlin 2.2 and its standard library, the
+// level of kotlinx-coroutines 1.11 and kotlinx-serialization 1.9: an app needs
+// Kotlin 2.1 or newer, which reads metadata one version ahead.
 kotlin {
     explicitApi()
+    coreLibrariesVersion = "2.2.20"
     compilerOptions {
         jvmTarget.set(JvmTarget.JVM_11)
+        apiVersion.set(KotlinVersion.KOTLIN_2_2)
+        languageVersion.set(KotlinVersion.KOTLIN_2_2)
         freeCompilerArgs.add("-Xjdk-release=11")
     }
 }
@@ -42,6 +50,8 @@ tasks.withType<JavaCompile>().configureEach {
 
 tasks.test {
     useJUnitPlatform()
+    // The User-Agent's version must match the published one.
+    systemProperty("openconsentry.version", version.toString())
     // The live-server test runs only when OC_E2E_URL and OC_E2E_KEY are set.
     listOf("OC_E2E_URL", "OC_E2E_KEY", "OC_E2E_GATE", "OC_E2E_CLICKWRAP_GATE").forEach { name ->
         System.getenv(name)?.let { environment(name, it) }

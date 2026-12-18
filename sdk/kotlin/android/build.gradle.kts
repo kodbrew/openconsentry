@@ -2,6 +2,7 @@ import com.vanniktech.maven.publish.AndroidSingleVariantLibrary
 import com.vanniktech.maven.publish.JavadocJar
 import com.vanniktech.maven.publish.SourcesJar
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import org.jetbrains.kotlin.gradle.dsl.KotlinVersion
 
 // AGP 9 compiles Kotlin itself (built-in Kotlin), with the Kotlin Gradle
 // plugin the root project already puts on the classpath (2.4.21). The AGP
@@ -57,10 +58,14 @@ dokka {
     moduleName.set("openconsentry-android")
 }
 
+// For Kotlin 2.2, like the core: apps need Kotlin 2.1 or newer.
 kotlin {
     explicitApi()
+    coreLibrariesVersion = "2.2.20"
     compilerOptions {
         jvmTarget.set(JvmTarget.JVM_11)
+        apiVersion.set(KotlinVersion.KOTLIN_2_2)
+        languageVersion.set(KotlinVersion.KOTLIN_2_2)
     }
 }
 
