@@ -498,8 +498,10 @@ paths:
       operationId: updateSettings
       summary: Change workspace settings
       description: |
-        Replaces the name, languages, allowed origins and network data
-        retention. The slug never changes; one sent is ignored.
+        Changes the settings that are sent: name, default language,
+        languages, allowed origins and network data retention. A field that
+        is not sent keeps its value; `null` clears a list or sets retention
+        to "keep". The slug never changes; one sent is ignored.
       tags: [Settings]
       security: [{mgmtToken: []}, {cookieSession: []}]
       x-oc-scope: settings:write
@@ -510,7 +512,7 @@ paths:
         required: true
         content:
           application/json:
-            schema: {$ref: '#/components/schemas/WorkspaceInput'}
+            schema: {$ref: '#/components/schemas/WorkspacePatch'}
       responses:
         '200':
           description: The workspace.
@@ -2109,6 +2111,25 @@ components:
         slug:
           type: string
           description: 1-40 lowercase letters, digits or dashes. Required on create; ignored on update.
+        name: {type: string, maxLength: 120}
+        default_language: {type: string, description: A two-letter code.}
+        languages:
+          type: [array, 'null']
+          items: {type: string}
+        allowed_origins:
+          type: [array, 'null']
+          items: {type: string}
+        network_retention_days:
+          type: [integer, 'null']
+
+    WorkspacePatch:
+      type: object
+      additionalProperties: false
+      description: Only the fields that are sent change.
+      properties:
+        slug:
+          type: string
+          description: Ignored; the slug never changes.
         name: {type: string, maxLength: 120}
         default_language: {type: string, description: A two-letter code.}
         languages:

@@ -118,7 +118,7 @@ A token holds an explicit list of scopes, never a role, so a scope added in a la
 | `appearance:write` | publisher | `PUT …/appearance` |
 | `evidence:verify` | publisher | `POST …/verify` |
 | `keys:write` | admin | Listing, creating and revoking `/v1` application keys |
-| `settings:write` | admin | `PATCH …/settings` (languages, allowed origins, network data retention) |
+| `settings:write` | admin | `PATCH …/settings` (languages, allowed origins, network data retention; only the fields sent change, `null` clears) |
 | `audit:read` | admin | `GET …/audit` |
 | `workspaces:write` | instance administrator; instance tokens only | Creating workspaces, `PATCH /api/v1/workspaces/{ws}`, archiving and restoring |
 

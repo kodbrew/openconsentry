@@ -12,6 +12,10 @@ Changes to the server. The SDKs keep their own changelogs under `sdk/`.
 - Machine translation sends placeholders as markers the provider leaves alone and puts them back.
 - Migration 0006: `document_versions.placeholders`.
 
+### Fixed
+
+- `PATCH …/settings` changes only the fields it is sent. Before, a field left out was reset: allowed origins were wiped, the default language became `en`, languages collapsed and network data retention went back to forever. `null` still clears allowed origins and sets retention to keep forever; `slug` is ignored as before.
+
 ### Changed
 
 - A decision about a version with placeholders, recorded or imported, is refused with `400 render_required` until server rendering arrives. Documents without placeholders record exactly as before: the same canonical form and hashes.
