@@ -60,7 +60,7 @@ void main() {
     expect(res.decision, Decision.consentRequired);
     expect(isAllowed(res), isFalse);
     expect(res.customer, 'user-42');
-    expect(res.mode, 'test');
+    expect(res.mode, GateMode.test);
     expect(res.checkedAt, '2026-01-02T00:00:00Z');
     final d = res.pending.single;
     expect(d.document, 'terms');
@@ -156,7 +156,7 @@ void main() {
     );
     expect(body['metadata'], {'screen': 'signup', 'step': 2, 'ok': true});
     expect(r.events.single.seq, 7);
-    expect(r.events.single.action, 'accepted');
+    expect(r.events.single.action, EventAction.accepted);
     expect(r.replayed, isFalse);
     expect(isAllowed(r.gate), isTrue);
   });
