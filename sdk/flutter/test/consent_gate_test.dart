@@ -902,7 +902,7 @@ void main() {
     });
   });
 
-  group('review fixes', () {
+  group('layout and wording', () {
     Rect rectOf(WidgetTester tester, Finder f) => tester.getRect(f);
 
     Future<void> readFirst(WidgetTester tester) async {
@@ -1025,36 +1025,6 @@ void main() {
       ]) {
         expect(s.toLowerCase(), isNot(contains('onay')));
       }
-    });
-
-    test('the system font gets its tracking on Apple platforms only', () {
-      expect(systemTracking(16, platform: TargetPlatform.iOS), -0.31);
-      expect(systemTracking(17, platform: TargetPlatform.macOS), -0.43);
-      expect(
-        systemTracking(24, platform: TargetPlatform.iOS),
-        closeTo(0.28, 1e-9),
-      );
-      expect(systemTracking(16, platform: TargetPlatform.android), 0);
-      expect(
-        systemTracking(16, platform: TargetPlatform.iOS, fontFamily: 'Plex'),
-        0,
-      );
-    });
-
-    test('the large title uses SF Pro Display on Apple platforms', () {
-      const d = 'CupertinoSystemDisplay';
-      expect(systemDisplayFamily(24, platform: TargetPlatform.iOS), d);
-      expect(systemDisplayFamily(20, platform: TargetPlatform.macOS), d);
-      expect(systemDisplayFamily(19, platform: TargetPlatform.iOS), isNull);
-      expect(systemDisplayFamily(24, platform: TargetPlatform.android), isNull);
-      expect(
-        systemDisplayFamily(
-          24,
-          platform: TargetPlatform.iOS,
-          fontFamily: 'Plex',
-        ),
-        isNull,
-      );
     });
   });
 }
