@@ -54,7 +54,7 @@ await oc.record({ customer: user.id, gate: 'checkout', decisions: shown.map(acce
 | `documents(lang?)` / `document(key, lang?)` / `documentVersion(key, n, lang?)` | Published texts |
 | `importEvents({ system, events })` | Bring in decisions from a previous system (needs an import key) |
 
-Failures throw `OpenConsentryError`, with `status`, `code`, `message` and `details`; `code` matches the [API error codes](https://kodbrew.github.io/openconsentry/api#errors). Without an answer `status` is 0 and `code` is `network`, `timeout` or `bad_response` (a 2xx body that is not JSON); the cause is in `cause`. A redirect is never followed, so the key never goes to another URL: it is an error with the 3xx status and code `redirect`.
+Failures throw `OpenConsentryError`, with `status`, `code`, `message` and `details`; `code` matches the [API error codes](https://kodbrew.github.io/openconsentry/api#errors). Without an answer `status` is 0 and `code` is `network`, `timeout` or `bad_response` (a 2xx body that is not JSON); the cause is in `cause`. A redirect is never followed, so the key never goes to another URL: it is an error with the 3xx status and code `redirect`. A `fetch` you pass in must honour `redirect: 'manual'` (return the 3xx instead of following it), as Node's does.
 
 Documents carry `category` (`consent`, `contract` or `notice`; constants in `DocumentCategory`, and none counts as consent) and `public_url` (the public page, or `null`).
 

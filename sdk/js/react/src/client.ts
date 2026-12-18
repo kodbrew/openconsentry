@@ -142,7 +142,11 @@ export interface ClickwrapOptions {
  * - `network`: the request failed (offline, DNS, CORS, a dropped connection);
  * - `timeout`: no answer, or no token from your token function, within `timeoutMs`;
  * - `bad_response`: a 2xx answer whose body is not JSON;
- * - `redirect`: the server answered with a redirect, which is never followed;
+ * - `redirect`: the server answered with a redirect, which is not followed. In
+ *   a browser the request is sent with `redirect: 'manual'`. React Native's
+ *   fetch ignores that option: its native stack follows a 3xx before the SDK
+ *   sees it, so there a redirect is followed and, at worst, the short-lived
+ *   client token goes to the redirect's target;
  * - `invalid_token`: a token that is not a client token (`oc_ct_…`).
  * Network errors and timeouts are retried once before they are thrown.
  */

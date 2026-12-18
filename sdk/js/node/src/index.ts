@@ -374,7 +374,11 @@ export interface Options {
   apiKey: string
   /** Timeout per attempt in milliseconds (default 5 000). A failed attempt is retried once. */
   timeoutMs?: number
-  /** Replaces the global fetch, for example in tests. It is called as a plain function. */
+  /**
+   * Replaces the global fetch, for example in tests. It is called as a plain
+   * function, and must honour `redirect: 'manual'` (return the 3xx instead of
+   * following it), or the secret key goes to the redirect's target.
+   */
   fetch?: typeof fetch
 }
 

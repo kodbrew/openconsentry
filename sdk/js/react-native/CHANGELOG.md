@@ -7,7 +7,7 @@
 ### Breaking
 
 - The deprecated `accentColor` prop is removed from `ConsentGate`, `DocumentReader` and `ThemeProps`. Use `theme={{ light: { accent }, dark: { accent } }}`.
-- The client's errors and token rule are those of `@openconsentry/react` (see its CHANGELOG): every failure is a `ConsentError`, with `status` 0 and `code` `network`, `timeout` or `bad_response` when there was no usable answer, and a token that does not start with `oc_ct_` throws `code` `invalid_token`.
+- The client's errors and token rule are those of `@openconsentry/react` (see its CHANGELOG), except redirects: React Native's fetch ignores `redirect: 'manual'`, so the native stack still follows a 3xx and `code` `redirect` is not seen; at worst the short-lived client token goes to the redirect's target. Otherwise: every failure is a `ConsentError`, with `status` 0 and `code` `network`, `timeout` or `bad_response` when there was no usable answer, and a token that does not start with `oc_ct_` throws `code` `invalid_token`.
 - `language="tr"` gives the Turkish labels; `labels` still overrides them.
 
 ### Added
