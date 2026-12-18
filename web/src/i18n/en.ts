@@ -561,7 +561,7 @@ export const en = {
   'tokens.scope.gates:write': 'Create, change and delete gates.',
   'tokens.scope.appearance:write': 'Change the appearance.',
   'tokens.scope.evidence:verify': 'Verify the evidence chain.',
-  'tokens.scope.keys:write': 'List, create and revoke API keys. A secret key can read customer consent records.',
+  'tokens.scope.keys:write': 'List, create and revoke API keys. An API key can read customer consent records.',
   'tokens.scope.settings:write': 'Change languages, allowed origins and network data retention.',
   'tokens.scope.audit:read': 'Read the activity log.',
   'tokens.scope.workspaces:write': 'Create, change, archive and restore workspaces.',
