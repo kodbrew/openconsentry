@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError, get, put } from '@/lib/api'
 import { useWsApi } from '@/lib/ws'
 import type { Content, Version } from '@/lib/types'
+import type { Declaration } from '@/lib/placeholders'
 
 export interface VersionData {
   version: Version
@@ -34,7 +35,8 @@ export type SaveState =
   | { kind: 'saving' }
   | { kind: 'needsTitle'; language: string }
   | { kind: 'empty' }
-  | { kind: 'error'; message: string }
+  /** error is the server's answer, so a placeholder error can be shown at its variable. */
+  | { kind: 'error'; message: string; error?: ApiError }
   | { kind: 'conflict' }
 
 export interface DraftModel {
@@ -42,11 +44,14 @@ export interface DraftModel {
   error: unknown
   contents: Record<string, Content>
   summary: string
+  /** The draft's variables; null when it has none. */
+  placeholders: Declaration | null
   /** The revision of the last save, read at call time (for publishing right after a save). */
   getRevision: () => number
   state: SaveState
   dirty: boolean
   setSummary: (s: string) => void
+  setPlaceholders: (d: Declaration | null) => void
   setTitle: (lang: string, title: string) => void
   setBody: (lang: string, html: string) => void
   startLanguage: (lang: string, from?: Content) => void
@@ -69,14 +74,15 @@ export function useDraft(docId: string, draft: Version | null): DraftModel {
   const q = useVersion(docId, draft?.number)
   const [contents, setContents] = useState<Record<string, Content>>({})
   const [summary, setSummaryState] = useState('')
+  const [placeholders, setPlaceholdersState] = useState<Declaration | null>(null)
   const [revision, setRevision] = useState(0)
   const [loadedId, setLoadedId] = useState<string | null>(null)
   const [state, setState] = useState<SaveState>({ kind: 'saved', at: null })
   // Every edit bumps seq; a save that finishes with seq unchanged leaves nothing unsaved.
   const [seq, setSeq] = useState(0)
   const [savedSeq, setSavedSeq] = useState(0)
-  const latest = useRef({ contents, summary, revision, seq })
-  latest.current = { contents, summary, revision, seq }
+  const latest = useRef({ contents, summary, placeholders, revision, seq })
+  latest.current = { contents, summary, placeholders, revision, seq }
   const inflight = useRef<Promise<boolean> | null>(null)
 
   const load = useCallback((d: VersionData) => {
@@ -84,6 +90,7 @@ export function useDraft(docId: string, draft: Version | null): DraftModel {
     for (const c of d.contents) m[c.language] = c
     setContents(m)
     setSummaryState(d.version.change_summary)
+    setPlaceholdersState(d.version.placeholders ?? null)
     setRevision(d.version.revision)
     setLoadedId(d.version.id)
     setSeq(0)
@@ -103,6 +110,11 @@ export function useDraft(docId: string, draft: Version | null): DraftModel {
     setSummaryState(s)
     edit()
   }
+  const setPlaceholders = (d: Declaration | null) => {
+    setPlaceholdersState(d && d.items.length > 0 ? d : null)
+    latest.current.placeholders = d && d.items.length > 0 ? d : null
+    edit()
+  }
   const patchLang = (lang: string, p: Partial<Content>) => {
     setContents((m) => ({ ...m, [lang]: { ...(m[lang] ?? { language: lang, title: '', body_html: '' }), ...p, sha256: undefined } }))
     edit()
@@ -118,7 +130,7 @@ export function useDraft(docId: string, draft: Version | null): DraftModel {
 
   const save = useCallback(async (): Promise<boolean> => {
     if (!draft) return true
-    const { contents: cs, summary: sm, revision: rev, seq: at } = latest.current
+    const { contents: cs, summary: sm, placeholders: ph, revision: rev, seq: at } = latest.current
     const list = Object.values(cs).filter(hasContent)
     const untitled = list.find((c) => c.title.trim() === '')
     if (untitled) {
@@ -135,6 +147,8 @@ export function useDraft(docId: string, draft: Version | null): DraftModel {
         revision: rev,
         change_summary: sm,
         contents: list.map((c) => ({ language: c.language, title: c.title, body_html: c.body_html })),
+        // Always the whole declaration: an empty list removes the variables.
+        placeholders: ph ?? { format_version: 1, items: [] },
       })
       setRevision(res.version.revision)
       latest.current.revision = res.version.revision
@@ -145,7 +159,7 @@ export function useDraft(docId: string, draft: Version | null): DraftModel {
       return latest.current.seq === at
     } catch (e) {
       if (e instanceof ApiError && e.status === 409 && e.code === 'stale_revision') setState({ kind: 'conflict' })
-      else setState({ kind: 'error', message: (e as Error).message })
+      else setState({ kind: 'error', message: (e as Error).message, error: e instanceof ApiError ? e : undefined })
       return false
     }
   }, [api, docId, draft, qc])
@@ -187,10 +201,12 @@ export function useDraft(docId: string, draft: Version | null): DraftModel {
     error: q.error,
     contents,
     summary,
+    placeholders,
     getRevision: () => latest.current.revision,
     state: dirty && state.kind === 'saved' ? { kind: 'pending' } : state,
     dirty,
     setSummary,
+    setPlaceholders,
     setTitle: (lang, title) => patchLang(lang, { title }),
     setBody: (lang, body_html) => patchLang(lang, { body_html }),
     startLanguage: (lang, from) => patchLang(lang, { title: from?.title ?? '', body_html: from?.body_html ?? '' }),

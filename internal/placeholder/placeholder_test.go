@@ -443,3 +443,27 @@ func TestRenderOutputLimit(t *testing.T) {
 		t.Errorf("over the limit: %v", err)
 	}
 }
+
+func TestLabels(t *testing.T) {
+	d := &Declaration{FormatVersion: 1, Items: []Item{{Name: "price", Type: TypeInteger}, {Name: "period", Type: TypeText}}}
+	for _, c := range []struct{ in, want string }{
+		{`<p>{{price}}, <b>{{period}}</b> {{price}}</p>`,
+			`<p><span class="oc-ph">[price]</span>, <b><span class="oc-ph">[period]</span></b> <span class="oc-ph">[price]</span></p>`},
+		// A label is never scanned again, and what is not a name stays as it is.
+		{`<p>{{a}}{{price}}}</p>`, `<p><span class="oc-ph">[a]</span><span class="oc-ph">[price]</span>}</p>`},
+		{`<p>{{ x }} {{price}}</p>`, `<p>{{ x }} <span class="oc-ph">[price]</span></p>`},
+		{`<p>{{price</p>`, `<p>{{price</p>`},
+		{`<p>no tokens</p>`, `<p>no tokens</p>`},
+	} {
+		if got := Labels(d, c.in); got != c.want {
+			t.Errorf("Labels(%s)\n got %s\nwant %s", c.in, got, c.want)
+		}
+	}
+	// Without a declaration, braces are plain text.
+	if got := Labels(nil, `<p>{{price}}</p>`); got != `<p>{{price}}</p>` {
+		t.Errorf("no declaration: %s", got)
+	}
+	if got := Labels(&Declaration{FormatVersion: 1}, `<p>{{price}}</p>`); got != `<p>{{price}}</p>` {
+		t.Errorf("empty declaration: %s", got)
+	}
+}

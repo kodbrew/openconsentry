@@ -224,6 +224,53 @@
 .ProseMirror table {
   table-layout: fixed;
 }
+
+/* A variable while editing: one atomic chip, stored as {{name}}. */
+.oc-chip {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.3em;
+  margin: 0 1px;
+  padding: 0 0.4em;
+  border: 1px solid color-mix(in srgb, var(--seal) 35%, transparent);
+  border-radius: 4px;
+  background: var(--seal-wash);
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 0.84em;
+  line-height: 1.5;
+  white-space: nowrap;
+  cursor: default;
+  user-select: none;
+}
+.oc-chip-brace {
+  color: var(--seal);
+  font-size: 0.9em;
+  letter-spacing: -0.08em;
+}
+.oc-chip.oc-chip-undeclared {
+  border-style: dashed;
+  border-color: var(--rose);
+  background: var(--rose-wash);
+}
+.oc-chip.oc-chip-undeclared .oc-chip-brace {
+  color: var(--rose);
+}
+.oc-chip.ProseMirror-selectednode {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
+/* A variable in a published text, as the public page shows it: [name]. */
+.oc-ph {
+  padding: 0 0.3em;
+  border-radius: 4px;
+  background: var(--wash);
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 0.86em;
+  white-space: nowrap;
+}
 .ProseMirror :is(th, td) > p {
   margin: 0;
 }

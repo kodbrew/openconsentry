@@ -146,6 +146,12 @@ Machine translation keeps placeholders: each one is sent as a marker the provide
 ### In the API
 
 `GET /v1/documents/{key}`, `GET /v1/client/documents/{key}` and the documents of a gate check carry `placeholders` for a version that has them. `body_html` is then the template with its `{{name}}` placeholders, not a text to show to a customer. The fingerprint is that of the template.
+### In the panel
+
+- **Variables in the text.** The editor's toolbar has **Insert variable**: it lists the draft's variables and puts the chosen one at the cursor as a chip, or opens the form for a new one and inserts it once it is declared. A chip is one piece: formatting covers it whole and Backspace removes it whole. It is saved as plain `{{name}}` text, the form checked above. Typing or pasting `{{name}}` turns it into a chip as well. A chip whose name is not declared is outlined in red.
+- **The declaration.** The **Variables** card beside the draft opens a side panel with the draft's variables: name, type, required, personal data, the type's rules (longest text, currencies, how a date is written, the options of a choice with a label in Turkish and English) and an example value. The panel checks the cheap rules before it sends anything; **Apply** saves the declaration with the draft. When the server refuses the save, the reason is shown at the variable and field it is about (from `details.field`, `name`, `reason` and `language`), and a refused text shows the reason above the editor. A variable the text uses cannot be renamed or removed until it is taken out of the text. A published version's variables are shown read-only.
+- **Preview.** The **Customer view** of a version with variables is filled in with the example values by the server's renderer, the same code as a real render, through a panel-only request that writes nothing: `POST /api/panel/workspaces/{ws}/placeholder-preview` (session cookie only, not part of the management API, at most 120 a minute per person). A legend lists the examples, and personal data is marked as a sample. A required variable without an example is named instead of a preview.
+- **Reading a published version.** The panel's version view and the [public page](#public-links) show each variable as a label such as `[price]`, never the braces and never a value. The public page adds a note that the bracketed parts are filled in for each customer.
 :::
 
 ## The fingerprint

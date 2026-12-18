@@ -303,9 +303,18 @@ func TestRoutesResolve(t *testing.T) {
 		m, path, _ := strings.Cut(p, " ")
 		check(m, path, p)
 	}
+	// Panel-only routes, outside the management API.
+	for _, p := range []string{PlaceholderPreviewPattern} {
+		m, path, _ := strings.Cut(strings.Replace(p, "{ws}", "shop", 1), " ")
+		if !strings.HasPrefix(path, "/api/panel/") {
+			t.Errorf("%s: panel-only routes live under /api/panel/", p)
+		}
+		check(m, path, p)
+	}
 	// Anything else under /api is the JSON not-found answer.
 	check("GET", "/api/v1/nope", "/api/")
 	check("GET", "/api/v1/workspaces/shop/nope", "/api/")
+	check("GET", "/api/panel/workspaces/shop/nope", "/api/")
 }
 
 // TestRoutesNeedASession: without a session cookie both paths of every route
@@ -339,6 +348,32 @@ func TestRoutesNeedASession(t *testing.T) {
 		st2, c2 := call(rt.Method, fill(rt.Alias))
 		if st1 != http.StatusUnauthorized || st1 != st2 || c1 != c2 {
 			t.Errorf("%s: /api/v1 %d %q, alias %d %q; want the same 401", rt.Pattern(), st1, c1, st2, c2)
+		}
+	}
+}
+
+// TestPanelRoutesNeedASession: a panel-only route answers 401 without a
+// session cookie, and refuses a management token before anything else.
+func TestPanelRoutesNeedASession(t *testing.T) {
+	mux := newTestMux(t)
+	m, path, _ := strings.Cut(strings.Replace(PlaceholderPreviewPattern, "{ws}", "shop", 1), " ")
+	for _, c := range []struct {
+		auth, code string
+	}{{"", "unauthorized"}, {"Bearer oc_mgmt_x", "wrong_credential"}} {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(m, path, strings.NewReader("{}"))
+		if c.auth != "" {
+			req.Header.Set("Authorization", c.auth)
+		}
+		mux.ServeHTTP(rec, req)
+		var e struct {
+			Error struct {
+				Code string `json:"code"`
+			} `json:"error"`
+		}
+		_ = json.Unmarshal(rec.Body.Bytes(), &e)
+		if rec.Code != http.StatusUnauthorized || e.Error.Code != c.code {
+			t.Errorf("auth %q: %d %q, want 401 %q", c.auth, rec.Code, e.Error.Code, c.code)
 		}
 	}
 }

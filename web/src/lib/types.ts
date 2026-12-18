@@ -1,3 +1,5 @@
+import type { Declaration } from './placeholders'
+
 export type Mode = 'live' | 'test'
 export type Role = 'viewer' | 'editor' | 'publisher' | 'admin'
 
@@ -79,6 +81,8 @@ export interface Version {
   created_at: string
   updated_at: string
   languages: string[]
+  /** The {{name}} placeholders of the version's texts; absent when it has none. */
+  placeholders?: Declaration
 }
 
 export interface Content {

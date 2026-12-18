@@ -19,6 +19,7 @@ type labels struct {
 	Language       string
 	PublishedBy    string
 	PrintedFrom    string
+	Placeholders   string
 	months         [12]string
 }
 
@@ -34,6 +35,7 @@ var english = labels{
 	Language:       "Language",
 	PublishedBy:    "Published by",
 	PrintedFrom:    "Printed from",
+	Placeholders:   "Words in [brackets] are filled in for each customer, such as a price or a date, when the document is shown to them.",
 	months: [12]string{"January", "February", "March", "April", "May", "June", "July", "August", "September",
 		"October", "November", "December"},
 }
@@ -50,6 +52,7 @@ var turkish = labels{
 	Language:       "Dil",
 	PublishedBy:    "Yayımlayan",
 	PrintedFrom:    "Kaynak",
+	Placeholders:   "[Köşeli parantez] içindeki yerler, fiyat ya da tarih gibi, belge her müşteriye gösterilirken onun için doldurulur.",
 	months: [12]string{"Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran", "Temmuz", "Ağustos", "Eylül",
 		"Ekim", "Kasım", "Aralık"},
 }
