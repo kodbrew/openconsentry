@@ -290,6 +290,13 @@ if !isAllowed(res) {
 }
 ```
 
+For SwiftUI previews and your own tests, `GateResult`, `ConsentDocument` and `Receipt.Event` have initializers with defaults:
+
+```swift
+let terms = ConsentDocument(document: "terms", category: .contract, versionId: "v3", title: "Terms of use")
+let gate = GateResult(decision: .consentRequired, gate: "checkout", pending: [terms])
+```
+
 **Fail closed.** `isAllowed(res)` is true only for an explicit `allow`. Treat any thrown error, timeout or other answer as "not allowed".
 
 Errors: every error is a `ConsentError` with `status`, `code`, `message` and `details`, except an error your token provider throws, which is passed on as it is.

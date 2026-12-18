@@ -1,8 +1,10 @@
 import Foundation
 
-/// The texts of ``ConsentGate`` and the document reader. Start from ``en`` or ``tr`` and change what you need.
+/// The texts of ``ConsentGate`` and the document reader. Start from ``en`` or ``tr`` and change what you
+/// need, for another language too: `var l = ConsentLabels.en; l.submit = "Weiter"`.
 ///
-/// `progress`, `version` and `acceptedVersion` are format strings (`%d`, or `%1$d` and `%2$d`).
+/// In `progress`, `version` and `acceptedVersion` the numbers go in place of `%d` (in order), or `%1$d` and
+/// `%2$d`.
 public struct ConsentLabels: Hashable, Sendable {
     /// The language the labels are in, for upper-casing the version line and badge (`tr` gives İ).
     public var locale: String
@@ -48,7 +50,7 @@ public struct ConsentLabels: Hashable, Sendable {
     public var documentEmptyTitle: String
     public var documentEmptyMessage: String
 
-    public init(
+    init(
         locale: String, title: String, intro: String, read: String, reread: String, readDone: String,
         readFirst: String, agree: String, optional: String, acceptAndClose: String, scrollToEnd: String,
         close: String, submit: String, submitting: String, progress: String,

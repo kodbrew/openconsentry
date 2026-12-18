@@ -24,7 +24,8 @@ final class ClientTests: XCTestCase {
         XCTAssertEqual(res.decision, .consentRequired)
         XCTAssertFalse(isAllowed(res))
         XCTAssertEqual(res.customer, "user-42")
-        XCTAssertEqual(res.mode, "test")
+        XCTAssertEqual(res.mode, .test)
+        XCTAssertEqual(res.pending.first?.status, .missing)
         XCTAssertEqual(res.checkedAt, "2026-01-02T00:00:00Z")
         let d = try XCTUnwrap(res.pending.first)
         XCTAssertEqual(d.document, "terms")
@@ -85,6 +86,30 @@ final class ClientTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(Presentation.self, from: JSONEncoder().encode(full)), full)
     }
 
+    func testUnknownValuesStillDecode() throws {
+        let json = Fixtures.gate("allow").replacingOccurrences(of: #""mode":"test""#, with: #""mode":"sandbox""#)
+        let res = try JSONDecoder().decode(GateResult.self, from: Data(json.utf8))
+        XCTAssertEqual(res.mode.rawValue, "sandbox")
+        let doc = try JSONDecoder().decode(ConsentDocument.self, from: Data(
+            Fixtures.doc("terms", version: "v1").replacingOccurrences(of: #""status":"missing""#, with: #""status":"paused""#).utf8))
+        XCTAssertEqual(doc.status.rawValue, "paused")
+        XCTAssertEqual(try JSONSerialization.jsonObject(with: JSONEncoder().encode(Receipt.Event(
+            id: "e", seq: 1, document: "terms", version: 1, action: .withdrawn))) as? NSDictionary,
+                       ["id": "e", "seq": 1, "document": "terms", "version": 1, "action": "withdrawn"])
+    }
+
+    func testModelsCanBeBuiltForPreviewsAndTests() {
+        let terms = ConsentDocument(document: "terms", category: .contract, versionId: "v3", version: 3, title: "Terms of use",
+                                    bodyHtml: "<p>Hi</p>")
+        let res = GateResult(decision: .consentRequired, gate: "checkout", pending: [terms])
+        XCTAssertFalse(isAllowed(res))
+        XCTAssertEqual(clickwrapDocuments(res), [terms])
+        XCTAssertTrue(explicitDocuments(res).isEmpty)
+        XCTAssertEqual(terms.status, .missing)
+        XCTAssertTrue(terms.required)
+        XCTAssertTrue(isAllowed(GateResult(decision: .allow)))
+    }
+
     func testUnknownDecisionIsNotAllowed() async throws {
         StubProtocol.set { _ in .respond(200, Fixtures.gate("maybe")) }
         let res = try await client().checkGate("signup")
@@ -117,7 +142,7 @@ final class ClientTests: XCTestCase {
         XCTAssertEqual(key, key.lowercased())
         XCTAssertEqual(body["metadata"] as? NSDictionary, ["screen": "signup", "step": 2, "ok": true])
 
-        XCTAssertEqual(receipt.events, [Receipt.Event(id: "e1", seq: 7, document: "terms", version: 2, action: "accepted")])
+        XCTAssertEqual(receipt.events, [Receipt.Event(id: "e1", seq: 7, document: "terms", version: 2, action: .accepted)])
         XCTAssertFalse(receipt.replayed)
         XCTAssertTrue(isAllowed(receipt.gate))
     }

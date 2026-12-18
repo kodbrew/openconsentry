@@ -11,8 +11,11 @@ Breaking:
 - One error type: the client throws only `ConsentError` (an error your token provider throws is passed on as it is). `ConsentRequiresExplicitError` is gone: `recordClickwrap`'s check and the server's 422 are both `ConsentError` `consent_requires_explicit`; catch it with `catch let e as ConsentError where e.requiresExplicitConsent` and read `e.documents`. A network error, a timeout, a success that cannot be read (also one over 16 MiB) and a bad base URL used to be `URLError` or `DecodingError`; now they are a `ConsentError` with status 0 and `network`, `timeout`, `bad_response` or `invalid_base_url`. A redirect is `redirect` with its 3xx status.
 
 - The client accepts only client tokens: a fixed token or a provider's token that does not start with `oc_ct_` fails as `ConsentError` `invalid_token` and is never sent.
+- `ConsentLabels`' 28-parameter initializer is no longer public, so a new label never breaks your code: start from `.en` or `.tr` and set what you need (`var l = ConsentLabels.en; l.submit = "Next"`).
+- `ConsentDocument.status`, `GateResult.mode` and `Receipt.Event.action` are typed like `Decision`: `ConsentDocument.Status` (`.missing`, `.outdated`, `.accepted`, `.declined`, `.withdrawn`), `GateResult.Mode` (`.live`, `.test`) and `Receipt.Event.Action` (`.accepted`, `.declined`, `.withdrawn`). An unknown value still decodes; compare with `.rawValue` where you compared strings.
 
 Added:
+- Public initializers for `GateResult`, `ConsentDocument` and `Receipt.Event`, with defaults, for SwiftUI previews and your own tests.
 - Calls that need a token at the same time share one call of the token provider, which has its own timeout (`tokenTimeout:`, default 5 s) instead of using up the request's.
 - `JSONValue` accessors: `stringValue`, `numberValue`, `boolValue`, `arrayValue` and `objectValue`.
 - Requests send `User-Agent: openconsentry-swift/<version>`.
