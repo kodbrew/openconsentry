@@ -1,4 +1,4 @@
-import { useReducer, useState, type FormEvent } from 'react'
+import { useReducer, useRef, useState, type FormEvent } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { Plus, SquareTerminal, TriangleAlert } from 'lucide-react'
@@ -28,8 +28,25 @@ import { Button } from '@/components/ui/button'
 import { Dialog } from '@/components/ui/dialog'
 import { Field, Input } from '@/components/ui/field'
 import { Badge, Empty, ErrorNote, Mono, Panel, PanelHeader, Segmented } from '@/components/ui/misc'
+import { cn } from '@/lib/utils'
 
 const statusTone = { active: 'seal', expired: 'amber', revoked: 'neutral' } as const
+
+/** Scopes that reach customer data or other workspaces; shown in amber. */
+const sensitive = (s: Scope) => s === 'keys:write' || s === 'workspaces:write'
+
+/** A token's scopes as badges, the sensitive ones in amber. */
+export function ScopeBadges({ scopes, className }: { scopes: Scope[]; className?: string }) {
+  return (
+    <span className={cn('flex flex-wrap gap-1', className)}>
+      {scopes.map((s) => (
+        <Badge key={s} tone={sensitive(s) ? 'amber' : 'neutral'} className="font-mono font-normal">
+          {s}
+        </Badge>
+      ))}
+    </span>
+  )
+}
 
 /**
  * The management tokens of a workspace, or the instance tokens: the list,
@@ -42,6 +59,7 @@ export function TokensPanel({ kind, slug, role }: { kind: TokenKind; slug?: stri
   const queryKey = kind === 'instance' ? ['instance-tokens'] : ['tokens', slug]
   const [creating, setCreating] = useState(false)
   const [revoking, setRevoking] = useState<MgmtToken | null>(null)
+  const cancelRevoke = useRef<HTMLButtonElement>(null)
   const q = useQuery({ queryKey, queryFn: () => get<{ tokens: MgmtToken[] }>(path) })
   // Instance tokens keep working when their creator loses instance
   // administration; the people list tells which creators did.
@@ -108,9 +126,12 @@ export function TokensPanel({ kind, slug, role }: { kind: TokenKind; slug?: stri
         onOpenChange={(o) => !o && setRevoking(null)}
         title={t('tokens.revokeTitle', { name: revoking?.name ?? '' })}
         description={t('tokens.revokeHint')}
+        initialFocus={cancelRevoke}
         footer={
           <>
-            <Button onClick={() => setRevoking(null)}>{t('common.cancel')}</Button>
+            <Button ref={cancelRevoke} onClick={() => setRevoking(null)}>
+              {t('common.cancel')}
+            </Button>
             <Button
               variant="danger"
               onClick={async () => {
@@ -147,7 +168,10 @@ export function creatorLabel(tok: Pick<MgmtToken, 'created_via' | 'created_by_em
   return t('tokens.unknownCreator')
 }
 
-/** The token list. It never holds a secret: the server keeps only hashes. */
+/**
+ * The token list. It never holds a secret: the server keeps only hashes.
+ * A table from the md breakpoint up; below it, one card per token.
+ */
 export function TokenTable({
   tokens,
   notAdmin,
@@ -161,67 +185,95 @@ export function TokenTable({
   now?: number
 }) {
   const { t, date, relative } = useI18n()
+  const rows = tokens.map((tok) => {
+    const status = tokenStatus(tok, now)
+    const stale = status === 'active' && tok.created_via !== 'cli' && !!tok.created_by_user && !!notAdmin?.(tok.created_by_user)
+    return {
+      tok,
+      status,
+      name: (
+        <>
+          <span className="font-medium">{tok.name}</span>
+          <div>
+            <Mono className="text-muted">{tok.prefix}…</Mono>
+          </div>
+        </>
+      ),
+      staleBadge: stale && (
+        <Badge tone="amber" className="mt-1">
+          <TriangleAlert />
+          {t('tokens.creatorNotAdmin')}
+        </Badge>
+      ),
+      lastUsed: tok.last_used_at ? relative(tok.last_used_at) : t('dev.never'),
+      expires: tok.expires_at ? date(tok.expires_at) : t('tokens.expiry.never'),
+      statusBadge: <Badge tone={statusTone[status]}>{t(`tokens.status.${status}`)}</Badge>,
+      revoke: status !== 'revoked' && (
+        <Button size="sm" variant="ghost" onClick={() => onRevoke(tok)}>
+          {t('dev.revoke')}
+        </Button>
+      ),
+    }
+  })
   return (
-    <Table>
-      <thead>
-        <tr>
-          <Th>{t('tokens.name')}</Th>
-          <Th>{t('tokens.scopes')}</Th>
-          <Th>{t('tokens.createdBy')}</Th>
-          <Th>{t('dev.lastUsed')}</Th>
-          <Th>{t('tokens.expires')}</Th>
-          <Th>{t('tokens.status')}</Th>
-          <Th className="text-right" />
-        </tr>
-      </thead>
-      <tbody>
-        {tokens.map((tok) => {
-          const status = tokenStatus(tok, now)
-          const stale = status === 'active' && tok.created_via !== 'cli' && !!tok.created_by_user && !!notAdmin?.(tok.created_by_user)
-          return (
-            <Tr key={tok.id} className={status === 'revoked' ? 'opacity-55' : undefined}>
+    <>
+      <ul className="divide-y divide-rule text-[13.5px] md:hidden">
+        {rows.map((r) => (
+          <li key={r.tok.id} className={cn('space-y-2.5 px-4 py-3', r.status === 'revoked' && 'opacity-55')}>
+            <div className="min-w-0 break-words">{r.name}</div>
+            <ScopeBadges scopes={r.tok.scopes} />
+            <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-[12.5px]">
+              <dt className="text-muted">{t('tokens.createdBy')}</dt>
+              <dd className="min-w-0">
+                <span className="break-all">{creatorLabel(r.tok, t)}</span>
+                <span className="whitespace-nowrap text-muted"> · {date(r.tok.created_at)}</span>
+                {r.staleBadge && <div>{r.staleBadge}</div>}
+              </dd>
+              <dt className="text-muted">{t('dev.lastUsed')}</dt>
+              <dd>{r.lastUsed}</dd>
+              <dt className="text-muted">{t('tokens.expires')}</dt>
+              <dd>{r.expires}</dd>
+            </dl>
+            <div className="flex min-h-8 items-center justify-between gap-2">
+              {r.statusBadge}
+              {r.revoke}
+            </div>
+          </li>
+        ))}
+      </ul>
+      <Table className="hidden md:block">
+        <thead>
+          <tr>
+            <Th>{t('tokens.name')}</Th>
+            <Th>{t('tokens.scopes')}</Th>
+            <Th>{t('tokens.createdBy')}</Th>
+            <Th>{t('dev.lastUsed')}</Th>
+            <Th>{t('tokens.expires')}</Th>
+            <Th>{t('tokens.status')}</Th>
+            <Th className="text-right" />
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => (
+            <Tr key={r.tok.id} className={r.status === 'revoked' ? 'opacity-55' : undefined}>
+              <Td>{r.name}</Td>
               <Td>
-                <span className="font-medium">{tok.name}</span>
-                <div>
-                  <Mono className="text-muted">{tok.prefix}…</Mono>
-                </div>
+                <ScopeBadges scopes={r.tok.scopes} className="max-w-72" />
               </Td>
               <Td>
-                <span className="flex max-w-72 flex-wrap gap-1">
-                  {tok.scopes.map((s) => (
-                    <Badge key={s} tone={s === 'keys:write' || s === 'workspaces:write' ? 'amber' : 'neutral'} className="font-mono font-normal">
-                      {s}
-                    </Badge>
-                  ))}
-                </span>
+                <span>{creatorLabel(r.tok, t)}</span>
+                <div className="text-[12.5px] whitespace-nowrap text-muted">{date(r.tok.created_at)}</div>
+                {r.staleBadge}
               </Td>
-              <Td>
-                <span>{creatorLabel(tok, t)}</span>
-                <div className="text-[12.5px] text-muted">{date(tok.created_at)}</div>
-                {stale && (
-                  <Badge tone="amber" className="mt-1">
-                    <TriangleAlert />
-                    {t('tokens.creatorNotAdmin')}
-                  </Badge>
-                )}
-              </Td>
-              <Td className="text-muted">{tok.last_used_at ? relative(tok.last_used_at) : t('dev.never')}</Td>
-              <Td className="text-muted">{tok.expires_at ? date(tok.expires_at) : t('dev.never')}</Td>
-              <Td>
-                <Badge tone={statusTone[status]}>{t(`tokens.status.${status}`)}</Badge>
-              </Td>
-              <Td className="text-right">
-                {status !== 'revoked' && (
-                  <Button size="sm" variant="ghost" onClick={() => onRevoke(tok)}>
-                    {t('dev.revoke')}
-                  </Button>
-                )}
-              </Td>
+              <Td className="whitespace-nowrap text-muted">{r.lastUsed}</Td>
+              <Td className="whitespace-nowrap text-muted">{r.expires}</Td>
+              <Td>{r.statusBadge}</Td>
+              <Td className="text-right">{r.revoke}</Td>
             </Tr>
-          )
-        })}
-      </tbody>
-    </Table>
+          ))}
+        </tbody>
+      </Table>
+    </>
   )
 }
 
@@ -386,18 +438,18 @@ export function TokenFields({
       </div>
       <fieldset className="space-y-1.5">
         <legend className="mb-1.5 text-[13px] font-medium">{t('tokens.scopes')}</legend>
-        <ul className="divide-y divide-rule rounded-md border border-rule">
+        <ul className="divide-y divide-rule rounded-md border border-rule overflow-hidden">
           {allowed.map((s) => (
             <li key={s}>
-              <label className="flex cursor-pointer items-start gap-2.5 px-3 py-2 text-[13px]">
+              <label className={cn('flex cursor-pointer items-start gap-2.5 px-3 py-2 text-[13px]', sensitive(s) && 'bg-amber-wash')}>
                 <input
                   type="checkbox"
-                  className="mt-0.5 size-4 accent-[var(--ink)]"
+                  className="mt-0.5 size-4 shrink-0 accent-[var(--ink)]"
                   checked={form.scopes.includes(s)}
                   onChange={(e) => toggle(s, e.target.checked)}
                 />
                 <span className="min-w-0">
-                  <Mono className="text-ink">{s}</Mono>
+                  <Mono className={sensitive(s) ? 'text-amber' : 'text-ink'}>{s}</Mono>
                   <span className="block text-[12.5px] text-muted">{t(`tokens.scope.${s}` as MessageKey)}</span>
                 </span>
               </label>

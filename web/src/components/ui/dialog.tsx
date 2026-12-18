@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { Children, type ReactNode, type RefObject } from 'react'
 import { Dialog as D } from 'radix-ui'
 import { X } from 'lucide-react'
 import { cn } from '@/lib/utils'
@@ -11,6 +11,7 @@ export function Dialog({
   children,
   footer,
   wide,
+  initialFocus,
 }: {
   open: boolean
   onOpenChange: (o: boolean) => void
@@ -19,7 +20,11 @@ export function Dialog({
   children?: ReactNode
   footer?: ReactNode
   wide?: boolean
+  /** The control to focus when the dialog opens, instead of the first one (the close button). */
+  initialFocus?: RefObject<HTMLElement | null>
 }) {
+  // Children such as `{list.length > 0 && …}` may all be empty: then there is no body.
+  const hasBody = Children.toArray(children).length > 0
   return (
     <D.Root open={open} onOpenChange={onOpenChange}>
       <D.Portal>
@@ -30,6 +35,14 @@ export function Dialog({
             'rounded-lg border border-rule bg-sheet shadow-[0_24px_60px_-20px_rgb(14_18_34/0.35)]',
             wide ? 'max-w-3xl' : 'max-w-lg',
           )}
+          onOpenAutoFocus={
+            initialFocus
+              ? (e) => {
+                  e.preventDefault()
+                  initialFocus.current?.focus()
+                }
+              : undefined
+          }
         >
           <div className="flex items-start justify-between gap-4 border-b border-rule px-5 py-4">
             <div>
@@ -40,8 +53,8 @@ export function Dialog({
               <X className="size-4" />
             </D.Close>
           </div>
-          <div className="overflow-y-auto px-5 py-4">{children}</div>
-          {footer && <div className="flex justify-end gap-2 border-t border-rule px-5 py-3">{footer}</div>}
+          {hasBody && <div className="overflow-y-auto px-5 py-4">{children}</div>}
+          {footer && <div className={cn('flex justify-end gap-2 px-5 py-3', hasBody && 'border-t border-rule')}>{footer}</div>}
         </D.Content>
       </D.Portal>
     </D.Root>
