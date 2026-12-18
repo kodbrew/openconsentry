@@ -234,6 +234,19 @@ final class ThemeTests: XCTestCase {
         XCTAssertEqual(ResolvedTheme.resolve(code: OpenConsentryTheme(), server: server, dark: false, warn: false).fontFamily, family)
     }
 
+    func testTheCacheResolvesAgainOnlyWhenAnInputChanges() {
+        let cache = ThemeCache()
+        let blue = OpenConsentryTheme(accent: Color(.sRGB, red: 0x25 / 255, green: 0x63 / 255, blue: 0xEB / 255, opacity: 1))
+        let light = cache.resolve(code: blue, server: nil, colorScheme: .light)
+        XCTAssertEqual(light, ResolvedTheme.resolve(code: blue, server: nil, dark: false))
+        XCTAssertEqual(cache.resolve(code: blue, server: nil, colorScheme: .light), light)
+        XCTAssertTrue(cache.resolve(code: blue, server: nil, colorScheme: .dark).dark)
+        let server = WorkspaceTheme(cornerRadius: 16)
+        XCTAssertEqual(cache.resolve(code: blue, server: server, colorScheme: .light).cornerRadius, 16)
+        XCTAssertEqual(cache.resolve(code: OpenConsentryTheme(), server: server, colorScheme: .light).tokens.accent,
+                       ResolvedTheme.lightDefaults.accent)
+    }
+
     func testServerThemeDecoding() throws {
         let json = #"""
         {"light":{"accent":"#2563EB","accent_foreground":"#FFFFFF","secondary_text":"#596178"},

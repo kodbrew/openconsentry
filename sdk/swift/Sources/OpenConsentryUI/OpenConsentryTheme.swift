@@ -137,6 +137,19 @@ extension View {
     }
 }
 
+/// The theme a view resolved last and what from, so a body pass resolves it (and looks the font up)
+/// only when the code's theme, the workspace's or the colour scheme changed. Keep one in `@State`.
+final class ThemeCache {
+    private var last: (code: OpenConsentryTheme, server: WorkspaceTheme?, colorScheme: ColorScheme, theme: ResolvedTheme)?
+
+    func resolve(code: OpenConsentryTheme, server: WorkspaceTheme?, colorScheme: ColorScheme) -> ResolvedTheme {
+        if let last, last.code == code, last.server == server, last.colorScheme == colorScheme { return last.theme }
+        let theme = ResolvedTheme.resolve(code: code, server: server, dark: colorScheme == .dark)
+        last = (code, server, colorScheme, theme)
+        return theme
+    }
+}
+
 // MARK: - Colour maths
 
 /// An sRGB colour with 8-bit channels, for the contrast maths.

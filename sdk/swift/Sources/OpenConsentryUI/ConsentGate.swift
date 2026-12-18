@@ -20,6 +20,7 @@ public struct ConsentGate<Content: View, Loading: View>: View {
     private let metadata: [String: JSONValue]?
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.openConsentryTheme) private var codeTheme
+    @State private var themeCache = ThemeCache()
     private let onAllow: ((GateResult, Receipt?) -> Void)?
     private let onError: ((Error) -> Void)?
     private let loading: Loading
@@ -104,7 +105,7 @@ public struct ConsentGate<Content: View, Loading: View>: View {
 
     /// Code > the workspace's appearance > the defaults.
     private var theme: ResolvedTheme {
-        ResolvedTheme.resolve(code: codeTheme, server: model.serverTheme, dark: colorScheme == .dark)
+        themeCache.resolve(code: codeTheme, server: model.serverTheme, colorScheme: colorScheme)
     }
 
     /// Hands the latest parameters to the model before it acts.
@@ -224,15 +225,7 @@ struct GatePage<Main: View, Footer: View>: View {
                     theme.scrim.color.opacity(theme.scrimAlpha).ignoresSafeArea()
                     panel(wide: true)
                         .frame(width: min(560, g.size.width - 48))
-                        .background(theme.background)
-                        .clipShape(RoundedRectangle(cornerRadius: theme.modalRadius))
-                        .overlay(RoundedRectangle(cornerRadius: theme.modalRadius).strokeBorder(theme.divider.color, lineWidth: 1))
-                        .background(
-                            RoundedRectangle(cornerRadius: theme.modalRadius)
-                                .fill(theme.background)
-                                .shadow(color: Color(red: 14 / 255, green: 18 / 255, blue: 34 / 255).opacity(0.45), radius: 30, y: 24)
-                        )
-                        .accessibilityAddTraits(.isModal)
+                        .ocModalPanel(theme, fill: theme.background)
                         // The modal hugs its content and stops at 90 % of the height.
                         .frame(maxHeight: max(320, g.size.height * 0.9))
                 }

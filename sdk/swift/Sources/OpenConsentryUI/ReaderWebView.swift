@@ -62,7 +62,7 @@ private func cssFamily(_ name: String?) -> String? {
 /// scrolls to.
 ///
 /// - Parameter textScale: Dynamic Type's scale of the 16 pt body text.
-func readerPage(_ d: ConsentDocument, theme: ResolvedTheme = ResolvedThemeKeyDefault.value, textScale: CGFloat = 1) -> String {
+func readerPage(_ d: ConsentDocument, theme: ResolvedTheme, textScale: CGFloat = 1) -> String {
     let t = theme
     let family = cssFamily(t.fontFamily) ?? ""
     let scale = String(format: "%.3f", max(0.5, min(textScale, 4)))
@@ -96,11 +96,6 @@ func readerPage(_ d: ConsentDocument, theme: ResolvedTheme = ResolvedThemeKeyDef
     .observe(document.getElementById('oc-end'));}})();</script>
     </body></html>
     """
-}
-
-/// The default resolved theme (light), for callers that pass none.
-enum ResolvedThemeKeyDefault {
-    static let value = ResolvedTheme.resolve(code: OpenConsentryTheme(), server: nil, dark: false, warn: false)
 }
 
 @MainActor

@@ -175,13 +175,7 @@ struct ReaderFrame<Content: View>: View {
                     content
                         .environment(\.ocReaderModal, true)
                         .frame(width: min(760, g.size.width - 48), height: max(320, g.size.height * 0.9))
-                        .clipShape(RoundedRectangle(cornerRadius: theme.modalRadius))
-                        .overlay(RoundedRectangle(cornerRadius: theme.modalRadius).strokeBorder(theme.divider.color, lineWidth: 1))
-                        .background(
-                            RoundedRectangle(cornerRadius: theme.modalRadius)
-                                .fill(theme.surface)
-                                .shadow(color: Color(red: 14 / 255, green: 18 / 255, blue: 34 / 255).opacity(0.45), radius: 30, y: 24)
-                        )
+                        .ocModalPanel(theme, fill: theme.surface)
                 }
                 .frame(width: g.size.width, height: g.size.height)
             } else {

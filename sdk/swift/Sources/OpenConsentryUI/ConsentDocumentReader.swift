@@ -109,9 +109,10 @@ private struct DocumentReaderSheet: ViewModifier {
     let labels: ConsentLabels
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.openConsentryTheme) private var codeTheme
+    @State private var themeCache = ThemeCache()
 
     private var theme: ResolvedTheme {
-        ResolvedTheme.resolve(code: codeTheme, server: reader.document?.theme, dark: colorScheme == .dark)
+        themeCache.resolve(code: codeTheme, server: reader.document?.theme, colorScheme: colorScheme)
     }
 
     func body(content: Content) -> some View {
