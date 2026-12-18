@@ -185,7 +185,7 @@ Requests time out after 5 s (`timeoutMs`) and are retried once on network errors
 
 `@openconsentry/react/headless` has the gate and the reader without markup, the same hooks `ConsentGate`, `DocumentReader` and the React Native SDK use: `useConsentGate` (the check, the states and the recording, with one idempotency key per open form), `useConsentForm` (what was opened, read to the end and ticked; Continue), `useDocumentReaderHost` (what `openDocument` shows) and `useLate`. They have no DOM.
 
-Changes are in the [CHANGELOG](CHANGELOG.md).
+Changes are in the [CHANGELOG](https://github.com/kodbrew/openconsentry/blob/master/sdk/js/react/CHANGELOG.md).
 
 ## License
 

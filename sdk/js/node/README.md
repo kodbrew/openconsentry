@@ -86,7 +86,7 @@ Each attempt times out after `timeoutMs` (default 5000). A dropped connection, a
 
 Requests carry `User-Agent: openconsentry-node/<version>`.
 
-Changes are in the [CHANGELOG](CHANGELOG.md).
+Changes are in the [CHANGELOG](https://github.com/kodbrew/openconsentry/blob/master/sdk/js/node/CHANGELOG.md).
 
 ## License
 

@@ -181,7 +181,7 @@ The [mobile guide](https://kodbrew.github.io/openconsentry/integrate/mobile#purc
 
 Requests time out after 5 s (`timeoutMs`) and are retried once on network errors, timeouts and 502/503/504. Every failure is a `ConsentError`: with the server's `status` and `code`, or, without an answer, `status` 0 and `code` `network`, `timeout` or `bad_response` (a 2xx body that is not JSON); React Native's fetch ignores `redirect: 'manual'`, so a redirect is followed by the native stack: at worst the short-lived client token goes to the redirect's target. Point `baseUrl` at the final address. When `token` is a function, calls that need a token at the same time share one call of it, it has its own `timeoutMs`, and an expired token is replaced once; an error the function throws is passed on, and retried once only when it is a network error. A token that is not a client token (`oc_ct_…`) is refused with `code` `invalid_token`, so a secret key can never run in an app.
 
-The gate's logic without UI is in `@openconsentry/react/headless`, for a UI of your own. Changes are in the [CHANGELOG](CHANGELOG.md).
+The gate's logic without UI is in `@openconsentry/react/headless`, for a UI of your own. Changes are in the [CHANGELOG](https://github.com/kodbrew/openconsentry/blob/master/sdk/js/react-native/CHANGELOG.md).
 
 ## License
 
