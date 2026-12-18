@@ -49,7 +49,7 @@ export function AdminPage() {
 }
 
 function Workspaces() {
-  const { t, date, locale } = useI18n()
+  const { t } = useI18n()
   const qc = useQueryClient()
   const me = useMe().data!
   const providers = me.translation_providers ?? []
@@ -102,59 +102,7 @@ function Workspaces() {
           ]}
         />
       ) : (
-        <Table>
-          <thead>
-            <tr>
-              <Th>{t('settings.name')}</Th>
-              <Th>{t('settings.languages')}</Th>
-              <Th>{t('admin.aiTranslation')}</Th>
-              <Th>{t('admin.created')}</Th>
-              <Th />
-            </tr>
-          </thead>
-          <tbody>
-            {q.data.workspaces.map((w) => (
-              <Tr key={w.id} className={w.archived_at ? 'opacity-55' : undefined}>
-                <Td>
-                  {w.archived_at ? (
-                    <span className="font-medium">{w.name}</span>
-                  ) : (
-                    <Link to="/w/$ws" params={{ ws: w.slug }} className="font-medium hover:underline">
-                      {w.name}
-                    </Link>
-                  )}
-                  <div>
-                    <Mono className="text-muted">{w.slug}</Mono>
-                  </div>
-                </Td>
-                <Td>{[w.default_language, ...w.languages.filter((l) => l !== w.default_language)].map((l) => languageName(l, locale)).join(', ')}</Td>
-                <Td>
-                  <Switch
-                    checked={w.ai_translation}
-                    disabled={toggling === w.id || !!w.archived_at}
-                    onCheckedChange={(on) => void setTranslation(w, on)}
-                    aria-label={t('admin.aiTranslationFor', { name: w.name })}
-                    aria-describedby="ai-translation-hint"
-                  />
-                </Td>
-                <Td className="text-muted">{date(w.created_at)}</Td>
-                <Td className="text-right">
-                  {w.archived_at ? (
-                    <Button size="sm" variant="ghost" onClick={() => archive(w, false)}>
-                      <RotateCcw />
-                      {t('doc.restore')}
-                    </Button>
-                  ) : (
-                    <Button size="sm" variant="ghost" onClick={() => archive(w, true)}>
-                      <Archive />
-                      {t('doc.archive')}
-                    </Button>
-                  )}
-                </Td>
-              </Tr>
-            ))}
-          </tbody>
-        </Table>
+        <WorkspaceTable workspaces={q.data.workspaces} toggling={toggling} onTranslate={(w, on) => void setTranslation(w, on)} onArchive={archive} />
       )}
       <div id="ai-translation-hint" className="space-y-1 border-t border-rule px-4 py-3 text-[12.5px] text-muted">
         <p>{t('admin.aiTranslationHint')}</p>
@@ -166,6 +114,99 @@ function Workspaces() {
       </div>
       <CreateWorkspace open={creating} onOpenChange={setCreating} />
     </Panel>
+  )
+}
+
+export function WorkspaceTable({
+  workspaces,
+  toggling,
+  onTranslate,
+  onArchive,
+}: {
+  workspaces: Workspace[]
+  toggling: string | null
+  onTranslate: (w: Workspace, on: boolean) => void
+  onArchive: (w: Workspace, archived: boolean) => void
+}) {
+  const { t, date, locale } = useI18n()
+  const name = (w: Workspace) => (
+    <>
+      {w.archived_at ? (
+        <span className="font-medium">{w.name}</span>
+      ) : (
+        <Link to="/w/$ws" params={{ ws: w.slug }} className="font-medium hover:underline">
+          {w.name}
+        </Link>
+      )}
+      <div>
+        <Mono className="text-muted">{w.slug}</Mono>
+      </div>
+    </>
+  )
+  const languages = (w: Workspace) =>
+    [w.default_language, ...w.languages.filter((l) => l !== w.default_language)].map((l) => languageName(l, locale)).join(', ')
+  const translation = (w: Workspace) => (
+    <Switch
+      checked={w.ai_translation}
+      disabled={toggling === w.id || !!w.archived_at}
+      onCheckedChange={(on) => onTranslate(w, on)}
+      aria-label={t('admin.aiTranslationFor', { name: w.name })}
+      aria-describedby="ai-translation-hint"
+    />
+  )
+  const actions = (w: Workspace) =>
+    w.archived_at ? (
+      <Button size="sm" variant="ghost" onClick={() => onArchive(w, false)}>
+        <RotateCcw />
+        {t('doc.restore')}
+      </Button>
+    ) : (
+      <Button size="sm" variant="ghost" onClick={() => onArchive(w, true)}>
+        <Archive />
+        {t('doc.archive')}
+      </Button>
+    )
+  return (
+    <>
+      <ul className="divide-y divide-rule text-[13.5px] md:hidden" data-workspace-cards>
+        {workspaces.map((w) => (
+          <li key={w.id} className={cn('space-y-2 px-4 py-3', w.archived_at && 'opacity-55')}>
+            <div className="min-w-0 break-words">{name(w)}</div>
+            <dl className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-4 gap-y-1.5 text-[12.5px]">
+              <dt className="text-muted">{t('settings.languages')}</dt>
+              <dd>{languages(w)}</dd>
+              <dt className="text-muted">{t('admin.aiTranslation')}</dt>
+              <dd>{translation(w)}</dd>
+              <dt className="text-muted">{t('admin.created')}</dt>
+              <dd className="whitespace-nowrap">{date(w.created_at)}</dd>
+            </dl>
+            <div className="-mx-2 -mb-1">{actions(w)}</div>
+          </li>
+        ))}
+      </ul>
+      <Table className="hidden md:block">
+        <thead>
+          <tr>
+            <Th>{t('settings.name')}</Th>
+            <Th>{t('settings.languages')}</Th>
+            <Th>{t('admin.aiTranslation')}</Th>
+            <Th>{t('admin.created')}</Th>
+            <Th />
+          </tr>
+        </thead>
+        <tbody>
+          {workspaces.map((w) => (
+            <Tr key={w.id} className={w.archived_at ? 'opacity-55' : undefined}>
+              <Td>{name(w)}</Td>
+              <Td>{languages(w)}</Td>
+              <Td>{translation(w)}</Td>
+              <Td className="whitespace-nowrap text-muted">{date(w.created_at)}</Td>
+              <Td className="text-right">{actions(w)}</Td>
+            </Tr>
+          ))}
+        </tbody>
+      </Table>
+    </>
   )
 }
 
