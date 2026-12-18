@@ -34,7 +34,7 @@ void main() {
 
   ConsentClient makeClient() => ConsentClient(
     baseUrl: 'https://consent.example.com',
-    token: 't',
+    token: 'oc_ct_test',
     httpClient: MockClient((req) async {
       requests.add(req);
       return answer(req);

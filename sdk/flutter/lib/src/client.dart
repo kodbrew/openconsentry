@@ -83,19 +83,31 @@ final class ConsentClient {
     Duration timeout = const Duration(seconds: 5),
     http.Client? httpClient,
     bool allowInsecureHttp = false,
-  }) : this._(baseUrl, token, null, timeout, httpClient, allowInsecureHttp);
+  }) : this._(
+         baseUrl,
+         token,
+         null,
+         timeout,
+         Duration.zero,
+         httpClient,
+         allowInsecureHttp,
+       );
 
-  /// A client that fetches a fresh client token from your server. When the
-  /// server answers 401, the token is replaced once and the call tried once
-  /// more.
+  /// A client that fetches a fresh client token from your server. Calls made
+  /// while a fetch is under way share it. When the server answers 401, the
+  /// token is replaced once and the call tried once more.
   ///
-  /// An error thrown by [tokenProvider] is passed on as it is, except a
-  /// network error (`http.ClientException`), which becomes a [ConsentError]
-  /// with code `network` and is tried once more like the request itself.
+  /// [tokenTimeout] (default 10 s) limits each call of [tokenProvider], apart
+  /// from the request's own [timeout]; when it runs out the call fails with
+  /// code `timeout`. An error thrown by [tokenProvider] is passed on as it
+  /// is, except a network error (`http.ClientException`), which becomes a
+  /// [ConsentError] with code `network` and is tried once more like the
+  /// request itself.
   ConsentClient.withTokenProvider({
     required String baseUrl,
     required Future<String> Function() tokenProvider,
     Duration timeout = const Duration(seconds: 5),
+    Duration tokenTimeout = const Duration(seconds: 10),
     http.Client? httpClient,
     bool allowInsecureHttp = false,
   }) : this._(
@@ -103,6 +115,7 @@ final class ConsentClient {
          null,
          tokenProvider,
          timeout,
+         tokenTimeout,
          httpClient,
          allowInsecureHttp,
        );
@@ -112,6 +125,7 @@ final class ConsentClient {
     String? token,
     this._provider,
     this._timeout,
+    this._tokenTimeout,
     http.Client? httpClient,
     bool allowInsecureHttp,
   ) : _base = _checkBaseUrl(baseUrl, allowInsecureHttp),
@@ -123,9 +137,11 @@ final class ConsentClient {
   final String? _fixed;
   final Future<String> Function()? _provider;
   final Duration _timeout;
+  final Duration _tokenTimeout;
   final http.Client _http;
   final bool _ownsHttp;
   String? _cached;
+  Future<String>? _pending;
   final _opened = <String>{};
 
   /// Keys of the documents opened in the SDK's reader (`openDocument`) during
@@ -347,8 +363,9 @@ final class ConsentClient {
           ..followRedirects = false
           ..headers['Authorization'] = 'Bearer $token';
     // Browsers refuse a User-Agent the server's CORS rules do not list.
-    if (!kIsWeb)
+    if (!kIsWeb) {
       req.headers['User-Agent'] = 'openconsentry-flutter/$sdkVersion';
+    }
     if (body != null) {
       req.headers['Content-Type'] = 'application/json';
       req.body = body;
@@ -374,17 +391,44 @@ final class ConsentClient {
     }
   }
 
+  /// The token to send: the fixed one, else the cached one unless the server
+  /// [rejected] it, else a fresh one. Concurrent callers share one fetch.
   Future<String> _token(String? rejected) async {
     final fixed = _fixed;
-    if (fixed != null) return fixed;
+    if (fixed != null) return _checkToken(fixed);
     final cached = _cached;
     if (cached != null && cached != rejected) return cached;
+    return _pending ??= _fetchToken().whenComplete(() => _pending = null);
+  }
+
+  Future<String> _fetchToken() async {
     try {
-      return _cached = await _provider!();
+      final token = await _provider!().timeout(_tokenTimeout);
+      return _cached = _checkToken(token);
+    } on TimeoutException {
+      throw ConsentError(
+        0,
+        'timeout',
+        'OpenConsentry: the token provider gave no token within '
+            '${_tokenTimeout.inMilliseconds} ms',
+      );
     } on http.ClientException catch (e) {
       throw ConsentError(0, 'network', 'OpenConsentry: token provider: $e');
     }
   }
+}
+
+/// Refuses anything but a client token, so a secret key put in an app by
+/// mistake fails at once. The message never repeats the token.
+String _checkToken(String token) {
+  if (token.startsWith('oc_ct_')) return token;
+  throw const ConsentError(
+    0,
+    'invalid_token',
+    'OpenConsentry: the token is not a client token (oc_ct_...). Get one '
+        'from your backend; never put a secret key (oc_live_..., oc_test_...) '
+        'in an app.',
+  );
 }
 
 /// The version sent in the User-Agent; a test keeps it equal to pubspec's.

@@ -20,7 +20,7 @@ class Server {
 
   ConsentClient client() => ConsentClient(
     baseUrl: 'https://consent.example.com',
-    token: 't',
+    token: 'oc_ct_test',
     httpClient: MockClient((req) async {
       final Object next;
       if (req.url.path.endsWith('/check')) {
@@ -822,7 +822,7 @@ void main() {
       List<String> asked,
     ) => ConsentClient(
       baseUrl: 'https://consent.example.com',
-      token: 't',
+      token: 'oc_ct_test',
       httpClient: MockClient((req) {
         final gate = req.url.pathSegments[req.url.pathSegments.length - 2];
         asked.add(gate);

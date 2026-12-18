@@ -17,7 +17,7 @@ class Server {
 
   ConsentClient client() => ConsentClient(
     baseUrl: 'https://consent.example.com',
-    token: 't',
+    token: 'oc_ct_test',
     httpClient: MockClient((req) async {
       final Object next;
       if (req.url.path.endsWith('/check')) {

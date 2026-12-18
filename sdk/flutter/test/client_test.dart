@@ -350,9 +350,9 @@ void main() {
     var calls = 0;
     final c = ConsentClient.withTokenProvider(
       baseUrl: 'https://consent.example.com',
-      tokenProvider: () async => 'tok-${++calls}',
+      tokenProvider: () async => 'oc_ct_${++calls}',
       httpClient: rec.client(
-        (req, n) => req.headers['Authorization'] == 'Bearer tok-1' && n == 2
+        (req, n) => req.headers['Authorization'] == 'Bearer oc_ct_1' && n == 2
             ? http.Response('', 401)
             : ok(gate('allow')),
       ),
@@ -360,18 +360,125 @@ void main() {
     await c.checkGate('signup');
     await c.checkGate('signup');
     expect(rec.requests.map((r) => r.headers['Authorization']), [
-      'Bearer tok-1',
-      'Bearer tok-1',
-      'Bearer tok-2',
+      'Bearer oc_ct_1',
+      'Bearer oc_ct_1',
+      'Bearer oc_ct_2',
     ]);
     expect(calls, 2);
+  });
+
+  test('concurrent calls share one token fetch', () async {
+    var calls = 0;
+    final release = Completer<void>();
+    final c = ConsentClient.withTokenProvider(
+      baseUrl: 'https://consent.example.com',
+      tokenProvider: () async {
+        calls++;
+        await release.future;
+        return 'oc_ct_$calls';
+      },
+      httpClient: rec.client((_, _) => ok(gate('allow'))),
+    );
+    final all = Future.wait([c.checkGate('a'), c.checkGate('b'), c.status()]);
+    release.complete();
+    await all;
+    expect(calls, 1);
+    await c.checkGate('c');
+    expect(calls, 1, reason: 'the token is cached');
+  });
+
+  test('concurrent 401s refresh the token once', () async {
+    var calls = 0;
+    final c = ConsentClient.withTokenProvider(
+      baseUrl: 'https://consent.example.com',
+      tokenProvider: () async {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+        return 'oc_ct_${++calls}';
+      },
+      httpClient: rec.client(
+        (req, _) => req.headers['Authorization'] == 'Bearer oc_ct_1'
+            ? http.Response('', 401)
+            : ok(gate('allow')),
+      ),
+    );
+    await c.status(); // the first token is fetched (and refused once)
+    expect(calls, 2);
+    rec.requests.clear();
+    calls = 0;
+    final d = ConsentClient.withTokenProvider(
+      baseUrl: 'https://consent.example.com',
+      tokenProvider: () async {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+        return 'oc_ct_${++calls}';
+      },
+      httpClient: rec.client(
+        (req, _) => req.headers['Authorization'] == 'Bearer oc_ct_1'
+            ? http.Response('', 401)
+            : ok(gate('allow')),
+      ),
+    );
+    await d.status();
+    await Future.wait([d.checkGate('a'), d.checkGate('b')]);
+    expect(calls, 2, reason: 'only the token the server refused is replaced');
+  });
+
+  test('a token provider that hangs fails with its own timeout', () async {
+    final c = ConsentClient.withTokenProvider(
+      baseUrl: 'https://consent.example.com',
+      tokenProvider: () => Completer<String>().future,
+      tokenTimeout: const Duration(milliseconds: 20),
+      httpClient: rec.client((_, _) => ok(gate('allow'))),
+    );
+    await expectLater(
+      c.checkGate('signup'),
+      throwsA(
+        isA<ConsentError>()
+            .having((e) => e.status, 'status', 0)
+            .having((e) => e.code, 'code', 'timeout'),
+      ),
+    );
+    expect(rec.requests, isEmpty);
+  });
+
+  group('only client tokens are sent', () {
+    Matcher invalidToken() => throwsA(
+      isA<ConsentError>()
+          .having((e) => e.status, 'status', 0)
+          .having((e) => e.code, 'code', 'invalid_token')
+          .having((e) => e.message, 'message', isNot(contains('oc_live_x'))),
+    );
+
+    test('a fixed secret key is refused before any request', () async {
+      final c = ConsentClient(
+        baseUrl: 'https://consent.example.com',
+        token: 'oc_live_x',
+        httpClient: rec.client((_, _) => ok(gate('allow'))),
+      );
+      await expectLater(c.checkGate('signup'), invalidToken());
+      expect(rec.requests, isEmpty);
+    });
+
+    test('a provider token that is not a client token is refused', () async {
+      var calls = 0;
+      final c = ConsentClient.withTokenProvider(
+        baseUrl: 'https://consent.example.com',
+        tokenProvider: () async {
+          calls++;
+          return 'oc_live_x';
+        },
+        httpClient: rec.client((_, _) => ok(gate('allow'))),
+      );
+      await expectLater(c.checkGate('signup'), invalidToken());
+      expect(calls, 1, reason: 'not retried');
+      expect(rec.requests, isEmpty);
+    });
   });
 
   test('a second 401 is final', () async {
     var calls = 0;
     final c = ConsentClient.withTokenProvider(
       baseUrl: 'https://consent.example.com',
-      tokenProvider: () async => 'tok-${++calls}',
+      tokenProvider: () async => 'oc_ct_${++calls}',
       httpClient: rec.client((_, _) => http.Response('', 401)),
     );
     await expectLater(
@@ -409,13 +516,13 @@ void main() {
       baseUrl: 'https://consent.example.com',
       tokenProvider: () async {
         if (++calls == 1) throw http.ClientException('connection reset');
-        return 'tok-$calls';
+        return 'oc_ct_$calls';
       },
       httpClient: rec.client((_, _) => ok(gate('allow'))),
     );
     expect(isAllowed(await c.checkGate('signup')), isTrue);
     expect(calls, 2);
-    expect(rec.requests.single.headers['Authorization'], 'Bearer tok-2');
+    expect(rec.requests.single.headers['Authorization'], 'Bearer oc_ct_2');
   });
 
   test('a provider network error twice is final', () async {
@@ -461,8 +568,11 @@ void main() {
   });
 
   group('base URL', () {
-    ConsentClient make(String url, {bool insecure = false}) =>
-        ConsentClient(baseUrl: url, token: 't', allowInsecureHttp: insecure);
+    ConsentClient make(String url, {bool insecure = false}) => ConsentClient(
+      baseUrl: url,
+      token: 'oc_ct_test',
+      allowInsecureHttp: insecure,
+    );
 
     test('plain http is refused for a remote host', () {
       expect(
@@ -478,7 +588,7 @@ void main() {
       expect(
         () => ConsentClient.withTokenProvider(
           baseUrl: 'http://consent.example.com',
-          tokenProvider: () async => 't',
+          tokenProvider: () async => 'oc_ct_test',
         ),
         throwsArgumentError,
       );
@@ -494,7 +604,7 @@ void main() {
       make('http://consent.internal', insecure: true);
       ConsentClient.withTokenProvider(
         baseUrl: 'http://consent.internal',
-        tokenProvider: () async => 't',
+        tokenProvider: () async => 'oc_ct_test',
         allowInsecureHttp: true,
       );
     });
@@ -505,7 +615,7 @@ void main() {
 
     ConsentClient streaming(int size, {bool announce = false}) => ConsentClient(
       baseUrl: 'https://consent.example.com',
-      token: 't',
+      token: 'oc_ct_test',
       httpClient: MockClient.streaming((req, _) async {
         Stream<List<int>> chunks() async* {
           const chunk = 1 << 20;
