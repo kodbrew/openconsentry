@@ -21,6 +21,7 @@ import (
 	"github.com/kodbrew/openconsentry/internal/auth"
 	"github.com/kodbrew/openconsentry/internal/config"
 	"github.com/kodbrew/openconsentry/internal/db"
+	"github.com/kodbrew/openconsentry/internal/mgmtcli"
 	"github.com/kodbrew/openconsentry/internal/obs"
 	"github.com/kodbrew/openconsentry/internal/server"
 	"github.com/kodbrew/openconsentry/internal/store"
@@ -44,15 +45,41 @@ Usage:
   openconsentry version
 
 Configuration is read from environment variables (see docs/reference/configuration.md).
+The commands above work on the server's database.
+
+Management API commands call a running server over HTTP instead. They need
+OC_API_URL (the server's address) and OC_MGMT_TOKEN (a management token) in
+the environment; the token is never taken as a flag. See
+docs/reference/management-api.md.
+
 `
+
+func fullUsage() string { return usage + mgmtcli.Usage() }
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprint(os.Stderr, usage)
+		fmt.Fprint(os.Stderr, fullUsage())
 		os.Exit(2)
 	}
 	var err error
-	switch os.Args[1] {
+	switch cmd := os.Args[1]; {
+	case mgmtcli.Is(cmd):
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		err = mgmtcli.Run(ctx, mgmtcli.StdIO(version), os.Args[1:])
+		stop()
+	default:
+		err = dbCommand(cmd)
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "error:", err)
+		os.Exit(1)
+	}
+}
+
+// dbCommand runs the server's own commands, which work on its database.
+func dbCommand(cmd string) error {
+	var err error
+	switch cmd {
 	case "serve":
 		err = serve()
 	case "migrate":
@@ -70,15 +97,12 @@ func main() {
 	case "version":
 		fmt.Println(version)
 	case "help", "-h", "--help":
-		fmt.Print(usage)
+		fmt.Print(fullUsage())
 	default:
-		fmt.Fprint(os.Stderr, usage)
+		fmt.Fprint(os.Stderr, fullUsage())
 		os.Exit(2)
 	}
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "error:", err)
-		os.Exit(1)
-	}
+	return err
 }
 
 func loadConfig() (config.Config, error) {
