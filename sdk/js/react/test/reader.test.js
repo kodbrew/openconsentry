@@ -23,7 +23,7 @@ test('DocumentReader shows the opened document, marks it opened and resolves on 
     calls.push(String(url))
     return new Response(JSON.stringify(doc), { status: 200 })
   }
-  const client = createBrowserClient({ baseUrl: 'https://consent.example.com', token: 't' })
+  const client = createBrowserClient({ baseUrl: 'https://consent.example.com', token: 'oc_ct_t' })
   let r
   await act(async () => {
     r = TestRenderer.create(h(DocumentReader, { client, labels: { close: 'Kapat' } }))

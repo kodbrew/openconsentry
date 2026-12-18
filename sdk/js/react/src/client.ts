@@ -4,6 +4,7 @@
  * only, and only from the workspace's allowed origins.
  */
 
+import { newKey } from './key.js'
 import type { ServerTheme } from './theme.js'
 
 export type Decision = 'allow' | 'consent_required'
@@ -134,14 +135,26 @@ export interface ClickwrapOptions {
   metadata?: Record<string, unknown>
 }
 
+/**
+ * Every error of the client. `status` is the HTTP status of the server's
+ * answer, and `code` its error code (`http_error` when the body has none).
+ * Without an answer `status` is 0 and `code` says why:
+ * - `network`: the request failed (offline, DNS, CORS, a dropped connection);
+ * - `timeout`: no answer, or no token from your token function, within `timeoutMs`;
+ * - `bad_response`: a 2xx answer whose body is not JSON;
+ * - `redirect`: the server answered with a redirect, which is never followed;
+ * - `invalid_token`: a token that is not a client token (`oc_ct_…`).
+ * Network errors and timeouts are retried once before they are thrown.
+ */
 export class ConsentError extends Error {
   constructor(
     readonly status: number,
     readonly code: string,
     message: string,
     readonly details?: Record<string, unknown>,
+    options?: { cause?: unknown },
   ) {
-    super(message)
+    super(message, options)
     this.name = 'ConsentError'
   }
 }
@@ -168,11 +181,17 @@ export interface BrowserClientOptions {
   /** For example https://consent.example.com */
   baseUrl: string
   /**
-   * The client token, or a function that fetches a fresh one from your server.
-   * With a function, an expired token is replaced once and the call retried.
+   * The client token (`oc_ct_…`), or a function that fetches a fresh one from
+   * your server. With a function, an expired token is replaced once and the
+   * call retried; calls that need a token at the same time share one call of
+   * the function. Anything that is not a client token is refused with
+   * `ConsentError` code `invalid_token`: a secret key must never be in an app.
    */
   token: string | (() => Promise<string>)
-  /** Timeout per attempt in milliseconds (default 5 000). A failed attempt is retried once. */
+  /**
+   * Timeout in milliseconds (default 5 000) for each attempt, and separately
+   * for each call of the token function. A failed attempt is retried once.
+   */
   timeoutMs?: number
 }
 
@@ -254,45 +273,76 @@ export function attachDocumentReader(client: BrowserClient, host: DocumentReader
 export function createBrowserClient(opts: BrowserClientOptions): BrowserClient {
   const base = opts.baseUrl.replace(/\/+$/, '')
   const timeout = opts.timeoutMs ?? 5_000
-  let cached: string | null = typeof opts.token === 'string' ? opts.token : null
+  const provider = typeof opts.token === 'function' ? opts.token : null
+  let cached: string | null = provider ? null : clientToken(opts.token)
+  let pending: Promise<string> | null = null
   const opened = new Set<string>()
 
-  const token = async (fresh: boolean) => {
-    if (typeof opts.token === 'string') return opts.token
-    if (!cached || fresh) cached = await opts.token()
-    return cached
+  // The token to send. `stale` is one the server refused (401): it is
+  // replaced, unless another call replaced it meanwhile. Concurrent calls
+  // share one call of the token function, which has its own timeout.
+  const token = (stale?: string): Promise<string> => {
+    if (cached && cached !== stale) return Promise.resolve(cached)
+    if (!provider) return Promise.resolve(cached!)
+    pending ??= withTimeout(provider(), timeout)
+      .then((t) => (cached = clientToken(t)))
+      .finally(() => (pending = null))
+    return pending
   }
 
-  const once = async <T>(method: string, path: string, body?: unknown, retried = false): Promise<T> => {
+  const once = async <T>(method: string, path: string, body: unknown, bearer: string): Promise<T> => {
     const ctrl = new AbortController()
     const timer = setTimeout(() => ctrl.abort(), timeout)
     try {
-      const res = await fetch(base + path, {
-        method,
-        headers: { Authorization: `Bearer ${await token(retried)}`, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
-        body: body === undefined ? undefined : JSON.stringify(body),
-        signal: ctrl.signal,
-        credentials: 'omit',
-      })
-      const data = parse(await res.text())
-      if (res.status === 401 && !retried && typeof opts.token === 'function') {
-        return once<T>(method, path, body, true)
+      let res: Response
+      let text: string
+      try {
+        res = await fetch(base + path, {
+          method,
+          headers: { Authorization: `Bearer ${bearer}`, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
+          body: body === undefined ? undefined : JSON.stringify(body),
+          signal: ctrl.signal,
+          credentials: 'omit',
+          redirect: 'manual',
+        })
+        text = await res.text()
+      } catch (e) {
+        throw ctrl.signal.aborted
+          ? new ConsentError(0, 'timeout', `OpenConsentry: no answer within ${timeout} ms`, undefined, { cause: e })
+          : new ConsentError(0, 'network', `OpenConsentry: the request failed: ${(e as Error)?.message ?? e}`, undefined, { cause: e })
       }
-      if (!res.ok) throw toError(res.status, res.statusText, data)
-      return data as T
+      if (res.type === 'opaqueredirect' || (res.status >= 300 && res.status < 400)) {
+        throw new ConsentError(res.status, 'redirect', 'OpenConsentry: the server answered with a redirect, which is never followed: check baseUrl')
+      }
+      if (!res.ok) throw toError(res.status, res.statusText, parse(text))
+      return decode<T>(text)
     } finally {
       clearTimeout(timer)
     }
   }
 
-  // One retry for a dropped connection, a timeout or an unavailable server.
-  // Writes carry an idempotency key, so a retry never records twice.
+  // One retry for a dropped connection, a timeout or an unavailable server,
+  // and with a token function one more for an expired token (401): at most
+  // three attempts. Writes carry an idempotency key, so a retry never records
+  // twice.
   const request = async <T>(method: string, path: string, body?: unknown): Promise<T> => {
-    try {
-      return await once<T>(method, path, body)
-    } catch (e) {
-      if (!retryable(e)) throw e
-      return once<T>(method, path, body)
+    let stale: string | undefined
+    let refreshed = false
+    let retried = false
+    for (;;) {
+      let bearer: string | undefined
+      try {
+        bearer = await token(stale)
+        return await once<T>(method, path, body, bearer)
+      } catch (e) {
+        if (provider && bearer && !refreshed && e instanceof ConsentError && e.status === 401) {
+          refreshed = true
+          stale = bearer
+          continue
+        }
+        if (retried || !retryable(e)) throw e
+        retried = true
+      }
     }
   }
 
@@ -367,8 +417,18 @@ export function createBrowserClient(opts: BrowserClientOptions): BrowserClient {
 }
 
 /** True only for a successful check that answered allow. */
-export function isAllowed(res: GateResult | null | undefined): boolean {
+export function isAllowed(res: GateResult | null | undefined): res is GateResult & { decision: 'allow' } {
   return !!res && res.decision === 'allow'
+}
+
+/** An accept decision for a document you showed. */
+export function accepting(d: ConsentDocument): DecisionInput {
+  return { document: d.document, version_id: d.version_id, sha256: d.sha256, action: 'accept' }
+}
+
+/** A decline decision for a document you showed. */
+export function declining(d: ConsentDocument): DecisionInput {
+  return { document: d.document, version_id: d.version_id, sha256: d.sha256, action: 'decline' }
 }
 
 const clickwrapAllowed = (d: ConsentDocument) => d.category === 'contract' || d.category === 'notice'
@@ -423,6 +483,7 @@ function toError(status: number, statusText: string, data: any): ConsentError {
   return new ConsentError(status, e.code ?? 'http_error', e.message ?? statusText, details)
 }
 
+/** An error answer's body, read leniently: a proxy's HTML page is no error code. */
 function parse(text: string): any {
   if (!text) return {}
   try {
@@ -432,25 +493,44 @@ function parse(text: string): any {
   }
 }
 
-/**
- * Worth one more try: 502, 503 and 504, a network error (fetch rejects with a
- * TypeError) or a timeout. Other errors are final, including one your token
- * function throws for its own reasons; a network error inside it is retried
- * like the request's own.
- */
-function retryable(e: unknown): boolean {
-  if (e instanceof ConsentError) return e.status === 502 || e.status === 503 || e.status === 504
-  if (e instanceof TypeError) return true
-  const name = (e as { name?: unknown } | null)?.name
-  return name === 'AbortError' || name === 'TimeoutError'
+/** A 2xx answer's body: empty is `{}`, anything else must be JSON. */
+function decode<T>(text: string): T {
+  if (!text) return {} as T
+  try {
+    return JSON.parse(text) as T
+  } catch (e) {
+    throw new ConsentError(0, 'bad_response', 'OpenConsentry: the answer is not JSON', undefined, { cause: e })
+  }
 }
 
-/** A random idempotency key. Uses crypto.randomUUID where it exists (browsers);
- * React Native has no Web Crypto by default, and an idempotency key only needs
- * to be unique, not secret. */
-function newKey(): string {
-  const c = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto
-  if (c?.randomUUID) return c.randomUUID()
-  const hex = (n: number) => Array.from({ length: n }, () => Math.floor(Math.random() * 16).toString(16)).join('')
-  return `${hex(8)}-${hex(4)}-4${hex(3)}-${'89ab'[Math.floor(Math.random() * 4)]}${hex(3)}-${hex(12)}`
+/** The token, when it is a client token; never a secret key in an app. */
+function clientToken(t: unknown): string {
+  if (typeof t === 'string' && t.startsWith('oc_ct_')) return t
+  throw new ConsentError(
+    0,
+    'invalid_token',
+    'OpenConsentry: the token must be a client token (oc_ct_…) that your server issued. Never put a secret key (oc_live_…, oc_test_…, oc_mgmt_…) in an app.',
+  )
+}
+
+/** The token function's answer, or a `timeout` ConsentError after `ms`. */
+function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new ConsentError(0, 'timeout', `OpenConsentry: the token function did not answer within ${ms} ms`)), ms)
+  })
+  return Promise.race([p, late]).finally(() => clearTimeout(timer))
+}
+
+/**
+ * Worth one more try: 502, 503 and 504, a network error or a timeout (status
+ * 0). Other errors are final, including one your token function throws for
+ * its own reasons; a network error inside it (fetch rejects with a TypeError)
+ * is retried like the request's own.
+ */
+function retryable(e: unknown): boolean {
+  if (e instanceof ConsentError) {
+    return e.status === 502 || e.status === 503 || e.status === 504 || (e.status === 0 && (e.code === 'network' || e.code === 'timeout'))
+  }
+  return e instanceof TypeError
 }
