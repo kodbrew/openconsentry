@@ -1,36 +1,22 @@
-import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react'
-import { ConsentError, isAllowed, type BrowserClient, type ConsentDocument, type DecisionInput, type GateResult, type Presentation, type Receipt } from './client.js'
-import { labelsEn as coreEn, labelsTr as coreTr, versionLine, upper, type ConsentLabels as CoreLabels } from './labels.js'
-import { ReaderView, useLate } from './Reader.js'
+import { useId, type ReactNode } from 'react'
+import type { BrowserClient, DecisionInput, GateResult, Presentation, Receipt, ConsentDocument } from './client.js'
+import { useConsentForm, useConsentGate, useLate } from './headless.js'
+import { labelsFor, versionLine, upper, type ConsentLabels } from './labels.js'
+import { ReaderView } from './Reader.js'
 import { Icon, cls, useThemeRoot, type ThemeProps, type ThemeRoot } from './ui.js'
 
-/** The texts of `ConsentGate` and `DocumentReader`. Start from `labelsEn` or `labelsTr` and override what you need. */
-export interface ConsentLabels extends CoreLabels {
-  /** @deprecated Since 0.2.0 the gate shows `version` and `acceptedVersion` instead. Not shown. */
-  updated: (from: number, to: number) => string
-  /** @deprecated Since 0.2.0 the gate shows `readFirst` under a locked box and `scrollToEnd` in the reader. Not shown. */
-  scrollHint: string
-}
-
-export const labelsEn: ConsentLabels = {
-  ...coreEn,
-  updated: (from, to) => `Updated: you accepted version ${from}, this is version ${to}.`,
-  scrollHint: 'Scroll to the end to accept.',
-}
-
-export const labelsTr: ConsentLabels = {
-  ...coreTr,
-  updated: (from, to) => `Güncellendi: ${from}. sürümü kabul etmiştiniz, bu ${to}. sürüm.`,
-  scrollHint: 'Kabul etmek için sonuna kadar kaydırın.',
-}
+export { labelsEn, labelsTr } from './labels.js'
+export type { ConsentLabels } from './labels.js'
 
 export interface ConsentGateProps extends ThemeProps {
   client: BrowserClient
   /** Gate key, e.g. "signup". */
   gate: string
+  /** The documents' language; `tr` also makes the built-in labels Turkish. */
   language?: string
   /** Rendered only after the server answers allow. */
   children: ReactNode
+  /** Over the built-in labels for `language` (`labelsTr` for `tr`, else `labelsEn`). */
   labels?: Partial<ConsentLabels>
   /** Shown while checking, instead of the gate's own loading state. */
   loading?: ReactNode
@@ -55,22 +41,6 @@ export interface ConsentGateProps extends ThemeProps {
   className?: string
 }
 
-/** What a state was produced for; a state is shown only while it matches the props. */
-interface Key {
-  client: BrowserClient
-  gate: string
-  language?: string
-  offerOptional: boolean
-}
-
-type State = { kind: 'loading' } | { kind: 'allowed'; key: Key } | { kind: 'error'; key: Key } | { kind: 'consent'; res: GateResult; key: Key }
-
-const sameKey = (a: Key, b: Key) =>
-  a.client === b.client && a.gate === b.gate && a.language === b.language && a.offerOptional === b.offerOptional
-
-/** A recording failure worth retrying as it is; anything else means the server's state changed. */
-const retryable = (e: unknown) => !(e instanceof ConsentError) || e.status >= 500 || e.status === 408 || e.status === 429
-
 /**
  * Shows the gate's pending documents and blocks its children until the
  * customer accepts every required one. Each document has a Read button that
@@ -81,52 +51,9 @@ const retryable = (e: unknown) => !(e instanceof ConsentError) || e.status >= 50
  */
 export function ConsentGate(props: ConsentGateProps) {
   const { client, gate, language, children, labels: custom, loading, onAllow, onError, metadata, className, offerOptional, requireScrollToEnd } = props
-  const labels = { ...labelsEn, ...custom }
-  const [stored, setState] = useState<State>({ kind: 'loading' })
-  // After the client, gate, language or offerOptional changes, the old state
-  // (an allow for another customer, say) is never rendered, not even for the
-  // one frame before the new check starts: it counts as loading.
-  const key: Key = { client, gate, language, offerOptional: !!offerOptional }
-  const state: State = stored.kind === 'loading' || sameKey(stored.key, key) ? stored : { kind: 'loading' }
+  const labels = { ...labelsFor(language), ...custom }
+  const { state, check, submit } = useConsentGate({ client, gate, language, offerOptional, metadata, onAllow, onError })
   const theme = useThemeRoot(props, state.kind === 'consent' ? state.res.theme : undefined)
-  // Answers that arrive after the client or gate changed, after a newer
-  // check, or after unmount are dropped: each check and submit remembers the
-  // run it started in and the client and gate it asked about.
-  const run = useRef(0)
-  const live = useRef({ client, gate })
-  live.current = { client, gate }
-  const isStale = (mine: number) => mine !== run.current || live.current.client !== client || live.current.gate !== gate
-
-  const check = useCallback(async () => {
-    const mine = ++run.current
-    setState({ kind: 'loading' })
-    try {
-      const res = await client.checkGate(gate, { language })
-      if (isStale(mine)) return
-      if (isAllowed(res) && offerOptional && res.optional_pending.length > 0) {
-        setState({ kind: 'consent', res, key })
-      } else if (isAllowed(res)) {
-        setState({ kind: 'allowed', key })
-        onAllow?.(res)
-      } else if (res.decision === 'consent_required') {
-        setState({ kind: 'consent', res, key })
-      } else {
-        setState({ kind: 'error', key })
-      }
-    } catch (e) {
-      if (isStale(mine)) return
-      setState({ kind: 'error', key })
-      onError?.(e)
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [client, gate, language, offerOptional])
-
-  useEffect(() => {
-    void check()
-    return () => {
-      run.current++
-    }
-  }, [check])
 
   if (state.kind === 'allowed') return <>{children}</>
   if (state.kind === 'loading') return <>{loading ?? <GateLoading labels={labels} theme={theme} className={className} />}</>
@@ -153,33 +80,9 @@ export function ConsentGate(props: ConsentGateProps) {
       theme={theme}
       className={className}
       requireScrollToEnd={requireScrollToEnd ?? !!state.res.require_scroll_to_end}
-      onOpened={(d) => client.markDocumentOpened?.(d.document)}
+      onOpened={(d) => client.markDocumentOpened(d.document)}
       onEmpty={() => void check()}
-      onSubmit={async (decisions, presentation) => {
-        const mine = run.current
-        const shown = state.res
-        let receipt: Receipt
-        try {
-          receipt = await client.record({ gate, language: shown.language, decisions, metadata, presentation })
-        } catch (e) {
-          if (isStale(mine)) return
-          onError?.(e)
-          if (retryable(e)) throw e // the form shows "not saved" and keeps the answers
-          await check()
-          return
-        }
-        if (isStale(mine)) return
-        if (receipt.gate && (receipt.gate.gate !== gate || receipt.gate.customer !== shown.customer)) {
-          await check() // the receipt is for another gate or customer: ask again
-        } else if (receipt.gate && isAllowed(receipt.gate)) {
-          setState({ kind: 'allowed', key })
-          onAllow?.(receipt.gate, receipt)
-        } else if (receipt.gate?.decision === 'consent_required') {
-          setState({ kind: 'consent', res: receipt.gate, key }) // a newer version appeared meanwhile
-        } else {
-          await check()
-        }
-      }}
+      onSubmit={submit}
     />
   )
 }
@@ -237,35 +140,9 @@ function ConsentForm({
   onEmpty: () => void
   onSubmit: (d: DecisionInput[], p: Presentation) => Promise<void>
 }) {
-  const docs = [...res.pending, ...res.optional_pending]
-  const [opened, setOpened] = useState<Record<string, boolean>>({})
-  const [ended, setEnded] = useState<Record<string, boolean>>({})
-  const [agreed, setAgreed] = useState<Record<string, boolean>>({})
-  const [reading, setReading] = useState<ConsentDocument | null>(null)
-  const [busy, setBusy] = useState(false)
-  const [saveError, setSaveError] = useState(false)
+  const form = useConsentForm({ res, requireScrollToEnd, onSubmit, onOpened })
+  const { docs, required, accepted, ready, busy, saveError, reading } = form
   const id = useId()
-  const required = res.pending.length
-  const accepted = res.pending.filter((d) => agreed[d.version_id]).length
-  const ready = accepted === required
-  const unlocked = (d: ConsentDocument) => (requireScrollToEnd ? !!ended[d.version_id] : !!opened[d.version_id])
-
-  const submit = async () => {
-    if (!ready || busy) return
-    setBusy(true)
-    setSaveError(false)
-    const keys = (set: Record<string, boolean>) => docs.filter((d) => opened[d.version_id] && set[d.version_id]).map((d) => d.document)
-    try {
-      await onSubmit(
-        docs.map((d) => ({ document: d.document, version_id: d.version_id, sha256: d.sha256, action: agreed[d.version_id] ? 'accept' : 'decline' })),
-        { method: 'explicit', opened_documents: keys(opened), scrolled_documents: keys(ended), scroll_required: requireScrollToEnd },
-      )
-    } catch {
-      setSaveError(true)
-    } finally {
-      setBusy(false)
-    }
-  }
 
   const root = (body: ReactNode) => (
     <div {...theme.props} className={cls('oc-gate', theme.props.className, className)} lang={labels.locale}>
@@ -295,7 +172,7 @@ function ConsentForm({
         noValidate
         onSubmit={(e) => {
           e.preventDefault()
-          void submit()
+          void form.submit()
         }}
       >
         <div className="oc-gate__main">
@@ -309,10 +186,10 @@ function ConsentForm({
                 key={d.version_id}
                 doc={d}
                 labels={labels}
-                unlocked={unlocked(d)}
-                agreed={!!agreed[d.version_id]}
-                onRead={() => !busy && setReading(d)}
-                onAgree={(v) => !busy && setAgreed((a) => ({ ...a, [d.version_id]: v }))}
+                unlocked={form.unlocked(d)}
+                agreed={form.agreed(d)}
+                onRead={() => form.read(d)}
+                onAgree={(v) => form.agree(d, v)}
               />
             ))}
           </div>
@@ -352,19 +229,9 @@ function ConsentForm({
           content={{ kind: 'doc', doc: reading }}
           labels={labels}
           root={theme.props}
-          gate={{
-            requireScrollToEnd,
-            onEnd: () => setEnded((x) => ({ ...x, [reading.version_id]: true })),
-            onAccept: () => {
-              setAgreed((a) => ({ ...a, [reading.version_id]: true }))
-              setReading(null)
-            },
-          }}
-          onShown={() => {
-            setOpened((x) => ({ ...x, [reading.version_id]: true }))
-            onOpened(reading)
-          }}
-          onClose={() => setReading(null)}
+          gate={{ requireScrollToEnd, onEnd: () => form.ended(reading), onAccept: form.acceptReading }}
+          onShown={() => form.shown(reading)}
+          onClose={form.closeReader}
         />
       )}
     </>,

@@ -25,7 +25,7 @@ A consent check that silently passes proves nothing. So:
 
 - `checkGate` throws on any error (network, timeout, 4xx, 5xx). Catch it and treat it as "not allowed".
 - Use `isAllowed(res)`. It is true only for an explicit `allow`, and false for `null`.
-- Each attempt times out after 5 s (`timeoutMs`). A dropped connection, a timeout or a 502/503/504 is retried once with the same idempotency key. A 4xx is never retried. Keep the timeout short; do not add more retries.
+- Each attempt times out after 5 s (`timeoutMs`). A dropped connection, a timeout or a 502/503/504 is retried once with the same idempotency key. A 4xx and a redirect are never retried, and a redirect is never followed, so the key stays with your server. Without an answer the error has `status` 0 and `code` `network` or `timeout`. Keep the timeout short; do not add more retries.
 - Do not cache `allow` beyond the current request.
 
 ```ts

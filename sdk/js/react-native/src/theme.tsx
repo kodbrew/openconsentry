@@ -5,6 +5,7 @@ import { createContext, useContext, useEffect, useMemo, type ReactNode } from 'r
 import { StyleSheet, useColorScheme } from 'react-native'
 import {
   contrastWarning,
+  cssFontName,
   fromServerTheme,
   invalidThemeValues,
   mergeThemes,
@@ -24,8 +25,6 @@ export interface ThemeProps {
   theme?: ConsentTheme
   /** Light, dark, or `auto` (the default) for the system setting. */
   colorScheme?: ColorScheme
-  /** @deprecated Use `theme={{ light: { accent }, dark: { accent } }}`. The accent in both modes. */
-  accentColor?: string
 }
 
 interface ThemeContext {
@@ -49,9 +48,12 @@ export interface ConsentThemeProviderProps {
  */
 export function ConsentThemeProvider({ theme, colorScheme, children }: ConsentThemeProviderProps) {
   const outer = useContext(Ctx)
+  // A theme written inline is a new object on every render: the memo follows its content.
   const key = JSON.stringify([theme ?? null, outer.theme ?? null])
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const merged = useMemo(() => mergeThemes(theme, outer.theme), [key])
+  const merged = useMemo(() => {
+    const [inner, around] = JSON.parse(key) as [ConsentTheme | null, ConsentTheme | null]
+    return mergeThemes(inner, around)
+  }, [key])
   const value = useMemo(() => ({ theme: merged, colorScheme: colorScheme ?? outer.colorScheme }), [merged, colorScheme, outer.colorScheme])
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>
 }
@@ -96,23 +98,23 @@ export function useResolvedTheme(props: ThemeProps, server?: ServerTheme | null)
   const system = useColorScheme()
   const scheme = props.colorScheme ?? ctx.colorScheme ?? 'auto'
   const mode: ColorMode = scheme === 'auto' ? (system === 'dark' ? 'dark' : 'light') : scheme
-  const alias = props.accentColor ? { light: { accent: props.accentColor }, dark: { accent: props.accentColor } } : undefined
-  const key = JSON.stringify([props.theme ?? null, ctx.theme ?? null, alias ?? null, server ?? null, mode])
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const merged = useMemo(() => mergeThemes(props.theme, ctx.theme, alias, fromServerTheme(server)), [key])
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+  // Themes written inline are new objects on every render: the memo follows their content.
+  const codeKey = JSON.stringify(props.theme ?? null)
+  const key = JSON.stringify([codeKey, ctx.theme ?? null, server ?? null])
+  const merged = useMemo(() => {
+    const [code, provided, sent] = JSON.parse(key) as [string, ConsentTheme | null, ServerTheme | null]
+    return mergeThemes(JSON.parse(code) as ConsentTheme | null, provided, fromServerTheme(sent))
+  }, [key])
   const resolved = useMemo(() => resolveTheme(mode, merged), [merged, mode])
   useEffect(() => {
     if (!isDebug()) return
     try {
-      for (const m of invalidThemeValues(props.theme)) warnOnce(`[OpenConsentry] theme: ${m}; it is ignored`)
-      if (props.accentColor && invalidThemeValues(alias).length > 0) warnOnce(`[OpenConsentry] theme: accentColor ${JSON.stringify(props.accentColor)} is not a #RRGGBB colour; it is ignored`)
+      for (const m of invalidThemeValues(JSON.parse(codeKey) as ConsentTheme | null)) warnOnce(`[OpenConsentry] theme: ${m}; it is ignored`)
       for (const c of resolved.report) if (!c.ok) warnOnce(contrastWarning(c, mode))
     } catch {
       // a warning must never break the gate
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [resolved])
+  }, [resolved, mode, codeKey])
   return resolved
 }
 
@@ -214,7 +216,8 @@ function hexA(hex: string, a: number): string {
 export function readerCss(r: ResolvedTheme): string {
   const t = r.tokens
   const d = r.derived
-  const family = r.fontFamily ? `"${r.fontFamily.replace(/["\\<>]/g, '')}",` : ''
+  const name = cssFontName(r.fontFamily)
+  const family = name ? `${name},` : ''
   return `:root{--oc-text:${t.text};--oc-surface:${t.surface};--oc-accent-text:${d.accentText};--oc-divider:${d.divider};--oc-subtle:${d.subtleFill};--oc-font:${family}-apple-system,system-ui,Roboto,sans-serif;color-scheme:${r.mode}}
 body{font:16px/26px var(--oc-font);color:var(--oc-text);background:var(--oc-surface);margin:0;padding:20px 20px 32px;-webkit-text-size-adjust:100%;overflow-wrap:break-word}
 main{max-width:68ch}h1,h2,h3{font-size:19px;line-height:26px;font-weight:600;margin:24px 0 6px}main>:first-child{margin-top:0}

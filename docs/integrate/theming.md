@@ -130,7 +130,7 @@ Events recorded without these fields keep their hashes exactly as before.
 
 ## Per platform
 
-Each SDK takes the tokens in its own idiom. The `accentColor` parameter of the earlier SDK versions stays as a deprecated alias of the `accent` token.
+Each SDK takes the tokens in its own idiom. The `accentColor` parameter of the earlier SDK versions has been removed from every SDK: set the `accent` token of each mode instead.
 
 ### React
 

@@ -64,25 +64,18 @@ Still:
 For every document you showed, send its `version_id` and `sha256` back, with `accept` or `decline`:
 
 ```tsx
-import { createBrowserClient, isAllowed, type ConsentDocument, type GateResult } from '@openconsentry/react'
+import { accepting, createBrowserClient, declining, isAllowed, type GateResult } from '@openconsentry/react'
 
 const client = createBrowserClient({ baseUrl, token: fetchTokenFromMyBackend })
 
-const toDecision = (d: ConsentDocument, accepted: boolean) => ({
-  document: d.document,
-  version_id: d.version_id,
-  sha256: d.sha256,
-  action: accepted ? ('accept' as const) : ('decline' as const),
-})
-
 async function submit(res: GateResult, accepted: Record<string, boolean>) {
-  const decisions = [...res.pending, ...res.optional_pending].map((d) => toDecision(d, !!accepted[d.document]))
+  const decisions = [...res.pending, ...res.optional_pending].map((d) => (accepted[d.document] ? accepting(d) : declining(d)))
   const receipt = await client.record({ gate: res.gate, language: res.language, decisions })
-  return receipt.gate && isAllowed(receipt.gate)
+  return receipt.gate !== undefined && isAllowed(receipt.gate)
 }
 ```
 
-On a server, use `accepting(d)` and `declining(d)` from `@openconsentry/node`, or `openconsentry.Accepting` and `Declining` in Go.
+The same `accepting(d)` and `declining(d)` are in `@openconsentry/node`, and `openconsentry.Accepting` and `Declining` in Go. In React and React Native, `@openconsentry/react/headless` gives the gate's state and its single idempotency key without markup (`useConsentGate`, `useConsentForm`), for a screen of your own.
 
 Rules:
 

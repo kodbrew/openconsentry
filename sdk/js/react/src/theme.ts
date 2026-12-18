@@ -9,6 +9,8 @@
  * (`@openconsentry/react/theme`).
  */
 
+import { colorVars, css } from './styles.js'
+
 export type ColorMode = 'light' | 'dark'
 
 /** The colour tokens of one mode. Each is `#RRGGBB`. */
@@ -394,3 +396,92 @@ function clean(theme: ConsentTheme): ConsentTheme {
   if (font !== undefined) out.fontFamily = font
   return out
 }
+
+// The web components' CSS, for server rendering and shadow DOM: the
+// variables of a theme and the stylesheet that reads them.
+
+const SYSTEM_FONT = "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,system-ui,sans-serif"
+
+const hexA = (hex: string, a: number) =>
+  `rgba(${parseInt(hex.slice(1, 3), 16)},${parseInt(hex.slice(3, 5), 16)},${parseInt(hex.slice(5, 7), 16)},${a})`
+
+/** The resolved colours of one mode as the stylesheet's variables, without the `--oc-` and mode prefix. */
+export function colorValues(r: ResolvedTheme): Record<(typeof colorVars)[number], string> {
+  const t = r.tokens
+  const d = r.derived
+  return {
+    accent: t.accent,
+    'accent-fg': t.accentForeground,
+    background: t.background,
+    surface: t.surface,
+    text: t.text,
+    secondary: t.secondaryText,
+    border: t.border,
+    error: t.error,
+    'accent-pressed': d.accentPressed,
+    'accent-text': d.accentText,
+    'accent-line': d.accentLine,
+    'accent-edge': d.accentNeedsEdge ? d.accentLine : t.accent,
+    disabled: d.disabledFill,
+    subtle: d.subtleFill,
+    divider: d.divider,
+    'error-surface': d.errorSurface,
+    scrim: hexA(d.scrim.color, d.scrim.alpha),
+  }
+}
+
+/** The longest font family name the SDKs use; the server allows 100 characters. */
+const MAX_FONT_NAME = 100
+
+/**
+ * A font family name as a quoted CSS string, or null for no name or one
+ * longer than 100 characters. Every character outside letters, digits,
+ * space and `_ . , ' -` becomes a CSS hex escape (`\HH `), so the result
+ * cannot end the string, the declaration, or a `<style>` element. For CSS
+ * only: it is not safe in HTML outside a stylesheet.
+ */
+export function cssFontName(family: string | null | undefined): string | null {
+  if (!family || [...family].length > MAX_FONT_NAME) return null
+  let out = ''
+  for (const ch of family) out += /^[\p{L}\p{N} _.,'-]$/u.test(ch) ? ch : `\\${ch.codePointAt(0)!.toString(16)} `
+  return `"${out}"`
+}
+
+/**
+ * The CSS font stack for a family name: the name (see `cssFontName`), then
+ * the system font. A name longer than 100 characters falls back to the
+ * system font. For CSS only.
+ */
+export function fontStack(family: string | null): string {
+  const name = cssFontName(family)
+  return name ? `${name},${SYSTEM_FONT}` : SYSTEM_FONT
+}
+
+/**
+ * The CSS custom properties that theme a gate or reader: the colours of both
+ * modes (`--oc-l-…`, `--oc-d-…`; the stylesheet picks one by
+ * `prefers-color-scheme` or `data-oc-scheme`), the radii and the font.
+ * `theme` is merged already (see `mergeThemes`).
+ *
+ * The values are for CSS only: set them as custom properties or inside a
+ * stylesheet, never in HTML attributes or text without escaping.
+ */
+export function themeVariables(theme: ConsentTheme): Record<string, string> {
+  const light = resolveTheme('light', theme)
+  const dark = resolveTheme('dark', theme)
+  const out: Record<string, string> = {}
+  for (const [k, v] of Object.entries(colorValues(light))) out[`--oc-l-${k}`] = v
+  for (const [k, v] of Object.entries(colorValues(dark))) out[`--oc-d-${k}`] = v
+  out['--oc-radius'] = `${light.radius}px`
+  out['--oc-radius-lg'] = `${light.radiusLarge}px`
+  out['--oc-radius-sm'] = `${light.radiusSmall}px`
+  out['--oc-font'] = fontStack(light.fontFamily)
+  return out
+}
+
+/**
+ * The stylesheet of `ConsentGate` and `DocumentReader`; it reads the
+ * variables of `themeVariables`. For a `<style>` element or a
+ * constructable stylesheet only.
+ */
+export const consentStylesheet: string = css

@@ -6,11 +6,14 @@
  *
  *   const oc = new OpenConsentry({ baseUrl, apiKey: process.env.OPENCONSENTRY_KEY! })
  *   const res = await oc.checkGate('signup', { customer: user.id }).catch(() => null)
- *   if (!isAllowed(res)) { ...show res.pending, then oc.record(...) }
+ *   if (!isAllowed(res)) return res ? showDocuments(res.pending) : block()
  *
  * Keep the secret key on your server. For browsers, issue a short-lived token
  * with createClientToken and use @openconsentry/react.
  */
+
+/** This SDK's version, sent in the User-Agent header. */
+export const VERSION = '0.2.0'
 
 export type Decision = 'allow' | 'consent_required'
 export type DocumentStatus = 'missing' | 'outdated' | 'accepted' | 'declined' | 'withdrawn'
@@ -284,14 +287,47 @@ export interface ImportResult {
   events: { id: string; status: 'imported' | 'existing'; event_id: string; seq: number }[]
 }
 
+/** A customer's evidence bundle (`exportCustomer`), for an audit or a data request. */
+export interface CustomerExport {
+  format: string
+  generated_at: string
+  workspace: Record<string, unknown>
+  mode: 'live' | 'test'
+  customer: Customer
+  /** The HMAC key of this customer's personal fields, to check the hashes in `events`. */
+  customer_salt: string
+  current_state: DocumentState[]
+  events: ConsentEvent[]
+  /** The texts of the versions the events are about. */
+  versions: Record<string, unknown>[]
+  /** Every published version of those documents, to work out which was in effect when. */
+  version_history: Record<string, unknown>[]
+  /** The filled-in text of each decision recorded with a server render. */
+  evidence: Record<string, unknown>[]
+  /** The hash chain's verification. */
+  chain: Record<string, unknown>
+  verification: string[]
+}
+
+/**
+ * Every error of the client. `status` is the HTTP status of the server's
+ * answer, and `code` its error code (`http_error` when the body has none).
+ * Without an answer `status` is 0 and `code` says why:
+ * - `network`: the request failed (DNS, refused or dropped connection);
+ * - `timeout`: no answer within `timeoutMs`;
+ * - `bad_response`: a 2xx answer whose body is not JSON.
+ * A redirect is never followed: it is the 3xx status with code `redirect`.
+ * Network errors and timeouts are retried once before they are thrown.
+ */
 export class OpenConsentryError extends Error {
   constructor(
     readonly status: number,
     readonly code: string,
     message: string,
     readonly details?: Record<string, unknown>,
+    options?: { cause?: unknown },
   ) {
-    super(message)
+    super(message, options)
     this.name = 'OpenConsentryError'
   }
 }
@@ -312,8 +348,12 @@ export class ConsentRequiresExplicitError extends OpenConsentryError {
   }
 }
 
-/** True only for a successful check that answered allow. */
-export function isAllowed(res: GateResult | null | undefined): boolean {
+/**
+ * True only for a successful check that answered allow. It narrows `res`: to
+ * an allowed result when true, and to `GateResult | null | undefined` when
+ * false, so `res.pending` needs a check for `null` (a failed check) first.
+ */
+export function isAllowed(res: GateResult | null | undefined): res is GateResult & { decision: 'allow' } {
   return !!res && res.decision === 'allow'
 }
 
@@ -334,6 +374,11 @@ export interface Options {
   apiKey: string
   /** Timeout per attempt in milliseconds (default 5 000). A failed attempt is retried once. */
   timeoutMs?: number
+  /**
+   * Replaces the global fetch, for example in tests. It is called as a plain
+   * function, and must honour `redirect: 'manual'` (return the 3xx instead of
+   * following it), or the secret key goes to the redirect's target.
+   */
   fetch?: typeof fetch
 }
 
@@ -344,11 +389,29 @@ export class OpenConsentry {
   private readonly fetcher: typeof fetch
 
   constructor(opts: Options) {
+    // The secret key can do everything in the workspace: it must never reach a browser.
+    const g = globalThis as { window?: unknown; document?: unknown }
+    if (typeof g.window !== 'undefined' && typeof g.document !== 'undefined') {
+      throw new Error(
+        'OpenConsentry: @openconsentry/node holds your secret key and runs on your server only. In a browser, use @openconsentry/react with a client token.',
+      )
+    }
     if (!opts.apiKey) throw new Error('OpenConsentry: apiKey is required')
+    let url: URL | undefined
+    try {
+      url = new URL(opts.baseUrl)
+    } catch {
+      // reported below
+    }
+    if (!url || (url.protocol !== 'https:' && url.protocol !== 'http:')) {
+      throw new Error(`OpenConsentry: baseUrl must be an http(s) URL, such as https://consent.example.com`)
+    }
     this.base = opts.baseUrl.replace(/\/+$/, '')
     this.key = opts.apiKey
     this.timeout = opts.timeoutMs ?? 5_000
-    this.fetcher = opts.fetch ?? fetch
+    // Called without this: some runtimes' fetch throws "Illegal invocation" when called as a method of another object.
+    const f = opts.fetch ?? globalThis.fetch
+    this.fetcher = (input, init) => f.call(globalThis, input, init)
   }
 
   /** Asks whether the customer may pass the gate. */
@@ -381,7 +444,12 @@ export class OpenConsentry {
     return this.request('PUT', `/v1/customers/${enc(id)}`, profile)
   }
 
-  /** Removes the customer's personal data; decisions stay as unlinked evidence. Cannot be undone. */
+  /**
+   * Removes the customer's personal data; decisions stay as unlinked evidence.
+   * Cannot be undone. When the first attempt got no answer (a network error or
+   * a timeout, not a 502/503/504) and the retry gets 404 not_found, the first
+   * one erased the customer, and this resolves.
+   */
   async eraseCustomer(id: string): Promise<void> {
     await this.request('DELETE', `/v1/customers/${enc(id)}`)
   }
@@ -392,7 +460,7 @@ export class OpenConsentry {
   }
 
   /** The customer's evidence bundle with chain verification, for an audit or data request. */
-  exportCustomer(id: string): Promise<unknown> {
+  exportCustomer(id: string): Promise<CustomerExport> {
     return this.request('GET', `/v1/customers/${enc(id)}/export`)
   }
 
@@ -403,7 +471,11 @@ export class OpenConsentry {
 
   /**
    * Imports past decisions (needs a key created for import). At most 1000
-   * events per call; re-sending the same ids stores nothing new.
+   * events per call; re-sending the same ids stores nothing new. A large
+   * batch can take longer than `timeoutMs`: send smaller batches, or use a
+   * client with a longer timeout for imports. A retry while the server is
+   * still importing the batch answers 409 import_in_progress; send it again
+   * later.
    */
   importEvents(input: { system: string; events: ImportEvent[] }): Promise<ImportResult> {
     return this.request('POST', '/v1/import/events', input)
@@ -431,7 +503,15 @@ export class OpenConsentry {
       // One retry for a dropped connection, a timeout or an unavailable server.
       // Writes carry an idempotency key, so a retry never records twice.
       if (!retryable(e)) throw e
-      return this.once<T>(method, path, body)
+      // After a 502, 503 or 504 the server answered; only "no answer" may hide a done DELETE.
+      const noAnswer = e instanceof OpenConsentryError && e.status === 0
+      try {
+        return await this.once<T>(method, path, body)
+      } catch (e2) {
+        // A DELETE whose first attempt got no answer may have been done: a 404 now means it is gone.
+        if (method === 'DELETE' && noAnswer && e2 instanceof OpenConsentryError && e2.status === 404 && e2.code === 'not_found') return undefined as T
+        throw e2
+      }
     }
   }
 
@@ -439,19 +519,38 @@ export class OpenConsentry {
     const ctrl = new AbortController()
     const timer = setTimeout(() => ctrl.abort(), this.timeout)
     try {
-      const res = await this.fetcher(this.base + path, {
-        method,
-        headers: {
-          Authorization: `Bearer ${this.key}`,
-          Accept: 'application/json',
-          ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
-        },
-        body: body === undefined ? undefined : JSON.stringify(body),
-        signal: ctrl.signal,
-      })
-      const data = parse(await res.text())
-      if (!res.ok) throw toError(res.status, res.statusText, data)
-      return data as T
+      let res: Response
+      let text: string
+      try {
+        res = await this.fetcher(this.base + path, {
+          method,
+          headers: {
+            Authorization: `Bearer ${this.key}`,
+            Accept: 'application/json',
+            'User-Agent': `openconsentry-node/${VERSION}`,
+            ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+          },
+          body: body === undefined ? undefined : JSON.stringify(body),
+          signal: ctrl.signal,
+          // The API never redirects; following one would send the secret key to another URL.
+          redirect: 'manual',
+        })
+        text = await res.text()
+      } catch (e) {
+        throw ctrl.signal.aborted
+          ? new OpenConsentryError(0, 'timeout', `OpenConsentry: no answer within ${this.timeout} ms`, undefined, { cause: e })
+          : new OpenConsentryError(0, 'network', `OpenConsentry: the request failed: ${(e as Error)?.message ?? e}`, undefined, { cause: e })
+      }
+      if (res.type === 'opaqueredirect' || (res.status >= 300 && res.status < 400)) {
+        throw new OpenConsentryError(res.status, 'redirect', 'OpenConsentry: the server answered with a redirect, which is never followed: check baseUrl')
+      }
+      if (!res.ok) throw toError(res.status, res.statusText, parse(text))
+      if (!text) return {} as T
+      try {
+        return JSON.parse(text) as T
+      } catch (e) {
+        throw new OpenConsentryError(0, 'bad_response', 'OpenConsentry: the answer is not JSON', undefined, { cause: e })
+      }
     } finally {
       clearTimeout(timer)
     }
@@ -482,6 +581,7 @@ function toError(status: number, statusText: string, data: any): OpenConsentryEr
   return new OpenConsentryError(status, e.code ?? 'http_error', e.message ?? statusText, details)
 }
 
+/** An error answer's body, read leniently: a proxy's HTML page is no error code. */
 function parse(text: string): any {
   if (!text) return {}
   try {
@@ -491,9 +591,10 @@ function parse(text: string): any {
   }
 }
 
+/** 502, 503 and 504, and no answer at all (a network error or a timeout). */
 function retryable(e: unknown): boolean {
-  if (e instanceof OpenConsentryError) return e.status === 502 || e.status === 503 || e.status === 504
-  return true // network error or timeout
+  if (!(e instanceof OpenConsentryError)) return false
+  return e.status === 502 || e.status === 503 || e.status === 504 || (e.status === 0 && (e.code === 'network' || e.code === 'timeout'))
 }
 
 function enc(s: string) {

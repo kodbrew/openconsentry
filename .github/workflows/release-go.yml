@@ -47,6 +47,11 @@ jobs:
         run: |
           have=$(go list -m)
           [ "$have" = "$MODULE" ] || { echo "go.mod says $have, the tag needs $MODULE"; exit 1; }
+      - name: Check the tag matches the Version constant
+        working-directory: sdk/go
+        run: |
+          have=$(sed -n 's/^const Version = "\(.*\)"$/\1/p' openconsentry.go)
+          [ "v$have" = "$VERSION" ] || { echo "openconsentry.Version is $have, the tag is $VERSION"; exit 1; }
       - name: Test the module at the tag
         working-directory: sdk/go
         run: |

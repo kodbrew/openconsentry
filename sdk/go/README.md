@@ -6,7 +6,7 @@
 go get github.com/kodbrew/openconsentry/sdk/go
 ```
 
-No dependencies outside the standard library.
+Go 1.22 or newer. No dependencies outside the standard library.
 
 ```go
 import openconsentry "github.com/kodbrew/openconsentry/sdk/go"
@@ -90,11 +90,22 @@ if openconsentry.IsCode(err, "consent_requires_explicit") {
 
 Documents carry `Category` and `PublicURL` (nil while the public link is off). A `GateResult` carries the workspace's `Theme` and the gate's `RequireScrollToEnd`. Events carry the presentation (`PresentationMethod`, `ActionLabel`, `Surface`, `DocumentOpened`, `DocumentScrolledToEnd`, `ScrollRequired`, `PresentationText`), the import source (`ImportSystem`, `ImportRef`, `ImportID`), the chain's hashes (`SubjectHash`, `IPHash`, `UAHash`, `MetadataHash`, `RenderedHash`, `ValuesHash`) and the erase times (`NetworkErasedAt`, `PersonalErasedAt`).
 
-API errors are `*openconsentry.Error`, with `Status`, `Code`, `Message` and `Details`. Test them with `openconsentry.IsCode(err, "version_mismatch")`.
+`Event.Action` and `DocumentState.Action` are `ActionAccepted`, `ActionDeclined` or `ActionWithdrawn`; `Document.Status` is one of the `Status…` constants; each `ImportResult.Events` entry is an `ImportedEvent` whose `Status` is `ImportStatusImported` or `ImportStatusExisting`.
+
+API errors are `*openconsentry.Error`, with `Status`, `Code`, `Message` and `Details`. Test them with `openconsentry.IsCode(err, "version_mismatch")`. Network errors and timeouts are the standard library's errors.
+
+## Connection
+
+- `baseURL` must use `https`. Plain `http` is accepted only for `localhost`, `127.0.0.1` and `::1`, or with `openconsentry.WithAllowInsecureHTTP()` (for a private network, such as `http://openconsentry:8080` between containers). A bad base URL does not panic: every call returns an `*Error` with code `insecure_base_url` or `invalid_base_url`, so a gate check fails closed.
+- Redirects are never followed, so the secret key never goes to another URL. A 3xx answer is an `*Error` with code `redirect` and is not retried. This holds for a client passed with `WithHTTPClient` too; the SDK uses a copy of it.
+- Every request carries `User-Agent: openconsentry-go/<Version>`.
 
 ## Timeouts
 
-The default HTTP client times out each attempt after 5 s. A dropped connection, a timeout or a 502/503/504 is retried once, and writes keep their idempotency key. A 4xx is never retried. Replace the client with `openconsentry.WithHTTPClient`.
+The default HTTP client times out each attempt after 5 s. A dropped connection, a timeout or a 502/503/504 is retried once, and writes keep their idempotency key. A 4xx, a TLS certificate error and a redirect are never retried. Replace the client with `openconsentry.WithHTTPClient`.
+
+- `EraseCustomer`: when the first attempt got no answer (a network error or a timeout, not a 502/503/504) and the retry gets `404 not_found`, the first one erased the customer (an erased customer is no longer found by id), and `nil` is returned.
+- `ImportEvents`: a batch of up to 1000 events may take longer than 5 s. Send smaller batches, or use a client with a longer `Timeout` for imports. A retry while the server is still importing the same batch answers `409 import_in_progress`; send the batch again later. Ids already imported are not stored twice.
 
 ## License
 

@@ -4,6 +4,7 @@
 // footer; from a paywall link (openDocument) only Close.
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import type { ConsentDocument } from './client.js'
+import { useLate } from './headless.js'
 import { readerLine, type ConsentLabels } from './labels.js'
 import { Icon, cls, type ThemeRoot } from './ui.js'
 
@@ -141,11 +142,13 @@ function ReaderBody({
   const endedRef = useRef(false)
   const gateRef = useRef(gate)
   gateRef.current = gate
+  const onShownRef = useRef(onShown)
+  onShownRef.current = onShown
 
+  // Once per opening: the body is keyed by the content.
   useEffect(() => {
-    if (doc) onShown?.()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+    if (doc) onShownRef.current?.()
+  }, [doc])
 
   // The end: the last element has been in view inside the scroll box. A
   // screen reader that moves to it scrolls it into view, so it counts too. A
@@ -273,14 +276,4 @@ function ReaderLoading({ labels }: { labels: ConsentLabels }) {
       </div>
     </div>
   )
-}
-
-/** True after 150 ms: skeletons appear only for a load that takes a while. */
-export function useLate(ms = 150): boolean {
-  const [late, setLate] = useState(false)
-  useEffect(() => {
-    const t = setTimeout(() => setLate(true), ms)
-    return () => clearTimeout(t)
-  }, [ms])
-  return late
 }

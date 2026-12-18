@@ -26,7 +26,7 @@ function deferred() {
 
 /** A client whose answers come from the given functions. */
 function fakeClient({ check = async () => result('consent_required'), record = async () => allowReceipt() } = {}) {
-  return { checkGate: check, record, withdraw: async () => ({}), status: async () => ({}) }
+  return { checkGate: check, record, withdraw: async () => ({}), status: async () => ({}), markDocumentOpened() {} }
 }
 
 const render = (props) => renderWith(props, h('p', { id: 'secret' }, 'content'))

@@ -1,16 +1,16 @@
 // Shared pieces of the gate and the reader: the theme on the root element,
 // the stylesheet, debug warnings and icons.
 import { useEffect, useMemo, type CSSProperties, type ReactNode } from 'react'
-import { colorVars, css } from './styles.js'
+import { css } from './styles.js'
 import {
   contrastWarning,
   invalidThemeValues,
   mergeThemes,
   fromServerTheme,
   resolveTheme,
+  themeVariables,
   type ColorMode,
   type ConsentTheme,
-  type ResolvedTheme,
   type ServerTheme,
 } from './theme.js'
 
@@ -36,61 +36,6 @@ export interface ThemeProps {
   unstyled?: boolean
 }
 
-const SYSTEM_FONT = "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,system-ui,sans-serif"
-
-const hexA = (hex: string, a: number) =>
-  `rgba(${parseInt(hex.slice(1, 3), 16)},${parseInt(hex.slice(3, 5), 16)},${parseInt(hex.slice(5, 7), 16)},${a})`
-
-/** The resolved colours of one mode as the stylesheet's variables, without the `--oc-` and mode prefix. */
-export function colorValues(r: ResolvedTheme): Record<(typeof colorVars)[number], string> {
-  const t = r.tokens
-  const d = r.derived
-  return {
-    accent: t.accent,
-    'accent-fg': t.accentForeground,
-    background: t.background,
-    surface: t.surface,
-    text: t.text,
-    secondary: t.secondaryText,
-    border: t.border,
-    error: t.error,
-    'accent-pressed': d.accentPressed,
-    'accent-text': d.accentText,
-    'accent-line': d.accentLine,
-    'accent-edge': d.accentNeedsEdge ? d.accentLine : t.accent,
-    disabled: d.disabledFill,
-    subtle: d.subtleFill,
-    divider: d.divider,
-    'error-surface': d.errorSurface,
-    scrim: hexA(d.scrim.color, d.scrim.alpha),
-  }
-}
-
-/** The CSS font stack for a family name: the name, then the system font. */
-export function fontStack(family: string | null): string {
-  if (!family) return SYSTEM_FONT
-  return `"${family.replace(/["\\]/g, '\\$&')}",${SYSTEM_FONT}`
-}
-
-/**
- * The CSS custom properties that theme a gate or reader: the colours of both
- * modes (`--oc-l-…`, `--oc-d-…`; the stylesheet picks one by
- * `prefers-color-scheme` or `data-oc-scheme`), the radii and the font.
- * `theme` is merged already (see `mergeThemes`).
- */
-export function themeVariables(theme: ConsentTheme): Record<string, string> {
-  const light = resolveTheme('light', theme)
-  const dark = resolveTheme('dark', theme)
-  const out: Record<string, string> = {}
-  for (const [k, v] of Object.entries(colorValues(light))) out[`--oc-l-${k}`] = v
-  for (const [k, v] of Object.entries(colorValues(dark))) out[`--oc-d-${k}`] = v
-  out['--oc-radius'] = `${light.radius}px`
-  out['--oc-radius-lg'] = `${light.radiusLarge}px`
-  out['--oc-radius-sm'] = `${light.radiusSmall}px`
-  out['--oc-font'] = fontStack(light.fontFamily)
-  return out
-}
-
 export interface ThemeRoot {
   /** Props for the root element (and the reader's dialog). */
   props: { className?: string; style?: CSSProperties; 'data-oc-scheme'?: 'light' | 'dark' }
@@ -100,12 +45,14 @@ export interface ThemeRoot {
 
 /** Merges the app's theme over the server's and returns the root props. */
 export function useThemeRoot({ theme, colorScheme = 'auto', unstyled }: ThemeProps, server?: ServerTheme | null): ThemeRoot {
+  // A theme written inline is a new object on every render: the memo follows its content.
   const key = JSON.stringify([theme ?? null, server ?? null])
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const merged = useMemo(() => mergeThemes(theme, fromServerTheme(server)), [key])
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const merged = useMemo(() => {
+    const [code, sent] = JSON.parse(key) as [ConsentTheme | null, ServerTheme | null]
+    return mergeThemes(code, fromServerTheme(sent))
+  }, [key])
   const vars = useMemo(() => (unstyled ? null : themeVariables(merged)), [merged, unstyled])
-  useThemeWarnings(unstyled ? null : merged, colorScheme, theme, server)
+  useThemeWarnings(unstyled ? null : merged, colorScheme, theme)
   if (unstyled || !vars) return { props: {}, styles: null }
   return {
     props: {
@@ -157,10 +104,12 @@ export function resetWarnings(): void {
   warned.clear()
 }
 
-function useThemeWarnings(merged: ConsentTheme | null, scheme: ColorScheme, code?: ConsentTheme, server?: ServerTheme | null) {
-  const key = merged ? JSON.stringify([merged, scheme, code ?? null, server ?? null]) : ''
+function useThemeWarnings(merged: ConsentTheme | null, scheme: ColorScheme, code?: ConsentTheme) {
+  // Once per theme content, however often the objects are made again.
+  const key = merged ? JSON.stringify([merged, scheme, code ?? null]) : ''
   useEffect(() => {
-    if (!merged || !isDebug()) return
+    if (!key || !isDebug()) return
+    const [merged, scheme, code] = JSON.parse(key) as [ConsentTheme, ColorScheme, ConsentTheme | null]
     try {
       for (const m of invalidThemeValues(code)) warnOnce(`[OpenConsentry] theme: ${m}; it is ignored`)
       const modes: ColorMode[] = scheme === 'auto' ? ['light', 'dark'] : [scheme]
@@ -171,51 +120,28 @@ function useThemeWarnings(merged: ConsentTheme | null, scheme: ColorScheme, code
     } catch {
       // a warning must never break the gate
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key])
 }
 
 /**
- * Warns when the page does not have the font: OpenConsentry never downloads
- * fonts, so the CSS falls back to the system font. `document.fonts.check`
- * catches a declared @font-face that is not loaded; for a name with no
- * @font-face at all it answers true, so the text is also measured against the
- * generic families.
+ * Warns when the page declares the font with @font-face but it did not load:
+ * OpenConsentry never downloads fonts, so the CSS falls back to the system
+ * font. A family with no @font-face at all is left to the browser's fallback.
  */
 function checkFont(family: string) {
-  const doc = typeof document === 'undefined' ? undefined : document
-  const fonts = doc?.fonts
-  const warn = () => warnOnce(`[OpenConsentry] theme: the font "${family}" is not loaded on this page; the system font is used instead`)
+  const fonts = typeof document === 'undefined' ? undefined : document.fonts
+  if (!fonts || typeof fonts.check !== 'function') return
   const check = () => {
     try {
-      const q = `16px "${family.replace(/["\\]/g, '\\$&')}"`
-      if (fonts && typeof fonts.check === 'function' && !fonts.check(q)) return warn()
-      if (!measurable(doc!, family)) warn()
+      if (!fonts.check(`16px "${family.replace(/["\\]/g, '\\$&')}"`)) {
+        warnOnce(`[OpenConsentry] theme: the font "${family}" is not loaded on this page; the system font is used instead`)
+      }
     } catch {
       // nothing to check with
     }
   }
-  if (fonts?.ready && typeof fonts.ready.then === 'function') void fonts.ready.then(check, () => {})
+  if (fonts.ready && typeof fonts.ready.then === 'function') void fonts.ready.then(check, () => {})
   else check()
-}
-
-/** Whether text in `family` measures differently from every generic fallback (no canvas: assume it does). */
-function measurable(doc: Document, family: string): boolean {
-  let ctx: CanvasRenderingContext2D | null = null
-  try {
-    ctx = doc.createElement('canvas').getContext('2d')
-  } catch {
-    return true
-  }
-  if (!ctx) return true
-  const sample = 'mmmmmmmmmmlli1WQ@#'
-  const name = `"${family.replace(/["\\]/g, '\\$&')}"`
-  return ['monospace', 'serif', 'sans-serif'].some((generic) => {
-    ctx!.font = `72px ${generic}`
-    const base = ctx!.measureText(sample).width
-    ctx!.font = `72px ${name},${generic}`
-    return ctx!.measureText(sample).width !== base
-  })
 }
 
 // Icons (24 grid, stroke). Width and height are set on the element so the

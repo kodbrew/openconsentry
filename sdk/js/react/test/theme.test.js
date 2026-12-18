@@ -12,11 +12,14 @@ import {
   mergeThemes,
   mixColors,
   resolveTheme,
-  themeVariables,
   validateTheme,
   wireName,
-} from '../dist/index.js'
-import * as themeOnly from '../dist/theme.js'
+  themeVariables,
+  fontStack,
+  consentStylesheet,
+  cssFontName,
+} from '../dist/theme.js'
+import * as root from '../dist/index.js'
 
 const vectors = JSON.parse(readFileSync(new URL('../../../theme-vectors.json', import.meta.url), 'utf8'))
 
@@ -67,8 +70,16 @@ test('accent and accentForeground resolve as one pair', () => {
   assert.deepEqual(mergeThemes(a, b, server).light, { accent: '#2563EB', text: '#111111' })
 })
 
-test('the theme module has no DOM or React dependency and resolves the same', () => {
-  assert.deepEqual(themeOnly.resolveTheme('dark', {}).derived, resolveTheme('dark', {}).derived)
+test('the theme module has no DOM or React dependency; the root export leaves its maths out', () => {
+  const src = readFileSync(new URL('../dist/theme.js', import.meta.url), 'utf8')
+  // Its only import is the stylesheet, a string.
+  assert.deepEqual(src.match(/^import .*$/gm), ["import { css } from './styles.js';"])
+  assert.doesNotMatch(readFileSync(new URL('../dist/styles.js', import.meta.url), 'utf8'), /^import /m)
+  for (const name of ['resolveTheme', 'mergeThemes', 'mixColors', 'autoForeground', 'wireName', 'themeVariables', 'fontStack', 'consentStylesheet'])
+    assert.equal(root[name], undefined, name)
+  // What left the root is in /theme, for server rendering and shadow DOM.
+  assert.match(fontStack('Inter'), /^"Inter",/)
+  assert.match(consentStylesheet, /\.oc-gate/)
 })
 
 test('contrast maths: WCAG ratios and mixing', () => {
@@ -166,4 +177,23 @@ test('themeVariables: both modes, radii and the font stack', () => {
   assert.equal(v['--oc-radius-sm'], '6px')
   assert.match(v['--oc-font'], /^"IBM Plex Sans",-apple-system/)
   assert.match(themeVariables({})['--oc-font'], /^-apple-system/)
+})
+
+test('fontStack escapes the family name: it stays one CSS string, even in a <style> element', () => {
+  const sys = fontStack(null)
+  assert.equal(fontStack('Inter'), `"Inter",${sys}`)
+  assert.equal(fontStack('İnter Şans'), `"İnter Şans",${sys}`, 'Turkish letters stay as they are')
+  assert.equal(fontStack("Open Sans 3.0, O'Neil_x-y"), `"Open Sans 3.0, O'Neil_x-y",${sys}`)
+  assert.equal(cssFontName('a"b'), '"a\\22 b"')
+  assert.equal(cssFontName('a\\b'), '"a\\5c b"')
+  assert.equal(cssFontName('a\nb'), '"a\\a b"')
+  const evil = cssFontName('x</style><script>alert(1)</script>')
+  assert.equal(evil, '"x\\3c \\2f style\\3e \\3c script\\3e alert\\28 1\\29 \\3c \\2f script\\3e "')
+  for (const bad of ['<', '>', '/', '"', '\\', '\n', ';', '}', '{']) assert.ok(!evil.slice(1, -1).replace(/\\[0-9a-f]+ /g, '').includes(bad), bad)
+  assert.equal(fontStack('x'.repeat(101)), sys, 'a name over 100 characters falls back')
+  assert.equal(fontStack('Ş'.repeat(100)), `"${'Ş'.repeat(100)}",${sys}`)
+  assert.equal(fontStack(''), sys)
+  // themeVariables uses the same helper.
+  const v = themeVariables({ fontFamily: 'İnter Şans' })
+  assert.equal(v['--oc-font'], `"İnter Şans",${sys}`)
 })

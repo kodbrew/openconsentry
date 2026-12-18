@@ -1,6 +1,8 @@
 export {
   createBrowserClient as createClient,
   isAllowed,
+  accepting,
+  declining,
   clickwrapDocuments,
   explicitDocuments,
   attachDocumentReader,
@@ -10,7 +12,9 @@ export {
 } from '@openconsentry/react/client'
 export type {
   BrowserClient,
+  BrowserClient as Client,
   BrowserClientOptions,
+  BrowserClientOptions as ClientOptions,
   ClickwrapOptions,
   ClientDocument,
   ConsentDocument,

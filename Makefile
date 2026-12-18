@@ -13,7 +13,7 @@ help:
 	@echo "make build   build the panel and the server into bin/openconsentry"
 	@echo "make run     build and run the server against the local database"
 	@echo "make test    run Go and JS tests (needs make db)"
-	@echo "make check   go vet, gofmt and TypeScript checks"
+	@echo "make check   go vet, gofmt, TypeScript checks and the JS SDK lint"
 	@echo "make lint    staticcheck on the server and the Go SDK"
 	@echo "make vulncheck  govulncheck on the server and the Go SDK"
 	@echo "make image   build the Docker image openconsentry:\$$VERSION"
@@ -51,6 +51,7 @@ check: node_modules
 	@test -z "$$(gofmt -l api cmd internal sdk/go)" || (gofmt -l api cmd internal sdk/go; exit 1)
 	npx tsc -b web
 	npm run build --workspace @openconsentry/node --workspace @openconsentry/react --workspace @openconsentry/react-native
+	npm run lint --workspace @openconsentry/node --workspace @openconsentry/react --workspace @openconsentry/react-native
 
 lint:
 	GOBIN=$(BIN) go install honnef.co/go/tools/cmd/staticcheck@$(STATICCHECK_VERSION)

@@ -21,11 +21,16 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
 )
+
+// Version is this SDK's version. It is sent in the User-Agent header as
+// openconsentry-go/<Version>.
+const Version = "0.2.0"
 
 // Decisions a gate can return.
 const (
@@ -33,10 +38,33 @@ const (
 	DecisionConsentRequired = "consent_required"
 )
 
-// Actions a customer can take on a document.
+// Actions a customer can take on a document (Decision.Action).
 const (
 	Accept  = "accept"
 	Decline = "decline"
+)
+
+// What a recorded event or a customer's latest decision says (Event.Action,
+// DocumentState.Action, ImportEvent.Action).
+const (
+	ActionAccepted  = "accepted"
+	ActionDeclined  = "declined"
+	ActionWithdrawn = "withdrawn"
+)
+
+// A document's state for the customer (Document.Status).
+const (
+	StatusMissing   = "missing"
+	StatusOutdated  = "outdated"
+	StatusAccepted  = "accepted"
+	StatusDeclined  = "declined"
+	StatusWithdrawn = "withdrawn"
+)
+
+// What happened to one imported event (ImportedEvent.Status).
+const (
+	ImportStatusImported = "imported"
+	ImportStatusExisting = "existing"
 )
 
 // Document categories. Only contracts and notices may be accepted through
@@ -57,29 +85,72 @@ const (
 // decides the workspace and mode (live or test). Never ship it to a browser or
 // mobile app; use CreateClientToken for those.
 type Client struct {
-	baseURL string
-	key     string
-	http    *http.Client
+	baseURL  string
+	key      string
+	http     *http.Client
+	insecure bool
+	// err is a configuration error (a bad base URL); every call returns it.
+	err error
 }
 
 // Option configures a Client.
 type Option func(*Client)
 
 // WithHTTPClient replaces the default HTTP client (5 second timeout per attempt;
-// a failed attempt is retried once).
+// a failed attempt is retried once). The client is copied, and the copy never
+// follows a redirect: the secret key must not go to another URL.
 func WithHTTPClient(h *http.Client) Option { return func(c *Client) { c.http = h } }
+
+// WithAllowInsecureHTTP accepts a plain http base URL on any host, for
+// example http://openconsentry:8080 on a private container network. Without
+// it, http is accepted only for localhost, 127.0.0.1 and ::1.
+func WithAllowInsecureHTTP() Option { return func(c *Client) { c.insecure = true } }
 
 // New returns a client for baseURL (for example https://consent.example.com)
 // using a secret key (oc_live_… or oc_test_…).
+//
+// baseURL must use https; plain http is accepted only for a loopback host or
+// with WithAllowInsecureHTTP. A bad base URL does not panic: every call of
+// the client returns an *Error with Code "invalid_base_url" or
+// "insecure_base_url" instead, so a gate check fails closed.
 func New(baseURL, key string, opts ...Option) *Client {
-	c := &Client{baseURL: strings.TrimRight(baseURL, "/"), key: key, http: &http.Client{Timeout: 5 * time.Second}}
+	c := &Client{baseURL: strings.TrimRight(baseURL, "/"), key: key}
 	for _, o := range opts {
 		o(c)
 	}
+	c.err = checkBaseURL(baseURL, c.insecure)
+	h := http.Client{Timeout: 5 * time.Second}
+	if c.http != nil {
+		h = *c.http // a copy: the caller's client is left as it is
+	}
+	// The API never redirects, and following one would send the secret key to
+	// another URL. A redirect answer is returned as it is and becomes an error.
+	h.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	c.http = &h
 	return c
 }
 
-// Error is an error answer from the server.
+var loopbackHosts = map[string]bool{"localhost": true, "127.0.0.1": true, "::1": true}
+
+// checkBaseURL accepts https, and plain http only on a loopback host or with
+// allowInsecure: the same rule as the other OpenConsentry and OpenOutbox SDKs.
+func checkBaseURL(baseURL string, allowInsecure bool) error {
+	u, err := url.Parse(baseURL)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Hostname() == "" {
+		return &Error{Code: "invalid_base_url", Message: "the base URL must be an http(s) URL with a host"}
+	}
+	if u.Scheme == "http" && !allowInsecure && !loopbackHosts[strings.ToLower(u.Hostname())] {
+		return &Error{Code: "insecure_base_url", Message: "the base URL must use https; plain http is allowed only for " +
+			"localhost, 127.0.0.1 and ::1, or with WithAllowInsecureHTTP (for a private network only)"}
+	}
+	return nil
+}
+
+// Error is an error answer from the server. Status is the HTTP status; it is
+// 0 for a configuration error of the client (Code "invalid_base_url" or
+// "insecure_base_url"). A redirect is never followed: it is an Error with the
+// 3xx status and Code "redirect". Network errors and timeouts are returned as
+// the standard library reports them.
 type Error struct {
 	Status  int            `json:"-"`
 	Code    string         `json:"code"`
@@ -88,6 +159,9 @@ type Error struct {
 }
 
 func (e *Error) Error() string {
+	if e.Status == 0 {
+		return fmt.Sprintf("openconsentry: %s: %s", e.Code, e.Message)
+	}
 	return fmt.Sprintf("openconsentry: %d %s: %s", e.Status, e.Code, e.Message)
 }
 
@@ -105,9 +179,11 @@ type Document struct {
 	Name       string `json:"name"`
 	Kind       string `json:"kind"`
 	// Category is CategoryConsent, CategoryContract or CategoryNotice.
-	Category    string     `json:"category"`
-	Required    bool       `json:"required"`
-	Status      string     `json:"status"` // missing, outdated, accepted, declined, withdrawn
+	Category string `json:"category"`
+	Required bool   `json:"required"`
+	// Status is StatusMissing, StatusOutdated, StatusAccepted, StatusDeclined
+	// or StatusWithdrawn.
+	Status      string     `json:"status"`
 	VersionID   string     `json:"version_id"`
 	Version     int        `json:"version"`
 	EffectiveAt *time.Time `json:"effective_at"`
@@ -354,7 +430,7 @@ type Event struct {
 	Version      int             `json:"version"`
 	Language     string          `json:"language"`
 	SHA256       string          `json:"sha256"`
-	Action       string          `json:"action"` // accepted, declined, withdrawn
+	Action       string          `json:"action"` // ActionAccepted, ActionDeclined or ActionWithdrawn
 	Gate         string          `json:"gate"`
 	Source       string          `json:"source"`
 	IP           string          `json:"ip"`
@@ -465,7 +541,7 @@ type DocumentState struct {
 	DocumentID     string     `json:"document_id"`
 	DocumentKey    string     `json:"document_key"`
 	DocumentName   string     `json:"document_name"`
-	Action         string     `json:"action"` // accepted, declined, withdrawn, or "" when never decided
+	Action         string     `json:"action"` // ActionAccepted, ActionDeclined, ActionWithdrawn, or "" when never decided
 	VersionID      *string    `json:"version_id"`
 	VersionNumber  *int       `json:"version_number"`
 	CurrentVersion *int       `json:"current_version"`
@@ -505,6 +581,11 @@ func (c *Client) UpdateCustomer(ctx context.Context, id string, p Profile) (*Cus
 
 // EraseCustomer removes the customer's personal data. Their decisions stay in
 // the evidence chain but can no longer be linked to them. It cannot be undone.
+//
+// When the first attempt fails without an answer (a network error or a
+// timeout, not a 502, 503 or 504) and the retry gets 404 not_found, the first
+// attempt is taken to have erased the customer (an erased customer is no
+// longer found by id) and nil is returned.
 func (c *Client) EraseCustomer(ctx context.Context, id string) error {
 	return c.do(ctx, http.MethodDelete, "/v1/customers/"+url.PathEscape(id), nil, nil)
 }
@@ -536,7 +617,7 @@ type ImportEvent struct {
 	Customer   string          `json:"customer"`
 	Document   string          `json:"document"`
 	Version    int             `json:"version"` // a published version number
-	Action     string          `json:"action"`  // accepted | declined | withdrawn
+	Action     string          `json:"action"`  // ActionAccepted, ActionDeclined or ActionWithdrawn
 	OccurredAt time.Time       `json:"occurred_at"`
 	Language   string          `json:"language,omitempty"`
 	Gate       string          `json:"gate,omitempty"`
@@ -547,18 +628,26 @@ type ImportEvent struct {
 
 // ImportResult reports each event's outcome in request order.
 type ImportResult struct {
-	Imported int `json:"imported"`
-	Existing int `json:"existing"`
-	Events   []struct {
-		ID      string `json:"id"`
-		Status  string `json:"status"` // imported | existing
-		EventID string `json:"event_id"`
-		Seq     int64  `json:"seq"`
-	} `json:"events"`
+	Imported int             `json:"imported"`
+	Existing int             `json:"existing"`
+	Events   []ImportedEvent `json:"events"`
+}
+
+// ImportedEvent is the outcome of one imported event.
+type ImportedEvent struct {
+	ID      string `json:"id"`     // the id in the source system
+	Status  string `json:"status"` // ImportStatusImported or ImportStatusExisting
+	EventID string `json:"event_id"`
+	Seq     int64  `json:"seq"`
 }
 
 // ImportEvents imports past decisions. It needs a key created for import.
 // At most 1000 events per call; re-sending the same ids stores nothing new.
+//
+// Each attempt has the HTTP client's timeout (5 seconds by default), which a
+// large batch can exceed. Send smaller batches, or pass WithHTTPClient with a
+// longer Timeout for imports. A retry while the server is still importing the
+// same batch answers 409 import_in_progress; send the batch again later.
 func (c *Client) ImportEvents(ctx context.Context, system string, events []ImportEvent) (*ImportResult, error) {
 	var out ImportResult
 	body := struct {
@@ -628,14 +717,17 @@ func langQuery(l string) string {
 }
 
 // do sends a request and retries it once after a dropped connection, a
-// timeout or an unavailable server. Writes carry an idempotency key, so a
-// retry never records twice.
+// timeout or an unavailable server (502, 503, 504). Writes carry an
+// idempotency key, so a retry never records twice.
 func (c *Client) do(ctx context.Context, method, path string, body, out any) error {
 	return c.doWith(ctx, method, path, body, out, nil)
 }
 
 // doWith is do with extra request headers.
 func (c *Client) doWith(ctx context.Context, method, path string, body, out any, headers map[string]string) error {
+	if c.err != nil {
+		return c.err
+	}
 	var payload []byte
 	if body != nil {
 		b, err := json.Marshal(body)
@@ -648,22 +740,39 @@ func (c *Client) doWith(ctx context.Context, method, path string, body, out any,
 	if err == nil || !retryable(err) || ctx.Err() != nil {
 		return err
 	}
-	return c.once(ctx, method, path, payload, out, headers)
+	var answered *Error
+	noAnswer := !errors.As(err, &answered)
+	err = c.once(ctx, method, path, payload, out, headers)
+	// A DELETE whose first attempt got no answer may have been done already:
+	// the retry's 404 then means it is gone, which is what was asked for.
+	// After a 502, 503 or 504 the server answered, so a 404 is a real one.
+	if method == http.MethodDelete && noAnswer && IsCode(err, "not_found") {
+		return nil
+	}
+	return err
 }
 
+// retryable is true for 502, 503 and 504, and for an attempt that got no
+// answer: a network error or timeout (net.Error) or a connection closed
+// mid-answer. A request that cannot be built, a TLS certificate error, a
+// redirect and a body that does not decode are final.
 func retryable(err error) bool {
 	var e *Error
 	if errors.As(err, &e) {
 		return e.Status == http.StatusBadGateway || e.Status == http.StatusServiceUnavailable || e.Status == http.StatusGatewayTimeout
 	}
-	var de *decodeError
-	return !errors.As(err, &de)
+	// The HTTP client wraps every failure in a *url.Error, which is itself a
+	// net.Error: look at the cause.
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		err = ue.Err
+	}
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return true
+	}
+	var ne net.Error
+	return errors.As(err, &ne)
 }
-
-type decodeError struct{ err error }
-
-func (e *decodeError) Error() string { return e.err.Error() }
-func (e *decodeError) Unwrap() error { return e.err }
 
 func (c *Client) once(ctx context.Context, method, path string, payload []byte, out any, headers map[string]string) error {
 	var rd io.Reader
@@ -676,6 +785,7 @@ func (c *Client) once(ctx context.Context, method, path string, payload []byte, 
 	}
 	req.Header.Set("Authorization", "Bearer "+c.key)
 	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", "openconsentry-go/"+Version)
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
@@ -690,6 +800,10 @@ func (c *Client) once(ctx context.Context, method, path string, payload []byte, 
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
 	if err != nil {
 		return err
+	}
+	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		return &Error{Status: resp.StatusCode, Code: "redirect",
+			Message: "the server answered with a redirect, which is never followed: check the base URL"}
 	}
 	if resp.StatusCode >= 300 {
 		var eb struct {
@@ -707,7 +821,7 @@ func (c *Client) once(ctx context.Context, method, path string, payload []byte, 
 		return nil
 	}
 	if err := json.Unmarshal(raw, out); err != nil {
-		return &decodeError{fmt.Errorf("openconsentry: decode %s %s: %w", method, path, err)}
+		return fmt.Errorf("openconsentry: decode %s %s: %w", method, path, err)
 	}
 	return nil
 }

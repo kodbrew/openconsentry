@@ -58,23 +58,24 @@ Any other language can call `POST /v1/client-tokens` itself; the Go SDK has `Cre
 In the app, the `token` function calls your backend's `/consent-token` with that same login and returns the token:
 
 ```tsx
-import { createClient, ConsentGate, labelsTr } from '@openconsentry/react-native'
+import { createClient, ConsentGate } from '@openconsentry/react-native'
 
 const client = createClient({
   baseUrl: 'https://consent.example.com',
-  token: () =>
-    fetch('https://api.example.com/consent-token', {
+  token: async () => {
+    const r = await fetch('https://api.example.com/consent-token', {
       method: 'POST',
       // yourBackend is your app's existing login to its own backend, not part of OpenConsentry.
       headers: { Authorization: yourBackend.authHeader() },
     })
-      .then((r) => r.json())
-      .then((j) => j.token),
+    if (!r.ok) throw new Error(`consent token: HTTP ${r.status}`) // signed out, or your backend failed
+    return (await r.json()).token
+  },
 })
 
 export function SignupScreen() {
   return (
-    <ConsentGate client={client} gate="signup" language="tr" labels={labelsTr}>
+    <ConsentGate client={client} gate="signup" language="tr">
       <SignupForm />
     </ConsentGate>
   )
@@ -95,13 +96,13 @@ Mobile requests carry no browser origin, so the workspace's allowed origins don'
 - **Continue needs every required box.** It is enabled once all required boxes are ticked, and then saves the decisions with `presentation: { method: 'explicit', opened_documents, scrolled_documents, scroll_required }`. Scroll evidence belongs to one gate session: reaching the end earlier in the same session still counts after the reader is reopened and closed early, and it never carries over a new gate, a reload or an app restart.
 - **Links open outside the app.** Links in a text open in the system browser.
 - **Errors keep the gate closed.** A failed check shows a message with **Try again**, and the children stay hidden. A failed save keeps the answers and shows a banner.
+- **A save is recorded once.** The form keeps one idempotency key while it is open: Continue after a failed save sends the same answers with the same key, so a save that reached the server before the connection dropped is not recorded twice. If only the presentation or metadata changed in between, the gate is checked first: when the documents are no longer pending, the first save landed and counts; otherwise the request is sent with a new key. Changed decisions are a new choice and are always sent, with a new key.
 - **New versions are caught.** If a newer version took effect meanwhile, the gate shows it instead of passing.
 
 Props:
-- **`labels`**: `labelsEn` (default), `labelsTr`, or your own override.
+- **`labels`**: a partial override of the built-in labels, which follow `language`: `labelsTr` for `tr`, `labelsEn` otherwise.
 - **`theme`** and **`colorScheme`**: see Theming below.
 - **`requireScrollToEnd`**: overrides the gate's "Require reading to the end" setting for this screen.
-- **`accentColor`**: deprecated; set `light.accent` and `dark.accent` in `theme` instead.
 - **`loading`**: what to show while checking (default: skeleton cards after 150 ms).
 - **`onAllow`** and **`onError`**: callbacks.
 - **`metadata`**: stored with the decisions.
@@ -128,13 +129,6 @@ import { ConsentThemeProvider } from '@openconsentry/react-native'
 - `fontFamily` must be a font your app already loads; the SDK never downloads fonts.
 - In `__DEV__` builds each failed contrast check logs one `console.warn`. `validateTheme(theme)` returns the failed checks for your own tests.
 - The resolver is shared with the web SDK: `resolveTheme`, `mergeThemes`, `fromServerTheme`, `contrastRatio` and `validateTheme` are exported.
-
-## Changes in 0.2.0
-
-- Reading to the end is no longer always required; it follows the gate's setting (off by default). Pass `requireScrollToEnd` to keep the old behaviour.
-- The `error` label is now a title; the hint is `errorMessage`. New labels: `readDone`, `progress`, `allAccepted`, `version`, `acceptedVersion`, `loadingDocument`, `documentErrorTitle`, `saveError`, and the empty-state texts.
-- The Turkish Continue button reads "Devam".
-- `accentColor` is deprecated in favour of `theme`.
 
 ## Open a single document
 
@@ -183,7 +177,11 @@ The [mobile guide](https://kodbrew.github.io/openconsentry/integrate/mobile#purc
 - `getDocument`, `documentUrl`, `openDocument`
 - `recordClickwrap`, `openedDocuments`, `markDocumentOpened`, `resetOpenedDocuments`
 
-`isAllowed(res)` is true only for an explicit `allow`. Requests time out after 5 s and are retried once on network errors and 502/503/504. An expired token is replaced once; an error your token function throws is passed on, and retried once only when it is a network error or a timeout.
+`isAllowed(res)` is true only for an explicit `allow`, and narrows `res` to an allowed result. `accepting(d)` and `declining(d)` build decisions for `record`. The client's types are `Client` and `ClientOptions` (also exported under the web SDK's names, `BrowserClient` and `BrowserClientOptions`).
+
+Requests time out after 5 s (`timeoutMs`) and are retried once on network errors, timeouts and 502/503/504. Every failure is a `ConsentError`: with the server's `status` and `code`, or, without an answer, `status` 0 and `code` `network`, `timeout` or `bad_response` (a 2xx body that is not JSON); React Native's fetch ignores `redirect: 'manual'`, so a redirect is followed by the native stack: at worst the short-lived client token goes to the redirect's target. Point `baseUrl` at the final address. When `token` is a function, calls that need a token at the same time share one call of it, it has its own `timeoutMs`, and an expired token is replaced once; an error the function throws is passed on, and retried once only when it is a network error. A token that is not a client token (`oc_ct_…`) is refused with `code` `invalid_token`, so a secret key can never run in an app.
+
+The gate's logic without UI is in `@openconsentry/react/headless`, for a UI of your own. Changes are in the [CHANGELOG](https://github.com/kodbrew/openconsentry/blob/master/sdk/js/react-native/CHANGELOG.md).
 
 ## License
 

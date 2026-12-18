@@ -2,7 +2,7 @@
 // fetch replaced by a stub.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { ConsentError, ConsentRequiresExplicitError, attachDocumentReader, clickwrapDocuments, createBrowserClient, explicitDocuments } from '../dist/index.js'
+import { ConsentError, ConsentRequiresExplicitError, accepting, attachDocumentReader, clickwrapDocuments, createBrowserClient, declining, explicitDocuments, isAllowed } from '../dist/index.js'
 
 const doc = (key, category, extra = {}) => ({
   document: key, document_id: `id-${key}`, name: key, kind: key, ...(category ? { category } : {}), required: true, status: 'missing',
@@ -224,4 +224,96 @@ test('a dropped connection and a 503 are retried once; a 400 is not', async () =
   stubFetch(() => (++n, [400, { error: { code: 'invalid_request', message: 'bad version', details: { field: 'version' } } }]))
   await assert.rejects(client().getDocument('terms'), (e) => e.status === 400 && e.details.field === 'version')
   assert.equal(n, 1)
+})
+
+test('an expired token is replaced once and the call retried; concurrent 401s share one refresh', async () => {
+  const calls = stubFetch((call) => (call.headers.Authorization === 'Bearer oc_ct_new' ? [200, gate([])] : [401, { error: { code: 'unauthorized', message: 'expired' } }]))
+  const tokens = ['oc_ct_old', 'oc_ct_new']
+  let n = 0
+  const c = client({ token: async () => tokens[Math.min(n++, 1)] })
+  const [a, b] = await Promise.all([c.checkGate('checkout'), c.checkGate('checkout')])
+  assert.equal(a.gate, 'checkout')
+  assert.equal(b.gate, 'checkout')
+  assert.equal(n, 2, 'one call for the first token, one for the refresh')
+  assert.equal(calls.length, 4)
+
+  // A token that stays refused: one refresh, then the 401.
+  n = 0
+  stubFetch(() => [401, { error: { code: 'unauthorized', message: 'expired' } }])
+  const d = client({ token: async () => (n++, 'oc_ct_x') })
+  await assert.rejects(d.checkGate('checkout'), (e) => e instanceof ConsentError && e.status === 401)
+  assert.equal(n, 2)
+})
+
+test('calls that need a token at the same time share one call of the token function', async () => {
+  stubFetch(() => [200, gate([])])
+  let n = 0
+  let release
+  const c = client({ token: () => (n++, new Promise((r) => (release = () => r('oc_ct_a')))) })
+  const all = Promise.all([c.checkGate('checkout'), c.status(), c.getDocument('terms')])
+  await new Promise((r) => setTimeout(r, 0))
+  release()
+  await all
+  assert.equal(n, 1)
+})
+
+test('the token function has its own timeout', async () => {
+  const calls = stubFetch(() => [200, gate([])])
+  let n = 0
+  const c = client({ timeoutMs: 30, token: () => (n++, new Promise(() => {})) })
+  await assert.rejects(c.checkGate('checkout'), (e) => e instanceof ConsentError && e.status === 0 && e.code === 'timeout')
+  assert.equal(n, 2, 'a timeout is retried once')
+  assert.equal(calls.length, 0)
+})
+
+test('only client tokens are sent: a secret key is refused, from the options or the token function', async () => {
+  const calls = stubFetch(() => [200, gate([])])
+  for (const t of ['oc_live_x', 'oc_test_x', 'oc_mgmt_x', '']) {
+    assert.throws(() => client({ token: t }), (e) => e instanceof ConsentError && e.code === 'invalid_token')
+  }
+  for (const t of ['oc_live_x', undefined]) {
+    await assert.rejects(client({ token: async () => t }).checkGate('checkout'), (e) => e.code === 'invalid_token')
+  }
+  assert.equal(calls.length, 0)
+})
+
+test('no answer is a ConsentError with status 0: network, timeout; a broken 2xx body and a redirect are not retried', async () => {
+  let n = 0
+  stubFetch(() => {
+    n++
+    throw new TypeError('fetch failed')
+  })
+  await assert.rejects(client().checkGate('checkout'), (e) => e instanceof ConsentError && e.status === 0 && e.code === 'network' && e.cause instanceof TypeError)
+  assert.equal(n, 2)
+
+  n = 0
+  globalThis.fetch = (_url, init) =>
+    new Promise((_, reject) => {
+      n++
+      init.signal.addEventListener('abort', () => reject(init.signal.reason))
+    })
+  await assert.rejects(client({ timeoutMs: 20 }).checkGate('checkout'), (e) => e instanceof ConsentError && e.status === 0 && e.code === 'timeout')
+  assert.equal(n, 2)
+
+  n = 0
+  globalThis.fetch = async () => (n++, new Response('<html>proxy</html>', { status: 200 }))
+  await assert.rejects(client().checkGate('checkout'), (e) => e instanceof ConsentError && e.status === 0 && e.code === 'bad_response')
+  assert.equal(n, 1)
+
+  n = 0
+  let redirect
+  globalThis.fetch = async (_url, init) => ((redirect = init.redirect), n++, new Response(null, { status: 302, headers: { Location: 'https://elsewhere.example/' } }))
+  await assert.rejects(client().checkGate('checkout'), (e) => e instanceof ConsentError && e.code === 'redirect')
+  assert.equal(n, 1)
+  assert.equal(redirect, 'manual')
+})
+
+test('isAllowed narrows to an allowed result; accepting and declining build decisions', () => {
+  const allowed = { ...gate([]), decision: 'allow' }
+  assert.equal(isAllowed(allowed), true)
+  assert.equal(isAllowed(gate([doc('terms', 'contract')])), false)
+  assert.equal(isAllowed(null), false)
+  const d = doc('terms', 'contract')
+  assert.deepEqual(accepting(d), { document: 'terms', version_id: 'v-terms', sha256: 'sha-terms', action: 'accept' })
+  assert.equal(declining(d).action, 'decline')
 })

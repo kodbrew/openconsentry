@@ -56,18 +56,24 @@ Any other language can call `POST /v1/client-tokens` itself; the Go SDK has `Cre
 In the browser, the `token` function calls your backend's `/consent-token` route (here `/api/consent-token`). The browser sends your site's own login with that request, for example its session cookie, and gets the token back:
 
 ```tsx
-import { createBrowserClient, ConsentGate, labelsTr } from '@openconsentry/react'
+import { createBrowserClient, ConsentGate } from '@openconsentry/react'
 
 const client = createBrowserClient({
   baseUrl: 'https://consent.example.com',
   // Your site's own login (for example its session cookie) goes along with this request to your backend.
-  token: () => fetch('/api/consent-token', { method: 'POST' }).then((r) => r.json()).then((j) => j.token),
+  token: async () => {
+    const r = await fetch('/api/consent-token', { method: 'POST' })
+    if (!r.ok) throw new Error(`consent token: HTTP ${r.status}`) // signed out, or your backend failed
+    return (await r.json()).token
+  },
 })
 
-<ConsentGate client={client} gate="signup" language="tr" labels={labelsTr}>
+<ConsentGate client={client} gate="signup" language="tr">
   <SignupForm />
 </ConsentGate>
 ```
+
+Check the status of your backend's answer, as above: otherwise a signed-out user gets `Bearer undefined` and a puzzling 401.
 
 A token lasts 15 minutes. When it expires, the SDK calls your `token` function again to get a new one, so you do not refresh anything yourself.
 
@@ -82,11 +88,12 @@ Add your site's origin to the workspace's allowed origins in the panel.
 - **Optional documents never block.** Documents such as marketing consent are unticked boxes. An unticked box is recorded as declined, and a declined version is not offered again.
 - **Optional documents only appear with a required one.** They show only while a required document is pending. Pass `offerOptional` to also offer them when the gate already allows.
 - **Errors keep the gate closed.** A failed check shows an error with Try again, and the children stay hidden. A failed save keeps the answers and shows "Your answers were not saved. Try again." above Continue.
+- **A save is recorded once.** The form keeps one idempotency key while it is open: Continue after "not saved" sends the same answers with the same key, so a save that reached the server before the connection dropped is not recorded twice. If only the presentation or metadata changed in between, the gate is checked first: when the documents are no longer pending, the first save landed and counts; otherwise the request is sent with a new key. Changed decisions are a new choice and are always sent, with a new key.
 - **New versions are caught.** If a newer version is published while the form is open, the gate shows it instead of passing.
 - **Evidence.** The gate records with `presentation: { method: 'explicit', opened_documents, scrolled_documents, scroll_required }`: which documents were opened, which were read to the end, and whether that was required. Scroll evidence belongs to one gate session: reaching the end earlier in the same session still counts after the reader is reopened and closed early, and it never carries over a new gate, a reload or an app restart.
 
 Props:
-- **`labels`**: `labelsEn` (default), `labelsTr`, or your own partial override.
+- **`labels`**: a partial override of the built-in labels, which follow `language`: `labelsTr` for `tr`, `labelsEn` otherwise. `labelsEn` and `labelsTr` are exported to start from.
 - **`theme`**, **`colorScheme`**, **`unstyled`**: see [Theming](#theming).
 - **`requireScrollToEnd`**: overrides the gate's setting for this screen.
 - **`loading`**: what to show while checking, instead of the gate's own loading state.
@@ -115,20 +122,13 @@ The gate and the reader take their colours, corner radius and font from three pl
 
 - Tokens per mode: `accent`, `accentForeground`, `background`, `surface`, `text`, `secondaryText`, `border`, `error`. Shared: `cornerRadius` (0 to 24) and `fontFamily` (`null` for the system font).
 - Set only `accent` and the label colour on it is chosen for you. Link, focus-ring and disabled colours are derived so they keep their contrast; your colours are never changed.
-- In development builds the gate logs one `console.warn` per failed contrast check (for example `[OpenConsentry] theme: accent_foreground on accent is 2.15:1, needs 4.5:1 (light)`) and when the page has not loaded `fontFamily`; then it falls back to the system font. Production builds stay silent. `validateTheme(theme)` returns the failed checks, for your own tests.
+- In development builds the gate logs one `console.warn` per failed contrast check (for example `[OpenConsentry] theme: accent_foreground on accent is 2.15:1, needs 4.5:1 (light)`) and when the page has not loaded `fontFamily`; then it falls back to the system font. Production builds stay silent. `validateTheme(theme)` from `@openconsentry/react/theme` returns the failed checks, for your own tests.
 - `<DocumentReader>` takes the same `theme`, `colorScheme` and `unstyled`.
 - The theme is applied as CSS custom properties on the root element, and the stylesheet is added to the page once at runtime (no CSS import or bundler loader needed; React 19 also renders it on the server). With a strict Content Security Policy, allow inline styles or use `unstyled`.
 - `unstyled` renders the bare markup with the `oc-gate__…` and `oc-reader__…` class names and no styles, for apps that style it themselves.
-- The resolver is also exported on its own, without React: `@openconsentry/react/theme` (`resolveTheme`, `mergeThemes`, `fromServerTheme`, `validateTheme`, `contrastRatio`).
+- The resolver is exported on its own, without React, from `@openconsentry/react/theme` (`resolveTheme`, `mergeThemes`, `fromServerTheme`, `validateTheme`, `contrastRatio` and the rest), with `themeVariables`, `fontStack` and `consentStylesheet` for server rendering and shadow DOM. The package root exports only the types its props use.
 
 More in the [theming guide](https://kodbrew.github.io/openconsentry/integrate/theming).
-
-### Changes in 0.2.0
-
-- The gate no longer shows each text in an inline scroll box. Each document has a Read button and opens in the reader; the box unlocks once the document was opened (or read to the end, when required). Tests that scrolled `.oc-gate__body` should open the reader instead.
-- The gate records an `explicit` presentation with every save.
-- New labels: `locale`, `read`, `reread`, `readDone`, `readFirst`, `acceptAndClose`, `scrollToEnd`, `progress`, `allAccepted`, `version`, `acceptedVersion`, `loadingDocument`, `errorMessage`, `documentErrorTitle`, `saveError`, `emptyTitle`, `emptyMessage`, `documentEmptyTitle`, `documentEmptyMessage`. `updated` and `scrollHint` are deprecated and no longer shown. Turkish: the button reads "Devam" (was "Devam et") and the box "Okudum, kabul ediyorum.".
-- `DocumentReaderHost` is an interface with an optional `loading` hook; a plain function still works.
 
 ## Open a single document
 
@@ -177,9 +177,15 @@ The [web guide](https://kodbrew.github.io/openconsentry/integrate/web#purchase-b
 - `getDocument`, `documentUrl`, `openDocument`
 - `recordClickwrap`, `openedDocuments`, `markDocumentOpened`, `resetOpenedDocuments`
 
-`isAllowed(res)` is true only for an explicit `allow`.
+`isAllowed(res)` is true only for an explicit `allow`, and narrows `res` to an allowed result. `accepting(d)` and `declining(d)` build decisions for `record`.
 
-Requests time out after 5 s (`timeoutMs`) and are retried once on network errors and 502/503/504. When `token` is a function, an expired token is replaced once; an error the function throws is passed on, and retried once only when it is a network error or a timeout.
+Requests time out after 5 s (`timeoutMs`) and are retried once on network errors, timeouts and 502/503/504. Every failure is a `ConsentError`: with the server's `status` and `code`, or, without an answer, `status` 0 and `code` `network`, `timeout` or `bad_response` (a 2xx body that is not JSON); in a browser a redirect is never followed (`code` `redirect`; React Native's fetch follows it, see the React Native SDK). When `token` is a function, calls that need a token at the same time share one call of it, it has its own `timeoutMs`, and an expired token is replaced once; an error the function throws is passed on, and retried once only when it is a network error. A token that is not a client token (`oc_ct_…`) is refused with `code` `invalid_token`, so a secret key can never run in a browser.
+
+## Your own UI
+
+`@openconsentry/react/headless` has the gate and the reader without markup, the same hooks `ConsentGate`, `DocumentReader` and the React Native SDK use: `useConsentGate` (the check, the states and the recording, with one idempotency key per open form), `useConsentForm` (what was opened, read to the end and ticked; Continue), `useDocumentReaderHost` (what `openDocument` shows) and `useLate`. They have no DOM.
+
+Changes are in the [CHANGELOG](https://github.com/kodbrew/openconsentry/blob/master/sdk/js/react/CHANGELOG.md).
 
 ## License
 

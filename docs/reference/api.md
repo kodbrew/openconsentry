@@ -361,13 +361,17 @@ Send batches oldest first and revoke the import key when you are done. Each batc
 | `@openconsentry/react-native` | `sdk/js/react-native` | React Native `<ConsentGate>` and `<DocumentReader>` ([mobile](../integrate/mobile.md)) |
 | `github.com/kodbrew/openconsentry/sdk/go` | `sdk/go` | Go servers |
 | `com.kodbrew:openconsentry` | `sdk/kotlin` | Kotlin and Java servers, Android apps |
-| `com.kodbrew:openconsentry-android` | `sdk/kotlin/android` | Jetpack Compose `ConsentGate` |
+| `com.kodbrew:openconsentry-android` | `sdk/kotlin/android` | Jetpack Compose `ConsentGate` ([Android](../integrate/android.md)) |
+| `OpenConsentry`, `OpenConsentryUI` (Swift package [`kodbrew/openconsentry-swift`](https://github.com/kodbrew/openconsentry-swift)) | `sdk/swift` | iOS client and SwiftUI `ConsentGate` ([iOS](../integrate/ios.md)) |
+| `openconsentry_flutter` | `sdk/flutter` | Flutter client and `ConsentGate` widget ([Flutter](../integrate/flutter.md)) |
+
+Each SDK has its own CHANGELOG in its directory.
 
 Besides the gate, the browser and React Native clients fetch a single document (`getDocument`), return its public page (`documentUrl`), show it in the SDK's reader (`openDocument`) and record purchase-button acceptance (`recordClickwrap`); see [clickwrap](../integrate/clickwrap.md).
 
 `<ConsentGate client gate="signup">…</ConsentGate>` renders its children only after an `allow`.
 
-- Each document's accept box unlocks once its text is scrolled to the end.
+- Each document's accept box unlocks once it was opened in the reader, or once its text was read to the end when the gate (or the screen) requires that.
 - Optional documents (for example marketing consent) are unticked boxes that never block. An unticked box is recorded as a decline, and a declined version is not offered again.
 - Optional documents appear only while a required one is pending. Pass `offerOptional` to also show them when the gate already allows; Continue stays enabled.
 - Errors keep the gate closed and offer a retry.
