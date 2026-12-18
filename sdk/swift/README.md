@@ -92,7 +92,7 @@ A token lasts 15 minutes. With a provider, an expired token is replaced once and
 
 **No backend?** Without one there is nothing to hold the secret key or to say who the user is, so the app cannot record acceptance: a recorded decision must be tied to a verified user. What you can do is show a document read-only. Turn on **Public link** for the document in the panel, then link to its public page (`https://<your server>/doc/<workspace>/<document>`, the `public_url` the API returns). Anyone can open that page without a token.
 
-The base URL must use `https`: the initializer throws for plain `http` unless the host is `localhost`, `127.0.0.1` or `::1`, or you pass `allowInsecureHttp: true`. Redirects are never followed: a 3xx answer fails as a `ConsentError`, so the token is never sent to another URL.
+The base URL must use `https`: the initializer throws a `ConsentError` `invalid_base_url` for plain `http` unless the host is `localhost`, `127.0.0.1` or `::1`, or you pass `allowInsecureHttp: true`. Redirects are never followed: a 3xx answer fails as a `ConsentError` `redirect` and is not retried, so the token is never sent to another URL.
 
 Mobile requests carry no browser origin, so the workspace's allowed origins don't apply to them. The client token alone limits what the app can do: one customer, for 15 minutes.
 
@@ -246,7 +246,7 @@ struct Paywall: View {
         do {
             _ = try await client.recordClickwrap(gate: gate, actionLabel: "Subscribe", surface: "paywall")
             // Now start the purchase.
-        } catch let e as ConsentRequiresExplicitError {
+        } catch let e as ConsentError where e.requiresExplicitConsent {
             // e.documents need explicit consent: show them with ConsentGate first, then check the gate again.
             _ = e.documents
         } catch {
@@ -257,7 +257,7 @@ struct Paywall: View {
 ```
 
 - It accepts every document in `clickwrapDocuments(gate)` and sends a `presentation`: `method: "clickwrap"`, the button's `action_label`, the `surface`, and `opened_documents`, the keys of those documents the person opened in the reader in this session (`client.openedDocuments`). The evidence then reads, for example, "Clickwrap: 'Subscribe' on paywall. Terms of use opened; privacy notice not opened."
-- When the gate also has pending `consent` documents (`explicitDocuments(gate)`), it throws `ConsentRequiresExplicitError` with their keys and sends nothing.
+- When the gate also has pending `consent` documents (`explicitDocuments(gate)`), it throws a `ConsentError` with `requiresExplicitConsent` true and their keys in `documents`, and sends nothing. The server answers the same error (422 `consent_requires_explicit`) when the gate changed after your check, so one `catch` handles both.
 - With nothing to accept, it sends nothing and returns an empty receipt.
 - Pass the button's text exactly as shown (at most 80 characters) and a `surface` of at most 40 characters of `a-z`, `0-9`, `_` and `-`.
 - `client.resetOpenedDocuments()` forgets the opened documents, for example when another person signs in on the same client. A reader you build yourself can call `client.markDocumentOpened(_:)`.
@@ -286,9 +286,22 @@ if !isAllowed(res) {
 
 **Fail closed.** `isAllowed(res)` is true only for an explicit `allow`. Treat any thrown error, timeout or other answer as "not allowed".
 
-Errors:
-- A server error throws `ConsentError` with `status`, `code` (for example `version_mismatch`), `message` and `details`.
-- A network error or a timeout throws `URLError`, as does an answer larger than 16 MiB (`.dataLengthExceedsMaximum`).
+Errors: every error is a `ConsentError` with `status`, `code`, `message` and `details`, except an error your token provider throws, which is passed on as it is.
+- The server answered: `status` is the HTTP status and `code` the server's code, for example 409 `version_mismatch`.
+- No usable answer: `status` is 0 and `code` is `network`, `timeout`, `bad_response` (a success that is not the expected JSON, or is larger than 16 MiB), `invalid_token` or `invalid_base_url`.
+- A redirect is never followed: `status` is the 3xx and `code` is `redirect`.
+- `requiresExplicitConsent` is true for `consent_requires_explicit`, with the document keys in `documents`.
+
+```swift
+do {
+    let res = try await client.checkGate("signup")
+    if isAllowed(res) { /* go on */ }
+} catch let e as ConsentError where e.status == 0 {
+    // Offline or no answer: say so, and keep the gate closed.
+} catch {
+    // Anything else: keep the gate closed.
+}
+```
 
 Requests time out after 5 s and are retried once on network errors, timeouts and 502/503/504. An expired token is replaced once. An error your token provider throws is retried once only when it is a `URLError` (a network error or a timeout); any other error is passed on at once.
 

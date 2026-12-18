@@ -18,6 +18,7 @@ final class ClientTests: XCTestCase {
         XCTAssertEqual(r.request.url?.absoluteString, "https://consent.example.com/v1/client/gates/sign%20up%2F%C3%BC/check")
         XCTAssertEqual(r.request.value(forHTTPHeaderField: "Authorization"), "Bearer oc_ct_fixed")
         XCTAssertEqual(r.request.value(forHTTPHeaderField: "Content-Type"), "application/json")
+        XCTAssertEqual(r.request.value(forHTTPHeaderField: "User-Agent"), "openconsentry-swift/\(sdkVersion)")
         XCTAssertEqual(r.json as NSDictionary?, ["language": "tr"])
 
         XCTAssertEqual(res.decision, .consentRequired)
@@ -150,6 +151,12 @@ final class ClientTests: XCTestCase {
         XCTAssertNil(r.body)
         XCTAssertEqual(status["customer"]?["id"], "user-42")
         XCTAssertEqual(status["documents"], [["document_key": "terms", "is_current": true]])
+        let first = try XCTUnwrap(status["documents"]?.arrayValue?.first)
+        XCTAssertEqual(first["document_key"]?.stringValue, "terms")
+        XCTAssertEqual(first["is_current"]?.boolValue, true)
+        XCTAssertNil(first["document_key"]?.boolValue)
+        XCTAssertEqual(JSONValue.number(2).numberValue, 2)
+        XCTAssertEqual(status["customer"]?.objectValue?.keys.sorted(), ["id"])
     }
 
     func testErrorMapping() async {
@@ -179,10 +186,12 @@ final class ClientTests: XCTestCase {
             XCTFail("expected an error")
         } catch let e as ConsentError {
             XCTAssertEqual(e.status, 302)
+            XCTAssertEqual(e.code, "redirect")
         } catch {
             XCTFail("unexpected \(error)")
         }
-        XCTAssertEqual(StubProtocol.requests.map { $0.request.url?.host }, ["consent.example.com"], "the token never goes to the redirect target")
+        XCTAssertEqual(StubProtocol.requests.map { $0.request.url?.host }, ["consent.example.com"],
+                       "the token never goes to the redirect target, and a redirect is not retried")
     }
 
     func testErrorWithoutJSONBody() async {
@@ -228,6 +237,20 @@ final class ClientTests: XCTestCase {
         XCTAssertEqual(StubProtocol.requests.count, 2)
     }
 
+    func testNetworkErrorTwiceIsANetworkError() async {
+        StubProtocol.set { _ in .fail(URLError(.notConnectedToInternet)) }
+        do {
+            _ = try await client().checkGate("signup")
+            XCTFail("expected an error")
+        } catch let e as ConsentError {
+            XCTAssertEqual(e.status, 0)
+            XCTAssertEqual(e.code, "network")
+        } catch {
+            XCTFail("unexpected \(error)")
+        }
+        XCTAssertEqual(StubProtocol.requests.count, 2)
+    }
+
     func testRetriesOnceOnNetworkError() async throws {
         var n = 0
         StubProtocol.set { _ in
@@ -245,8 +268,9 @@ final class ClientTests: XCTestCase {
         do {
             _ = try await client(timeout: 0.2).checkGate("signup")
             XCTFail("expected an error")
-        } catch let e as URLError {
-            XCTAssertEqual(e.code, .timedOut)
+        } catch let e as ConsentError {
+            XCTAssertEqual(e.status, 0)
+            XCTAssertEqual(e.code, "timeout")
         } catch {
             XCTFail("unexpected \(error)")
         }
@@ -319,7 +343,8 @@ final class ClientTests: XCTestCase {
             _ = try await client().checkGate("signup")
             XCTFail("expected an error")
         } catch {
-            XCTAssertTrue(error is DecodingError)
+            XCTAssertEqual((error as? ConsentError)?.code, "bad_response")
+            XCTAssertEqual((error as? ConsentError)?.status, 0)
         }
         XCTAssertEqual(StubProtocol.requests.count, 1)
     }
@@ -330,12 +355,15 @@ final class ClientTests: XCTestCase {
         XCTAssertTrue(retryable(ConsentError(status: 504, code: "x", message: "")))
         XCTAssertFalse(retryable(ConsentError(status: 500, code: "x", message: "")))
         XCTAssertFalse(retryable(ConsentError(status: 429, code: "x", message: "")))
-        XCTAssertTrue(retryable(URLError(.timedOut)))
-        XCTAssertTrue(retryable(URLError(.notConnectedToInternet)))
-        XCTAssertFalse(retryable(URLError(.cancelled)))
+        XCTAssertFalse(retryable(ConsentError(status: 302, code: "redirect", message: "")))
+        XCTAssertTrue(retryable(transportError(URLError(.timedOut))))
+        XCTAssertTrue(retryable(transportError(URLError(.notConnectedToInternet))))
+        XCTAssertFalse(retryable(transportError(URLError(.cancelled))))
+        XCTAssertTrue(transportError(URLError(.cancelled)) is CancellationError)
         XCTAssertFalse(retryable(CancellationError()))
         XCTAssertFalse(retryable(ProviderFailure()))
-        XCTAssertFalse(retryable(DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "x"))))
+        XCTAssertFalse(retryable(ConsentError(status: 0, code: "bad_response", message: "")))
+        XCTAssertFalse(retryable(ConsentError(status: 0, code: "invalid_token", message: "")))
     }
 
     func testTokenProviderErrorThatIsNotATransportErrorIsNotRetried() async {
@@ -380,45 +408,47 @@ final class ClientTests: XCTestCase {
             _ = try await c.checkGate("signup")
             XCTFail("expected an error")
         } catch {
-            XCTAssertEqual((error as? URLError)?.code, .timedOut)
+            XCTAssertEqual((error as? ConsentError)?.code, "timeout")
         }
         let n = await calls.value
         XCTAssertEqual(n, 2)
     }
 
     func testPlainHttpIsRefusedExceptLoopbackOrOptIn() throws {
-        func code(_ url: String) -> URLError.Code? {
+        func code(_ url: String) -> String? {
             do {
-                _ = try ConsentClient(baseURL: URL(string: url)!, token: "t")
+                _ = try ConsentClient(baseURL: URL(string: url)!, token: "oc_ct_x")
                 return nil
-            } catch let e as URLError {
+            } catch let e as ConsentError {
                 return e.code
             } catch {
-                return .unknown
+                return "unexpected"
             }
         }
-        XCTAssertEqual(code("http://consent.example.com"), .appTransportSecurityRequiresSecureConnection)
-        XCTAssertEqual(code("ftp://consent.example.com"), .unsupportedURL)
+        XCTAssertEqual(code("http://consent.example.com"), "invalid_base_url")
+        XCTAssertEqual(code("ftp://consent.example.com"), "invalid_base_url")
         XCTAssertNil(code("https://consent.example.com"))
         XCTAssertNil(code("http://localhost:8080"))
         XCTAssertNil(code("http://127.0.0.1:8080/"))
         XCTAssertNil(code("http://[::1]:8080"))
-        XCTAssertThrowsError(try ConsentClient(baseURL: URL(string: "http://consent.example.com")!, tokenProvider: { "t" }))
-        _ = try ConsentClient(baseURL: URL(string: "http://consent.internal")!, token: "t", allowInsecureHttp: true)
-        _ = try ConsentClient(baseURL: URL(string: "http://consent.internal")!, tokenProvider: { "t" }, allowInsecureHttp: true)
+        XCTAssertThrowsError(try ConsentClient(baseURL: URL(string: "http://consent.example.com")!, tokenProvider: { "oc_ct_x" }))
+        _ = try ConsentClient(baseURL: URL(string: "http://consent.internal")!, token: "oc_ct_x", allowInsecureHttp: true)
+        _ = try ConsentClient(baseURL: URL(string: "http://consent.internal")!, tokenProvider: { "oc_ct_x" }, allowInsecureHttp: true)
     }
 
-    func testOversizedBodyFailsAsURLError() async {
+    func testOversizedBodyIsABadResponse() async {
         let big = String(repeating: " ", count: maxBodyBytes + 1)
         StubProtocol.set { _ in .respond(200, big) }
         do {
             _ = try await client(timeout: 30).checkGate("signup")
             XCTFail("expected an error")
-        } catch let e as URLError {
-            XCTAssertEqual(e.code, .dataLengthExceedsMaximum)
+        } catch let e as ConsentError {
+            XCTAssertEqual(e.status, 0)
+            XCTAssertEqual(e.code, "bad_response")
         } catch {
             XCTFail("unexpected \(error)")
         }
+        XCTAssertEqual(StubProtocol.requests.count, 1, "not retried")
     }
 
     func testJSONValueRoundTrip() throws {

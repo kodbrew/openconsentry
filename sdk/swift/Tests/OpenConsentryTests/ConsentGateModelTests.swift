@@ -314,7 +314,8 @@ final class ConsentGateModelTests: XCTestCase {
         let m = model()
         await m.check()
         XCTAssertEqual(m.state, .error)
-        XCTAssertTrue(errors.first is URLError)
+        XCTAssertEqual((errors.first as? ConsentError)?.code, "network")
+        XCTAssertEqual((errors.first as? ConsentError)?.status, 0)
     }
 
     func testUnknownDecisionFailsClosedWithoutOnError() async {

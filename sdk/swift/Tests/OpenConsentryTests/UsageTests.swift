@@ -85,7 +85,7 @@ private struct Paywall: View {
         do {
             _ = try await client.recordClickwrap(gate: gate, actionLabel: "Subscribe", surface: "paywall")
             // Now start the purchase.
-        } catch let e as ConsentRequiresExplicitError {
+        } catch let e as ConsentError where e.requiresExplicitConsent {
             // e.documents need explicit consent: show them with ConsentGate first, then check the gate again.
             _ = e.documents
         } catch {

@@ -119,11 +119,28 @@ final class ClickwrapTests: XCTestCase {
         do {
             _ = try await client().recordClickwrap(gate: res, actionLabel: "Buy", surface: "paywall")
             XCTFail("expected an error")
-        } catch let e as ConsentRequiresExplicitError {
+        } catch let e as ConsentError where e.requiresExplicitConsent {
             XCTAssertEqual(e.documents, ["kvkk", "legacy"])
+            XCTAssertEqual(e.status, 422)
             XCTAssertTrue(e.localizedDescription.contains("kvkk"))
         }
         XCTAssertTrue(StubProtocol.requests.isEmpty)
+    }
+
+    func testTheServers422IsTheSameError() async throws {
+        // A stale gate result: the server knows of a consent document the result did not have.
+        StubProtocol.set { _ in
+            .respond(422, #"{"error":{"code":"consent_requires_explicit","message":"marketing cannot be accepted with clickwrap","details":{"documents":["marketing"]}}}"#)
+        }
+        let res = try gate([doc("terms", "contract")])
+        do {
+            _ = try await client().recordClickwrap(gate: res, actionLabel: "Buy", surface: "paywall")
+            XCTFail("expected an error")
+        } catch let e as ConsentError where e.requiresExplicitConsent {
+            XCTAssertEqual(e.documents, ["marketing"])
+            XCTAssertEqual(e.status, 422)
+        }
+        XCTAssertEqual(StubProtocol.requests.count, 1, "a 422 is not retried")
     }
 
     func testWithNothingToAcceptRecordClickwrapSendsNothing() async throws {
