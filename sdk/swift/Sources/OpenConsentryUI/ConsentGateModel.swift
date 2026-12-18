@@ -58,10 +58,12 @@ final class ConsentGateModel: ObservableObject {
     /// The idempotency key of a recording that failed without a refusal, with the request it was sent
     /// with. Continue sends the same key while the request stays the same (decisions, presentation,
     /// metadata, language and gate), so a recording the server did make is not made twice. A changed
-    /// request cannot use that key (the server refuses a key reused with another body): Continue first
-    /// checks the gate, and an allowed gate means the first save was recorded; otherwise it sends with a
-    /// new key. A new check (another gate, say) forgets it.
-    private var retry: (request: Data, key: String)?
+    /// request takes a new key, as the server refuses a key reused with another body. When the failure
+    /// left it unsure whether the save landed (`unsure`) and only the presentation or metadata changed,
+    /// Continue first checks the gate: if none of the asked versions is pending any more, that save was
+    /// the recording. Changed decisions are a new choice and are always sent. A new check (another
+    /// gate, say) forgets it.
+    private var retry: (request: Data, decisions: [DecisionInput], key: String, unsure: Bool)?
 
     var key: Key {
         Key(client: ObjectIdentifier(client), gate: gate, language: language, offerOptional: offerOptional)
@@ -104,17 +106,7 @@ final class ConsentGateModel: ObservableObject {
         do {
             let res = try await client.checkGate(gate, language: language)
             guard mine == generation, !Task.isCancelled else { return }
-            serverTheme = res.theme
-            if isAllowed(res) && offerOptional && !res.optionalPending.isEmpty {
-                setState(.consent(res), for: asked)
-            } else if isAllowed(res) {
-                setState(.allowed, for: asked)
-                onAllow?(res, nil)
-            } else if res.decision == .consentRequired {
-                setState(.consent(res), for: asked)
-            } else {
-                setState(.error, for: asked)
-            }
+            settle(res, for: asked)
         } catch {
             guard mine == generation, !Task.isCancelled else { return }
             setState(.error, for: asked)
@@ -264,20 +256,24 @@ final class ConsentGateModel: ObservableObject {
             mine != generation || client !== self.client || gate != self.gate || Task.isCancelled
         }
         do {
-            if let retry, retry.request != request {
-                // The last save got no answer and may have been recorded, but its key cannot carry a
-                // changed request: ask the gate first.
-                let now = try await client.checkGate(gate, language: language)
-                guard !stale() else { return }
-                if isAllowed(now) && (!offerOptional || now.optionalPending.isEmpty) {
-                    self.retry = nil // it was recorded
-                    setState(.allowed, for: asked)
-                    onAllow?(now, nil)
-                    return
+            if retry?.request != request {
+                if let retry, retry.unsure, retry.decisions == decisions {
+                    // The last save may have landed and the decisions are the same (only the presentation
+                    // or metadata changed): a new key would record them again, so ask first.
+                    let now = try await client.checkGate(gate, language: language)
+                    guard !stale() else { return }
+                    let versions = Set(decisions.map(\.versionId))
+                    let open = (now.pending + now.optionalPending).contains { versions.contains($0.versionId) }
+                    if !open {
+                        // It landed: that save is the recording. Show what the gate asks for now.
+                        self.retry = nil
+                        settle(now, for: asked)
+                        return
+                    }
                 }
+                retry = (request, decisions, UUID().uuidString.lowercased(), false)
             }
-            let idempotencyKey = retry.flatMap { $0.request == request ? $0.key : nil } ?? UUID().uuidString.lowercased()
-            retry = (request, idempotencyKey)
+            let idempotencyKey = retry?.key ?? UUID().uuidString.lowercased()
             let receipt = try await client.record(gate: gate, language: res.language, decisions: decisions,
                                                   idempotencyKey: idempotencyKey, metadata: metadata,
                                                   presentation: presentation)
@@ -295,12 +291,26 @@ final class ConsentGateModel: ObservableObject {
             }
         } catch {
             guard !stale() else { return }
+            if retry?.request == request, unsure(error) { retry?.unsure = true }
             onError?(error)
             // The server refused these decisions (a version changed, say): show the gate as it is now.
             if let e = error as? ConsentError, (400..<500).contains(e.status), e.status != 408, e.status != 429 {
                 await check()
             }
             if case .consent = state { saveError = true }
+        }
+    }
+
+    /// Shows a gate answer: allowed, the form, or an error.
+    private func settle(_ res: GateResult, for asked: Key) {
+        serverTheme = res.theme
+        if isAllowed(res) && !(offerOptional && !res.optionalPending.isEmpty) {
+            setState(.allowed, for: asked)
+            onAllow?(res, nil)
+        } else if res.decision == .allow || res.decision == .consentRequired {
+            setState(.consent(res), for: asked)
+        } else {
+            setState(.error, for: asked)
         }
     }
 
@@ -349,4 +359,10 @@ private func signature(gate: String, language: String, decisions: [DecisionInput
 private func unique(_ keys: [String]) -> [String] {
     var seen = Set<String>()
     return keys.filter { seen.insert($0).inserted }
+}
+
+/// Whether the server may have stored a recording that failed this way: no answer came, or a server error.
+private func unsure(_ error: Error) -> Bool {
+    guard let e = error as? ConsentError else { return false }
+    return e.status == 0 || e.status == 408 || e.status >= 500
 }

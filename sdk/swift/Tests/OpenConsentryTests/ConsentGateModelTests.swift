@@ -280,6 +280,58 @@ final class ConsentGateModelTests: XCTestCase {
         XCTAssertNil(allowed.last?.1)
     }
 
+    func testChangedDecisionsAfterALostSaveAreRecordedWithANewKey() async throws {
+        var checks = 0
+        var records = 0
+        serve(check: {
+                  checks += 1
+                  return .respond(200, Fixtures.gate("consent_required", pending: [self.terms], optional: [self.news]))
+              },
+              record: {
+                  records += 1
+                  // Both attempts land; their answers time out.
+                  return records <= 2 ? .respond(504, "") : .respond(201, Fixtures.receipt(gate: Fixtures.allow))
+              })
+        let m = model()
+        await m.check()
+        m.readAndAccept(m.documents[0])
+        m.readAndAccept(m.documents[1]) // marketing accepted
+        await m.submit()
+        m.toggle(m.documents[1]) // and unticked: a new choice
+        await m.submit()
+        XCTAssertEqual(m.state, .allowed)
+        XCTAssertEqual(checks, 1, "changed decisions are sent without asking first")
+        let keys = recordKeys()
+        XCTAssertEqual(keys.count, 3)
+        XCTAssertNotEqual(keys[2], keys[0])
+        let last = StubProtocol.requests.filter { $0.request.url!.path.hasSuffix("/consents") }.last?.json
+        let news = (last?["decisions"] as? [[String: Any]])?.first { $0["document"] as? String == "news" }
+        XCTAssertEqual(news?["action"] as? String, "decline")
+    }
+
+    func testALandedSaveIsNeverRecordedAgainEvenWhenTheGateNowAsksForMore() async throws {
+        var checks = 0
+        serve(check: {
+                  checks += 1
+                  // The save landed; meanwhile a new required document was published.
+                  return checks == 1 ? .respond(200, Fixtures.gate("consent_required", pending: [self.terms],
+                                                                    optional: [self.news]))
+                                     : .respond(200, Fixtures.gate("consent_required", pending: [self.privacy]))
+              },
+              record: { .respond(502, "") })
+        let m = model()
+        await m.check()
+        m.readAndAccept(m.documents[0])
+        await m.submit()
+        m.open(m.documents[1])
+        m.didOpen(m.documents[1])
+        m.close()
+        await m.submit()
+        XCTAssertEqual(recordKeys().count, 2, "no second recording")
+        XCTAssertEqual(consentState(m)?.pending.map(\.document), ["privacy"])
+        XCTAssertTrue(allowed.isEmpty)
+    }
+
     func testChangedMetadataTakesANewKey() async throws {
         serve(check: { .respond(200, Fixtures.gate("consent_required", pending: [self.terms])) },
               record: { .respond(503, "") })
