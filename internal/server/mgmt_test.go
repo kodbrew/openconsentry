@@ -253,6 +253,18 @@ func TestMgmtBearerNeverReadsTheCookie(t *testing.T) {
 	if a := send(m.root, "POST", "/api/v1/workspaces/shop/documents", m.root.csrf, "https://evil.example"); a.status != 403 {
 		t.Errorf("cookie write cross-origin: %d", a.status)
 	}
+	// Another Authorization scheme (Basic auth added by a proxy in front of
+	// the panel) leaves the request to the cookie path.
+	req, _ := http.NewRequest("GET", m.srv.URL+"/api/v1/workspaces/shop/documents", nil)
+	req.Header.Set("Authorization", "Basic dXNlcjpwYXNz")
+	resp, err := m.root.http.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 200 {
+		t.Errorf("cookie request with a Basic Authorization header: %d", resp.StatusCode)
+	}
 }
 
 // TestMgmtRouteAuthorization walks the whole route table with management
@@ -393,6 +405,33 @@ func TestMgmtTokensSeeNoPersonalData(t *testing.T) {
 	tok, _ := s.e.mgmtToken(s.e.wsID("shop"), wsScopes...)
 	ids := strings.NewReplacer("{ws}", "shop", "{id}", d.ID.String(), "{n}", "1")
 	personal := []string{customer, agent, ip, "@example.com"}
+	// People's ids are personal too: every user id may not appear.
+	uids, err := s.e.st.Pool.Query(context.Background(), `SELECT id::text FROM users`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for uids.Next() {
+		var id string
+		if err := uids.Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		personal = append(personal, id)
+	}
+	uids.Close()
+	// A token a person made in the panel does not show that person to itself.
+	var made struct {
+		Secret string `json:"secret"`
+	}
+	s.admin.must("POST", "/api/v1/workspaces/shop/tokens", map[string]any{"name": "panel-made", "scopes": []string{store.ScopeRead}}, &made)
+	if r := tcall(s.e, made.Secret, "GET", "/api/v1/tokens/self", nil, nil); r.status != 200 {
+		t.Errorf("self of a panel-made token: %s", r)
+	} else {
+		for _, v := range personal {
+			if strings.Contains(string(r.raw), v) {
+				t.Errorf("tokens/self shows %q: %s", v, r.raw)
+			}
+		}
+	}
 	for _, rt := range panel.ManagementRoutes() {
 		if rt.CookieOnly() || (rt.Method != http.MethodGet && rt.Pattern() != "POST /api/v1/workspaces/{ws}/gates/{id}/preview") {
 			continue
@@ -887,15 +926,19 @@ func TestMgmtRateLimits(t *testing.T) {
 	if r := tcall(m.env, tok, "GET", "/api/v1/workspaces/tokshop/settings", nil, nil); r.status != 200 {
 		t.Errorf("reads go on: %s", r)
 	}
-	// Guessing: after 30 unknown tokens every bearer request from the address
-	// is refused for a while, a valid token's included.
+	// Guessing: after 30 unknown tokens further guesses from the address are
+	// refused for a while. Valid tokens from the same address (often a proxy
+	// many clients share) go on, so guessing cannot lock automation out.
 	for i := 0; i < 30; i++ {
 		if r := tcall(m.env, "oc_mgmt_"+auth.RandomToken(32), "GET", "/api/v1/workspaces", nil, nil); r.status != 401 {
 			t.Fatalf("guess %d: %s", i, r)
 		}
 	}
-	if r := tcall(m.env, m.inst, "GET", "/api/v1/workspaces", nil, nil); r.status != 429 || r.header.Get("Retry-After") == "" {
-		t.Errorf("after 30 guesses: %s", r)
+	if r := tcall(m.env, "oc_mgmt_"+auth.RandomToken(32), "GET", "/api/v1/workspaces", nil, nil); r.status != 429 || r.header.Get("Retry-After") == "" {
+		t.Errorf("31st guess: %s", r)
+	}
+	if r := tcall(m.env, m.inst, "GET", "/api/v1/workspaces", nil, nil); r.status != 200 {
+		t.Errorf("a valid token after 30 guesses from its address: %s", r)
 	}
 	m.root.must("GET", "/api/v1/workspaces", nil, nil) // the panel goes on
 }

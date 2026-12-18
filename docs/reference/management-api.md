@@ -77,7 +77,9 @@ A token holds an explicit list of scopes, never a role, so a scope added in a la
 
 These answer `403 cookie_only` to every token, whatever its scopes: users and members (including the member list), password links, customers and events, and creating tokens. The panel still uses them with the session cookie.
 
-Answers to tokens also leave out personal data: the overview has no recent events, versions show no person's email (work done by a token shows as `token: <name>`), and audit entries show no email addresses and no targets of member, user or customer entries.
+Answers to tokens also leave out personal data: the overview has no recent events, versions show no person's email (work done by a token shows as `token: <name>`), keys and tokens show no person's id, and audit entries show no email addresses and no targets of member, user or customer entries.
+
+Workspace slugs are not secret: creating a workspace with a slug that is taken answers `409 slug_taken`, so a token with `workspaces:write` can tell which slugs exist. Slugs appear in public document links anyway; do not put anything confidential in them.
 
 ## Errors
 
@@ -113,7 +115,8 @@ The create routes accept an `Idempotency-Key` header (up to 200 characters): `PO
 
 - Bodies: 64 KiB for writes, except draft text, translation and preview, which keep 4 MiB.
 - Per token: 300 requests and 60 writes a minute.
-- Unknown tokens: after 30 from one address (IPv6 by /64) in 10 minutes, every bearer request from it gets 429 until the oldest failures leave the window.
+- Unknown tokens: after 30 from one address (IPv6 by /64) in 10 minutes, further unknown tokens from it get 429 until the oldest failures leave the window. Valid tokens from that address keep working, so guessing cannot lock out other clients behind the same proxy or egress.
+- Behind a reverse proxy, set `OC_TRUSTED_PROXIES` (and `OC_CLIENT_IP_HEADER` if the proxy sends the client address in another header, such as `CF-Connecting-IP`). Without it every request seems to come from the proxy and all clients share one address for these limits. See [Configuration](./configuration#client-ip-and-proxies).
 - Creating keys and tokens: 20 an hour per creator (token or person), counted in the database, so exact across replicas. The command line has no quota.
 
 The per-minute limits, like the other limits of the server, are kept per instance: with N replicas a client gets up to N times them. See [Deployment](./deployment).

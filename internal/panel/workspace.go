@@ -900,6 +900,11 @@ func (s *Server) listKeys(w http.ResponseWriter, r *http.Request) error {
 	if ks == nil {
 		ks = []store.APIKey{}
 	}
+	if _, isToken := currentToken(r); isToken {
+		for i := range ks {
+			ks[i].CreatedBy = nil // people's ids are not for tokens
+		}
+	}
 	httpx.JSON(w, 200, map[string]any{"keys": ks})
 	return nil
 }

@@ -213,7 +213,10 @@ func (s *Server) guard(rt Route, alias bool) http.Handler {
 		token = s.tokenGuard(rt, h)
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if _, ok := r.Header["Authorization"]; ok {
+		// Only a Bearer credential takes the token path; another scheme (for
+		// example Basic auth added by a proxy in front of the panel) leaves
+		// the request to the cookie path.
+		if _, ok := bearerToken(r); ok {
 			if token == nil {
 				httpx.Error(w, r, s.Log, apperr.New(http.StatusUnauthorized, "wrong_credential",
 					"management tokens work only under %s", APIPrefix))

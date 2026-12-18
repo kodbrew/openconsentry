@@ -116,10 +116,6 @@ func bearerToken(r *http.Request) (string, bool) {
 // authToken resolves the management token of a request. The token itself is
 // never logged nor echoed.
 func (s *Server) authToken(w http.ResponseWriter, r *http.Request) (store.MgmtToken, error) {
-	ip := ipBucket(httpx.ClientIP(r, s.Cfg.ClientIP()))
-	if s.tokens.bad.blocked(ip) {
-		return store.MgmtToken{}, errRateLimited(w, badBearerSpan, "too many invalid management tokens from this address; try again later")
-	}
 	tok, ok := bearerToken(r)
 	if !ok || tok == "" {
 		return store.MgmtToken{}, apperr.New(http.StatusUnauthorized, "token_invalid",
@@ -134,8 +130,15 @@ func (s *Server) authToken(w http.ResponseWriter, r *http.Request) (store.MgmtTo
 	if !strings.HasPrefix(tok, auth.MgmtTokenPrefix) {
 		return store.MgmtToken{}, errTokenInvalid()
 	}
+	// The hash is looked up before the address limit: a blocked address
+	// (often a proxy many clients share) still lets valid tokens through and
+	// refuses only further guesses.
 	t, err := s.Store.MgmtTokenByHash(r.Context(), s.Store.Pool, auth.HashToken(tok))
 	if apperr.Is(err, "not_found") {
+		ip := ipBucket(httpx.ClientIP(r, s.Cfg.ClientIP()))
+		if s.tokens.bad.blocked(ip) {
+			return store.MgmtToken{}, errRateLimited(w, badBearerSpan, "too many invalid management tokens from this address; try again later")
+		}
 		s.tokens.bad.fail(ip)
 		s.Log.WarnContext(r.Context(), "unknown management token", "event", "mgmt_token.rejected", "reason", "unknown")
 		return store.MgmtToken{}, errTokenInvalid()
@@ -349,4 +352,10 @@ func redactAudit(a *store.AuditEntry) {
 	for _, k := range []string{"email", "user_id", "ip", "user_agent", "customer"} {
 		delete(a.Details, k)
 	}
+}
+
+// redactToken removes people's ids and addresses from a token shown to a
+// management token, as redactAudit does for audit entries.
+func redactToken(t *store.MgmtToken) {
+	t.CreatedByUser, t.CreatedByEmail, t.RevokedByUser = nil, "", nil
 }
