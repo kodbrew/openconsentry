@@ -183,7 +183,7 @@ func (s *Server) adminUpdateWorkspace(w http.ResponseWriter, r *http.Request) er
 		if out, changed, err = s.Store.SetWorkspaceAITranslation(r.Context(), tx, ws.ID, *b.AITranslation); err != nil || !changed {
 			return err
 		}
-		return s.Store.Audit(r.Context(), tx, &ws.ID, userID(r), "workspace.ai_translation_changed", ws.Slug,
+		return s.Store.Audit(r.Context(), tx, &ws.ID, actorOf(r), "workspace.ai_translation_changed", ws.Slug,
 			map[string]any{"enabled": *b.AITranslation})
 	})
 	if err != nil {

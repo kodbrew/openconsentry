@@ -374,12 +374,14 @@ func (s *Store) DeleteUserSessions(ctx context.Context, q Q, userID uuid.UUID) e
 	return err
 }
 
-// PurgeExpired deletes expired sessions, tokens and client tokens.
+// PurgeExpired deletes expired sessions, tokens and client tokens, and
+// Idempotency-Key records older than a day.
 func (s *Store) PurgeExpired(ctx context.Context, q Q) error {
 	for _, sql := range []string{
 		`DELETE FROM sessions WHERE expires_at < now()`,
 		`DELETE FROM user_tokens WHERE expires_at < now() - interval '1 day'`,
 		`DELETE FROM client_tokens WHERE expires_at < now()`,
+		`DELETE FROM mgmt_requests WHERE created_at < now() - interval '1 day'`,
 	} {
 		if _, err := q.Exec(ctx, sql); err != nil {
 			return err

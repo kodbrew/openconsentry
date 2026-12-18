@@ -32,7 +32,7 @@ func setup(t *testing.T) *fixture {
 	st := store.New(pool)
 	st.TombstoneKey = testTombstoneKey(t)
 	ctx := context.Background()
-	ws, err := st.CreateWorkspace(ctx, pool, store.WorkspaceInput{Slug: "shop", Name: "Shop", DefaultLanguage: "tr", Languages: []string{"en"}})
+	ws, err := st.CreateWorkspace(ctx, pool, store.WorkspaceInput{Slug: "shop", Name: "Shop", DefaultLanguage: "tr", Languages: []string{"en"}}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -520,7 +520,7 @@ func TestCrossWorkspaceIsolation(t *testing.T) {
 	f := setup(t)
 	terms := f.doc("terms", "<p>v1</p>")
 	f.gate("signup", store.GateDocumentSpec{DocumentID: terms.ID, Required: true})
-	other, err := f.st.CreateWorkspace(f.ctx, f.st.Pool, store.WorkspaceInput{Slug: "other", Name: "Other"})
+	other, err := f.st.CreateWorkspace(f.ctx, f.st.Pool, store.WorkspaceInput{Slug: "other", Name: "Other"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

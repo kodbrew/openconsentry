@@ -142,12 +142,12 @@ func (s *Server) createDocument(w http.ResponseWriter, r *http.Request) error {
 	var d store.Document
 	err := s.tx(r, func(tx pgx.Tx) error {
 		if in.Category != nil {
-			if err := s.needRoleTx(r, tx, "publisher", "setting a document's category"); err != nil {
+			if err := s.needRoleTx(r, tx, "publisher", store.ScopeDocumentsPublish, "setting a document's category"); err != nil {
 				return err
 			}
 		}
 		var err error
-		if d, err = s.Store.CreateDocument(r.Context(), tx, currentWS(r), in, userID(r)); err != nil {
+		if d, err = s.Store.CreateDocument(r.Context(), tx, currentWS(r), in, actorRef(r)); err != nil {
 			return err
 		}
 		if err := s.audit(r, tx, "document.created", d.Key, map[string]any{"category": d.Category}); err != nil {
@@ -266,7 +266,7 @@ func (s *Server) updateDocument(w http.ResponseWriter, r *http.Request) error {
 			in.Category = nil
 		}
 		if in.Category != nil {
-			if err := s.needRoleTx(r, tx, "publisher", "changing a document's category"); err != nil {
+			if err := s.needRoleTx(r, tx, "publisher", store.ScopeDocumentsPublish, "changing a document's category"); err != nil {
 				return err
 			}
 		}
@@ -400,9 +400,16 @@ func (s *Server) startDraft(w http.ResponseWriter, r *http.Request) error {
 	}
 	var v store.Version
 	err = s.tx(r, func(tx pgx.Tx) error {
+		var created bool
 		var err error
-		v, err = s.Store.StartDraft(r.Context(), tx, currentWS(r).ID, id, userID(r))
-		return err
+		if v, created, err = s.Store.OpenDraft(r.Context(), tx, currentWS(r).ID, id, actorRef(r)); err != nil || !created {
+			return err
+		}
+		d, err := s.Store.DocumentByID(r.Context(), tx, currentWS(r).ID, id)
+		if err != nil {
+			return err
+		}
+		return s.audit(r, tx, "draft.started", d.Key, map[string]any{"version": v.Number})
 	})
 	if err != nil {
 		return err
@@ -424,11 +431,18 @@ func (s *Server) saveDraft(w http.ResponseWriter, r *http.Request) error {
 	var cs []store.Content
 	err = s.tx(r, func(tx pgx.Tx) error {
 		var err error
-		if v, err = s.Store.SaveDraft(r.Context(), tx, currentWS(r), id, in, userID(r)); err != nil {
+		if v, err = s.Store.SaveDraft(r.Context(), tx, currentWS(r), id, in, actorRef(r)); err != nil {
 			return err
 		}
-		cs, err = s.Store.Contents(r.Context(), tx, v.ID)
-		return err
+		if cs, err = s.Store.Contents(r.Context(), tx, v.ID); err != nil {
+			return err
+		}
+		d, err := s.Store.DocumentByID(r.Context(), tx, currentWS(r).ID, id)
+		if err != nil {
+			return err
+		}
+		return s.audit(r, tx, "draft.saved", d.Key, map[string]any{"version": v.Number, "revision": v.Revision,
+			"languages": v.Languages})
 	})
 	if err != nil {
 		return err
@@ -474,7 +488,7 @@ func (s *Server) publishDraft(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return err
 		}
-		if v, err = s.Store.PublishDraft(r.Context(), tx, currentWS(r), id, in, userID(r)); err != nil {
+		if v, err = s.Store.PublishDraft(r.Context(), tx, currentWS(r), id, in, actorRef(r)); err != nil {
 			return err
 		}
 		return s.audit(r, tx, "version.published", d.Key, map[string]any{"version": v.Number, "effective_at": v.EffectiveAt,
@@ -884,8 +898,11 @@ func (s *Server) createKey(w http.ResponseWriter, r *http.Request) error {
 	secret, prefix := auth.NewAPIKey(string(b.Mode))
 	var k store.APIKey
 	err := s.tx(r, func(tx pgx.Tx) error {
+		if err := s.mintQuota(w, r, tx); err != nil {
+			return err
+		}
 		var err error
-		if k, err = s.Store.CreateAPIKey(r.Context(), tx, currentWS(r).ID, b.Mode, b.Name, b.Purpose, prefix, auth.HashToken(secret), userID(r)); err != nil {
+		if k, err = s.Store.CreateAPIKey(r.Context(), tx, currentWS(r).ID, b.Mode, b.Name, b.Purpose, prefix, auth.HashToken(secret), actorRef(r)); err != nil {
 			return err
 		}
 		return s.audit(r, tx, "api_key.created", k.Prefix, map[string]any{"name": k.Name, "mode": k.Mode, "purpose": k.Purpose})

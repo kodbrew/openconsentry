@@ -126,12 +126,14 @@ type Version struct {
 }
 
 const versionCols = `v.id, v.document_id, v.number, v.status, v.change_summary, v.revision, v.effective_at,
-	v.published_at, coalesce(pu.email, ''), coalesce(uu.email, ''), v.created_at, v.updated_at,
+	v.published_at, coalesce(pu.email, 'token: ' || pt.name, ''), coalesce(uu.email, 'token: ' || ut.name, ''), v.created_at, v.updated_at,
 	coalesce((SELECT array_agg(language ORDER BY language) FROM version_contents c WHERE c.version_id = v.id), '{}')`
 
 const versionFrom = ` FROM document_versions v
 	LEFT JOIN users pu ON pu.id = v.published_by
-	LEFT JOIN users uu ON uu.id = v.updated_by `
+	LEFT JOIN users uu ON uu.id = v.updated_by
+	LEFT JOIN mgmt_tokens pt ON pt.id = v.published_by_token
+	LEFT JOIN mgmt_tokens ut ON ut.id = v.updated_by_token `
 
 func scanVersion(r pgx.Row) (Version, error) {
 	var v Version
@@ -187,7 +189,7 @@ func (in *DocumentInput) normalize() error {
 }
 
 // CreateDocument creates a document and an empty first draft in the default language.
-func (s *Store) CreateDocument(ctx context.Context, q Q, ws Workspace, in DocumentInput, by *uuid.UUID) (Document, error) {
+func (s *Store) CreateDocument(ctx context.Context, q Q, ws Workspace, in DocumentInput, by *Actor) (Document, error) {
 	if err := in.normalize(); err != nil {
 		return Document{}, err
 	}
@@ -201,8 +203,9 @@ func (s *Store) CreateDocument(ctx context.Context, q Q, ws Workspace, in Docume
 		return d, err
 	}
 	var vid uuid.UUID
-	if err := q.QueryRow(ctx, `INSERT INTO document_versions (workspace_id, document_id, number, status, created_by, updated_by)
-		VALUES ($1, $2, 1, 'draft', $3, $3) RETURNING id`, ws.ID, d.ID, by).Scan(&vid); err != nil {
+	if err := q.QueryRow(ctx, `INSERT INTO document_versions (workspace_id, document_id, number, status, created_by, updated_by,
+		created_by_token, updated_by_token) VALUES ($1, $2, 1, 'draft', $3, $3, $4, $4) RETURNING id`,
+		ws.ID, d.ID, by.user(), by.token()).Scan(&vid); err != nil {
 		return d, err
 	}
 	_, err = q.Exec(ctx, `INSERT INTO version_contents (version_id, language, title, body_html) VALUES ($1, $2, $3, '')`,
@@ -504,17 +507,23 @@ func PickContent(cs []Content, lang, fallback string) (Content, bool) {
 }
 
 // StartDraft returns the document's draft, creating one from the latest published version if needed.
-func (s *Store) StartDraft(ctx context.Context, q Q, workspaceID, documentID uuid.UUID, by *uuid.UUID) (Version, error) {
+func (s *Store) StartDraft(ctx context.Context, q Q, workspaceID, documentID uuid.UUID, by *Actor) (Version, error) {
+	v, _, err := s.OpenDraft(ctx, q, workspaceID, documentID, by)
+	return v, err
+}
+
+// OpenDraft is StartDraft that also reports whether it created the draft.
+func (s *Store) OpenDraft(ctx context.Context, q Q, workspaceID, documentID uuid.UUID, by *Actor) (Version, bool, error) {
 	if _, err := s.lockDocument(ctx, q, workspaceID, documentID); err != nil {
-		return Version{}, err
+		return Version{}, false, err
 	}
 	vs, err := s.ListVersions(ctx, q, documentID)
 	if err != nil {
-		return Version{}, err
+		return Version{}, false, err
 	}
 	for _, v := range vs {
 		if v.Status == "draft" {
-			return v, nil
+			return v, false, nil
 		}
 	}
 	next := 1
@@ -522,17 +531,19 @@ func (s *Store) StartDraft(ctx context.Context, q Q, workspaceID, documentID uui
 		next = vs[0].Number + 1
 	}
 	var vid uuid.UUID
-	if err := q.QueryRow(ctx, `INSERT INTO document_versions (workspace_id, document_id, number, status, created_by, updated_by)
-		VALUES ($1, $2, $3, 'draft', $4, $4) RETURNING id`, workspaceID, documentID, next, by).Scan(&vid); err != nil {
-		return Version{}, err
+	if err := q.QueryRow(ctx, `INSERT INTO document_versions (workspace_id, document_id, number, status, created_by, updated_by,
+		created_by_token, updated_by_token) VALUES ($1, $2, $3, 'draft', $4, $4, $5, $5) RETURNING id`,
+		workspaceID, documentID, next, by.user(), by.token()).Scan(&vid); err != nil {
+		return Version{}, false, err
 	}
 	if len(vs) > 0 {
 		if _, err := q.Exec(ctx, `INSERT INTO version_contents (version_id, language, title, body_html)
 			SELECT $1, language, title, body_html FROM version_contents WHERE version_id = $2`, vid, vs[0].ID); err != nil {
-			return Version{}, err
+			return Version{}, false, err
 		}
 	}
-	return s.VersionByID(ctx, q, documentID, vid)
+	v, err := s.VersionByID(ctx, q, documentID, vid)
+	return v, err == nil, err
 }
 
 func (s *Store) lockDocument(ctx context.Context, q Q, workspaceID, documentID uuid.UUID) (Document, error) {
@@ -554,7 +565,7 @@ type DraftInput struct {
 }
 
 // SaveDraft replaces the draft contents if the revision matches.
-func (s *Store) SaveDraft(ctx context.Context, q Q, ws Workspace, documentID uuid.UUID, in DraftInput, by *uuid.UUID) (Version, error) {
+func (s *Store) SaveDraft(ctx context.Context, q Q, ws Workspace, documentID uuid.UUID, in DraftInput, by *Actor) (Version, error) {
 	if _, err := s.lockDocument(ctx, q, ws.ID, documentID); err != nil {
 		return Version{}, err
 	}
@@ -604,7 +615,8 @@ func (s *Store) SaveDraft(ctx context.Context, q Q, ws Workspace, documentID uui
 		}
 	}
 	if _, err := q.Exec(ctx, `UPDATE document_versions SET revision = revision + 1, change_summary = $2,
-		updated_by = $3, updated_at = now() WHERE id = $1`, vid, strings.TrimSpace(in.ChangeSummary), by); err != nil {
+		updated_by = $3, updated_by_token = $4, updated_at = now() WHERE id = $1`,
+		vid, strings.TrimSpace(in.ChangeSummary), by.user(), by.token()); err != nil {
 		return Version{}, err
 	}
 	return s.VersionByID(ctx, q, documentID, vid)
@@ -660,7 +672,7 @@ func IsBackdated(effectiveAt, publishedAt *time.Time) bool {
 // always its now(), and an effective time within BackdateGrace of it, or none,
 // becomes now() as well. The document_versions trigger enforces the same rules,
 // so they hold for any code that writes to the database.
-func (s *Store) PublishDraft(ctx context.Context, q Q, ws Workspace, documentID uuid.UUID, in PublishInput, by *uuid.UUID) (Version, error) {
+func (s *Store) PublishDraft(ctx context.Context, q Q, ws Workspace, documentID uuid.UUID, in PublishInput, by *Actor) (Version, error) {
 	// A long wait for the document lock fails instead of publishing much
 	// later than the times checked below.
 	if _, err := q.Exec(ctx, `SELECT set_config('lock_timeout', $1, true)`,
@@ -777,7 +789,7 @@ func (s *Store) PublishDraft(ctx context.Context, q Q, ws Workspace, documentID 
 		effArg = &eff
 	}
 	if _, err := q.Exec(ctx, `UPDATE document_versions SET status = 'published', effective_at = $2, published_at = clock_timestamp(),
-		published_by = $3, updated_at = now() WHERE id = $1`, vid, effArg, by); err != nil {
+		published_by = $3, published_by_token = $4, updated_at = now() WHERE id = $1`, vid, effArg, by.user(), by.token()); err != nil {
 		return Version{}, err
 	}
 	return s.VersionByID(ctx, q, documentID, vid)

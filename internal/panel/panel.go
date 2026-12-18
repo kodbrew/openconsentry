@@ -47,6 +47,7 @@ type Server struct {
 
 	limiter         *limiter
 	translateBudget *budget
+	tokens          *tokenLimits
 	hasUsers        atomic.Bool // a user exists (kept once seen, for the life of the process)
 	firstRunArmed   atomic.Bool // the users table was empty at start (StartFirstRun): the first-run window applies
 }
@@ -59,6 +60,8 @@ const (
 	wsKey
 	roleKey
 	needKey
+	tokenKey
+	idemKey
 )
 
 type sessionInfo struct {
@@ -80,6 +83,7 @@ func (s *Server) serve(h handler) http.HandlerFunc {
 func (s *Server) Routes(mux *http.ServeMux) {
 	s.limiter = newLimiter(10 * time.Minute)
 	s.translateBudget = newBudget(translateSpan, translatePerSpan, limiterMaxKeys)
+	s.tokens = newTokenLimits()
 
 	mux.HandleFunc("GET /api/auth/config", s.serve(s.authConfig))
 	mux.HandleFunc("POST /api/auth/login", s.serve(s.login))
@@ -213,7 +217,7 @@ func (s *Server) audit(r *http.Request, q store.Q, action, target string, detail
 	if v, ok := r.Context().Value(wsKey).(store.Workspace); ok {
 		ws = &v.ID
 	}
-	return s.Store.Audit(r.Context(), q, ws, userID(r), action, target, details)
+	return s.Store.Audit(r.Context(), q, ws, actorOf(r), action, target, details)
 }
 
 // need is what the route required of the caller, checked again inside each
@@ -221,15 +225,21 @@ func (s *Server) audit(r *http.Request, q store.Q, action, target string, detail
 type need struct {
 	superadmin bool
 	minRole    string
+	token      bool   // the caller is a management token
+	scope      string // the route's scope, for a token
 }
 
 // tx runs fn in a transaction that first re-checks the caller's rights under
 // share locks. The middleware checked them when the request arrived; a
-// removal, demotion or account change committed since then must not let this
-// request through.
+// removal, demotion, account change or token revocation committed since then
+// must not let this request through. A create request's Idempotency-Key is
+// claimed next, in the same transaction.
 func (s *Server) tx(r *http.Request, fn func(tx pgx.Tx) error) error {
 	err := s.Store.Tx(r.Context(), func(tx pgx.Tx) error {
 		if err := s.recheckActor(r, tx); err != nil {
+			return err
+		}
+		if err := s.claimIdem(r, tx); err != nil {
 			return err
 		}
 		return fn(tx)
@@ -242,6 +252,10 @@ func (s *Server) tx(r *http.Request, fn func(tx pgx.Tx) error) error {
 }
 
 func (s *Server) recheckActor(r *http.Request, tx pgx.Tx) error {
+	if _, ok := currentToken(r); ok {
+		n, _ := r.Context().Value(needKey).(need)
+		return s.recheckToken(r, tx, n.scope)
+	}
 	u, ok := r.Context().Value(userKey).(store.User)
 	if !ok {
 		return nil
@@ -274,9 +288,19 @@ func (s *Server) recheckActor(r *http.Request, tx pgx.Tx) error {
 }
 
 // needRoleTx checks, under the same share locks as recheckActor, that the
-// caller has at least role in the current workspace: for a step of a request
-// that needs more than the route's own minimum.
-func (s *Server) needRoleTx(r *http.Request, tx pgx.Tx, role, what string) error {
+// caller has at least role in the current workspace, or, for a management
+// token, scope: for a step of a request that needs more than the route's own
+// minimum.
+func (s *Server) needRoleTx(r *http.Request, tx pgx.Tx, role, scope, what string) error {
+	if _, ok := currentToken(r); ok {
+		if err := s.recheckToken(r, tx, scope); err != nil {
+			if apperr.Is(err, "insufficient_scope") {
+				return apperr.New(http.StatusForbidden, "insufficient_scope", "%s needs the %s scope", what, scope).With("required", scope)
+			}
+			return err
+		}
+		return nil
+	}
 	u := currentUser(r)
 	super, ok, err := s.Store.LockActor(r.Context(), tx, u.ID, u.AuthEpoch)
 	if err != nil {
@@ -455,7 +479,7 @@ func (s *Server) completeSetup(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 		// A workspace link shows up in that workspace's log, where its admin issued it.
-		if err := s.Store.Audit(r.Context(), tx, t.WorkspaceID, &cur.ID, "user.setup_completed", cur.Email,
+		if err := s.Store.Audit(r.Context(), tx, t.WorkspaceID, store.UserActor(&cur.ID), "user.setup_completed", cur.Email,
 			map[string]any{"purpose": t.Purpose, "scope": t.Scope}); err != nil {
 			return err
 		}
@@ -599,7 +623,7 @@ func (s *Server) resolveOIDCUser(r *http.Request, id auth.Identity) (store.User,
 			if err := s.Store.SetSuperadmin(ctx, tx, u.ID, isAdmin); err != nil {
 				return err
 			}
-			if err := s.Store.Audit(ctx, tx, nil, nil, "user.superadmin_changed", u.Email,
+			if err := s.Store.Audit(ctx, tx, nil, store.Actor{Via: store.ViaSystem}, "user.superadmin_changed", u.Email,
 				map[string]any{"superadmin": isAdmin, "via": "oidc_group"}); err != nil {
 				return err
 			}
@@ -692,7 +716,7 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) error {
 		if err := s.Store.SetPassword(r.Context(), tx, u.ID, hash); err != nil {
 			return err
 		}
-		if err := s.Store.Audit(r.Context(), tx, nil, &u.ID, "user.password_changed", u.Email, nil); err != nil {
+		if err := s.Store.Audit(r.Context(), tx, nil, store.UserActor(&u.ID), "user.password_changed", u.Email, nil); err != nil {
 			return err
 		}
 		// The new epoch ends every session; sign this browser in again.

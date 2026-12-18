@@ -144,5 +144,5 @@ func (s *Store) ReplaceTombstoneKey(ctx context.Context, q Q) (int64, error) {
 		ON CONFLICT (id) DO UPDATE SET fingerprint = EXCLUDED.fingerprint, set_at = now()`, fp); err != nil {
 		return 0, err
 	}
-	return n, s.Audit(ctx, q, nil, nil, "tombstone_key.replaced", "", map[string]any{"tombstones_no_longer_recognized": n})
+	return n, s.Audit(ctx, q, nil, Actor{Via: ViaCLI}, "tombstone_key.replaced", "", map[string]any{"tombstones_no_longer_recognized": n})
 }

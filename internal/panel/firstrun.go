@@ -258,7 +258,7 @@ func (s *Server) createFirstAdmin(w http.ResponseWriter, r *http.Request) error 
 			return err
 		}
 		// The email, IP and user agent are kept here, in the audit log, and not in the log stream.
-		if err := s.Store.Audit(ctx, tx, nil, &u.ID, "user.created", u.Email, map[string]any{"superadmin": true,
+		if err := s.Store.Audit(ctx, tx, nil, store.UserActor(&u.ID), "user.created", u.Email, map[string]any{"superadmin": true,
 			"via": "first_run", "ip": ip, "user_agent": ua}); err != nil {
 			return err
 		}

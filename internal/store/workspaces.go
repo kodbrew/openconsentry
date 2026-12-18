@@ -103,13 +103,14 @@ func (in *WorkspaceInput) normalize() error {
 	return nil
 }
 
-// CreateWorkspace inserts a workspace.
-func (s *Store) CreateWorkspace(ctx context.Context, q Q, in WorkspaceInput) (Workspace, error) {
+// CreateWorkspace inserts a workspace. by records the management token that
+// created it, if one did: an instance token reaches only its own workspaces.
+func (s *Store) CreateWorkspace(ctx context.Context, q Q, in WorkspaceInput, by *Actor) (Workspace, error) {
 	if err := in.normalize(); err != nil {
 		return Workspace{}, err
 	}
-	w, err := scanWS(q.QueryRow(ctx, `INSERT INTO workspaces (slug, name, default_language, languages, allowed_origins, network_retention_days)
-		VALUES ($1, $2, $3, $4, $5, $6) RETURNING `+wsCols, in.Slug, in.Name, in.DefaultLanguage, in.Languages, in.AllowedOrigins, in.RetentionDays))
+	w, err := scanWS(q.QueryRow(ctx, `INSERT INTO workspaces (slug, name, default_language, languages, allowed_origins, network_retention_days, created_by_token)
+		VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING `+wsCols, in.Slug, in.Name, in.DefaultLanguage, in.Languages, in.AllowedOrigins, in.RetentionDays, by.token()))
 	if isUnique(err) {
 		return w, apperr.Conflict("slug_taken", "a workspace with this slug already exists")
 	}
@@ -319,16 +320,18 @@ type APIKey struct {
 	Purpose     string     `json:"purpose"` // app | import
 	Prefix      string     `json:"prefix"`
 	CreatedBy   *uuid.UUID `json:"created_by"`
-	CreatedAt   time.Time  `json:"created_at"`
-	LastUsedAt  *time.Time `json:"last_used_at"`
-	RevokedAt   *time.Time `json:"revoked_at"`
+	// CreatedByToken is the management token that created the key, if one did.
+	CreatedByToken *uuid.UUID `json:"created_by_token"`
+	CreatedAt      time.Time  `json:"created_at"`
+	LastUsedAt     *time.Time `json:"last_used_at"`
+	RevokedAt      *time.Time `json:"revoked_at"`
 }
 
-const keyCols = `id, workspace_id, mode, name, purpose, prefix, created_by, created_at, last_used_at, revoked_at`
+const keyCols = `id, workspace_id, mode, name, purpose, prefix, created_by, created_by_token, created_at, last_used_at, revoked_at`
 
 func scanKey(r pgx.Row) (APIKey, error) {
 	var k APIKey
-	err := r.Scan(&k.ID, &k.WorkspaceID, &k.Mode, &k.Name, &k.Purpose, &k.Prefix, &k.CreatedBy, &k.CreatedAt, &k.LastUsedAt, &k.RevokedAt)
+	err := r.Scan(&k.ID, &k.WorkspaceID, &k.Mode, &k.Name, &k.Purpose, &k.Prefix, &k.CreatedBy, &k.CreatedByToken, &k.CreatedAt, &k.LastUsedAt, &k.RevokedAt)
 	return k, err
 }
 
@@ -339,7 +342,7 @@ const (
 )
 
 // CreateAPIKey stores a hashed key.
-func (s *Store) CreateAPIKey(ctx context.Context, q Q, workspaceID uuid.UUID, mode Mode, name, purpose, prefix string, hash []byte, by *uuid.UUID) (APIKey, error) {
+func (s *Store) CreateAPIKey(ctx context.Context, q Q, workspaceID uuid.UUID, mode Mode, name, purpose, prefix string, hash []byte, by *Actor) (APIKey, error) {
 	if purpose == "" {
 		purpose = KeyApp
 	}
@@ -353,8 +356,8 @@ func (s *Store) CreateAPIKey(ctx context.Context, q Q, workspaceID uuid.UUID, mo
 	if !mode.Valid() {
 		return APIKey{}, apperr.Invalid("mode must be live or test")
 	}
-	return scanKey(q.QueryRow(ctx, `INSERT INTO api_keys (workspace_id, mode, name, purpose, prefix, secret_hash, created_by)
-		VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING `+keyCols, workspaceID, mode, name, purpose, prefix, hash, by))
+	return scanKey(q.QueryRow(ctx, `INSERT INTO api_keys (workspace_id, mode, name, purpose, prefix, secret_hash, created_by, created_by_token)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING `+keyCols, workspaceID, mode, name, purpose, prefix, hash, by.user(), by.token()))
 }
 
 // ListAPIKeys returns a workspace's keys.
@@ -386,7 +389,7 @@ func (s *Store) RevokeAPIKey(ctx context.Context, q Q, workspaceID, id uuid.UUID
 
 // APIKeyByHash resolves an active key and its (non-archived) workspace.
 func (s *Store) APIKeyByHash(ctx context.Context, q Q, hash []byte) (APIKey, error) {
-	k, err := scanKey(q.QueryRow(ctx, `SELECT k.id, k.workspace_id, k.mode, k.name, k.purpose, k.prefix, k.created_by, k.created_at, k.last_used_at, k.revoked_at
+	k, err := scanKey(q.QueryRow(ctx, `SELECT k.id, k.workspace_id, k.mode, k.name, k.purpose, k.prefix, k.created_by, k.created_by_token, k.created_at, k.last_used_at, k.revoked_at
 		FROM api_keys k JOIN workspaces w ON w.id = k.workspace_id
 		WHERE k.secret_hash = $1 AND k.revoked_at IS NULL AND w.archived_at IS NULL`, hash))
 	return k, notFound(err, "api key")
@@ -399,20 +402,35 @@ func (s *Store) TouchAPIKey(ctx context.Context, q Q, id uuid.UUID) error {
 	return err
 }
 
-// Audit writes an audit log entry.
-func (s *Store) Audit(ctx context.Context, q Q, workspaceID *uuid.UUID, userID *uuid.UUID, action, target string, details map[string]any) error {
+// Audit writes an audit log entry for the change by made.
+func (s *Store) Audit(ctx context.Context, q Q, workspaceID *uuid.UUID, by Actor, action, target string, details map[string]any) error {
 	if details == nil {
 		details = map[string]any{}
 	}
-	_, err := q.Exec(ctx, `INSERT INTO audit_log (workspace_id, user_id, action, target, details) VALUES ($1, $2, $3, $4, $5)`,
-		workspaceID, userID, action, target, details)
+	via := by.Via
+	if via == "" {
+		via = ViaSystem
+	}
+	_, err := q.Exec(ctx, `INSERT INTO audit_log (workspace_id, user_id, token_id, via, action, target, details) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+		workspaceID, by.UserID, by.TokenID, via, action, target, details)
 	return err
+}
+
+// AuditActor is who made an audited change.
+type AuditActor struct {
+	Type        string     `json:"type"` // user, token or system
+	Email       string     `json:"email,omitempty"`
+	TokenID     *uuid.UUID `json:"token_id,omitempty"`
+	TokenName   string     `json:"token_name,omitempty"`
+	TokenPrefix string     `json:"token_prefix,omitempty"`
 }
 
 // AuditEntry is one audit log row.
 type AuditEntry struct {
 	ID        int64          `json:"id"`
 	UserEmail string         `json:"user_email"`
+	Actor     AuditActor     `json:"actor"`
+	Via       string         `json:"via,omitempty"`
 	Action    string         `json:"action"`
 	Target    string         `json:"target"`
 	Details   map[string]any `json:"details"`
@@ -424,15 +442,25 @@ func (s *Store) ListAudit(ctx context.Context, q Q, workspaceID uuid.UUID, befor
 	if before <= 0 {
 		before = 1 << 62
 	}
-	rows, err := q.Query(ctx, `SELECT a.id, coalesce(u.email, ''), a.action, a.target, a.details, a.created_at
-		FROM audit_log a LEFT JOIN users u ON u.id = a.user_id
+	rows, err := q.Query(ctx, `SELECT a.id, coalesce(u.email, ''), a.token_id, coalesce(t.name, ''), coalesce(t.prefix, ''),
+		coalesce(a.via, ''), a.action, a.target, a.details, a.created_at
+		FROM audit_log a LEFT JOIN users u ON u.id = a.user_id LEFT JOIN mgmt_tokens t ON t.id = a.token_id
 		WHERE a.workspace_id = $1 AND a.id < $2 ORDER BY a.id DESC LIMIT $3`, workspaceID, before, limit)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (AuditEntry, error) {
 		var a AuditEntry
-		err := r.Scan(&a.ID, &a.UserEmail, &a.Action, &a.Target, &a.Details, &a.CreatedAt)
+		err := r.Scan(&a.ID, &a.UserEmail, &a.Actor.TokenID, &a.Actor.TokenName, &a.Actor.TokenPrefix, &a.Via,
+			&a.Action, &a.Target, &a.Details, &a.CreatedAt)
+		switch {
+		case a.Actor.TokenID != nil:
+			a.Actor.Type = "token"
+		case a.UserEmail != "":
+			a.Actor.Type, a.Actor.Email = "user", a.UserEmail
+		default:
+			a.Actor.Type = "system"
+		}
 		return a, err
 	})
 }
