@@ -1,12 +1,14 @@
 package server_test
 
 import (
+	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -328,5 +330,58 @@ func TestRenderPurgeErasedCustomer(t *testing.T) {
 	}
 	if st, g := s.record("c2", "k", accept("sales", keep)); st != 201 {
 		t.Fatalf("other customer's render: %d %v", st, g)
+	}
+}
+
+// A customer's client tokens can make only so many renders a day, used or
+// not: using a render frees a slot under the unused cap but leaves evidence
+// that is kept. Server-key renders are not capped.
+func TestRenderClientDailyCap(t *testing.T) {
+	s := renderShop(t)
+	ctx := context.Background()
+	ct := s.clientToken("c1")
+	clientRender := func() (int, string, map[string]any) {
+		b, _ := json.Marshal(map[string]any{"values": map[string]any{"buyer": "B"}})
+		req, _ := http.NewRequest("POST", s.e.srv.URL+"/v1/client/documents/note/render", bytes.NewReader(b))
+		req.Header.Set("Authorization", "Bearer "+ct)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Origin", "https://shop.example.com")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var out map[string]any
+		_ = json.NewDecoder(resp.Body).Decode(&out)
+		return resp.StatusCode, resp.Header.Get("Retry-After"), out
+	}
+	st, _, first := clientRender()
+	if st != 201 {
+		t.Fatalf("client render: %d %v", st, first)
+	}
+	// 199 more made 23 hours ago, expired and unused: they count for the
+	// day but not as unused.
+	if _, err := s.e.st.Pool.Exec(ctx, `INSERT INTO document_renders (render_id, workspace_id, mode, document_id, version_id, language,
+		placeholder_values, rendered_html, rendered_sha256, source, created_by_key, customer_id, created_at, expires_at)
+		SELECT gen_random_uuid(), workspace_id, mode, document_id, version_id, language, placeholder_values, rendered_html,
+		rendered_sha256, source, created_by_key, customer_id, now() - interval '23 hours', now() - interval '1 minute'
+		FROM document_renders, generate_series(1, 199) WHERE render_id = $1`, first["render_id"]); err != nil {
+		t.Fatal(err)
+	}
+	st, retry, g := clientRender()
+	if st != http.StatusTooManyRequests || errCode(g) != "rate_limited" {
+		t.Fatalf("201st client render in a day: %d %v", st, g)
+	}
+	// The oldest counted render stops counting in about an hour.
+	if secs, err := strconv.Atoi(retry); err != nil || secs < 3500 || secs > 3700 {
+		t.Fatalf("Retry-After: %q", retry)
+	}
+	// Server renders for the customer are not capped.
+	s.mustRender("note", map[string]any{"values": map[string]any{"buyer": "B"}, "customer": "c1"})
+	// Once the old ones are a day old, the client renders again.
+	s.asSuperuser(`UPDATE document_renders SET created_at = now() - interval '25 hours', expires_at = now() - interval '1 hour'
+		WHERE created_at < now() - interval '1 hour'`)
+	if st, _, g := clientRender(); st != 201 {
+		t.Fatalf("after a day: %d %v", st, g)
 	}
 }

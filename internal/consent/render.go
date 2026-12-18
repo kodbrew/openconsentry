@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
 	"sort"
 	"strings"
@@ -58,6 +59,20 @@ type RenderResult struct {
 // client tokens may have made. Each holds a filled-in text of up to 4 MiB for
 // a day. Renders a server key made for the customer do not count.
 const MaxLiveClientRenders = 50
+
+// MaxDailyClientRenders is how many renders a customer's client tokens may
+// make in any 24 hours, used or not. Server-key renders are not capped.
+const MaxDailyClientRenders = 200
+
+// rateLimited is 429 rate_limited, with the seconds until freeAt in
+// retry_after (the handler sends it as Retry-After).
+func rateLimited(msg string, freeAt, now time.Time) error {
+	secs := int(math.Ceil(freeAt.Sub(now).Seconds()))
+	if secs < 1 {
+		secs = 1
+	}
+	return apperr.New(http.StatusTooManyRequests, "rate_limited", "%s", msg).With("retry_after", secs)
+}
 
 func errValuesServerOnly(document string) error {
 	return apperr.New(http.StatusForbidden, "values_server_only",
@@ -182,13 +197,19 @@ func (s *Service) Render(ctx context.Context, sc Scope, key string, in RenderInp
 		// limited by its rate limit only: a capped server render would fail
 		// a real checkout closed.
 		if client != nil {
-			n, err := s.Store.LiveClientRenders(ctx, tx, *custID)
+			n, err := s.Store.CountClientRenders(ctx, tx, *custID)
 			if err != nil {
 				return err
 			}
-			if n >= MaxLiveClientRenders {
-				return apperr.New(http.StatusTooManyRequests, "rate_limited",
-					"this customer has too many unused renders; record a decision with one, or wait until they expire")
+			// Each use frees a slot under the first cap and leaves an
+			// evidence row that is kept, so the second cap bounds how much
+			// a client token can make the server store in a day.
+			if n.Day >= MaxDailyClientRenders {
+				return rateLimited("this customer's client tokens made too many renders in the last 24 hours", n.DayFreeAt, s.Store.Now())
+			}
+			if n.Live >= MaxLiveClientRenders {
+				return rateLimited("this customer has too many unused renders; record a decision with one, or wait until they expire",
+					n.LiveFreeAt, s.Store.Now())
 			}
 		}
 		cs, err := s.Store.Contents(ctx, tx, v.ID)

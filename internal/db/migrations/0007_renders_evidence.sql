@@ -61,6 +61,8 @@ CREATE TABLE document_renders (
 );
 CREATE INDEX document_renders_expiry_idx ON document_renders (expires_at);
 CREATE INDEX document_renders_customer_idx ON document_renders (customer_id) WHERE customer_id IS NOT NULL;
+-- The caps on a customer's client renders (see consent.Render).
+CREATE INDEX document_renders_client_idx ON document_renders (customer_id, created_at) WHERE source = 'client';
 CREATE UNIQUE INDEX document_renders_idempotency ON document_renders (workspace_id, mode, idem_scope, idem_key)
     WHERE idem_key IS NOT NULL;
 
@@ -111,8 +113,8 @@ CREATE TRIGGER document_renders_guard
 --
 -- Rows are never deleted. The only change allowed is the erasure of a
 -- customer, which clears the text, the values and the key and sets erased_at,
--- and only once the decision's customer is marked erased (see
--- oc_guard_evidence). A legal retention lock comes with a later migration.
+-- and only once the decision's customer is marked erased and has no salt
+-- (see oc_guard_evidence), as the verifier expects. A legal retention lock comes with a later migration.
 CREATE TABLE event_evidence (
     event_id           uuid PRIMARY KEY REFERENCES consent_events ON DELETE RESTRICT,
     version_id         uuid NOT NULL,
@@ -136,7 +138,7 @@ BEGIN
         AND NEW.language = OLD.language AND NEW.recorded_at = OLD.recorded_at
         AND NEW.render_key IS NULL AND NEW.rendered_html IS NULL AND NEW.placeholder_values IS NULL
         AND EXISTS (SELECT 1 FROM consent_events e JOIN customers c ON c.id = e.customer_id
-            WHERE e.id = OLD.event_id AND c.erased_at IS NOT NULL) THEN
+            WHERE e.id = OLD.event_id AND c.erased_at IS NOT NULL AND c.salt IS NULL) THEN
         RETURN NEW;
     END IF;
     RAISE EXCEPTION 'openconsentry: % on % is not allowed', TG_OP, TG_TABLE_NAME
@@ -171,10 +173,6 @@ ALTER TABLE consent_events
     ADD CONSTRAINT consent_events_rendered_hash_length CHECK (rendered_hash IS NULL OR length(rendered_hash) = 32) NOT VALID,
     ADD CONSTRAINT consent_events_values_hash_length CHECK (values_hash IS NULL OR length(values_hash) = 32) NOT VALID,
     ADD CONSTRAINT consent_events_render_hashes CHECK ((rendered_hash IS NULL) = (values_hash IS NULL)) NOT VALID;
-
--- Customers who were erased, for the hourly job that erases what an older
--- server left of them (see PurgeRenders).
-CREATE INDEX customers_erased_idx ON customers (id) WHERE erased_at IS NOT NULL;
 
 -- Whether a client token may render the document: when on, values come only
 -- from a server key's render made for the customer. NULL is the default of

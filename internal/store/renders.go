@@ -176,8 +176,9 @@ type RenderPurge struct {
 // a late use is refused as expired, and deletes every render RenderGrace
 // after it expired, used or not: the evidence of a used one is in
 // event_evidence. It also erases what EraseCustomer would have of customers
-// who are marked erased, in case one was erased by a server that did not
-// know about renders (an older version during a rolling upgrade).
+// erased in the last 7 days, in case one was erased by a server that did not
+// know about renders: an older version during a rolling upgrade, which takes
+// minutes, not days. Customers erased earlier are not looked at again.
 func (s *Store) PurgeRenders(ctx context.Context, q Q) (RenderPurge, error) {
 	var p RenderPurge
 	now := s.Now()
@@ -197,19 +198,19 @@ func (s *Store) PurgeRenders(ctx context.Context, q Q) (RenderPurge, error) {
 	p.Deleted = tag.RowsAffected()
 	tag, err = q.Exec(ctx, `UPDATE event_evidence v SET render_key = NULL, rendered_html = NULL, placeholder_values = NULL, erased_at = now()
 		FROM customers c JOIN consent_events e ON e.customer_id = c.id
-		WHERE c.erased_at IS NOT NULL AND e.id = v.event_id AND v.erased_at IS NULL`)
+		WHERE c.erased_at > now() - interval '7 days' AND c.salt IS NULL AND e.id = v.event_id AND v.erased_at IS NULL`)
 	if err != nil {
 		return p, err
 	}
 	p.Erased = tag.RowsAffected()
 	tag, err = q.Exec(ctx, `DELETE FROM document_renders r USING customers c
-		WHERE c.id = r.customer_id AND c.erased_at IS NOT NULL`)
+		WHERE c.id = r.customer_id AND c.erased_at > now() - interval '7 days'`)
 	if err != nil {
 		return p, err
 	}
 	p.Erased += tag.RowsAffected()
 	tag, err = q.Exec(ctx, `DELETE FROM document_renders r USING consent_events e, customers c
-		WHERE e.id = r.used_by_event_id AND c.id = e.customer_id AND c.erased_at IS NOT NULL`)
+		WHERE e.id = r.used_by_event_id AND c.id = e.customer_id AND c.erased_at > now() - interval '7 days'`)
 	if err != nil {
 		return p, err
 	}
@@ -217,13 +218,36 @@ func (s *Store) PurgeRenders(ctx context.Context, q Q) (RenderPurge, error) {
 	return p, nil
 }
 
-// LiveClientRenders counts the renders a customer's client tokens made that
-// are unused and have not expired.
-func (s *Store) LiveClientRenders(ctx context.Context, q Q, customerID uuid.UUID) (int, error) {
-	var n int
-	err := q.QueryRow(ctx, `SELECT count(*) FROM document_renders
-		WHERE customer_id = $1 AND source = 'client' AND used_by_event_id IS NULL AND expires_at > $2`, customerID, s.Now()).Scan(&n)
-	return n, err
+// ClientRenders is what the caps on a customer's client renders look at:
+// the renders the customer's client tokens made in the last 24 hours, and
+// those of them still unused and unexpired, each with the time the oldest
+// one stops counting.
+type ClientRenders struct {
+	Day        int
+	DayFreeAt  time.Time
+	Live       int
+	LiveFreeAt time.Time
+}
+
+// CountClientRenders counts a customer's client renders for the caps. A
+// render expires RenderTTL after it was made, so every live one is also one
+// of the day's.
+func (s *Store) CountClientRenders(ctx context.Context, q Q, customerID uuid.UUID) (ClientRenders, error) {
+	var c ClientRenders
+	var dayOldest, liveFirst *time.Time
+	now := s.Now()
+	err := q.QueryRow(ctx, `SELECT count(*), min(created_at),
+		count(*) FILTER (WHERE used_by_event_id IS NULL AND expires_at > $2),
+		min(expires_at) FILTER (WHERE used_by_event_id IS NULL AND expires_at > $2)
+		FROM document_renders WHERE customer_id = $1 AND source = 'client' AND created_at > $3`,
+		customerID, now, now.Add(-24*time.Hour)).Scan(&c.Day, &dayOldest, &c.Live, &liveFirst)
+	if dayOldest != nil {
+		c.DayFreeAt = dayOldest.Add(24 * time.Hour)
+	}
+	if liveFirst != nil {
+		c.LiveFreeAt = *liveFirst
+	}
+	return c, err
 }
 
 // Evidence is the stored evidence of a decision recorded with a render.

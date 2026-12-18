@@ -713,6 +713,11 @@ func (s *Server) clientRender(w http.ResponseWriter, r *http.Request) error {
 	}
 	res, err := s.Consent.Render(r.Context(), sc, r.PathValue("key"),
 		consent.RenderInput{Values: b.Values, Language: b.Language, Version: b.Version}, r.Header.Get("Idempotency-Key"), &cust)
+	if e, ok := apperr.As(err); ok && e.Code == "rate_limited" {
+		if secs, ok := e.Details["retry_after"].(int); ok {
+			w.Header().Set("Retry-After", strconv.Itoa(secs))
+		}
+	}
 	if err != nil {
 		return err
 	}

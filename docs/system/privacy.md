@@ -29,7 +29,7 @@ Admins can erase a customer in the panel; your server can call `DELETE /v1/custo
 - the customer's salt, display name and email are deleted, and their id is replaced with `erased:<random>`;
 - every raw personal value of their events is deleted: customer id, IP, user agent, metadata, the per-event keys, and the source ids of their imported decisions;
 - each of those source ids leaves a tombstone (see below);
-- the filled-in texts and values of their decisions about documents with [placeholders](./evidence.md#filled-in-texts), and the keys of those decisions' `rendered_hash` and `values_hash`, are deleted, and so are the renders made for them (the evidence rows can only be cleared once the customer is marked erased; the hourly job repeats this for customers erased by an older server);
+- the filled-in texts and values of their decisions about documents with [placeholders](./evidence.md#filled-in-texts), and the keys of those decisions' `rendered_hash` and `values_hash`, are deleted, and so are the renders made for them (the evidence rows can only be cleared once the customer is marked erased; the hourly job repeats this, for customers erased in the last 7 days, in case an older server erased one during a rolling upgrade);
 - their client tokens are revoked;
 - the erasure is written to the audit log.
 
