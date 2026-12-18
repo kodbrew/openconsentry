@@ -11,11 +11,28 @@ Changes to the server. The SDKs keep their own changelogs under `sdk/`.
 - The server's render package (`internal/placeholder`): it checks values, formats them for English and Turkish from fixed tables, escapes them and fills the text in one pass. The render request that uses it comes in a later release.
 - Machine translation sends placeholders as markers the provider leaves alone and puts them back.
 - Migration 0006: `document_versions.placeholders`.
+- Server rendering of placeholders, second part. `POST /v1/documents/{key}/render` (server key) and `POST /v1/client/documents/{key}/render` (client token) fill a version in with `values` in the content's language (with the document reads' fallback), store the result and return `{render_id, html, rendered_sha256, document, version_id, version, language, expires_at}`. The `html` is shown byte for byte. A render is usable for 24 hours by one decision; `Idempotency-Key` returns the same render while it can be used. The server route can bind a render to a `customer`. Renders are rate limited per server key and per client token's customer (`429 rate_limited` with `Retry-After`). See [Rendering placeholders](docs/reference/api.md#rendering-placeholders).
+- Recording with a render: a decision names `render_id` (`version_id` and `sha256` optional, and must then be the render's). The stored text, values, version and language are copied into the decision's evidence row (`event_evidence`) in the recording transaction; nothing is filled in a second time. New codes: `404 render_not_found`, `410 render_expired`, `409 render_used`, `409 render_customer_mismatch`, `403 values_server_only`; `400 placeholder_unknown` for a render on a version without placeholders or a render request for one.
+- Chain fields `rendered_hash` and `values_hash` (HMAC-SHA256 with a random per-event key, kept in the evidence row) on decisions recorded with a render. Verification and the customer export's check recompute them from the evidence row and report `evidence_checked`; they also refuse a decision on a version with placeholders that has no render. See [Filled-in texts](docs/system/evidence.md#filled-in-texts).
+- A document setting `values_from_server_only` (on by default for contracts): the document's values then come only from a server key's render for the customer, and client tokens cannot render it. Changing it needs the publisher role or `documents:publish`; audited as `document.values_source_changed`.
+- An hourly job deletes renders 72 hours after they expired, used or not (`job=render_purge`).
+- `POST /v1/consents`, `/v1/client/consents` and the withdraw routes accept the idempotency key in an `Idempotency-Key` header as well.
+- Go SDK: `Render(ctx, key, values, language, opts)`, `Money`, `AcceptingRender`, `DecliningRender`, and `RenderID` on decisions.
+- Migration 0007: `document_renders`, `event_evidence` (changed only by erasure, guarded by a trigger), `consent_events.rendered_hash` and `values_hash`, `documents.values_from_server_only`.
 
 ### Changed
 
-- A decision about a version with placeholders, recorded or imported, is refused with `400 render_required` until server rendering arrives. Documents without placeholders record exactly as before: the same canonical form and hashes.
-- A version with placeholders can be published, but decisions about it cannot be recorded until server rendering lands. Do not publish such versions to documents in use before then.
+- A decision about a version with placeholders needs a server render (`400 render_required` without one); importing one is refused with `400 render_required`. Documents without placeholders record exactly as before: the same canonical form and hashes.
+- Erasing a customer also deletes their renders and the text, values and render key of their decisions' evidence rows. A legal retention lock for that evidence is planned.
+- `ChainReport` has `evidence_checked`.
+- The customer export has `evidence`: for each decision recorded with a render, the stored filled-in text, its values, the event's `render_key` (hex) and `erased_at`, read from the evidence row (never filled in again), and a verification step that recomputes `rendered_hash` and `values_hash` from them. The export's own check recomputes them the same way.
+- The hourly job also clears the text and values of unused renders once they expire, keeping the row as a marker until it is deleted, and erases the renders and evidence of customers erased in the last 7 days (for a customer erased by an older server during a rolling upgrade).
+- A customer's client tokens can hold at most 50 unused, unexpired renders and make at most 200 renders in any 24 hours; over either cap a client render is `429 rate_limited` with `Retry-After`. Server renders do not count.
+
+### Upgrading
+
+- Migration 0007 adds the tables `document_renders` and `event_evidence`. After migrating, re-run the grants for the runtime role ([Upgrades](docs/self-hosting/operations.md#upgrades)), including the new `REVOKE DELETE, TRUNCATE ON event_evidence FROM oc_app;`. Without the grants, rendering, recording a decision with a render, erasing a customer, verifying a chain and exporting a customer all fail, because each of them reads or writes these tables.
+- The migration adds its checks on `consent_events.rendered_hash` and `values_hash` as `NOT VALID`, so it does not scan the events table while holding its lock. Existing events have NULL there, which passes them, and new events are checked. To mark them validated, run `ALTER TABLE consent_events VALIDATE CONSTRAINT …` later, once for each of `consent_events_rendered_hash_length`, `consent_events_values_hash_length` and `consent_events_render_hashes`; it does not block recording.
 
 ## 0.2.0 (2026-12-18)
 

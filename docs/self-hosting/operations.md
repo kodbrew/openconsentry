@@ -61,7 +61,7 @@ Migrations are forward-only. There is no down migration, so take a backup before
    ```
 
    It prints `applied …` for each migration, or `database is up to date`.
-4. **Re-run the grants** for the runtime role, as the owner, if the release added tables:
+4. **Re-run the grants** for the runtime role, as the owner, if the release added tables (migration 0007, for example, adds `document_renders` and `event_evidence`):
 
    ```sql
    GRANT USAGE ON SCHEMA public TO oc_app;
@@ -69,6 +69,7 @@ Migrations are forward-only. There is no down migration, so take a backup before
    GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO oc_app;
    REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON schema_migrations FROM oc_app;
    REVOKE UPDATE, DELETE, TRUNCATE ON consent_events, audit_log, consent_requests, import_tombstones FROM oc_app;
+   REVOKE DELETE, TRUNCATE ON event_evidence FROM oc_app;
    ```
 5. **Roll the servers** one at a time with start-first ordering, so a new instance is ready before an old one stops ([Deployment](../reference/deployment#it-sits-in-the-critical-path)).
 

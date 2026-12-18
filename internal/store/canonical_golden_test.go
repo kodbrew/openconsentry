@@ -1,6 +1,8 @@
 package store
 
 import (
+	"bytes"
+	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
 	"testing"
@@ -124,5 +126,75 @@ func TestCanonicalWithScroll(t *testing.T) {
 		if got != c.want {
 			t.Fatalf("description: %q, want %q", got, c.want)
 		}
+	}
+}
+
+// Canonical forms and hashes written by the code before renders existed
+// (master at 8fc8e0a): a plain event, and one with every optional field
+// (import, presentation, scrolling). The render fields must leave them byte
+// for byte as they were.
+const (
+	masterPlainCanonical = goldenCanonical
+	masterPlainHash      = goldenHash
+	masterFullCanonical  = `{"v":1,"id":"01936b3c-0000-7000-8000-000000000001","workspace":"11111111-1111-4111-8111-111111111111","mode":"live","seq":7,"customer_id":"22222222-2222-4222-8222-222222222222","subject_hash":"aa","document":"terms","document_id":"33333333-3333-4333-8333-333333333333","version_id":"44444444-4444-4444-8444-444444444444","version":2,"language":"tr","sha256":"bb","action":"accepted","gate":"signup","source":"import","ip_hash":"cc","ua_hash":"dd","metadata_hash":"ee","occurred_at":"2026-12-16T10:00:00.123456Z","recorded_at":"2026-12-16T10:00:00.123456Z","prev_hash":"ff","import_system":"legacy","import_ref":"ab","presentation_method":"explicit","action_label":"Kabul <b>& \"x\"","surface":"checkout","document_opened":true,"document_scrolled_to_end":true,"scroll_required":false}`
+	masterFullHash       = "7c863a6c9227be3a22e522b092175b68fdbe126bf13d8a3ed9019135707b61b9"
+)
+
+func fullEvent() Event {
+	tr, f := true, false
+	e := goldenEvent()
+	e.Source, e.ImportSystem, e.ImportRef = "import", "legacy", "ab"
+	e.PresentationMethod, e.ActionLabel, e.Surface, e.DocumentOpened = "explicit", "Kabul <b>& \"x\"", "checkout", &tr
+	e.DocumentScrolledToEnd, e.ScrollRequired = &tr, &f
+	return e
+}
+
+func TestCanonicalWithoutRenderMatchesMaster(t *testing.T) {
+	for _, c := range []struct {
+		e          Event
+		canon, sum string
+	}{{goldenEvent(), masterPlainCanonical, masterPlainHash}, {fullEvent(), masterFullCanonical, masterFullHash}} {
+		got := Canonical(c.e)
+		if string(got) != c.canon {
+			t.Fatalf("canonical changed:\n got %s\nwant %s", got, c.canon)
+		}
+		if h := sha256.Sum256(got); hex.EncodeToString(h[:]) != c.sum {
+			t.Fatalf("hash changed: %x", h)
+		}
+	}
+}
+
+// A decision recorded with a render carries rendered_hash and values_hash
+// after every other field.
+func TestCanonicalWithRender(t *testing.T) {
+	e := fullEvent()
+	e.RenderedHash, e.ValuesHash = "11", "22"
+	want := masterFullCanonical[:len(masterFullCanonical)-1] + `,"rendered_hash":"11","values_hash":"22"}`
+	if got := string(Canonical(e)); got != want {
+		t.Fatalf("canonical with render:\n got %s\nwant %s", got, want)
+	}
+	e = goldenEvent()
+	e.RenderedHash, e.ValuesHash = "11", "22"
+	want = goldenCanonical[:len(goldenCanonical)-1] + `,"rendered_hash":"11","values_hash":"22"}`
+	if got := string(Canonical(e)); got != want {
+		t.Fatalf("canonical with render:\n got %s\nwant %s", got, want)
+	}
+}
+
+// The render hashes are HMAC-SHA256 under the event's key of the raw text
+// digest and of the canonical values.
+func TestRenderHashes(t *testing.T) {
+	key := bytes.Repeat([]byte{7}, 32)
+	sum := sha256.Sum256([]byte("<p>x</p>"))
+	r, v := RenderHashes(key, sum[:], []byte(`{"a":1}`))
+	m := hmac.New(sha256.New, key)
+	m.Write(sum[:])
+	if r != hex.EncodeToString(m.Sum(nil)) {
+		t.Fatalf("rendered_hash %s", r)
+	}
+	m = hmac.New(sha256.New, key)
+	m.Write([]byte(`{"a":1}`))
+	if v != hex.EncodeToString(m.Sum(nil)) {
+		t.Fatalf("values_hash %s", v)
 	}
 }

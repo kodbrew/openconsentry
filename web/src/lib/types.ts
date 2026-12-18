@@ -107,6 +107,8 @@ export interface Document {
   public_slug: string | null
   /** Whether the public page is on. */
   public_enabled: boolean
+  /** Placeholder values come only from renders a server key makes for the customer (client tokens cannot render). On by default for contracts. */
+  values_from_server_only: boolean
   created_at: string
   archived_at: string | null
 }
@@ -226,6 +228,9 @@ export interface ConsentEvent {
   scroll_required?: boolean
   /** The same in one English sentence, as the export shows it. */
   presentation_text?: string
+  /** Decisions recorded with a server render: HMACs, keyed with the event's render key, of the filled-in text's SHA-256 and of the values. */
+  rendered_hash?: string
+  values_hash?: string
   ip: string
   user_agent: string
   metadata: Record<string, unknown> | null
@@ -256,6 +261,8 @@ export interface ChainReport {
   state_customer_id?: string
   state_document?: string
   personal_checked: number
+  /** Decisions recorded with a render whose stored text and values were checked against their hashes. */
+  evidence_checked: number
   checked_at: string
 }
 

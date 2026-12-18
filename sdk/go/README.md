@@ -43,6 +43,26 @@ _, err = oc.Record(ctx, openconsentry.RecordInput{Customer: userID, Gate: "check
 - **`CreateClientToken`**: for the browser SDK.
 - **`Documents`**, **`Document`**, **`DocumentVersion`**: published texts.
 - **`ImportEvents`**: bring in decisions from a previous system; needs an import key.
+- **`Render`**: fill a document with placeholders in on the server; show `HTML` as it is and record with `AcceptingRender` / `DecliningRender`.
+
+### Documents with placeholders
+
+A document whose text has placeholders is rendered by the server for each customer. Show the returned HTML byte for byte, then record the decision with the render:
+
+```go
+r, err := oc.Render(ctx, "sales", map[string]any{
+	"price":  openconsentry.Money{Minor: 149000, Currency: "TRY"},
+	"period": "month_3",
+}, "tr", &openconsentry.RenderOptions{Customer: userID, IdempotencyKey: windowID + ":sales"})
+if err != nil {
+	return err // fail closed
+}
+// show r.HTML exactly as it is, for example in a sandboxed iframe
+_, err = oc.Record(ctx, openconsentry.RecordInput{Customer: userID, IdempotencyKey: windowID,
+	Decisions: []openconsentry.Decision{openconsentry.AcceptingRender(r)}})
+```
+
+A render is good for one decision for 24 hours. After `render_expired` or `render_used`, render again. Contracts take values only from a server render made for the customer, so pass `Customer`.
 
 API errors are `*openconsentry.Error`, with `Status`, `Code` and `Message`. Test them with `openconsentry.IsCode(err, "version_mismatch")`.
 

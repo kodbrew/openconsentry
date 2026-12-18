@@ -13,6 +13,7 @@ Every accept, decline and withdrawal becomes an **event**. Events are only ever 
   - `recorded_at` is when OpenConsentry stored it.
 - **Context:** IP address, user agent and your own metadata, as fingerprints in the chain, with the raw values stored next to it.
 - **Presentation** (when the app reported it): how the decision was asked for, whether this document was opened, and, when reported, whether it was read to the end and whether that was required (see [clickwrap](../integrate/clickwrap.md#the-evidence) and [scrolling to the end](../integrate/theming.md#scrolling-to-the-end)). These fields are in `canonical` only when they were sent, so older events hash as before.
+- **Filled-in text** (a version with [placeholders](./documents.md#placeholders)): `rendered_hash` and `values_hash`, keyed fingerprints of the exact text shown and of the values; the text and values themselves are in the decision's evidence row. See [Filled-in texts](#filled-in-texts).
 - **Chain:** `seq`, `prev_hash`, `hash`, and `canonical`, the exact bytes that were hashed.
 
 ## The chain
@@ -34,6 +35,8 @@ Each workspace has two chains, one for live and one for test. Events in a chain 
 
 Imported events also carry `import_system` and `import_ref`. The decision's id in the source system may itself be personal (some systems use an email or a name), so the chain does not hold it. `import_ref` is the HMAC-SHA256, keyed with the customer's salt, of `import_system`, one zero byte and the id. The id itself (`import_id` in API responses and exports) is kept outside the chain and is deleted when the customer is erased.
 
+A decision recorded with a server render also carries `rendered_hash` and `values_hash`, last; see [Filled-in texts](#filled-in-texts). Events without them hash as they always did.
+
 Because each event includes the previous hash, changing or deleting any event breaks every hash after it. Appends are serialized per chain, so the chain is always a single line, even with many instances writing at once.
 
 ## Verifying
@@ -44,6 +47,7 @@ Because each event includes the previous hash, changing or deleting any event br
 - every `prev_hash` is the previous event's `hash`;
 - the chain ends at the recorded head;
 - where raw personal values still exist, their fingerprints match (including an imported event's source id against its `import_ref`);
+- every decision recorded with a render has its evidence row, for its version and language, and while that row has not been erased its text and values match `rendered_hash` and `values_hash`; a decision recorded here (not imported, not a withdrawal) on a version with placeholders must have one. `evidence_checked` counts the rows checked;
 - every decision recorded here (not imported) names the version that was in effect at its `recorded_at`: the highest-numbered published version of the document whose `effective_at` is at or before it, allowing one minute for clocks that differ. A withdrawal names the version that was accepted, which only has to have taken effect;
 - each customer's current state per document is what the events give. The check replays the events with the same rules recording uses: a decision made here replaces the state when it is later in the chain, and an imported one replaces only an imported state, and only when it happened later. The result must equal the stored current state, row for row. A difference names the customer and the document (`state_customer_id`, `state_document`).
 
@@ -63,6 +67,25 @@ Someone with full database access could rewrite history and recompute every hash
 - **The runtime role can't do it.** The server runs as a role that cannot update, delete or truncate evidence, or disable the triggers; see [Deployment](../reference/deployment#database-roles).
 - **Anchors.** Every hour each instance logs every chain's head (`event=chain.anchor`, with `seq` and `head_hash`). Keep those logs where database administrators can't edit them. A rewritten chain no longer contains the logged hashes at those positions.
 
+## Filled-in texts
+
+::: v-pre
+A version with [placeholders](./documents.md#placeholders) (`{{price}}`) is a template: what a customer agrees to is the text filled in for them. For those versions the proof is the filled-in text itself, kept as it was returned:
+
+1. The application asks the server to render the document with its values. The server checks the values, fills the template in once, stores the result (`document_renders`) and returns it with a `render_id` and its `rendered_sha256`. The application shows that HTML byte for byte.
+2. The decision names the `render_id`. Inside the recording transaction the server locks the render, checks it (same workspace and mode, same customer, not used, not expired, the version still in effect), and has the database copy the stored text, the values, the version and the language into the decision's evidence row (`event_evidence`). The render is marked used and its copy of the text and values is cleared. Nothing is filled in a second time.
+3. The event gets a random 32-byte `render_key`, kept in the evidence row, and two chain fields:
+   - `rendered_hash` = HMAC-SHA256(`render_key`, the 32-byte SHA-256 of the text's UTF-8 bytes);
+   - `values_hash` = HMAC-SHA256(`render_key`, the values as canonical JSON: keys sorted, also inside a money value, no spaces, strings escaped as JSON requires but without escaping `<`, `>` and `&`).
+   The event's `sha256` stays the fingerprint of the template, in the language shown.
+
+To check a filled-in decision, take the text and values from its evidence row and the key, and recompute both HMACs: they must equal the event's `rendered_hash` and `values_hash`, which the chain protects. **Verify evidence** does this for every such decision. The template, the values and the [formatting rules](./documents.md#values-and-how-they-are-written) of the declaration's `format_version` also let anyone render the text again and get the same bytes, as an independent check; the evidence does not depend on it.
+
+The fingerprints are keyed so that, once the key is gone, they cannot be tested against guessed values such as a buyer's name. Erasing a customer deletes the key, the text and the values of their decisions' evidence rows (`erased_at` is set) and their renders; the chain still verifies, and the hashes can no longer be checked. A retention setting that keeps this evidence for a legal period, despite an erasure, is planned.
+
+Evidence rows are never deleted: a trigger refuses every change except that erasure, and allows it only once the decision's customer is marked erased. Verification reports evidence that is erased while its customer still has a key. Renders are short-lived: one is usable for 24 hours by one decision. A trigger keeps what a render is and what it returned from changing. The hourly job clears an unused render's text and values once it has expired, and deletes every render row 72 hours after it expired, used or not; the evidence of a used one is in its evidence row.
+:::
+
 ## Exporting one customer's evidence
 
 `GET /v1/customers/{id}/export`, or **Export** on a customer in the panel, produces one self-contained JSON file. It contains:
@@ -75,6 +98,7 @@ Someone with full database access could rewrite history and recompute every hash
 - the check of this customer's events: each one's `hash` and `canonical`, its links to the events before and after it in the chain, its personal fingerprints, the version in effect, and that the chain head is the stored hash of the event at its position (`chain.scope` is `customer`). An export does not verify the whole chain; that is **Verify evidence**, above;
 - `chain.links`, one entry per event: `prev_event_hash` is the hash of the event at `seq - 1` and must equal the event's `prev_hash`; `next_prev_hash` is the `prev_hash` of the event at `seq + 1` and must equal the event's `hash` (absent only when the event is the chain head);
 - `chain.neighbours`: the other customers' chain events right before and after this customer's events, and the chain head, by `seq` and `hash` only. An export is about one person, so it does not describe anyone else's decisions. The server read those neighbours in full and checked that each one's canonical text hashes to its `hash` and that the links above come from that text, not from a stored column. Checking the neighbours independently needs a full-chain verification by the operator: **Verify evidence** or `openconsentry verify`, above;
+- `evidence`, one entry for each decision recorded with a filled-in text: the text the customer was shown (`rendered_html`, byte for byte as the server returned it, read from the evidence row and never filled in again), `placeholder_values`, the event's `render_key` (hex) and `erased_at`. With them, `rendered_hash` and `values_hash` can be recomputed from the export alone; the export's check does exactly that. After an erasure the text, values and key are empty;
 - written verification steps, so a third party can re-check everything with standard tools: SHA-256 and HMAC-SHA256.
 
 Give it to the person for a data request, or to whoever needs proof in a dispute.

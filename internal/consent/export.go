@@ -2,12 +2,15 @@ package consent
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/kodbrew/openconsentry/internal/placeholder"
 	"github.com/kodbrew/openconsentry/internal/store"
 )
 
@@ -41,9 +44,26 @@ type Export struct {
 	Versions     []ExportVersion       `json:"versions"`
 	// History lists every published version of the documents the events
 	// are about, so the version in effect at any time can be worked out.
-	History      []VersionTimes    `json:"version_history"`
+	History []VersionTimes `json:"version_history"`
+	// Evidence is the filled-in text each decision recorded with a render
+	// was about, as stored when it was recorded: one entry per such event.
+	Evidence     []ExportEvidence  `json:"evidence"`
 	Chain        store.ChainReport `json:"chain"`
 	Verification []string          `json:"verification"`
+}
+
+// ExportEvidence is the stored evidence of one decision recorded with a
+// render: the text the customer was shown, byte for byte, the values it was
+// filled in with, and the event's render key. RenderedHTML, PlaceholderValues
+// and RenderKey are empty once the customer is erased.
+type ExportEvidence struct {
+	EventID           uuid.UUID       `json:"event_id"`
+	VersionID         uuid.UUID       `json:"version_id"`
+	Language          string          `json:"language"`
+	RenderedHTML      string          `json:"rendered_html"`
+	PlaceholderValues json.RawMessage `json:"placeholder_values"`
+	RenderKey         string          `json:"render_key"`
+	ErasedAt          *time.Time      `json:"erased_at"`
 }
 
 // VersionTimes is one published version of a document involved in an export.
@@ -73,6 +93,7 @@ var verificationSteps = []string{
 	"For an imported event, HMAC-SHA256 keyed with customer_salt over the UTF-8 bytes of import_system, one zero byte and import_id equals import_ref (lowercase hex). The import_id is erased with the customer.",
 	"Events of this customer are a subset of the workspace chain. chain.links has one entry per event: prev_event_hash is the hash of the chain event at seq-1 (64 zeros for seq 1) and must equal the event's prev_hash; next_prev_hash is the prev_hash of the chain event at seq+1 and must equal the event's hash (absent only for the chain head). chain.neighbours lists the other chain events next to this customer's events (and the chain head) by seq and hash only: this export does not describe other customers' decisions. The server read those neighbours in full and checked that SHA-256 of each one's canonical text equals its hash and that the links above come from that text. An independent check of the neighbours needs a full-chain verification by the operator (openconsentry verify). Within this export, prev_event_hash equals the hash of the event at seq-1 when that event is this customer's own or listed in chain.neighbours. chain.head_seq and chain.head_hash are the latest event of the whole chain at generation time. chain.scope is \"customer\": the server checked this customer's events, their neighbours and the head, not the whole chain.",
 	"An event recorded with a presentation (how the application presented the decision) has presentation_method (explicit or clickwrap), action_label (the button the customer pressed), surface (where it was) and document_opened (whether the customer opened this event's document). They are in its canonical JSON after the other fields, document_opened always as true or false; events recorded without a presentation have none of them, so their hashes are as they always were. When the application reported scrolling, the canonical JSON also has document_scrolled_to_end (whether the customer reached the end of this event's document in the reader) and scroll_required (whether the screen asked for that), each only when it was reported. presentation_text says the same in plain words and is not part of the evidence. A clickwrap decision is always an acceptance of a contract or a notice, never of consent.",
+	"An event recorded with a filled-in text (a version with placeholders) has rendered_hash and values_hash, and an entry in evidence with the same event_id. Its rendered_html is the text the customer was shown, byte for byte, as the server returned it when it was filled in; it is the stored copy and is never filled in again. With render_key hex-decoded as the HMAC key: HMAC-SHA256 over the 32 bytes of SHA-256 of the UTF-8 bytes of rendered_html equals rendered_hash, and HMAC-SHA256 over the canonical JSON of placeholder_values (object keys sorted at every level, no spaces, no HTML escaping, numbers as they appear in placeholder_values) equals values_hash. The event's sha256 is the hash of the version text before it was filled in, as for any event. Once the customer is erased, rendered_html, placeholder_values and render_key are gone, erased_at is set, and the two hashes cannot be checked.",
 	"Each version shows effective_at (from when the text applied, as the publisher stated it) and published_at (when it was published, by the server clock, which nobody can set). backdated is true when effective_at is more than one minute before published_at: the text of an earlier system, published so that imported decisions point at the text in force when they were made. version_history lists every published version of the documents involved. A decision recorded in OpenConsentry (source api or client, action accepted or declined) names the version in effect at its recorded_at: the highest-numbered version in version_history whose effective_at is at or before recorded_at, allowing one minute for clock differences. A withdrawal names the version that was accepted, which must have taken effect by its recorded_at.",
 }
 
@@ -151,6 +172,10 @@ func (s *Service) exportCustomer(ctx context.Context, q pgx.Tx, sc Scope, custom
 	if err != nil {
 		return Export{}, err
 	}
+	evidence, err := s.exportEvidence(ctx, q, evs, &chain)
+	if err != nil {
+		return Export{}, err
+	}
 	if evs == nil {
 		evs = []store.Event{}
 	}
@@ -160,7 +185,81 @@ func (s *Service) exportCustomer(ctx context.Context, q pgx.Tx, sc Scope, custom
 	return Export{
 		Format: "openconsentry.export.v1", GeneratedAt: s.Store.Now(),
 		Workspace: ExportWorkspace{ID: sc.Workspace.ID, Slug: sc.Workspace.Slug, Name: sc.Workspace.Name},
-		Mode:      c.Mode, Customer: c, CustomerSalt: hex.EncodeToString(c.Salt), Current: cur, Events: evs, Versions: versions, History: history, Chain: chain,
+		Mode:      c.Mode, Customer: c, CustomerSalt: hex.EncodeToString(c.Salt), Current: cur, Events: evs, Versions: versions, History: history,
+		Evidence: evidence, Chain: chain,
 		Verification: verificationSteps,
 	}, nil
+}
+
+// exportEvidence reads the stored evidence of the events recorded with a
+// render, from event_evidence only: the text is never filled in again. It
+// checks each entry the way the verification steps tell a reader to, from
+// the exported fields alone, and reports a mismatch in chain.
+func (s *Service) exportEvidence(ctx context.Context, q pgx.Tx, evs []store.Event, chain *store.ChainReport) ([]ExportEvidence, error) {
+	out := []ExportEvidence{}
+	var ids []uuid.UUID
+	for _, e := range evs {
+		if e.RenderedHash != "" || e.ValuesHash != "" {
+			ids = append(ids, e.ID)
+		}
+	}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	stored, err := s.Store.EvidenceOf(ctx, q, ids)
+	if err != nil {
+		return nil, err
+	}
+	fail := func(seq int64, p string) {
+		if chain.Problem == "" {
+			chain.FirstBad, chain.Problem, chain.OK = seq, p, false
+		}
+	}
+	for _, e := range evs {
+		if e.RenderedHash == "" && e.ValuesHash == "" {
+			continue
+		}
+		ev, ok := stored[e.ID]
+		if !ok {
+			fail(e.Seq, "evidence of the filled-in text is missing")
+			continue
+		}
+		x := ExportEvidence{EventID: ev.EventID, VersionID: ev.VersionID, Language: ev.Language, RenderedHTML: ev.HTML,
+			RenderKey: hex.EncodeToString(ev.RenderKey), ErasedAt: ev.ErasedAt}
+		if ev.Values != nil {
+			x.PlaceholderValues = json.RawMessage(ev.Values)
+		} else {
+			x.PlaceholderValues = json.RawMessage("null")
+		}
+		out = append(out, x)
+		if ev.ErasedAt != nil {
+			continue
+		}
+		if p := exportEvidenceProblem(e, x); p != "" {
+			fail(e.Seq, p)
+		}
+	}
+	return out, nil
+}
+
+// exportEvidenceProblem recomputes an event's rendered_hash and values_hash
+// from an export's evidence entry, as the verification steps describe.
+func exportEvidenceProblem(e store.Event, x ExportEvidence) string {
+	if x.VersionID != e.VersionID || x.Language != e.Language {
+		return "evidence names another version or language"
+	}
+	key, err := hex.DecodeString(x.RenderKey)
+	if err != nil || len(key) == 0 {
+		return "evidence has no render key"
+	}
+	canon, err := placeholder.CanonicalValues(x.PlaceholderValues)
+	if err != nil {
+		return "evidence values are not a JSON object"
+	}
+	text := sha256.Sum256([]byte(x.RenderedHTML))
+	r, v := store.RenderHashes(key, text[:], canon)
+	if r != e.RenderedHash || v != e.ValuesHash {
+		return "evidence does not match its hashes"
+	}
+	return ""
 }

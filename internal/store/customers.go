@@ -272,7 +272,9 @@ type ClientToken struct {
 	WorkspaceID uuid.UUID
 	Mode        Mode
 	CustomerID  uuid.UUID
-	ExpiresAt   time.Time
+	// APIKeyID is the server key that issued the token.
+	APIKeyID  uuid.UUID
+	ExpiresAt time.Time
 }
 
 // CreateClientToken stores a hashed client token.
@@ -286,15 +288,16 @@ func (s *Store) CreateClientToken(ctx context.Context, q Q, hash []byte, c Custo
 // ClientTokenByHash resolves a live token of a non-archived workspace.
 func (s *Store) ClientTokenByHash(ctx context.Context, q Q, hash []byte) (ClientToken, error) {
 	var t ClientToken
-	err := q.QueryRow(ctx, `SELECT t.workspace_id, t.mode, t.customer_id, t.expires_at
+	err := q.QueryRow(ctx, `SELECT t.workspace_id, t.mode, t.customer_id, t.api_key_id, t.expires_at
 		FROM client_tokens t JOIN workspaces w ON w.id = t.workspace_id JOIN api_keys k ON k.id = t.api_key_id
 		WHERE t.token_hash = $1 AND t.expires_at > now() AND w.archived_at IS NULL AND k.revoked_at IS NULL`, hash).
-		Scan(&t.WorkspaceID, &t.Mode, &t.CustomerID, &t.ExpiresAt)
+		Scan(&t.WorkspaceID, &t.Mode, &t.CustomerID, &t.APIKeyID, &t.ExpiresAt)
 	return t, notFound(err, "client token")
 }
 
 // EraseCustomer removes a customer's personal data: their id, profile, salt,
-// the raw values of their events and the source ids of their imported events.
+// the raw values of their events, the source ids of their imported events,
+// their renders, and the text, values and key of their decisions' evidence.
 // Decisions and the chain remain, unlinkable.
 //
 // Each imported source id leaves a tombstone (see ImportTombstone), so that
@@ -316,6 +319,19 @@ func (s *Store) EraseCustomer(ctx context.Context, q Q, workspaceID, customerID 
 	}
 	if _, err := q.Exec(ctx, `UPDATE event_personal SET external_id = NULL, ip = NULL, user_agent = NULL, network_key = NULL, metadata = NULL,
 		erased_at = now(), network_erased_at = coalesce(network_erased_at, now()) WHERE customer_id = $1`, customerID); err != nil {
+		return err
+	}
+	// The text and values of the customer's filled-in decisions, and their
+	// render keys: without the key, rendered_hash and values_hash in the
+	// chain cannot be tested against guessed values. (A legal retention lock
+	// that keeps them for a set time is not part of this version.)
+	if _, err := q.Exec(ctx, `UPDATE event_evidence v SET render_key = NULL, rendered_html = NULL, placeholder_values = NULL,
+		erased_at = now() FROM consent_events e WHERE e.id = v.event_id AND e.customer_id = $1 AND v.erased_at IS NULL`, customerID); err != nil {
+		return err
+	}
+	// Renders made for the customer, and those their decisions used.
+	if _, err := q.Exec(ctx, `DELETE FROM document_renders WHERE customer_id = $1
+		OR used_by_event_id IN (SELECT id FROM consent_events WHERE customer_id = $1)`, customerID); err != nil {
 		return err
 	}
 	// Source ids of imported decisions may be personal too; the chain keeps

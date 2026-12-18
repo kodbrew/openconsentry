@@ -443,3 +443,31 @@ func TestRenderOutputLimit(t *testing.T) {
 		t.Errorf("over the limit: %v", err)
 	}
 }
+
+// Render returns the checked values in canonical JSON: keys sorted, money
+// re-encoded, absent optional values left out, nothing HTML-escaped. The
+// same values in another layout (as PostgreSQL returns jsonb) give the same
+// bytes.
+func TestRenderValuesCanonical(t *testing.T) {
+	d := decl(t, sample)
+	vals := strings.TrimSuffix(goldenValues, "}") + `,"note":"a <b> & \"c\"","plan":null}`
+	r, err := Render([]byte(goldenBody), d, []byte(vals), "tr")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"count":1490,"note":"a <b> & \"c\"","period":"month_3","price":{"currency":"TRY","minor":149000},` +
+		`"product":"Pro & \"Plus\"","start":"2026-12-10","start_iso":"2026-12-10"}`
+	if string(r.Values) != want {
+		t.Fatalf("values:\n got %s\nwant %s", r.Values, want)
+	}
+	again, err := CanonicalValues([]byte(`{"start": "2026-12-10", "price": {"minor": 149000, "currency": "TRY"}, "note": "a <b> & \"c\"",
+		"count": 1490, "period": "month_3", "product": "Pro & \"Plus\"", "start_iso": "2026-12-10"}`))
+	if err != nil || string(again) != want {
+		t.Fatalf("re-encoded: %s %v", again, err)
+	}
+	for _, bad := range []string{`[]`, `null`, `"x"`, `{`} {
+		if _, err := CanonicalValues([]byte(bad)); err == nil {
+			t.Errorf("%s: accepted", bad)
+		}
+	}
+}

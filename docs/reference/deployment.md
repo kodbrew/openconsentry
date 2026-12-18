@@ -65,6 +65,7 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO oc_app;
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO oc_app;
 REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON schema_migrations FROM oc_app;
 REVOKE UPDATE, DELETE, TRUNCATE ON consent_events, audit_log, consent_requests, import_tombstones FROM oc_app;
+REVOKE DELETE, TRUNCATE ON event_evidence FROM oc_app;
 ```
 
 Run the server with `oc_app` and leave `OC_AUTO_MIGRATE` off. The server checks at startup that no migration is pending and refuses to start otherwise.

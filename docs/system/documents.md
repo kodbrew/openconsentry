@@ -59,7 +59,7 @@ Scripts, styles, images, iframes, event handlers and anything else are removed. 
 ## Placeholders
 
 ::: v-pre
-A version's text can contain placeholders such as `{{price}}`, for a text whose details change per transaction: a sales contract with the product, the price and the billing period. The server alone fills them in. Placeholders are new: the server checks and stores them, and recording a decision about a version with placeholders is refused (`400 render_required`) until server rendering arrives in a later release.
+A version's text can contain placeholders such as `{{price}}`, for a text whose details change per transaction: a sales contract with the product, the price and the billing period. The server alone fills them in: an application sends the values, the server returns the filled-in text with a `render_id` and stores it, the application shows that text byte for byte, and the decision is recorded with the `render_id`. The decision's evidence is a copy of the stored render; the text is never filled in a second time. See [Rendering placeholders](../reference/api.md#rendering-placeholders) and [Evidence](./evidence.md#filled-in-texts).
 
 ### The declaration
 
@@ -96,7 +96,7 @@ Answers fill in the defaults, so the stored declaration says everything the form
 
 ### Values and how they are written
 
-Values are sent when a text is rendered on the server (the render request comes in a later release). They do not depend on the language; how they are written does.
+Values are sent when a text is rendered on the server (`POST /v1/documents/{key}/render`). They do not depend on the language; how they are written does.
 
 | Type | Value sent | Turkish | English |
 |---|---|---|---|
@@ -146,7 +146,15 @@ Machine translation keeps placeholders: each one is sent as a marker the provide
 ### In the API
 
 `GET /v1/documents/{key}`, `GET /v1/client/documents/{key}` and the documents of a gate check carry `placeholders` for a version that has them. `body_html` is then the template with its `{{name}}` placeholders, not a text to show to a customer. The fingerprint is that of the template.
+
+To show such a version, render it (`POST /v1/documents/{key}/render`, or `POST /v1/client/documents/{key}/render` with a client token) and show the `html` of the answer. Record the decision with `render_id`; without it the answer is `400 render_required`. Imported decisions cannot be about a version with placeholders.
 :::
+
+### Where the values come from
+
+A document's `values_from_server_only` setting decides whether a client token may render it. When it is on, the values come only from a render your server makes with a server key for the customer (`customer` in the render request); a client token's render request is refused with `403 values_server_only`, and so is a decision with a render that was made otherwise. The decision itself may still be recorded through the client route: the server fixed the values, so the reader cannot change them.
+
+It is on by default for the `contract` category and off for the others, and follows the category until it is set. Changing it needs the publisher role or the `documents:publish` scope, and is written to the audit log (`document.values_source_changed`). Saving the value already in effect changes nothing.
 
 ## The fingerprint
 

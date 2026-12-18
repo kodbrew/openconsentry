@@ -216,6 +216,13 @@ func serve() error {
 					log.Info("network data erased by retention", "event", "job.finished", "job", "retention",
 						"count", n, "duration_ms", time.Since(start).Milliseconds())
 				}
+				start = time.Now()
+				if p, err := st.PurgeRenders(ctx, pool); err != nil && ctx.Err() == nil {
+					log.Warn("purge of old renders failed", "event", "job.render_purge_failed", "job", "render_purge", obs.Err(err))
+				} else if p.Cleared+p.Deleted+p.Erased > 0 {
+					log.Info("old renders cleared and deleted", "event", "job.finished", "job", "render_purge",
+						"count", p.Cleared+p.Deleted+p.Erased, "duration_ms", time.Since(start).Milliseconds())
+				}
 				// Anchor: chain heads in the log stream let a later audit detect a
 				// chain rewritten by someone with database write access.
 				if heads, err := st.ChainHeads(ctx, pool); err != nil && ctx.Err() == nil {
