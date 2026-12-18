@@ -259,8 +259,45 @@ void main() {
       for (final b in server.recorded) b['idempotency_key'],
     ];
 
+    test('the same request is sent again with the same key', () async {
+      final c = await failedSave();
+      await c.submit();
+      expect(c.state, isA<GateAllowed>());
+      expect(keys().toSet(), hasLength(1));
+    });
+
+    test(
+      'a changed request after a lost save opens when the save landed',
+      () async {
+        final allows = <(GateResult, Receipt?)>[];
+        server.checks.add(
+          gate('consent_required', pending: [terms], optional: [news]),
+        );
+        server.records
+          ..add(http.Response('', 503))
+          ..add(http.Response('', 503));
+        final c = make(allows: allows);
+        await c.check();
+        readAndAccept(c, byKey(c, 'terms'));
+        await c.submit();
+        final optional = byKey(c, 'news');
+        c
+          ..open(optional)
+          ..didOpen(optional)
+          ..close();
+        server.checks.add(gate('allow'));
+        await c.submit();
+        expect(c.state, isA<GateAllowed>());
+        expect(server.recorded, hasLength(2), reason: 'nothing recorded twice');
+        expect(allows.single.$2, isNull);
+      },
+    );
+
     test('opening another document takes a new key', () async {
       final c = await failedSave();
+      server.checks.add(
+        gate('consent_required', pending: [terms], optional: [news]),
+      );
       final optional = byKey(c, 'news');
       c
         ..open(optional)
@@ -273,6 +310,9 @@ void main() {
 
     test('new metadata takes a new key', () async {
       final c = await failedSave();
+      server.checks.add(
+        gate('consent_required', pending: [terms], optional: [news]),
+      );
       c.metadata = {'screen': 'checkout'};
       await c.submit();
       expect(keys()[2], isNot(keys()[0]));

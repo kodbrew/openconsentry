@@ -65,12 +65,14 @@ class ConsentGateController extends ChangeNotifier {
   int _generation = 0;
   bool _disposed = false;
 
-  /// The idempotency key of a recording that failed, with the request it was
-  /// sent with. Continue sends the same key while the whole request
-  /// (decisions, presentation, metadata, language and gate) stays the same,
-  /// so a recording the server did make is not made twice; any change takes
-  /// a new key, as the server refuses one key with two bodies. A new check
-  /// starts with a new key.
+  /// The idempotency key of a recording that failed without a refusal, with
+  /// the request it was sent with. Continue sends the same key while the
+  /// whole request (decisions, presentation, metadata, language and gate)
+  /// stays the same, so a recording the server did make is not made twice.
+  /// A changed request cannot use that key (the server refuses one key with
+  /// two bodies): Continue first checks the gate, and an allowed gate means
+  /// the first save was recorded; otherwise it sends with a new key. A new
+  /// check starts with a new key.
   ({String body, String key})? _retryKey;
 
   GateState get state => _state;
@@ -293,11 +295,6 @@ class ConsentGateController extends ChangeNotifier {
       'metadata': metadata,
       'presentation': presentation.toJson(),
     });
-    final retry = _retryKey;
-    final idempotencyKey = retry != null && retry.body == body
-        ? retry.key
-        : newIdempotencyKey();
-    _retryKey = (body: body, key: idempotencyKey);
     // The gate or client may change while the answer is on its way; an
     // answer for the old one must not open the new one.
     final mine = _generation;
@@ -308,6 +305,23 @@ class ConsentGateController extends ChangeNotifier {
         !identical(client, this.client) ||
         gate != this.gate;
     try {
+      final retry = _retryKey;
+      if (retry != null && retry.body != body) {
+        // The last save got no answer and may have been recorded, but its key
+        // cannot carry a changed request: ask the gate first.
+        final res = await client.checkGate(gate, language: this.language);
+        if (stale()) return;
+        if (isAllowed(res) && (!offerOptional || res.optionalPending.isEmpty)) {
+          _retryKey = null; // it was recorded
+          _setState(const GateAllowed());
+          onAllow?.call(res, null);
+          return;
+        }
+      }
+      final idempotencyKey = retry != null && retry.body == body
+          ? retry.key
+          : newIdempotencyKey();
+      _retryKey = (body: body, key: idempotencyKey);
       final receipt = await client.record(
         gate: gate,
         language: language,
