@@ -100,31 +100,18 @@ extension View {
     ///   - reader: The reader whose ``ConsentDocumentReader/openDocument(_:version:language:)`` you call.
     ///   - labels: ``ConsentLabels/en`` (default), ``ConsentLabels/tr``, or your own.
     public func documentReaderSheet(_ reader: ConsentDocumentReader, labels: ConsentLabels = .en) -> some View {
-        modifier(DocumentReaderSheet(reader: reader, labels: labels, accentColor: nil))
-    }
-
-    /// The same, with `accentColor`: use ``SwiftUI/View/openConsentryTheme(_:)`` instead.
-    @available(*, deprecated, message: "Use .openConsentryTheme(OpenConsentryTheme(accent:)) instead.")
-    public func documentReaderSheet(_ reader: ConsentDocumentReader, labels: ConsentLabels = .en,
-                                    accentColor: Color?) -> some View {
-        modifier(DocumentReaderSheet(reader: reader, labels: labels, accentColor: accentColor))
+        modifier(DocumentReaderSheet(reader: reader, labels: labels))
     }
 }
 
 private struct DocumentReaderSheet: ViewModifier {
     @ObservedObject var reader: ConsentDocumentReader
     let labels: ConsentLabels
-    let accentColor: Color?
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.openConsentryTheme) private var codeTheme
 
     private var theme: ResolvedTheme {
-        var code = codeTheme
-        if let accentColor {
-            code.light.accent = accentColor
-            code.dark.accent = accentColor
-        }
-        return ResolvedTheme.resolve(code: code, server: reader.document?.theme, dark: colorScheme == .dark)
+        ResolvedTheme.resolve(code: codeTheme, server: reader.document?.theme, dark: colorScheme == .dark)
     }
 
     func body(content: Content) -> some View {

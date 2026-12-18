@@ -18,7 +18,6 @@ public struct ConsentGate<Content: View, Loading: View>: View {
     private let offerOptional: Bool
     private let requireScrollToEnd: Bool?
     private let metadata: [String: JSONValue]?
-    private let accentColor: Color?
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.openConsentryTheme) private var codeTheme
     private let onAllow: ((GateResult, Receipt?) -> Void)?
@@ -55,33 +54,12 @@ public struct ConsentGate<Content: View, Loading: View>: View {
         @ViewBuilder content: () -> Content
     ) {
         self.init(client: client, gate: gate, language: language, labels: labels, offerOptional: offerOptional,
-                  requireScrollToEnd: requireScrollToEnd, metadata: metadata, accent: nil, onAllow: onAllow,
-                  onError: onError, loading: loading(), content: content())
-    }
-
-    /// The same, with `accentColor`: use ``SwiftUI/View/openConsentryTheme(_:)`` instead.
-    @available(*, deprecated, message: "Use .openConsentryTheme(OpenConsentryTheme(accent:)) instead.")
-    public init(
-        client: ConsentClient,
-        gate: String,
-        language: String? = nil,
-        labels: ConsentLabels = .en,
-        offerOptional: Bool = false,
-        requireScrollToEnd: Bool? = nil,
-        metadata: [String: JSONValue]? = nil,
-        accentColor: Color?,
-        onAllow: ((GateResult, Receipt?) -> Void)? = nil,
-        onError: ((Error) -> Void)? = nil,
-        @ViewBuilder loading: () -> Loading,
-        @ViewBuilder content: () -> Content
-    ) {
-        self.init(client: client, gate: gate, language: language, labels: labels, offerOptional: offerOptional,
-                  requireScrollToEnd: requireScrollToEnd, metadata: metadata, accent: accentColor, onAllow: onAllow,
+                  requireScrollToEnd: requireScrollToEnd, metadata: metadata, onAllow: onAllow,
                   onError: onError, loading: loading(), content: content())
     }
 
     init(client: ConsentClient, gate: String, language: String?, labels: ConsentLabels, offerOptional: Bool,
-         requireScrollToEnd: Bool?, metadata: [String: JSONValue]?, accent: Color?,
+         requireScrollToEnd: Bool?, metadata: [String: JSONValue]?,
          onAllow: ((GateResult, Receipt?) -> Void)?, onError: ((Error) -> Void)?, loading: Loading, content: Content) {
         self.client = client
         self.gate = gate
@@ -90,7 +68,6 @@ public struct ConsentGate<Content: View, Loading: View>: View {
         self.offerOptional = offerOptional
         self.requireScrollToEnd = requireScrollToEnd
         self.metadata = metadata
-        self.accentColor = accent
         self.onAllow = onAllow
         self.onError = onError
         self.loading = loading
@@ -125,14 +102,9 @@ public struct ConsentGate<Content: View, Loading: View>: View {
         .onChange(of: requireScrollToEnd) { model.requireScrollToEnd = $0 }
     }
 
-    /// Code (with the deprecated accentColor on top) > the workspace's appearance > the defaults.
+    /// Code > the workspace's appearance > the defaults.
     private var theme: ResolvedTheme {
-        var code = codeTheme
-        if let accentColor {
-            code.light.accent = accentColor
-            code.dark.accent = accentColor
-        }
-        return ResolvedTheme.resolve(code: code, server: model.serverTheme, dark: colorScheme == .dark)
+        ResolvedTheme.resolve(code: codeTheme, server: model.serverTheme, dark: colorScheme == .dark)
     }
 
     /// Hands the latest parameters to the model before it acts.
@@ -167,41 +139,13 @@ extension ConsentGate where Loading == ConsentGateDefaults.LoadingView {
         @ViewBuilder content: () -> Content
     ) {
         self.init(client: client, gate: gate, language: language, labels: labels, offerOptional: offerOptional,
-                  requireScrollToEnd: requireScrollToEnd, metadata: metadata, accent: nil, onAllow: onAllow,
-                  onError: onError, loading: ConsentGateDefaults.LoadingView(labels: labels), content: content())
-    }
-
-    /// The same, with `accentColor`: use ``SwiftUI/View/openConsentryTheme(_:)`` instead.
-    @available(*, deprecated, message: "Use .openConsentryTheme(OpenConsentryTheme(accent:)) instead.")
-    public init(
-        client: ConsentClient,
-        gate: String,
-        language: String? = nil,
-        labels: ConsentLabels = .en,
-        offerOptional: Bool = false,
-        requireScrollToEnd: Bool? = nil,
-        metadata: [String: JSONValue]? = nil,
-        accentColor: Color?,
-        onAllow: ((GateResult, Receipt?) -> Void)? = nil,
-        onError: ((Error) -> Void)? = nil,
-        @ViewBuilder content: () -> Content
-    ) {
-        self.init(client: client, gate: gate, language: language, labels: labels, offerOptional: offerOptional,
-                  requireScrollToEnd: requireScrollToEnd, metadata: metadata, accent: accentColor, onAllow: onAllow,
+                  requireScrollToEnd: requireScrollToEnd, metadata: metadata, onAllow: onAllow,
                   onError: onError, loading: ConsentGateDefaults.LoadingView(labels: labels), content: content())
     }
 }
 
 /// Defaults of ``ConsentGate``.
 public enum ConsentGateDefaults {
-    /// #0E7A6D (Seal), the default accent in light mode.
-    @available(*, deprecated, message: "The accent is part of OpenConsentryTheme now.")
-    public static let accentColor = Color(.sRGB, red: 0x0E / 255, green: 0x7A / 255, blue: 0x6D / 255, opacity: 1)
-
-    /// #3FB9A7 (Seal Light), the default accent in dark mode.
-    @available(*, deprecated, message: "The accent is part of OpenConsentryTheme now.")
-    public static let accentColorDark = Color(.sRGB, red: 0x3F / 255, green: 0xB9 / 255, blue: 0xA7 / 255, opacity: 1)
-
     /// The default loading view: the gate's title and intro, two skeleton cards (after 150 ms) and a
     /// spinner with "Loading documents…".
     public struct LoadingView: View {

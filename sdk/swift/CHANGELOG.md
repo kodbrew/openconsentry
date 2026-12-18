@@ -2,6 +2,14 @@
 
 The Swift package is published from `https://github.com/kodbrew/openconsentry-swift`, a copy of this directory; its tags are plain versions (`0.1.0`).
 
+## Unreleased
+
+Breaking:
+- The deprecated `accentColor:` parameters of `ConsentGate` and `documentReaderSheet`, and `ConsentGateDefaults.accentColor` and `accentColorDark`, are gone. Set the accent with `.openConsentryTheme(OpenConsentryTheme(accent:))`.
+
+Fixed:
+- After a failed save, Continue sends the same idempotency key only while the whole request (decisions, presentation, metadata, language and gate) stays the same. Opening a document in between used to send the old key with a new presentation, which the server refuses (409 `idempotency_mismatch`). A new gate check starts with a new key.
+
 ## 0.1.0
 
 First release. iOS 15+ or macOS 12+, Swift 5.9+, no dependencies.
@@ -14,5 +22,5 @@ First release. iOS 15+ or macOS 12+, Swift 5.9+, no dependencies.
 `OpenConsentryUI` (SwiftUI):
 - `ConsentGate`: document cards with Read, a reader in a web view (full screen on phones, a modal on iPad), a lock until a document was opened, optional documents with a badge, a progress line, a save-error banner whose Continue retries with the same idempotency key, error states with Try again. English and Turkish labels.
 - `requireScrollToEnd`, over the gate's setting; with VoiceOver, reaching the last element counts. The gate records an explicit `presentation` with the opened and scrolled documents.
-- `.openConsentryTheme(_:)`: eight colours per mode, corner radius and font; unset values come from the workspace's appearance, then from the defaults. Debug builds log failed contrast checks and missing fonts. `accentColor:` is deprecated.
+- `.openConsentryTheme(_:)`: eight colours per mode, corner radius and font; unset values come from the workspace's appearance, then from the defaults. Debug builds log failed contrast checks and missing fonts.
 - Opening a single document, read-only, for clickwrap screens.

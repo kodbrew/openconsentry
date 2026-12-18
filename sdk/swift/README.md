@@ -116,7 +116,7 @@ struct SignupScreen: View {
 - **Reading to the end, when asked.** With the gate's panel setting, or `requireScrollToEnd: true`, a box unlocks only once the reader reached the end ("Scroll to the end to accept"). With VoiceOver, reaching the last element counts.
 - **Optional documents never block.** They carry an **Optional** badge and are unticked boxes; an unticked one is recorded as declined.
 - **Continue needs every required box.** The footer says "1 of 2 required accepted"; Continue is grey with an outline until all required boxes are ticked, and then saves the decisions with the documents opened and read to the end.
-- **A failed save keeps the answers.** A banner says so and Continue tries again with the same idempotency key.
+- **A failed save keeps the answers.** A banner says so and Continue tries again with the same idempotency key, as long as the request is the same; once anything in it changes (another document opened, say), it takes a new key.
 - **Links open outside the app.** Links in a text open in the system browser.
 - **Errors keep the gate closed.** They show a message with **Try again**, and the content stays hidden.
 - **New versions are caught.** If a newer version took effect meanwhile, the gate shows it instead of passing.
@@ -161,7 +161,6 @@ ConsentGate(client: client, gate: "signup") { SignupForm() }
 - Per mode (`light`, `dark`): `accent`, `accentForeground`, `background`, `surface`, `text`, `secondaryText`, `border`, `error`. Shared: `cornerRadius` (0 to 24, default 8) and `fontFamily` (a font the app bundles; nil is the system font). `OpenConsentryTheme(accent:)` sets one accent for both modes.
 - Each value you leave unset falls through to the workspace's appearance from the panel, then to the defaults (Seal `#0E7A6D` light, `#3FB9A7` dark, system font). `accent` and `accentForeground` are a pair: set `accent` alone in code and the panel's `accent_foreground` is ignored; the label on your accent is computed (white or dark).
 - Your colours are used as given; derived shades (pressed, links, focus ring, dividers) adapt to stay readable. Debug builds log one warning per failed contrast check and for a font the app lacks; release builds are silent. `theme.validate(.light)` returns the failed checks for your own tests.
-- `accentColor:` is a deprecated alias of the theme's accent.
 
 The full guide: [Theming the consent UI](https://kodbrew.github.io/openconsentry/integrate/theming).
 
