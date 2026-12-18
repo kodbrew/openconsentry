@@ -430,10 +430,31 @@ export function colorValues(r: ResolvedTheme): Record<(typeof colorVars)[number]
   }
 }
 
-/** The CSS font stack for a family name: the name, then the system font. */
+/** The longest font family name the SDKs use; the server allows 100 characters. */
+const MAX_FONT_NAME = 100
+
+/**
+ * A font family name as a quoted CSS string, or null for no name or one
+ * longer than 100 characters. Every character outside letters, digits,
+ * space and `_ . , ' -` becomes a CSS hex escape (`\HH `), so the result
+ * cannot end the string, the declaration, or a `<style>` element. For CSS
+ * only: it is not safe in HTML outside a stylesheet.
+ */
+export function cssFontName(family: string | null | undefined): string | null {
+  if (!family || [...family].length > MAX_FONT_NAME) return null
+  let out = ''
+  for (const ch of family) out += /^[\p{L}\p{N} _.,'-]$/u.test(ch) ? ch : `\\${ch.codePointAt(0)!.toString(16)} `
+  return `"${out}"`
+}
+
+/**
+ * The CSS font stack for a family name: the name (see `cssFontName`), then
+ * the system font. A name longer than 100 characters falls back to the
+ * system font. For CSS only.
+ */
 export function fontStack(family: string | null): string {
-  if (!family) return SYSTEM_FONT
-  return `"${family.replace(/["\\]/g, '\\$&')}",${SYSTEM_FONT}`
+  const name = cssFontName(family)
+  return name ? `${name},${SYSTEM_FONT}` : SYSTEM_FONT
 }
 
 /**
@@ -441,6 +462,9 @@ export function fontStack(family: string | null): string {
  * modes (`--oc-l-…`, `--oc-d-…`; the stylesheet picks one by
  * `prefers-color-scheme` or `data-oc-scheme`), the radii and the font.
  * `theme` is merged already (see `mergeThemes`).
+ *
+ * The values are for CSS only: set them as custom properties or inside a
+ * stylesheet, never in HTML attributes or text without escaping.
  */
 export function themeVariables(theme: ConsentTheme): Record<string, string> {
   const light = resolveTheme('light', theme)
@@ -455,5 +479,9 @@ export function themeVariables(theme: ConsentTheme): Record<string, string> {
   return out
 }
 
-/** The stylesheet of `ConsentGate` and `DocumentReader`; it reads the variables of `themeVariables`. */
+/**
+ * The stylesheet of `ConsentGate` and `DocumentReader`; it reads the
+ * variables of `themeVariables`. For a `<style>` element or a
+ * constructable stylesheet only.
+ */
 export const consentStylesheet: string = css

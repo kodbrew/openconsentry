@@ -30,6 +30,7 @@
 - `onAllow` and `onError` are the ones of the latest render, not of the render the check started in.
 - `client.markDocumentOpened` is called as the required method it is.
 - `DocumentReader` settles the document it replaces outside React's state updaters.
+- The font family name is escaped for CSS: every character outside letters, digits, space and `_ . , ' -` becomes a hex escape, so a name cannot end the CSS string or a `<style>` element. A name over 100 characters falls back to the system font. `cssFontName` in `@openconsentry/react/theme` does this; `fontStack` and `themeVariables` use it.
 
 ### Changed
 

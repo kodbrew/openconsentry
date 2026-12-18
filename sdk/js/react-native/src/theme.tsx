@@ -5,6 +5,7 @@ import { createContext, useContext, useEffect, useMemo, type ReactNode } from 'r
 import { StyleSheet, useColorScheme } from 'react-native'
 import {
   contrastWarning,
+  cssFontName,
   fromServerTheme,
   invalidThemeValues,
   mergeThemes,
@@ -215,7 +216,8 @@ function hexA(hex: string, a: number): string {
 export function readerCss(r: ResolvedTheme): string {
   const t = r.tokens
   const d = r.derived
-  const family = r.fontFamily ? `"${r.fontFamily.replace(/["\\<>]/g, '')}",` : ''
+  const name = cssFontName(r.fontFamily)
+  const family = name ? `${name},` : ''
   return `:root{--oc-text:${t.text};--oc-surface:${t.surface};--oc-accent-text:${d.accentText};--oc-divider:${d.divider};--oc-subtle:${d.subtleFill};--oc-font:${family}-apple-system,system-ui,Roboto,sans-serif;color-scheme:${r.mode}}
 body{font:16px/26px var(--oc-font);color:var(--oc-text);background:var(--oc-surface);margin:0;padding:20px 20px 32px;-webkit-text-size-adjust:100%;overflow-wrap:break-word}
 main{max-width:68ch}h1,h2,h3{font-size:19px;line-height:26px;font-weight:600;margin:24px 0 6px}main>:first-child{margin-top:0}

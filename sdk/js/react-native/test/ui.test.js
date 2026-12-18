@@ -144,6 +144,16 @@ test('cards: Read, lock and hint, Optional badge, progress line, disabled Contin
   assert.ok(style.minHeight >= 48)
 })
 
+test("the reader page escapes the font family: it cannot leave the CSS string or the <style> element", async () => {
+  const family = 'Evil"</style><script>alert(1)</script>\n'
+  const r = await gate({ client: fakeClient({ check: async () => result({ pending: [terms] }) }), theme: { fontFamily: family } })
+  await open(r, 'Terms of Use')
+  const html = r.root.findByType('WebView').props.source.html
+  assert.ok(!html.includes('</style><script>alert'), 'no element closed by the name')
+  assert.match(html, /--oc-font:"Evil\\22 \\3c \\2f style\\3e /)
+  assert.equal(html.split('</style>').length, 2, 'one style element, closed once')
+})
+
 test('reading and accepting in the reader ticks the box; Continue records and opens the gate', async () => {
   const allows = []
   const client = fakeClient({ check: async () => result({ pending: [terms, privacy] }) })
