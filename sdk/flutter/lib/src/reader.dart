@@ -94,12 +94,13 @@ final _defaultTheme = resolveTheme(null, null, Brightness.light, warn: false);
 
 /// Builds the view that shows [html], calls [onEnd] once the text was
 /// scrolled to the end and [onProgress] with the reading progress (0 to 1).
-typedef ReaderViewBuilder = Widget Function(
-  BuildContext context,
-  String html,
-  VoidCallback onEnd,
-  ValueChanged<double> onProgress,
-);
+typedef ReaderViewBuilder =
+    Widget Function(
+      BuildContext context,
+      String html,
+      VoidCallback onEnd,
+      ValueChanged<double> onProgress,
+    );
 
 /// The reader's text view in a web view.
 Widget webReaderView(

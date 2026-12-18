@@ -162,15 +162,17 @@ void main() {
   });
 
   test('record omits unset fields and keeps a given key', () async {
-    final r = await fixed((_, _) => ok(receipt()))
-        .record(decisions: const [], idempotencyKey: 'my-key');
+    final r = await fixed(
+      (_, _) => ok(receipt()),
+    ).record(decisions: const [], idempotencyKey: 'my-key');
     expect(rec.json(0), {'decisions': <Object>[], 'idempotency_key': 'my-key'});
     expect(r.gate, isNull);
   });
 
   test('withdraw', () async {
-    await fixed((_, _) => ok(receipt(), 201))
-        .withdraw(document: 'news', metadata: {'from': 'settings'});
+    await fixed(
+      (_, _) => ok(receipt(), 201),
+    ).withdraw(document: 'news', metadata: {'from': 'settings'});
     expect(rec.requests.single.url.path, '/v1/client/consents/withdraw');
     final body = rec.json(0);
     expect(body.keys.toSet(), {'document', 'idempotency_key', 'metadata'});

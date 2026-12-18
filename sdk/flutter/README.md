@@ -7,7 +7,7 @@ The package has three parts:
 - **`ConsentGate`**: the widget.
 - **`openDocument`**: shows one document in the same reader, for example from links next to a purchase button.
 
-Requires Flutter 3.47+ (Dart 3.13+). Runs on Android and iOS; the reader uses [`webview_flutter`](https://pub.dev/packages/webview_flutter), and links open with [`url_launcher`](https://pub.dev/packages/url_launcher).
+Requires Flutter 3.32+ (Dart 3.8+). Runs on Android and iOS; the reader uses [`webview_flutter`](https://pub.dev/packages/webview_flutter), and links open with [`url_launcher`](https://pub.dev/packages/url_launcher).
 
 ## Install
 
