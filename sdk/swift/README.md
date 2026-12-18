@@ -122,7 +122,7 @@ struct SignupScreen: View {
 - **Reading to the end, when asked.** With the gate's panel setting, or `requireScrollToEnd: true`, a box unlocks only once the reader reached the end ("Scroll to the end to accept"). With VoiceOver, reaching the last element counts.
 - **Optional documents never block.** They carry an **Optional** badge and are unticked boxes; an unticked one is recorded as declined.
 - **Continue needs every required box.** The footer says "1 of 2 required accepted"; Continue is grey with an outline until all required boxes are ticked, and then saves the decisions with the documents opened and read to the end.
-- **A failed save keeps the answers.** A banner says so and Continue tries again with the same idempotency key, as long as the request is the same; once anything in it changes (another document opened, say), it takes a new key.
+- **A failed save keeps the answers.** A banner says so and Continue tries again with the same idempotency key, as long as the request is the same; once anything in it changes, it takes a new key. When the save got no answer and only the presentation or metadata changed (another document opened, say), Continue first checks the gate: if the save did land, it is not recorded again. Changed decisions are always recorded.
 - **Links open outside the app.** A tapped link in a text opens with the app's `openURL` (the system browser by default). The text runs no scripts of its own and loads nothing but its images; the web view keeps no data.
 - **A document without text** says so, and its box can be ticked once it was opened.
 - **Errors keep the gate closed.** They show a message with **Try again**, and the content stays hidden.
