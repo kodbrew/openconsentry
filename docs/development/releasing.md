@@ -212,14 +212,16 @@ To release (admin, from a machine with Xcode):
    git clone https://github.com/kodbrew/openconsentry-swift.git "$T/swift"
    ```
 
-3. Replace the package files in the copy with the ones from the release commit. Only these come from `sdk/swift`; the Swift repository's own files (such as `CONTRIBUTING.md`, `SECURITY.md` and the CLA files) stay:
+3. Replace the package files in the copy with the ones from the release commit. Only these come from `sdk/swift`; the Swift repository's own files (`CONTRIBUTING.md`, `SECURITY.md` and `.github/workflows/ci.yml`) stay. The shared theme vectors go next to the test that reads them, because the copy has no `sdk/` folder:
 
    ```sh
    cd "$T/swift"
    git rm -r -q --ignore-unmatch Sources Tests
    cp -R "$T/main/sdk/swift/Sources" "$T/main/sdk/swift/Tests" .
    cp "$T/main/sdk/swift/Package.swift" "$T/main/sdk/swift/README.md" "$T/main/sdk/swift/CHANGELOG.md" "$T/main/sdk/swift/LICENSE" .
-   for p in Package.swift README.md CHANGELOG.md LICENSE Sources Tests; do diff -r "$T/main/sdk/swift/$p" "$p"; done
+   cp "$T/main/sdk/theme-vectors.json" Tests/OpenConsentryTests/
+   for p in Package.swift README.md CHANGELOG.md LICENSE Sources; do diff -r "$T/main/sdk/swift/$p" "$p"; done
+   diff -r -x theme-vectors.json "$T/main/sdk/swift/Tests" Tests
    ```
 
 4. Build and test the copy, as CI does for `sdk/swift` (a build for the simulator, no simulator is started):
@@ -229,7 +231,7 @@ To release (admin, from a machine with Xcode):
    xcodebuild -scheme OpenConsentry-Package -destination 'generic/platform=iOS Simulator' build
    ```
 
-5. Commit with a signature, naming the source commit, tag and push:
+5. Commit with a signature, naming the source commit, tag and push. (Without a local signing key, create the commit through GitHub's GraphQL `createCommitOnBranch`, which GitHub signs, and the tag through the REST API.)
 
    ```sh
    git add -A
