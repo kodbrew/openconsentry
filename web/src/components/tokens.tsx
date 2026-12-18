@@ -1,22 +1,31 @@
 import { useReducer, useRef, useState, type FormEvent } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
-import { Plus, SquareTerminal, TriangleAlert } from 'lucide-react'
+import { ArrowRight, Plus, RefreshCw, SquareTerminal, TriangleAlert } from 'lucide-react'
 import { get, post } from '@/lib/api'
 import type { Role, User } from '@/lib/types'
 import {
   allowedScopes,
   createStep,
   expiresAt,
+  maxOverlap,
+  overlapChoices,
+  overlapEnd,
+  overlapValue,
   presetOf,
   presetScopes,
   presetsFor,
   revokeToken,
+  rotatedName,
+  rotateToken,
   sortScopes,
   tokensPath,
   tokenStatus,
   type ExpiryChoice,
   type MgmtToken,
+  type OverlapChoice,
+  type OverlapUnit,
+  type Rotated,
   type Scope,
   type TokenKind,
 } from '@/lib/tokens'
@@ -30,7 +39,7 @@ import { Field, Input } from '@/components/ui/field'
 import { Badge, Empty, ErrorNote, Mono, Panel, PanelHeader, Segmented } from '@/components/ui/misc'
 import { cn } from '@/lib/utils'
 
-const statusTone = { active: 'seal', expired: 'amber', revoked: 'neutral' } as const
+const statusTone = { active: 'seal', rotating: 'amber', expired: 'amber', revoked: 'neutral' } as const
 
 /** Scopes that reach customer data or other workspaces; shown in amber. */
 const sensitive = (s: Scope) => s === 'keys:write' || s === 'workspaces:write'
@@ -50,7 +59,7 @@ export function ScopeBadges({ scopes, className }: { scopes: Scope[]; className?
 
 /**
  * The management tokens of a workspace, or the instance tokens: the list,
- * creating one (its secret shown once) and revoking.
+ * creating one (its secret shown once), rotating and revoking.
  */
 export function TokensPanel({ kind, slug, role }: { kind: TokenKind; slug?: string; role?: Role }) {
   const { t } = useI18n()
@@ -59,6 +68,7 @@ export function TokensPanel({ kind, slug, role }: { kind: TokenKind; slug?: stri
   const queryKey = kind === 'instance' ? ['instance-tokens'] : ['tokens', slug]
   const [creating, setCreating] = useState(false)
   const [revoking, setRevoking] = useState<MgmtToken | null>(null)
+  const [rotating, setRotating] = useState<MgmtToken | null>(null)
   const cancelRevoke = useRef<HTMLButtonElement>(null)
   const q = useQuery({ queryKey, queryFn: () => get<{ tokens: MgmtToken[] }>(path) })
   // Instance tokens keep working when their creator loses instance
@@ -105,12 +115,23 @@ export function TokensPanel({ kind, slug, role }: { kind: TokenKind; slug?: stri
           {t(kind === 'instance' ? 'tokens.noneInstanceHint' : 'tokens.noneHint')}
         </Empty>
       ) : (
-        <TokenTable tokens={tokens} notAdmin={notAdmin} onRevoke={setRevoking} />
+        <TokenTable tokens={tokens} notAdmin={notAdmin} onRevoke={setRevoking} onRotate={setRotating} />
       )}
       {kind === 'instance' && (
-        <p className="border-t border-rule px-4 py-3 text-[12.5px] text-muted">
-          {t('tokens.cliHint')} <Mono>openconsentry token create --instance</Mono>
+        <p className="flex flex-wrap items-baseline gap-x-2 gap-y-1 border-t border-rule px-4 py-3 text-[12.5px] text-muted">
+          <span>{t('tokens.cliHint')}</span>
+          <Mono>openconsentry token create --instance</Mono>
+          <Mono>openconsentry token rotate ID</Mono>
         </p>
+      )}
+      {rotating && (
+        <RotateToken
+          kind={kind}
+          slug={slug}
+          token={rotating}
+          onClose={() => setRotating(null)}
+          onRotated={() => qc.invalidateQueries({ queryKey })}
+        />
       )}
       {creating && (
         <CreateToken
@@ -176,15 +197,18 @@ export function TokenTable({
   tokens,
   notAdmin,
   onRevoke,
+  onRotate,
   now = Date.now(),
 }: {
   tokens: MgmtToken[]
   /** For instance tokens: whether a creator is no longer an instance administrator. */
   notAdmin?: (id: string) => boolean
   onRevoke: (tok: MgmtToken) => void
+  /** Offered on active tokens; a rotated token cannot be rotated again. */
+  onRotate?: (tok: MgmtToken) => void
   now?: number
 }) {
-  const { t, date, relative } = useI18n()
+  const { t, date, dateTime, relative } = useI18n()
   const rows = tokens.map((tok) => {
     const status = tokenStatus(tok, now)
     const stale = status === 'active' && tok.created_via !== 'cli' && !!tok.created_by_user && !!notAdmin?.(tok.created_by_user)
@@ -197,6 +221,16 @@ export function TokenTable({
           <div>
             <Mono className="text-muted">{tok.prefix}…</Mono>
           </div>
+          {tok.rotated_to && (
+            <div className="mt-1 flex items-start gap-1 text-[12.5px] text-amber" data-rotated-to>
+              <ArrowRight className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+              <span className="min-w-0 break-words">
+                {status === 'rotating'
+                  ? t('tokens.rotatedToUntil', { name: tok.rotated_to_name ?? '', date: dateTime(tok.expires_at) })
+                  : t('tokens.rotatedTo', { name: tok.rotated_to_name ?? '' })}
+              </span>
+            </div>
+          )}
         </>
       ),
       staleBadge: stale && (
@@ -209,9 +243,17 @@ export function TokenTable({
       expires: tok.expires_at ? date(tok.expires_at) : t('tokens.expiry.never'),
       statusBadge: <Badge tone={statusTone[status]}>{t(`tokens.status.${status}`)}</Badge>,
       revoke: status !== 'revoked' && (
-        <Button size="sm" variant="ghost" onClick={() => onRevoke(tok)}>
-          {t('dev.revoke')}
-        </Button>
+        <span className="inline-flex gap-1">
+          {status === 'active' && onRotate && (
+            <Button size="sm" variant="ghost" onClick={() => onRotate(tok)}>
+              <RefreshCw />
+              {t('tokens.rotate')}
+            </Button>
+          )}
+          <Button size="sm" variant="ghost" onClick={() => onRevoke(tok)}>
+            {t('dev.revoke')}
+          </Button>
+        </span>
       ),
     }
   })
@@ -268,7 +310,7 @@ export function TokenTable({
               <Td className="whitespace-nowrap text-muted">{r.lastUsed}</Td>
               <Td className="whitespace-nowrap text-muted">{r.expires}</Td>
               <Td>{r.statusBadge}</Td>
-              <Td className="text-right">{r.revoke}</Td>
+              <Td className="text-right whitespace-nowrap">{r.revoke}</Td>
             </Tr>
           ))}
         </tbody>
@@ -489,5 +531,200 @@ export function TokenFields({
         )}
       </div>
     </form>
+  )
+}
+
+/** The rotate dialog's form: the overlap and an optional name for the new token. */
+export interface RotateForm {
+  overlap: OverlapChoice
+  amount: string
+  unit: OverlapUnit
+  name: string
+}
+
+/** The server's default overlap is 7 days. */
+export const emptyRotateForm = (): RotateForm => ({ overlap: '7d', amount: '', unit: 'd', name: '' })
+
+const overlapDays: Record<Exclude<OverlapChoice, 'custom'>, number> = { '1d': 1, '7d': 7, '30d': 30 }
+
+/** The rotate form: how long the old token keeps working, and the new token's name. */
+export function RotateFields({
+  id,
+  kind,
+  token,
+  form,
+  onChange,
+  onSubmit,
+  error,
+  now = Date.now(),
+}: {
+  id: string
+  kind: TokenKind
+  token: MgmtToken
+  form: RotateForm
+  onChange: (f: RotateForm) => void
+  onSubmit: (e: FormEvent) => void
+  error?: unknown
+  now?: number
+}) {
+  const { t, tn, dateTime } = useI18n()
+  const set = (patch: Partial<RotateForm>) => onChange({ ...form, ...patch })
+  const value = overlapValue(form.overlap, form.amount, form.unit)
+  const bad = form.overlap === 'custom' && form.amount !== '' && value === undefined
+  return (
+    <form id={id} onSubmit={onSubmit} className="space-y-5">
+      <ErrorNote error={error} />
+      <p className="text-[13px] text-ink-2">{t(kind === 'instance' ? 'tokens.rotateHintInstance' : 'tokens.rotateHint')}</p>
+      <div className="space-y-1.5">
+        <p className="text-[13px] font-medium">{t('tokens.rotate.overlap')}</p>
+        <Segmented
+          value={form.overlap}
+          onChange={(overlap) => set({ overlap })}
+          options={overlapChoices.map((c) => ({
+            value: c,
+            label: c === 'custom' ? t('tokens.rotate.custom') : tn('tokens.rotate.days', overlapDays[c]),
+          }))}
+        />
+        {form.overlap === 'custom' && (
+          <div className="flex flex-wrap items-end gap-2 pt-1">
+            <Field label={t('tokens.rotate.amount')} error={bad ? t('tokens.rotate.invalid') : undefined}>
+              {(fid) => (
+                <Input
+                  id={fid}
+                  type="number"
+                  inputMode="numeric"
+                  required
+                  min={0}
+                  max={maxOverlap[form.unit]}
+                  step={1}
+                  className="w-28"
+                  aria-invalid={bad || undefined}
+                  value={form.amount}
+                  onChange={(e) => set({ amount: e.target.value })}
+                />
+              )}
+            </Field>
+            <Segmented
+              className="mb-1"
+              value={form.unit}
+              onChange={(unit) => set({ unit })}
+              options={(['h', 'd'] as const).map((u) => ({ value: u, label: t(`tokens.rotate.unit.${u}`) }))}
+            />
+          </div>
+        )}
+        {value !== undefined && (
+          <p className={cn('text-[13px]', value === '0' ? 'text-amber' : 'text-muted')}>
+            {value === '0'
+              ? t('tokens.rotate.now')
+              : t('tokens.rotate.until', {
+                  date: dateTime(new Date(earliest(overlapEnd(value, now), token.expires_at)).toISOString()),
+                })}
+          </p>
+        )}
+      </div>
+      <Field label={t('tokens.rotate.name')} hint={t('tokens.rotate.nameHint', { name: rotatedName(token.name) })}>
+        {(fid) => (
+          <Input
+            id={fid}
+            maxLength={80}
+            placeholder={rotatedName(token.name)}
+            value={form.name}
+            onChange={(e) => set({ name: e.target.value })}
+          />
+        )}
+      </Field>
+    </form>
+  )
+}
+
+/** An earlier expiry the old token already has is kept, as on the server. */
+function earliest(end: number, expires: string | null): number {
+  if (!expires) return end
+  return Math.min(end, new Date(expires).getTime())
+}
+
+/** What a rotation shows once: the new secret, and what happens to the old token. */
+export function RotatedSecret({ result, kind, now = Date.now() }: { result: Rotated; kind: TokenKind; now?: number }) {
+  const { t, tn, dateTime } = useI18n()
+  const old = result.rotated_from
+  const stopped = !old.expires_at || new Date(old.expires_at).getTime() <= now
+  return (
+    <div className="space-y-3">
+      <TokenSecret secret={result.secret} token={result.token} />
+      <p className="text-[13px] text-muted" data-rotated-old>
+        {stopped
+          ? t('tokens.rotatedOld.now', { name: old.name })
+          : t('tokens.rotatedOld.until', { name: old.name, date: dateTime(old.expires_at) })}
+        {kind === 'instance' && <> {tn('tokens.rotate.moved', result.workspaces_moved)}</>}
+      </p>
+    </div>
+  )
+}
+
+function RotateToken({
+  kind,
+  slug,
+  token,
+  onClose,
+  onRotated,
+}: {
+  kind: TokenKind
+  slug?: string
+  token: MgmtToken
+  onClose: () => void
+  onRotated: () => void
+}) {
+  const { t } = useI18n()
+  // The new secret lives only in this dialog's state and goes with it.
+  const [result, setResult] = useState<Rotated | null>(null)
+  const [form, setForm] = useState<RotateForm>(emptyRotateForm)
+  const [err, setErr] = useState<unknown>(null)
+  const [busy, setBusy] = useState(false)
+  const close = () => {
+    setResult(null)
+    onClose()
+  }
+  const submit = async (e: FormEvent) => {
+    e.preventDefault()
+    const overlap = overlapValue(form.overlap, form.amount, form.unit)
+    if (overlap === undefined) return
+    setBusy(true)
+    setErr(null)
+    try {
+      const name = form.name.trim()
+      setResult(await rotateToken(kind, token.id, slug, name ? { overlap, name } : { overlap }))
+      onRotated()
+    } catch (e) {
+      setErr(e)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <Dialog
+      open
+      onOpenChange={(o) => !o && close()}
+      title={result ? t('tokens.rotated') : t('tokens.rotateTitle', { name: token.name })}
+      footer={
+        result ? (
+          <Button variant="primary" onClick={close}>
+            {t('common.done')}
+          </Button>
+        ) : (
+          <>
+            <Button onClick={close}>{t('common.cancel')}</Button>
+            <Button variant="primary" type="submit" form="rotate-token" loading={busy}>
+              {t('tokens.rotate.submit')}
+            </Button>
+          </>
+        )
+      }
+    >
+      {result ? (
+        <RotatedSecret result={result} kind={kind} />
+      ) : (
+        <RotateFields id="rotate-token" kind={kind} token={token} form={form} onChange={setForm} onSubmit={submit} error={err} />
+      )}
+    </Dialog>
   )
 }

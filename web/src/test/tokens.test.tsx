@@ -7,13 +7,29 @@ import {
   allowedScopes,
   createStep,
   expiresAt,
+  overlapEnd,
+  overlapValue,
   presetOf,
   presetScopes,
   revokeToken,
+  rotatedName,
+  rotateToken,
   tokenStatus,
   type MgmtToken,
+  type Rotated,
 } from '@/lib/tokens'
-import { emptyForm, formerAdmins, TokenFields, TokenSecret, TokenTable } from '@/components/tokens'
+import {
+  emptyForm,
+  emptyRotateForm,
+  formerAdmins,
+  RotatedSecret,
+  RotateFields,
+  TokenFields,
+  TokenSecret,
+  TokenTable,
+  type RotateForm,
+} from '@/components/tokens'
+import { tr } from '@/i18n/tr'
 import { auditActor, ViaLabel } from '@/routes/team'
 import { en } from '@/i18n/en'
 import type { User } from '@/lib/types'
@@ -262,5 +278,148 @@ describe('plural messages', () => {
 
   it('has no "(s)" left in these messages', () => {
     for (const [k, v] of Object.entries(en)) if (/^(tokens\.memberReview|team\.keysReview|team\.createdReview)/.test(k)) expect(v).not.toContain('(s)')
+  })
+})
+
+describe('rotate', () => {
+  afterEach(() => vi.unstubAllGlobals())
+  const rotatedOld = (p: Partial<MgmtToken> = {}) =>
+    token({
+      id: 'old',
+      rotated_to: 'new',
+      rotated_at: '2026-12-18T11:00:00Z',
+      rotated_to_name: 'provisioner (rotated)',
+      expires_at: '2026-12-25T11:00:00Z',
+      ...p,
+    })
+
+  it('calls a rotated token that still works "rotating"', () => {
+    expect(tokenStatus(rotatedOld(), now)).toBe('rotating')
+    expect(tokenStatus(rotatedOld({ expires_at: '2026-12-18T11:30:00Z' }), now)).toBe('expired')
+    expect(tokenStatus(rotatedOld({ revoked_at: '2026-12-18T11:30:00Z' }), now)).toBe('revoked')
+  })
+
+  it('shows the old token as "Rotated → new name, expires date" and offers no second rotation', () => {
+    const v = html(<TokenTable now={now} onRevoke={() => {}} onRotate={() => {}} tokens={[rotatedOld(), token({ id: 'fresh', name: 'fresh' })]} />)
+    expect(v).toMatch(/Rotated → provisioner \(rotated\), expires 25 Dec 2026/)
+    expect(v.match(/data-rotated-to/g)).toHaveLength(2) // card and table row
+    expect(v.match(/>Rotating</g)).toHaveLength(2)
+    // Only the active token can be rotated; both can still be revoked.
+    expect(v.match(/<\/svg>Rotate</g)).toHaveLength(2)
+    expect(v.match(/>Revoke</g)).toHaveLength(4)
+    expect(html(<TokenTable now={now} onRevoke={() => {}} tokens={[rotatedOld()]} />, 'tr')).toContain('Yenilendi → provisioner (rotated), bitiş')
+  })
+
+  it('keeps the link but drops the expiry once the old token has expired, and hides Rotate without a handler', () => {
+    const v = html(<TokenTable now={now} onRevoke={() => {}} onRotate={() => {}} tokens={[rotatedOld({ expires_at: '2026-12-18T11:30:00Z' })]} />)
+    expect(v).toContain('Rotated → provisioner (rotated)<')
+    expect(v).not.toContain('</svg>Rotate<')
+    expect(html(<TokenTable now={now} onRevoke={() => {}} tokens={[token()]} />)).not.toContain('</svg>Rotate<')
+  })
+
+  it('turns the overlap choice into what the server takes', () => {
+    expect(overlapValue('7d', '', 'd')).toBe('7d')
+    expect(overlapValue('1d', '', 'd')).toBe('1d')
+    expect(overlapValue('custom', '36', 'h')).toBe('36h')
+    expect(overlapValue('custom', '0', 'd')).toBe('0')
+    expect(overlapValue('custom', '90', 'd')).toBe('90d')
+    expect(overlapValue('custom', '2160', 'h')).toBe('2160h')
+    for (const bad of ['91', '-1', '1.5', '', 'x']) expect(overlapValue('custom', bad, 'd')).toBeUndefined()
+    expect(overlapValue('custom', '2161', 'h')).toBeUndefined()
+    expect(overlapEnd('7d', now)).toBe(now + 7 * 86400_000)
+    expect(overlapEnd('36h', now)).toBe(now + 36 * 3600_000)
+    expect(overlapEnd('0', now)).toBe(now)
+  })
+
+  it('names the new token as the server does', () => {
+    expect(rotatedName('provisioner')).toBe('provisioner (rotated)')
+    expect(rotatedName('provisioner (rotated)')).toBe('provisioner (rotated)')
+    expect(rotatedName('x'.repeat(80))).toHaveLength(80)
+  })
+
+  const form = (p: Partial<RotateForm> = {}, kind: 'instance' | 'workspace' = 'instance', locale: Locale = 'en') =>
+    html(<RotateFields id="f" kind={kind} token={token()} form={{ ...emptyRotateForm(), ...p }} onChange={() => {}} onSubmit={() => {}} now={now} />, locale)
+
+  it('offers 1, 7 and 30 days or a custom overlap, 7 days by default', () => {
+    const v = form()
+    expect(v).toMatch(/aria-checked="false"[^>]*>1 day</)
+    expect(v).toMatch(/aria-checked="true"[^>]*>7 days</)
+    expect(v).toMatch(/aria-checked="false"[^>]*>30 days</)
+    expect(v).toMatch(/aria-checked="false"[^>]*>Custom</)
+    expect(v).toContain('The old token stops working on 25 Dec 2026')
+    expect(v).toContain('takes over the workspaces it reaches')
+    expect(v).toContain('placeholder="provisioner (rotated)"')
+    expect(form({}, 'workspace')).not.toContain('takes over the workspaces')
+    expect(form({}, 'instance', 'tr')).toMatch(/aria-checked="true"[^>]*>7 gün</)
+  })
+
+  it('warns when the old token stops at once, and refuses more than 90 days', () => {
+    expect(form({ overlap: 'custom', amount: '0' })).toContain('stops working immediately')
+    const bad = form({ overlap: 'custom', amount: '91', unit: 'd' })
+    expect(bad).toContain(en['tokens.rotate.invalid'])
+    expect(bad).toContain('aria-invalid="true"')
+    expect(form({ overlap: 'custom', amount: '36', unit: 'h' })).toContain('stops working on 20 Dec 2026')
+  })
+
+  it('keeps an earlier expiry of the old token in the preview', () => {
+    const v = html(
+      <RotateFields
+        id="f"
+        kind="instance"
+        token={token({ expires_at: '2026-12-19T00:00:00Z' })}
+        form={emptyRotateForm()}
+        onChange={() => {}}
+        onSubmit={() => {}}
+        now={now}
+      />,
+    )
+    expect(v).toContain('stops working on 19 Dec 2026')
+  })
+
+  const result = (p: Partial<Rotated> = {}): Rotated => ({
+    token: token({ id: 'new', name: 'provisioner (rotated)' }),
+    secret: 'oc_mgmt_' + 'a'.repeat(43),
+    rotated_from: rotatedOld(),
+    workspaces_moved: 2,
+    ...p,
+  })
+
+  it('shows the new secret once and what happens to the old token', () => {
+    const v = html(<RotatedSecret result={result()} kind="instance" now={now} />)
+    expect(v).toContain('oc_mgmt_' + 'a'.repeat(43))
+    expect(v).toContain('You won’t see this token again')
+    expect(v).toMatch(/&quot;provisioner&quot; keeps working until 25 Dec 2026/)
+    expect(v).toContain('2 workspaces moved to the new token.')
+    expect(html(<RotatedSecret result={result({ workspaces_moved: 1 })} kind="instance" now={now} />)).toContain('1 workspace moved to the new token.')
+    expect(html(<RotatedSecret result={result()} kind="workspace" now={now} />)).not.toContain('moved')
+    const stopped = html(<RotatedSecret result={result({ rotated_from: rotatedOld({ expires_at: '2026-12-18T12:00:00Z' }) })} kind="instance" now={now} />)
+    expect(stopped).toContain('has stopped working')
+    expect(html(<RotatedSecret result={result()} kind="instance" now={now} />, 'tr')).toContain('2 çalışma alanı yeni token’a geçti.')
+  })
+
+  it('sends POST …/rotate with the overlap and the name, with the CSRF token', async () => {
+    const fetch = vi.fn(async () => new Response(JSON.stringify(result()), { status: 201 }))
+    vi.stubGlobal('fetch', fetch)
+    setCsrf('csrf-2')
+    await rotateToken('instance', 'tok-1', undefined, { overlap: '7d' })
+    await rotateToken('workspace', 'tok-2', 'shop', { overlap: '0', name: 'deploy v2' })
+    const calls = fetch.mock.calls as unknown as [string, RequestInit][]
+    expect(calls[0][0]).toBe('/api/v1/tokens/tok-1/rotate')
+    expect(calls[0][1].method).toBe('POST')
+    expect(JSON.parse(calls[0][1].body as string)).toEqual({ overlap: '7d' })
+    expect((calls[0][1].headers as Record<string, string>)['X-CSRF-Token']).toBe('csrf-2')
+    expect(calls[1][0]).toBe('/api/v1/workspaces/shop/tokens/tok-2/rotate')
+    expect(JSON.parse(calls[1][1].body as string)).toEqual({ overlap: '0', name: 'deploy v2' })
+  })
+
+  it('passes already_rotated on', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('{"error":{"code":"already_rotated","message":"rotated"}}', { status: 409 })))
+    await expect(rotateToken('instance', 'x', undefined, { overlap: '7d' })).rejects.toMatchObject({ status: 409, code: 'already_rotated' })
+  })
+
+  it('says instance tokens can be created and rotated on the server, without "first"', () => {
+    expect(en['tokens.cliHint']).not.toMatch(/first/i)
+    expect(en['tokens.cliHint']).toContain('rotate')
+    expect(tr['tokens.cliHint']).not.toMatch(/ilk/i)
   })
 })
