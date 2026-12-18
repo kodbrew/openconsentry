@@ -93,6 +93,9 @@ final client = ConsentClient.withTokenProvider(
       // yourBackend is your app's existing login to its own backend, not part of OpenConsentry.
       headers: {'Authorization': await yourBackend.authHeader()},
     );
+    if (res.statusCode != 200) {
+      throw StateError('consent token: HTTP ${res.statusCode}');
+    }
     return (jsonDecode(res.body) as Map<String, dynamic>)['token'] as String;
   },
 );
@@ -123,6 +126,8 @@ class SignupScreen extends StatelessWidget {
 }
 ```
 
+Create the client once, outside `build` (a top-level or `State` field, your service locator or provider). A new client starts a new check, so `ConsentGate(client: ConsentClient(...))` inside `build` checks again on every rebuild.
+
 The gate opens the reader as a full-screen route, so it needs a `Navigator` above it (any `MaterialApp` or `CupertinoApp` has one).
 
 ## How the gate behaves
@@ -130,7 +135,7 @@ The gate opens the reader as a full-screen route, so it needs a `Navigator` abov
 - **Reading unlocks the box.** Each document is a card with a **Read** button. The reader shows the text in a web view, full screen on phones and as a 760 wide modal on wider screens; **Accept** ticks the box. Until its box unlocks (once the document was opened, or once its text was scrolled to the end when the gate requires that), the box shows a lock and a hint; then the card shows **Read again** and a "✓ Read" mark.
 - **Reading to the end, when required.** With the gate's **Require scrolling to the end** setting in the panel, or `requireScrollToEnd: true`, a box unlocks only once the reader reached the end of the text ("Scroll to the end to accept" until then). With TalkBack or VoiceOver, reaching the last element counts as the end.
 - **Optional documents never block.** They carry an **Optional** badge and are unticked boxes; an unticked one is recorded as declined.
-- **Continue needs every required box.** The footer says how many are accepted ("1 of 2 required accepted"); **Continue** is grey with an outline until all are ticked, and then saves the decisions with what was opened and read to the end. If saving fails, a banner says so and **Continue** tries again.
+- **Continue needs every required box.** The footer says how many are accepted ("1 of 2 required accepted"); **Continue** is grey with an outline until all are ticked, and then saves the decisions with what was opened and read to the end. If saving fails, a banner says so and **Continue** tries again with the same idempotency key while the request is the same; any change takes a new key. When the save got no answer and only the presentation or metadata changed (another document opened, say), **Continue** first checks the gate: if the save did land, it is not recorded again. Changed decisions are always recorded.
 - **Links open outside the app.** Web, mail and phone links in a text open in the system browser or app; every other link is blocked.
 - **Errors keep the gate closed.** They show a message with **Try again**, and the child stays hidden.
 - **New versions are caught.** If a newer version took effect meanwhile, the gate shows it instead of passing.
@@ -200,23 +205,31 @@ See [Theming the consent UI](https://kodbrew.github.io/openconsentry/integrate/t
 - `getDocument(key, version: ..., language: ...)` and `documentUrl(key)`
 - `recordClickwrap(gate, actionLabel: ..., surface: ...)`
 
+With your own screen, record only what the person saw and chose there. `ConsentGate` does this for you.
+
 ```dart
 final res = await client.checkGate('signup', language: 'en');
-if (!isAllowed(res)) {
-  final decisions = [
-    for (final d in res.pending)
-      DecisionInput(
-        document: d.document,
-        versionId: d.versionId,
-        sha256: d.sha256,
-        action: DecisionAction.accept,
-      ),
-  ];
+if (isAllowed(res)) {
+  showSignupForm();
+} else {
+  // Your screen shows res.pending and returns the versions the person ticked.
+  final ticked = await showMyConsentScreen(res.pending);
   final receipt = await client.record(
     gate: 'signup',
     language: res.language,
-    decisions: decisions,
+    decisions: [
+      for (final d in res.pending)
+        DecisionInput(
+          document: d.document,
+          versionId: d.versionId,
+          sha256: d.sha256,
+          action: ticked.contains(d.versionId)
+              ? DecisionAction.accept
+              : DecisionAction.decline,
+        ),
+    ],
   );
+  if (isAllowed(receipt.gate)) showSignupForm();
 }
 ```
 

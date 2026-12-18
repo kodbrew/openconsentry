@@ -38,7 +38,11 @@ class ConsentGate extends StatefulWidget {
     required this.child,
   });
 
-  /// The client, with a client token from your backend.
+  /// The client, with a client token from your backend. Create it once,
+  /// outside `build` (a field of your `State`, your service locator or
+  /// provider): a new client starts a new check, so
+  /// `ConsentGate(client: ConsentClient(...))` in `build` checks again on
+  /// every rebuild.
   final ConsentClient client;
 
   /// Gate key, for example `signup`.
