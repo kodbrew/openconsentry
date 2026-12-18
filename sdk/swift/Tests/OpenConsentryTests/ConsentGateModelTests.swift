@@ -354,6 +354,37 @@ final class ConsentGateModelTests: XCTestCase {
         XCTAssertEqual(custom.title, "Before you continue")
     }
 
+    func testABadLabelNeverCrashes() {
+        var l = ConsentLabels.en
+        l.progress = "%@ of %2$d, %d%%"
+        XCTAssertEqual(l.progressLine(accepted: 1, required: 2), "%@ of 2, 1%%")
+        l.version = "v%d (%d)"
+        XCTAssertEqual(l.versionLine(3, accepted: nil), "V3 (%D)")
+        XCTAssertEqual(formatLabel("%1$d/%2$d", 1, 2), "1/2")
+        XCTAssertEqual(formatLabel("%2$d zorunlu metinden %1$d", 1, 2), "2 zorunlu metinden 1")
+    }
+
+    func testAnEmptyBodyHasNoText() {
+        XCTAssertFalse(hasText(ConsentDocument(document: "t", versionId: "v", title: "T", bodyHtml: " \n ")))
+        XCTAssertFalse(hasText(ConsentDocument(document: "t", versionId: "v", title: "T")))
+        XCTAssertTrue(hasText(ConsentDocument(document: "t", versionId: "v", title: "T", bodyHtml: "<p>x</p>")))
+    }
+
+    func testLeavingTheScreenCancelsTheButtonsWork() async throws {
+        serve(check: { .respond(200, Fixtures.gate("consent_required", pending: [self.terms])) },
+              record: { .delayed(0.3, 201, Fixtures.receipt(gate: Fixtures.allow)) })
+        let m = model()
+        await m.check()
+        m.readAndAccept(m.documents[0])
+        m.perform { await m.submit() }
+        try await Task.sleep(nanoseconds: 50_000_000)
+        m.stopWork()
+        try await Task.sleep(nanoseconds: 500_000_000)
+        XCTAssertTrue(allowed.isEmpty, "no onAllow after the gate left the screen")
+        XCTAssertTrue(errors.isEmpty)
+        XCTAssertNotEqual(m.state, .allowed)
+    }
+
     func testReaderNavigation() {
         XCTAssertEqual(readerNavigation(URL(string: "about:blank")), .allow)
         XCTAssertEqual(readerNavigation(URL(string: "about:blank#section-2")), .allow)
@@ -377,8 +408,10 @@ final class ConsentGateModelTests: XCTestCase {
         XCTAssertFalse(html.contains("<b>T&C</b>"), "the title is in the native header, not the page")
         XCTAssertTrue(html.contains(#"lang="en&quot;&gt;&lt;script&gt;""#))
         XCTAssertTrue(html.contains("<main><p>text</p></main>"))
-        XCTAssertTrue(html.contains("messageHandlers.openconsentry"))
-        XCTAssertTrue(html.contains("postMessage('end')"))
+        XCTAssertTrue(html.contains(#"content="default-src 'none'; style-src 'unsafe-inline'; img-src https: data:""#))
+        XCTAssertFalse(html.contains("<script"), "the reader's script is injected, not part of the page")
+        XCTAssertTrue(readerScript.contains("messageHandlers.openconsentry"))
+        XCTAssertTrue(readerScript.contains("postMessage('end')"))
         XCTAssertTrue(html.contains("--oc-text:#E8EBF3"))
         XCTAssertTrue(html.contains("--oc-surface:#151A2E"))
         XCTAssertTrue(html.contains("--oc-accent-text:#3FB9A7"))

@@ -88,7 +88,7 @@ public struct ConsentGate<Content: View, Loading: View>: View {
                     StateView(kind: .error, title: labels.errorTitle, message: labels.errorMessage,
                               actionLabel: labels.retry, actionIcon: "arrow.clockwise") {
                         configure()
-                        Task { await model.check() }
+                        model.perform { await model.check() }
                     }
                 }
             case .consent:
@@ -100,6 +100,7 @@ public struct ConsentGate<Content: View, Loading: View>: View {
             configure()
             await model.check()
         }
+        .onDisappear { model.stopWork() }
         .onChange(of: requireScrollToEnd) { model.requireScrollToEnd = $0 }
     }
 
@@ -371,7 +372,7 @@ struct ConsentForm: View {
                     StateView(kind: .done, title: labels.emptyTitle, message: labels.emptyMessage,
                               actionLabel: labels.submit) {
                         configure()
-                        Task { await model.finishEmpty() }
+                        model.perform { await model.finishEmpty() }
                     }
                 }
             } else {
@@ -424,7 +425,7 @@ struct ConsentForm: View {
                 PrimaryButton(label: model.busy ? labels.submitting : labels.submit, disabled: !model.ready,
                               busy: model.busy, fullWidth: !wide, minWidth: wide ? 180 : 0) {
                     configure()
-                    Task { await model.submit() }
+                    model.perform { await model.submit() }
                 }
             }
         }

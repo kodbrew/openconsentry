@@ -53,6 +53,8 @@ final class ConsentGateModel: ObservableObject {
     var requireScrollToEnd: Bool?
 
     private var generation = 0
+    /// Work the gate's buttons started, cancelled by ``stopWork()``.
+    private var work: [UUID: Task<Void, Never>] = [:]
     /// The idempotency key of a recording that failed, with the request it was sent with. Continue sends
     /// the same key while the request stays the same (decisions, presentation, metadata, language and
     /// gate), so a recording the server did make is not made twice; any change takes a new key, as the
@@ -116,6 +118,22 @@ final class ConsentGateModel: ObservableObject {
             setState(.error, for: asked)
             onError?(error)
         }
+    }
+
+    /// Runs a button's `action` until it ends or ``stopWork()`` cancels it.
+    func perform(_ action: @escaping @MainActor () async -> Void) {
+        let id = UUID()
+        work[id] = Task {
+            await action()
+            work[id] = nil
+        }
+    }
+
+    /// Cancels the buttons' work when the gate leaves the screen, so a late answer never calls `onAllow`
+    /// or `onError`.
+    func stopWork() {
+        work.values.forEach { $0.cancel() }
+        work = [:]
     }
 
     /// Required documents first, then optional ones.
