@@ -25,7 +25,7 @@
 
 ### Fixed
 
-- A save that reached the server before the answer was lost (no answer, a broken body or a 5xx) is no longer recorded twice. The gate keeps one idempotency key while the form is open and sends it again when Continue sends the same answers. When the answers changed in between (decisions, presentation, metadata, language or gate), the gate is checked first: if the documents are no longer pending, the first save landed, it counts as the recording and `onAllow` fires; only if they are still pending are the new answers sent, with a new key. Every new check drops the key.
+- A save that reached the server before the answer was lost (no answer, a broken body or a 5xx) is no longer recorded twice. The gate keeps one idempotency key while the form is open and sends it again when Continue sends the same answers. When only the presentation or metadata changed in between, the gate is checked first: if the documents are no longer pending, the first save landed and counts as the recording, and the gate shows what it asks for now (`onAllow` fires if nothing is left); only if they are still pending is the request sent again, with a new key. Changed decisions are a new choice and are always sent, with a new key. Every new check drops the key.
 - Calls that need a token at the same time share one call of the token function, and an expired token is refreshed once for all of them. The token function has its own timeout (`timeoutMs`); before, its time came out of the request's.
 - `onAllow` and `onError` are the ones of the latest render, not of the render the check started in.
 - `client.markDocumentOpened` is called as the required method it is.

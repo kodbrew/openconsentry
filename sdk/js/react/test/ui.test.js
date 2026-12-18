@@ -466,7 +466,7 @@ test('after a save with no answer, changed answers check first: a save that land
   assert.ok(screen.getByTestId('content'))
 })
 
-test('after a save with no answer, changed answers that are still pending are sent with a new key', async () => {
+test('after a save with no answer, changed decisions are sent with a new key', async () => {
   let n = 0
   const client = fakeClient({
     check: async () => gateRes({ pending: [terms], optional_pending: [marketing] }),
@@ -480,11 +480,60 @@ test('after a save with no answer, changed answers that are still pending are se
   await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Continue' })))
   await readAndAccept('Marketing emails')
   await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Continue' })))
-  assert.equal(client.calls.check, 2, 'asked once before the new key')
+  assert.equal(client.calls.check, 1, 'changed decisions are sent without asking')
   const [a, b] = client.calls.record
   assert.ok(b, 'still pending, so it was sent')
   assert.notEqual(a.idempotency_key, b.idempotency_key)
   assert.ok(screen.getByTestId('content'))
+})
+
+test('after a save that landed without an answer, a changed optional decision is still recorded', async () => {
+  let landed = false
+  const client = fakeClient({
+    check: async () => (landed ? allow() : gateRes({ pending: [terms], optional_pending: [marketing] })),
+    record: async (input) => {
+      if (!landed) {
+        landed = true // stored with marketing accepted, but the answer never came
+        throw new ConsentError(0, 'timeout', 'no answer')
+      }
+      return { events: [], replayed: false, gate: allow() }
+    },
+  })
+  await show({ client, offerOptional: true })
+  await readAndAccept('Terms of Use')
+  await readAndAccept('Marketing emails')
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Continue' })))
+  // The user changes their mind about marketing and presses Continue again.
+  await act(async () => fireEvent.click(within(card('Marketing emails')).getByRole('checkbox')))
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Continue' })))
+  const [a, b] = client.calls.record
+  assert.ok(b, 'the new choice was sent')
+  assert.notEqual(a.idempotency_key, b.idempotency_key)
+  const m = (r) => r.decisions.find((d) => d.version_id === marketing.version_id)
+  assert.notDeepEqual(m(a), m(b))
+})
+
+test('after a save that landed without an answer, a gate that now needs something else shows it and records nothing', async () => {
+  let landed = false
+  const added = doc('cookies', { title: 'Cookie Policy' })
+  const client = fakeClient({
+    check: async () => (landed ? gateRes({ pending: [added], optional_pending: [] }) : gateRes({ pending: [terms], optional_pending: [marketing] })),
+    record: async () => {
+      landed = true
+      throw new ConsentError(502, 'bad_gateway', 'upstream')
+    },
+  })
+  const allowed = []
+  await show({ client, onAllow: (res) => allowed.push(res) })
+  await readAndAccept('Terms of Use')
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Continue' })))
+  await act(async () => fireEvent.click(within(card('Marketing emails')).getByRole('button', { name: /^Read/ })))
+  await act(async () => fireEvent.click(within(dialog()).getByRole('button', { name: 'Close' })))
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Continue' })))
+  assert.equal(client.calls.record.length, 1, 'the landed save is not recorded again')
+  assert.equal(allowed.length, 0)
+  assert.equal(screen.queryByTestId('content'), null, 'the gate still needs the new document')
+  assert.ok(card('Cookie Policy'), 'the new document is shown')
 })
 
 test('metadata with a timestamp: a retry after no answer does not record twice', async () => {

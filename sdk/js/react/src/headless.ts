@@ -83,10 +83,11 @@ const ambiguous = (e: unknown) =>
  * One idempotency key is kept while the form is on screen. It changes when
  * the request would change (decisions, presentation, metadata, language or
  * gate) and is dropped after a recording and on every new check. When a save
- * failed without a clear answer (no answer, a broken body or a 5xx) and the
- * request then changes, the gate is checked first: if the documents are no
- * longer pending, the first save landed and counts as the recording, so the
- * decisions are not stored twice under a new key.
+ * failed without a clear answer (no answer, a broken body or a 5xx) and only
+ * the presentation or metadata then changes, the gate is checked first: if the
+ * documents are no longer pending, the first save landed and counts as the
+ * recording, so the decisions are not stored twice under a new key. Changed
+ * decisions are a new choice and are always sent.
  */
 export function useConsentGate(o: ConsentGateOptions): ConsentGateHandle {
   const { client, gate, language, metadata } = o
@@ -104,7 +105,19 @@ export function useConsentGate(o: ConsentGateOptions): ConsentGateHandle {
   const run = useRef(0)
   const live = useRef({ client, gate })
   live.current = { client, gate }
-  const idempotency = useRef<{ body: string; key: string; unsure: boolean } | null>(null)
+  const idempotency = useRef<{ body: string; decisions: string; key: string; unsure: boolean } | null>(null)
+
+  /** Shows a gate answer: allowed, the form, or an error. */
+  const settle = useCallback((res: GateResult, key: Key) => {
+    if (isAllowed(res) && !(offerOptional && res.optional_pending.length > 0)) {
+      setStored({ kind: 'allowed', key })
+      callbacks.current.onAllow?.(res)
+    } else if (res.decision === 'allow' || res.decision === 'consent_required') {
+      setStored({ kind: 'consent', res, key })
+    } else {
+      setStored({ kind: 'error', key })
+    }
+  }, [offerOptional])
 
   const check = useCallback(async () => {
     const mine = ++run.current
@@ -115,20 +128,13 @@ export function useConsentGate(o: ConsentGateOptions): ConsentGateHandle {
     try {
       const res = await client.checkGate(gate, { language })
       if (stale()) return
-      if (isAllowed(res) && !(offerOptional && res.optional_pending.length > 0)) {
-        setStored({ kind: 'allowed', key })
-        callbacks.current.onAllow?.(res)
-      } else if (res.decision === 'allow' || res.decision === 'consent_required') {
-        setStored({ kind: 'consent', res, key })
-      } else {
-        setStored({ kind: 'error', key })
-      }
+      settle(res, key)
     } catch (e) {
       if (stale()) return
       setStored({ kind: 'error', key })
       callbacks.current.onError?.(e)
     }
-  }, [client, gate, language, offerOptional])
+  }, [client, gate, language, offerOptional, settle])
 
   useEffect(() => {
     void check()
@@ -146,23 +152,26 @@ export function useConsentGate(o: ConsentGateOptions): ConsentGateHandle {
     const stale = () => mine !== run.current || live.current.client !== client || live.current.gate !== gate
     const input = { gate, language: shown.language, decisions, metadata, presentation }
     const body = JSON.stringify(input)
+    const chosen = JSON.stringify(decisions)
     let receipt: Receipt
     try {
       if (idempotency.current?.body !== body) {
-        if (idempotency.current?.unsure) {
-          // The last save may have landed. A new key would record it again, so ask first.
+        if (idempotency.current?.unsure && idempotency.current.decisions === chosen) {
+          // The last save may have landed, and the decisions are the same (only the
+          // presentation or metadata changed). A new key would record them again, so
+          // ask first. Changed decisions are a new choice and are always sent.
           const now = await client.checkGate(gate, { language })
           if (stale()) return
           const asked = new Set([...shown.pending, ...shown.optional_pending].map((d) => d.version_id))
           const open = [...now.pending, ...now.optional_pending].some((d) => asked.has(d.version_id))
-          if (isAllowed(now) && !open) {
+          if (!open) {
+            // It landed: that save is the recording. Show what the gate asks for now.
             idempotency.current = null
-            setStored({ kind: 'allowed', key })
-            callbacks.current.onAllow?.(now)
+            settle(now, key)
             return
           }
         }
-        idempotency.current = { body, key: newKey(), unsure: false }
+        idempotency.current = { body, decisions: chosen, key: newKey(), unsure: false }
       }
       receipt = await client.record({ ...input, idempotency_key: idempotency.current.key })
     } catch (e) {
