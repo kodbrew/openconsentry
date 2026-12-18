@@ -4,7 +4,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -41,11 +40,9 @@ class JavaUsageTest {
             GateResult res;
             try {
                 res = oc.checkGate("nope", "u1");
-            } catch (OpenConsentryException e) {
+            } catch (ConsentException e) {
                 assertEquals(404, e.getStatus());
                 assertEquals("not_found", e.getCode());
-                res = null;
-            } catch (IOException e) {
                 res = null;
             }
             assertFalse(Consent.isAllowed(res));

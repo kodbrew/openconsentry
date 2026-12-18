@@ -18,7 +18,6 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.io.IOException
 import java.net.ServerSocket
-import java.net.SocketTimeoutException
 import java.util.concurrent.atomic.AtomicInteger
 
 const val DOC = """{"document":"terms","document_id":"d1","name":"Terms","kind":"terms","required":true,
@@ -239,7 +238,7 @@ class OpenConsentryTest {
     fun `502 is retried only once`() {
         StubServer { StubServer.Reply(502, """{"error":{"code":"bad_gateway","message":"upstream"}}""") }.use { srv ->
             val oc = OpenConsentry(srv.url, "oc_test_x")
-            val e = assertThrows(OpenConsentryException::class.java) { runBlocking { oc.checkGate("signup", "u1") } }
+            val e = assertThrows(ConsentException::class.java) { runBlocking { oc.checkGate("signup", "u1") } }
             assertEquals(502, e.status)
             assertEquals("bad_gateway", e.code)
             assertEquals(2, srv.requests.size)
@@ -252,7 +251,7 @@ class OpenConsentryTest {
             StubServer.Reply(409, """{"error":{"code":"version_mismatch","message":"the shown version is no longer in effect","details":{"document":"terms"}}}""")
         }.use { srv ->
             val oc = OpenConsentry(srv.url, "oc_test_x")
-            val e = assertThrows(OpenConsentryException::class.java) {
+            val e = assertThrows(ConsentException::class.java) {
                 runBlocking { oc.record(RecordInput("u1", emptyList())) }
             }
             assertEquals(409, e.status)
@@ -270,10 +269,10 @@ class OpenConsentryTest {
             else StubServer.Reply(500, "<html>oops</html>", contentType = "text/html")
         }.use { srv ->
             val oc = OpenConsentry(srv.url, "oc_test_x")
-            val e400 = assertThrows(OpenConsentryException::class.java) { runBlocking { oc.checkGate("signup", "u1") } }
+            val e400 = assertThrows(ConsentException::class.java) { runBlocking { oc.checkGate("signup", "u1") } }
             assertEquals("invalid_request", e400.code)
             assertNull(e400.details)
-            val e500 = assertThrows(OpenConsentryException::class.java) { runBlocking { oc.customer("u1") } }
+            val e500 = assertThrows(ConsentException::class.java) { runBlocking { oc.customer("u1") } }
             assertEquals(500, e500.status)
             assertEquals("http_error", e500.code)
             assertTrue(e500.message!!.isNotEmpty())
@@ -288,7 +287,9 @@ class OpenConsentryTest {
             val started = System.nanoTime()
             val err = runCatching { runBlocking { oc.checkGate("signup", "u1") } }.exceptionOrNull()
             val tookMs = (System.nanoTime() - started) / 1_000_000
-            assertTrue(err is SocketTimeoutException, "got $err")
+            assertTrue(err is ConsentException, "got $err")
+            assertEquals(0, (err as ConsentException).status)
+            assertEquals(ConsentException.TIMEOUT, err.code)
             assertFalse(isAllowed(null))
             assertEquals(2, srv.requests.size)
             assertTrue(tookMs < 1_500, "took $tookMs ms")
@@ -296,12 +297,66 @@ class OpenConsentryTest {
     }
 
     @Test
-    fun `a refused connection is an IOException after one retry`() {
+    fun `a refused connection is a network error after one retry`() {
         val port = ServerSocket(0).use { it.localPort }
         val oc = OpenConsentry("http://127.0.0.1:$port", "oc_test_x", timeoutMillis = 500)
         val res = runCatching { runBlocking { oc.checkGate("signup", "u1") } }
-        assertTrue(res.exceptionOrNull() is IOException)
+        val err = res.exceptionOrNull() as ConsentException
+        assertEquals(0, err.status)
+        assertEquals(ConsentException.NETWORK, err.code)
+        assertTrue(err.cause is IOException)
         assertFalse(isAllowed(res.getOrNull()))
+    }
+
+    @Test
+    fun `a 2xx body that does not decode is bad_response, without a retry`() {
+        StubServer { StubServer.Reply(200, "<html>captive portal</html>", contentType = "text/html") }.use { srv ->
+            val oc = OpenConsentry(srv.url, "oc_test_x")
+            val e = assertThrows(ConsentException::class.java) { runBlocking { oc.checkGate("signup", "u1") } }
+            assertEquals(0, e.status)
+            assertEquals(ConsentException.BAD_RESPONSE, e.code)
+            assertEquals(1, srv.requests.size)
+        }
+    }
+
+    @Test
+    fun `a body over 16 MiB is bad_response, without a retry`() {
+        val big = "{\"pad\":\"" + "x".repeat(16 shl 20) + "\"}"
+        StubServer { StubServer.Reply(200, big) }.use { srv ->
+            val oc = OpenConsentry(srv.url, "oc_test_x", timeoutMillis = 4_000)
+            val e = assertThrows(ConsentException::class.java) { runBlocking { oc.checkGate("signup", "u1") } }
+            assertEquals(0, e.status)
+            assertEquals(ConsentException.BAD_RESPONSE, e.code)
+            assertEquals(1, srv.requests.size)
+        }
+    }
+
+    @Test
+    fun `the server's consent_requires_explicit is the typed exception`() {
+        StubServer {
+            StubServer.Reply(
+                422,
+                """{"error":{"code":"consent_requires_explicit","message":"marketing needs its own decision","details":{"documents":["marketing"]}}}""",
+            )
+        }.use { srv ->
+            val oc = OpenConsentry(srv.url, "oc_test_x")
+            val e = assertThrows(ConsentRequiresExplicitException::class.java) { runBlocking { oc.record(RecordInput("u1", emptyList())) } }
+            assertEquals(422, e.status)
+            assertEquals(ConsentException.CONSENT_REQUIRES_EXPLICIT, e.code)
+            assertEquals(listOf("marketing"), e.documents)
+            assertEquals("marketing needs its own decision", e.message)
+            assertEquals(1, srv.requests.size)
+        }
+    }
+
+    @Test
+    fun `requests carry the SDK's User-Agent with the published version`() = runBlocking {
+        StubServer { StubServer.Reply(200, GATE_ALLOW) }.use { srv ->
+            OpenConsentry(srv.url, "oc_test_x").checkGate("signup", "u1")
+            ConsentClient(srv.url, "oc_ct_1").checkGate("signup")
+            val expected = "openconsentry-kotlin/" + System.getProperty("openconsentry.version")
+            assertEquals(listOf(expected, expected), srv.requests.map { it.header("User-Agent") })
+        }
     }
 
     @Test
@@ -335,7 +390,7 @@ class OpenConsentryTest {
     }
 
     @Test
-    fun `a redirect is not followed and fails as an error`() {
+    fun `a redirect is not followed, not retried and fails as a redirect error`() {
         StubServer { req ->
             if (req.path.startsWith("/elsewhere")) {
                 StubServer.Reply(200, GATE_ALLOW)
@@ -345,8 +400,10 @@ class OpenConsentryTest {
         }.use { srv ->
             val oc = OpenConsentry(srv.url, "oc_test_x")
             val err = runCatching { runBlocking { oc.checkGate("signup", "u1") } }.exceptionOrNull()
-            assertTrue(err is OpenConsentryException, "got $err")
-            assertEquals(302, (err as OpenConsentryException).status)
+            assertTrue(err is ConsentException, "got $err")
+            assertEquals(302, (err as ConsentException).status)
+            assertEquals(ConsentException.REDIRECT, err.code)
+            assertEquals(1, srv.requests.size)
             assertTrue(srv.requests.none { it.path.startsWith("/elsewhere") })
         }
     }

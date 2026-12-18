@@ -1,34 +1,43 @@
 package com.kodbrew.openconsentry
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import java.io.IOException
+import kotlinx.serialization.serializer
 
 /**
  * Client for apps (Android, desktop) with a short-lived client token
  * (`oc_ct_…`) that your server issues with [OpenConsentry.createClientToken].
- * It acts for that one customer only. Never put a secret key in an app.
+ * It acts for that one customer only. Never put a secret key in an app: a
+ * token that does not start with `oc_ct_` is refused before anything is sent.
  *
  * Give the token as a fixed string, or as a function that fetches a fresh one
  * from your server. With a function, an expired token (401) is replaced once
- * and the call retried.
+ * and the call retried; calls that need a token at the same time share one
+ * call of the function.
  *
  * ```
  * val client = ConsentClient("https://consent.example.com") { api.consentToken() }
  * val res = runCatching { client.checkGate("signup", language = "en") }.getOrNull()
- * if (!isAllowed(res)) { /* show res.pending, then client.record(...) */ }
+ * if (!isAllowed(res)) { /* show res?.pending, then client.record(...) */ }
  * ```
  *
- * Each attempt times out after `timeoutMillis` (default 5 000). A dropped
- * connection, a timeout or a 502/503/504 is retried once; a 4xx never is.
- * From Java, use [blocking] and [withTokenSupplier].
+ * Each HTTP attempt times out after `timeoutMillis` (default 5 000), and so
+ * does each call of the token function, separately. A dropped connection, a
+ * timeout or a 502/503/504 is retried once; a 4xx never is. Every failure is a
+ * [ConsentException]. From Java, use [blocking] and [withTokenSupplier].
  *
  * The base URL must use https; plain http is refused unless the host is
  * localhost, 127.0.0.1 or ::1, or `allowInsecureHttp` is true.
@@ -36,8 +45,8 @@ import java.io.IOException
 public class ConsentClient private constructor(
     baseUrl: String,
     fixedToken: String?,
-    provider: (suspend () -> String)?,
-    timeoutMillis: Long,
+    private val provider: (suspend () -> String)?,
+    private val timeoutMillis: Long,
     allowInsecureHttp: Boolean,
 ) {
     /** A client with a fixed token. */
@@ -49,7 +58,11 @@ public class ConsentClient private constructor(
         allowInsecureHttp: Boolean = false,
     ) : this(baseUrl, token, null, timeoutMillis, allowInsecureHttp)
 
-    /** A client that asks [tokenProvider] for a token, and again for a fresh one after a 401. */
+    /**
+     * A client that asks [tokenProvider] for a token, and again for a fresh one
+     * after a 401. The function runs on a background thread; make it throw
+     * when your backend answers an error.
+     */
     public constructor(
         baseUrl: String,
         timeoutMillis: Long = DEFAULT_TIMEOUT_MILLIS,
@@ -57,33 +70,64 @@ public class ConsentClient private constructor(
         tokenProvider: suspend () -> String,
     ) : this(baseUrl, null, tokenProvider, timeoutMillis, allowInsecureHttp)
 
-    private val lock = Mutex()
+    private val lock = Any()
     private var cached: String? = fixedToken
+    private var pending: Deferred<String>? = null
+    private val tokenScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     private val http: Transport = Transport(
         baseUrl,
         timeoutMillis,
         refreshOn401 = provider != null,
-        token = { fresh ->
-            if (provider == null) {
-                fixedToken!!
-            } else {
-                lock.withLock {
-                    val current = cached
-                    if (current == null || fresh) provider().also { cached = it } else current
-                }
-            }
-        },
+        token = ::token,
         allowInsecureHttp = allowInsecureHttp,
     )
 
+    /**
+     * The cached token, unless a 401 just [rejected] it; else one shared call
+     * of the token function. The wait is bounded even when the function
+     * ignores cancellation.
+     */
+    private suspend fun token(rejected: String?): String {
+        val fetch = synchronized(lock) {
+            val current = cached
+            if (current != null && current != rejected) return checkToken(current)
+            pending ?: tokenScope.async { fetchToken() }.also { pending = it }
+        }
+        return withTimeoutOrNull(timeoutMillis) { fetch.await() } ?: throw tokenTimeout(null)
+    }
+
+    private suspend fun fetchToken(): String = try {
+        val token = try {
+            withTimeout(timeoutMillis) { provider!!() }
+        } catch (e: TimeoutCancellationException) {
+            throw tokenTimeout(e)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: ConsentException) {
+            throw e
+        } catch (e: Exception) {
+            throw ConsentException(0, ConsentException.TOKEN_PROVIDER, "OpenConsentry: the token function failed: $e", cause = e)
+        }
+        checkToken(token).also { synchronized(lock) { cached = it } }
+    } finally {
+        synchronized(lock) { pending = null }
+    }
+
+    private fun tokenTimeout(cause: Throwable?) =
+        ConsentException(0, ConsentException.TIMEOUT, "OpenConsentry: no token from the token function within $timeoutMillis ms", cause = cause)
+
     /** Asks whether the token's customer may pass the gate. */
     public suspend fun checkGate(gate: String, language: String? = null): GateResult {
-        val body = buildJsonObject { put("language", language ?: "") }
+        val body = buildJsonObject { if (language != null) put("language", language) }
         return call("POST", "/v1/client/gates/${enc(gate)}/check", body.toString())
     }
 
-    /** Records the customer's decisions. An idempotency key is generated when null. */
+    /**
+     * Records the customer's decisions. An idempotency key is generated when
+     * null; pass the same key to retry the same request, so it is never
+     * recorded twice.
+     */
     public suspend fun record(
         decisions: List<DecisionInput>,
         gate: String? = null,
@@ -203,22 +247,28 @@ public class ConsentClient private constructor(
     public suspend fun status(): CustomerStatus = call("GET", "/v1/client/status")
 
     private suspend inline fun <reified T> call(method: String, path: String, body: String? = null): T =
-        json.decodeFromString(http.request(method, path, body).ifEmpty { "{}" })
+        http.call(method, path, body, serializer<T>())
 
-    /** The same calls as plain blocking methods, for Java. Call them off the UI thread. */
+    /**
+     * The same calls as plain blocking methods, for Java. Each one blocks its
+     * thread until the answer, with the token fetch and the retries: several
+     * times `timeoutMillis` in the worst case. Never call them on Android's
+     * main thread, which would freeze the app (ANR); use a worker thread, or
+     * the suspend calls from a coroutine.
+     */
     public fun blocking(): Blocking = Blocking()
 
     /** Blocking versions of the [ConsentClient] calls. */
     public inner class Blocking internal constructor() {
         /** See [ConsentClient.checkGate]. */
         @JvmOverloads
-        @Throws(OpenConsentryException::class, IOException::class)
+        @Throws(ConsentException::class)
         public fun checkGate(gate: String, language: String? = null): GateResult =
             runBlocking { this@ConsentClient.checkGate(gate, language) }
 
         /** See [ConsentClient.record]. */
         @JvmOverloads
-        @Throws(OpenConsentryException::class, IOException::class)
+        @Throws(ConsentException::class)
         public fun record(
             decisions: List<DecisionInput>,
             gate: String? = null,
@@ -230,7 +280,7 @@ public class ConsentClient private constructor(
 
         /** See [ConsentClient.recordClickwrap]. */
         @JvmOverloads
-        @Throws(OpenConsentryException::class, IOException::class)
+        @Throws(ConsentException::class)
         public fun recordClickwrap(
             gate: GateResult,
             actionLabel: String,
@@ -244,22 +294,22 @@ public class ConsentClient private constructor(
 
         /** See [ConsentClient.getDocument]. */
         @JvmOverloads
-        @Throws(OpenConsentryException::class, IOException::class)
+        @Throws(ConsentException::class)
         public fun getDocument(key: String, version: Int? = null, language: String? = null): ConsentDocument =
             runBlocking { this@ConsentClient.getDocument(key, version, language) }
 
         /** See [ConsentClient.documentUrl]. */
-        @Throws(OpenConsentryException::class, IOException::class)
+        @Throws(ConsentException::class)
         public fun documentUrl(key: String): String? = runBlocking { this@ConsentClient.documentUrl(key) }
 
         /** See [ConsentClient.withdraw]. */
         @JvmOverloads
-        @Throws(OpenConsentryException::class, IOException::class)
+        @Throws(ConsentException::class)
         public fun withdraw(document: String, idempotencyKey: String? = null, metadata: JsonObject? = null): Receipt =
             runBlocking { this@ConsentClient.withdraw(document, idempotencyKey, metadata) }
 
         /** See [ConsentClient.status]. */
-        @Throws(OpenConsentryException::class, IOException::class)
+        @Throws(ConsentException::class)
         public fun status(): CustomerStatus = runBlocking { this@ConsentClient.status() }
     }
 
@@ -272,7 +322,9 @@ public class ConsentClient private constructor(
     public companion object {
         /**
          * A client that calls [supplier] for a token, and again for a fresh one
-         * after a 401. The supplier runs on a background thread and may block.
+         * after a 401. The supplier runs on a background thread and may block;
+         * it is interrupted when it runs out of time. Make it throw when your
+         * backend answers an error.
          */
         @JvmStatic
         @JvmOverloads
@@ -281,6 +333,19 @@ public class ConsentClient private constructor(
             supplier: TokenSupplier,
             timeoutMillis: Long = DEFAULT_TIMEOUT_MILLIS,
             allowInsecureHttp: Boolean = false,
-        ): ConsentClient = ConsentClient(baseUrl, timeoutMillis, allowInsecureHttp) { withContext(Dispatchers.IO) { supplier.get() } }
+        ): ConsentClient = ConsentClient(baseUrl, timeoutMillis, allowInsecureHttp) { runInterruptible(Dispatchers.IO) { supplier.get() } }
     }
+}
+
+/** Refuses anything but a client token, so a secret key never leaves an app. The token itself is never in the message. */
+private fun checkToken(token: String): String {
+    if (!token.startsWith("oc_ct_")) {
+        throw ConsentException(
+            0,
+            ConsentException.INVALID_TOKEN,
+            "OpenConsentry: ConsentClient takes a client token (oc_ct_…) from your backend, and this token does not start " +
+                "with oc_ct_. Never put a secret key in an app.",
+        )
+    }
+    return token
 }

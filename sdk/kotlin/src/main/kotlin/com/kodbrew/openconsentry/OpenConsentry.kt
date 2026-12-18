@@ -6,7 +6,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.Serializable
-import java.io.IOException
+import kotlinx.serialization.serializer
 
 /**
  * Server-side client for the OpenConsentry consent API, with a secret key
@@ -24,7 +24,7 @@ import java.io.IOException
  *
  * Each attempt times out after [timeoutMillis] (default 5 000). A dropped
  * connection, a timeout or a 502/503/504 is retried once; a 4xx never is.
- * From Java, use [blocking].
+ * Every failure is a [ConsentException]. From Java, use [blocking].
  *
  * [baseUrl] must use https; plain http is refused unless the host is
  * localhost, 127.0.0.1 or ::1, or [allowInsecureHttp] is true.
@@ -85,8 +85,7 @@ public class OpenConsentry @JvmOverloads public constructor(
         call<EventList>("GET", "/v1/customers/${enc(id)}/events").events
 
     /** The customer's evidence bundle with chain verification, for an audit or data request. */
-    public suspend fun exportCustomer(id: String): JsonElement =
-        json.parseToJsonElement(http.request("GET", "/v1/customers/${enc(id)}/export").ifEmpty { "{}" })
+    public suspend fun exportCustomer(id: String): JsonElement = call("GET", "/v1/customers/${enc(id)}/export")
 
     /** A short-lived token that lets an app act for this customer only. */
     public suspend fun createClientToken(customer: String): ClientToken {
@@ -119,9 +118,13 @@ public class OpenConsentry @JvmOverloads public constructor(
         call("GET", "/v1/documents/${enc(key)}/versions/$version${lang(language)}")
 
     private suspend inline fun <reified T> call(method: String, path: String, body: String? = null): T =
-        json.decodeFromString(http.request(method, path, body).ifEmpty { "{}" })
+        http.call(method, path, body, serializer<T>())
 
-    /** The same calls as plain blocking methods, for Java. Call them off the UI thread. */
+    /**
+     * The same calls as plain blocking methods, for Java. Each one blocks its
+     * thread until the answer, the retry included: up to about twice
+     * `timeoutMillis`. Call them from a worker thread.
+     */
     public fun blocking(): Blocking = Blocking()
 
     /**
@@ -131,65 +134,65 @@ public class OpenConsentry @JvmOverloads public constructor(
     public inner class Blocking internal constructor() {
         /** See [OpenConsentry.checkGate]. */
         @JvmOverloads
-        @Throws(OpenConsentryException::class, IOException::class)
+        @Throws(ConsentException::class)
         public fun checkGate(gate: String, customer: String, language: String? = null): GateResult =
             runBlocking { this@OpenConsentry.checkGate(gate, customer, language) }
 
         /** See [OpenConsentry.record]. */
-        @Throws(OpenConsentryException::class, IOException::class)
+        @Throws(ConsentException::class)
         public fun record(input: RecordInput): Receipt = runBlocking { this@OpenConsentry.record(input) }
 
         /** See [OpenConsentry.withdraw]. */
-        @Throws(OpenConsentryException::class, IOException::class)
+        @Throws(ConsentException::class)
         public fun withdraw(input: WithdrawInput): Receipt = runBlocking { this@OpenConsentry.withdraw(input) }
 
         /** See [OpenConsentry.customer]. */
-        @Throws(OpenConsentryException::class, IOException::class)
+        @Throws(ConsentException::class)
         public fun customer(id: String): CustomerStatus = runBlocking { this@OpenConsentry.customer(id) }
 
         /** See [OpenConsentry.updateCustomer]. */
         @JvmOverloads
-        @Throws(OpenConsentryException::class, IOException::class)
+        @Throws(ConsentException::class)
         public fun updateCustomer(id: String, displayName: String? = null, email: String? = null): Customer =
             runBlocking { this@OpenConsentry.updateCustomer(id, displayName, email) }
 
         /** See [OpenConsentry.eraseCustomer]. */
-        @Throws(OpenConsentryException::class, IOException::class)
+        @Throws(ConsentException::class)
         public fun eraseCustomer(id: String): Unit = runBlocking { this@OpenConsentry.eraseCustomer(id) }
 
         /** See [OpenConsentry.customerEvents]. */
-        @Throws(OpenConsentryException::class, IOException::class)
+        @Throws(ConsentException::class)
         public fun customerEvents(id: String): List<ConsentEvent> = runBlocking { this@OpenConsentry.customerEvents(id) }
 
         /** See [OpenConsentry.exportCustomer]. */
-        @Throws(OpenConsentryException::class, IOException::class)
+        @Throws(ConsentException::class)
         public fun exportCustomer(id: String): JsonElement = runBlocking { this@OpenConsentry.exportCustomer(id) }
 
         /** See [OpenConsentry.createClientToken]. */
-        @Throws(OpenConsentryException::class, IOException::class)
+        @Throws(ConsentException::class)
         public fun createClientToken(customer: String): ClientToken =
             runBlocking { this@OpenConsentry.createClientToken(customer) }
 
         /** See [OpenConsentry.importEvents]. */
-        @Throws(OpenConsentryException::class, IOException::class)
+        @Throws(ConsentException::class)
         public fun importEvents(system: String, events: List<ImportEvent>): ImportResult =
             runBlocking { this@OpenConsentry.importEvents(system, events) }
 
         /** See [OpenConsentry.documents]. */
         @JvmOverloads
-        @Throws(OpenConsentryException::class, IOException::class)
+        @Throws(ConsentException::class)
         public fun documents(language: String? = null): List<ConsentDocument> =
             runBlocking { this@OpenConsentry.documents(language) }
 
         /** See [OpenConsentry.document]. */
         @JvmOverloads
-        @Throws(OpenConsentryException::class, IOException::class)
+        @Throws(ConsentException::class)
         public fun document(key: String, language: String? = null): ConsentDocument =
             runBlocking { this@OpenConsentry.document(key, language) }
 
         /** See [OpenConsentry.documentVersion]. */
         @JvmOverloads
-        @Throws(OpenConsentryException::class, IOException::class)
+        @Throws(ConsentException::class)
         public fun documentVersion(key: String, version: Int, language: String? = null): ConsentDocument =
             runBlocking { this@OpenConsentry.documentVersion(key, version, language) }
     }
