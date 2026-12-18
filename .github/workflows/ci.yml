@@ -121,6 +121,8 @@ jobs:
       - run: npm test --workspace @openconsentry/node
       - run: npm test --workspace @openconsentry/react
       - run: npm test --workspace @openconsentry/react-native
+      - name: Lint the JS SDKs (rules of hooks)
+        run: npm run lint --workspace @openconsentry/node --workspace @openconsentry/react --workspace @openconsentry/react-native
       - name: SDK declarations compile on TypeScript 5 and 6
         run: scripts/check-sdk-types.sh 5.9.3 6.0.3
 
