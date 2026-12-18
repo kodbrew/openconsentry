@@ -42,6 +42,10 @@ void readAndAccept(ConsentGateController c, ConsentDocument d) {
     ..acceptInReader(d);
 }
 
+/// The form's document with this key.
+ConsentDocument byKey(ConsentGateController c, String key) =>
+    c.documents.firstWhere((d) => d.document == key);
+
 void main() {
   late Server server;
   final terms = doc('terms');
@@ -231,6 +235,61 @@ void main() {
     expect(c.saveError, isFalse);
     final keys = server.recorded.map((b) => b['idempotency_key']).toSet();
     expect(keys, hasLength(1), reason: 'the retry never records twice');
+  });
+
+  group('one idempotency key per request', () {
+    /// Fails the first save (twice: the client retries a 503 once itself).
+    Future<ConsentGateController> failedSave() async {
+      server.checks.add(
+        gate('consent_required', pending: [terms], optional: [news]),
+      );
+      server.records
+        ..add(http.Response('', 503))
+        ..add(http.Response('', 503))
+        ..add(receipt(gate: gate('allow')));
+      final c = make();
+      await c.check();
+      readAndAccept(c, byKey(c, 'terms'));
+      await c.submit();
+      expect(c.saveError, isTrue);
+      return c;
+    }
+
+    List<Object?> keys() => [
+      for (final b in server.recorded) b['idempotency_key'],
+    ];
+
+    test('opening another document takes a new key', () async {
+      final c = await failedSave();
+      final optional = byKey(c, 'news');
+      c
+        ..open(optional)
+        ..didOpen(optional)
+        ..close();
+      await c.submit();
+      expect(c.state, isA<GateAllowed>());
+      expect(keys()[2], isNot(keys()[0]), reason: 'the presentation changed');
+    });
+
+    test('new metadata takes a new key', () async {
+      final c = await failedSave();
+      c.metadata = {'screen': 'checkout'};
+      await c.submit();
+      expect(keys()[2], isNot(keys()[0]));
+    });
+
+    test('a new check starts with a new key', () async {
+      final c = await failedSave();
+      c.gate = 'checkout';
+      server.checks.add(
+        gate('consent_required', pending: [terms], optional: [news]),
+      );
+      await c.check();
+      readAndAccept(c, byKey(c, 'terms'));
+      await c.submit();
+      expect(keys()[2], isNot(keys()[0]));
+      expect(server.recorded[2]['gate'], 'checkout');
+    });
   });
 
   group('the scroll rule', () {

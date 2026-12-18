@@ -65,9 +65,13 @@ class ConsentGateController extends ChangeNotifier {
   int _generation = 0;
   bool _disposed = false;
 
-  /// The idempotency key of a recording that failed, reused while the
-  /// decisions stay the same.
-  ({String decisions, String key})? _retryKey;
+  /// The idempotency key of a recording that failed, with the request it was
+  /// sent with. Continue sends the same key while the whole request
+  /// (decisions, presentation, metadata, language and gate) stays the same,
+  /// so a recording the server did make is not made twice; any change takes
+  /// a new key, as the server refuses one key with two bodies. A new check
+  /// starts with a new key.
+  ({String body, String key})? _retryKey;
 
   GateState get state => _state;
 
@@ -112,6 +116,7 @@ class ConsentGateController extends ChangeNotifier {
   /// drops the answer of an older one.
   Future<void> check() async {
     final mine = ++_generation;
+    _retryKey = null;
     _setState(const GateLoading());
     try {
       final res = await client.checkGate(gate, language: language);
@@ -277,17 +282,26 @@ class ConsentGateController extends ChangeNotifier {
               : DecisionAction.decline,
         ),
     ];
-    final signature = jsonEncode([for (final d in decisions) d.toJson()]);
+    final gate = this.gate;
+    final language = state.result.language;
+    final metadata = this.metadata;
+    final presentation = this.presentation;
+    final body = jsonEncode({
+      'gate': gate,
+      'language': language,
+      'decisions': [for (final d in decisions) d.toJson()],
+      'metadata': metadata,
+      'presentation': presentation.toJson(),
+    });
     final retry = _retryKey;
-    final idempotencyKey = retry != null && retry.decisions == signature
+    final idempotencyKey = retry != null && retry.body == body
         ? retry.key
         : newIdempotencyKey();
-    _retryKey = (decisions: signature, key: idempotencyKey);
+    _retryKey = (body: body, key: idempotencyKey);
     // The gate or client may change while the answer is on its way; an
     // answer for the old one must not open the new one.
     final mine = _generation;
     final client = this.client;
-    final gate = this.gate;
     bool stale() =>
         _disposed ||
         mine != _generation ||
@@ -296,7 +310,7 @@ class ConsentGateController extends ChangeNotifier {
     try {
       final receipt = await client.record(
         gate: gate,
-        language: state.result.language,
+        language: language,
         decisions: decisions,
         idempotencyKey: idempotencyKey,
         metadata: metadata,
