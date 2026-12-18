@@ -67,6 +67,7 @@ test('eraseCustomer: a 404 on the retry after a lost answer means the first atte
   const { srv, url } = await stub((req, res) => {
     calls++
     if (req.url === '/v1/customers/u1' && calls === 1) return req.socket.destroy()
+    if (req.url === '/v1/customers/u3' && calls === 4) return res.writeHead(503).end()
     res.writeHead(404, { 'Content-Type': 'application/json' }).end('{"error":{"code":"not_found","message":"customer not found"}}')
   })
   try {
@@ -74,6 +75,9 @@ test('eraseCustomer: a 404 on the retry after a lost answer means the first atte
     await oc.eraseCustomer('u1')
     assert.equal(calls, 2)
     await assert.rejects(oc.eraseCustomer('u2'), (e) => e.status === 404 && e.code === 'not_found')
+    // The server answered 503, so the retry's 404 is a real one.
+    await assert.rejects(oc.eraseCustomer('u3'), (e) => e.status === 404 && e.code === 'not_found')
+    assert.equal(calls, 5)
   } finally {
     srv.close()
   }

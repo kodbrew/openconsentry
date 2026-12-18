@@ -23,7 +23,7 @@
 ### Fixed
 
 - An injected `fetch` is called as a plain function, not as a method of the client, which some runtimes refuse ("Illegal invocation").
-- `eraseCustomer` resolves when its first attempt got no answer and the retry gets `404 not_found`: the first attempt erased the customer.
+- `eraseCustomer` resolves when its first attempt got no answer (a network error or a timeout, not a 502/503/504) and the retry gets `404 not_found`: the first attempt erased the customer.
 
 ### Documentation
 

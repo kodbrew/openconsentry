@@ -442,8 +442,9 @@ export class OpenConsentry {
 
   /**
    * Removes the customer's personal data; decisions stay as unlinked evidence.
-   * Cannot be undone. When the first attempt got no answer and the retry gets
-   * 404 not_found, the first one erased the customer, and this resolves.
+   * Cannot be undone. When the first attempt got no answer (a network error or
+   * a timeout, not a 502/503/504) and the retry gets 404 not_found, the first
+   * one erased the customer, and this resolves.
    */
   async eraseCustomer(id: string): Promise<void> {
     await this.request('DELETE', `/v1/customers/${enc(id)}`)
@@ -498,11 +499,13 @@ export class OpenConsentry {
       // One retry for a dropped connection, a timeout or an unavailable server.
       // Writes carry an idempotency key, so a retry never records twice.
       if (!retryable(e)) throw e
+      // After a 502, 503 or 504 the server answered; only "no answer" may hide a done DELETE.
+      const noAnswer = e instanceof OpenConsentryError && e.status === 0
       try {
         return await this.once<T>(method, path, body)
       } catch (e2) {
         // A DELETE whose first attempt got no answer may have been done: a 404 now means it is gone.
-        if (method === 'DELETE' && e2 instanceof OpenConsentryError && e2.status === 404 && e2.code === 'not_found') return undefined as T
+        if (method === 'DELETE' && noAnswer && e2 instanceof OpenConsentryError && e2.status === 404 && e2.code === 'not_found') return undefined as T
         throw e2
       }
     }

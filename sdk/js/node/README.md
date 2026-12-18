@@ -81,7 +81,7 @@ See the [clickwrap guide](https://kodbrew.github.io/openconsentry/integrate/clic
 
 Each attempt times out after `timeoutMs` (default 5000). A dropped connection, a timeout or a 502/503/504 is retried once with the same idempotency key; a 4xx, a redirect and a body that is not JSON are never retried. Keep the timeout short: a gate check sits on your user's path.
 
-- `eraseCustomer`: when the first attempt got no answer and the retry gets `404 not_found`, the first one erased the customer, and the call resolves.
+- `eraseCustomer`: when the first attempt got no answer (a network error or a timeout, not a 502/503/504) and the retry gets `404 not_found`, the first one erased the customer, and the call resolves.
 - `importEvents`: a batch of up to 1000 events may take longer than `timeoutMs`. Send smaller batches, or use a second client with a longer `timeoutMs` for imports. A retry while the server is still importing the same batch answers `409 import_in_progress`; send it again later.
 
 Requests carry `User-Agent: openconsentry-node/<version>`.

@@ -104,7 +104,7 @@ API errors are `*openconsentry.Error`, with `Status`, `Code`, `Message` and `Det
 
 The default HTTP client times out each attempt after 5 s. A dropped connection, a timeout or a 502/503/504 is retried once, and writes keep their idempotency key. A 4xx, a TLS certificate error and a redirect are never retried. Replace the client with `openconsentry.WithHTTPClient`.
 
-- `EraseCustomer`: when the first attempt got no answer and the retry gets `404 not_found`, the first one erased the customer (an erased customer is no longer found by id), and `nil` is returned.
+- `EraseCustomer`: when the first attempt got no answer (a network error or a timeout, not a 502/503/504) and the retry gets `404 not_found`, the first one erased the customer (an erased customer is no longer found by id), and `nil` is returned.
 - `ImportEvents`: a batch of up to 1000 events may take longer than 5 s. Send smaller batches, or use a client with a longer `Timeout` for imports. A retry while the server is still importing the same batch answers `409 import_in_progress`; send the batch again later. Ids already imported are not stored twice.
 
 ## License

@@ -24,7 +24,7 @@ The Go SDK, `github.com/kodbrew/openconsentry/sdk/go`. Its tags are `sdk/go/vX.Y
 
 ### Fixed
 
-- `EraseCustomer` returns nil when its first attempt got no answer and the retry gets `404 not_found`: the first attempt erased the customer.
+- `EraseCustomer` returns nil when its first attempt got no answer (a network error or a timeout, not a 502/503/504) and the retry gets `404 not_found`: the first attempt erased the customer.
 
 ### Documentation
 

@@ -582,9 +582,10 @@ func (c *Client) UpdateCustomer(ctx context.Context, id string, p Profile) (*Cus
 // EraseCustomer removes the customer's personal data. Their decisions stay in
 // the evidence chain but can no longer be linked to them. It cannot be undone.
 //
-// When the first attempt fails without an answer and the retry gets 404
-// not_found, the first attempt is taken to have erased the customer (an
-// erased customer is no longer found by id) and nil is returned.
+// When the first attempt fails without an answer (a network error or a
+// timeout, not a 502, 503 or 504) and the retry gets 404 not_found, the first
+// attempt is taken to have erased the customer (an erased customer is no
+// longer found by id) and nil is returned.
 func (c *Client) EraseCustomer(ctx context.Context, id string) error {
 	return c.do(ctx, http.MethodDelete, "/v1/customers/"+url.PathEscape(id), nil, nil)
 }
@@ -739,10 +740,13 @@ func (c *Client) doWith(ctx context.Context, method, path string, body, out any,
 	if err == nil || !retryable(err) || ctx.Err() != nil {
 		return err
 	}
+	var answered *Error
+	noAnswer := !errors.As(err, &answered)
 	err = c.once(ctx, method, path, payload, out, headers)
 	// A DELETE whose first attempt got no answer may have been done already:
 	// the retry's 404 then means it is gone, which is what was asked for.
-	if method == http.MethodDelete && IsCode(err, "not_found") {
+	// After a 502, 503 or 504 the server answered, so a 404 is a real one.
+	if method == http.MethodDelete && noAnswer && IsCode(err, "not_found") {
 		return nil
 	}
 	return err

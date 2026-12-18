@@ -145,6 +145,11 @@ func TestEraseRetryNotFound(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		n := calls.Add(1)
 		if r.URL.Path == "/v1/customers/u1" && n == 1 {
+			conn, _, _ := w.(http.Hijacker).Hijack()
+			_ = conn.Close()
+			return
+		}
+		if r.URL.Path == "/v1/customers/u3" && n == 4 {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
 		}
@@ -158,5 +163,9 @@ func TestEraseRetryNotFound(t *testing.T) {
 	}
 	if err := c.EraseCustomer(context.Background(), "u2"); !IsCode(err, "not_found") {
 		t.Fatalf("erase of an unknown customer: %v", err)
+	}
+	// The server answered 503, so the retry's 404 is a real one.
+	if err := c.EraseCustomer(context.Background(), "u3"); !IsCode(err, "not_found") || calls.Load() != 5 {
+		t.Fatalf("erase after a 503: err=%v calls=%d", err, calls.Load())
 	}
 }
