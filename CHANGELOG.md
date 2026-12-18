@@ -9,6 +9,7 @@ Changes to the server. The SDKs keep their own changelogs under `sdk/`.
 - Management tokens (`oc_mgmt_…`) for the management API under `/api/v1`: workspace tokens and instance tokens with explicit scopes, created in the panel API or with `openconsentry token create|list|revoke`. See [Management API](docs/reference/management-api.md).
 - Panel: a *Tokens* page for workspace management tokens and an *Instance tokens* list in instance administration (role presets, scopes, optional expiry, the token shown once, revoke); the member removal dialog lists the person's tokens; the activity log shows token actors and how each change came.
 - `Idempotency-Key` on the management API's create routes (workspaces, documents, gates, keys, tokens).
+- An OpenAPI 3.1 document of the management API, `api/openapi/management.yaml`, served at `GET /api/v1/openapi.yaml` without authentication. A test keeps it equal to the server's route table (paths, methods, security, scopes, roles, `Idempotency-Key`), and CI lints it with Redocly CLI.
 - The audit log records who acted (person, token or system) and how (`panel`, `token`, `cli`, `api`, `system`).
 - Migration 0004: `mgmt_tokens`, `mgmt_requests`, and token columns on the audit log, workspaces, keys and document versions.
 

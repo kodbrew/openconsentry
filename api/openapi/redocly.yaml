@@ -1,0 +1,6 @@
+# Lint settings for api/openapi/management.yaml. CI runs, in the js job:
+#   npx --yes @redocly/cli@2.87.0 lint --config api/openapi/redocly.yaml api/openapi/management.yaml
+# recommended-strict turns every warning of the recommended rules into an error.
+extends:
+  - recommended-strict
+telemetry: off

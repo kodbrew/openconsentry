@@ -22,6 +22,7 @@ WORKDIR /src
 COPY go.mod go.sum ./
 COPY sdk/go/go.mod sdk/go/
 RUN go mod download
+COPY api/ api/
 COPY cmd/ cmd/
 COPY internal/ internal/
 COPY --from=web /src/internal/panel/ui/dist internal/panel/ui/dist

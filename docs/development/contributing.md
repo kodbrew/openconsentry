@@ -29,7 +29,7 @@ The maintainer reviews every pull request; it merges after CI passes and the cod
 
 ## Code style
 
-- **Go:** `gofmt` is enforced (`make check` and CI fail on unformatted files in `cmd`, `internal` and `sdk/go`), and so is `go vet`. Keep to the standard library where reasonable; the Go SDK has no dependencies.
+- **Go:** `gofmt` is enforced (`make check` and CI fail on unformatted files in `api`, `cmd`, `internal` and `sdk/go`), and so is `go vet`. Keep to the standard library where reasonable; the Go SDK has no dependencies.
 - **TypeScript:** it must compile with `tsc` (`npx tsc -b web`, and the three SDK builds). The SDKs have no runtime dependencies beyond their peers.
 - **Logging:** never log personal data, tokens, request bodies or query strings. Use the stable `event` field. See [Logs](../self-hosting/observability).
 - **Fail closed:** anything on the gate path treats errors and timeouts as "not allowed". Do not add code paths that can pass a gate after a failure.
