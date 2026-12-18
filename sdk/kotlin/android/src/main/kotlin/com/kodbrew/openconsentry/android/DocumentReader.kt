@@ -66,6 +66,8 @@ public class DocumentReader internal constructor(
         job?.cancel()
         isLoading = true
         error = null
+        // The reader shows the loading state, never the previous document under the new one's request.
+        document = null
         lastRequest = Triple(key, version, language)
         val lang = language ?: this.language
         // Started after it is stored, so an older fetch can tell it was replaced.

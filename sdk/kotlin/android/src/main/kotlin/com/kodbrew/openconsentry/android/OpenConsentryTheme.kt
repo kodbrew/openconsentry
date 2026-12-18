@@ -291,8 +291,17 @@ internal fun fontName(code: OpenConsentryTheme, server: ConsentTheme?): String? 
 
 private const val MAX_FONT_BYTES = 2 * 1024 * 1024
 
-/** An @font-face with the resource's file as a data URL, for the reader's page; null for an XML font family. */
-private fun fontFace(context: Context, name: String, id: Int): String? = try {
+private val fontFaces: MutableMap<String, String> = ConcurrentHashMap()
+
+/**
+ * An @font-face with the resource's file as a data URL, for the reader's page;
+ * null for an XML font family. The file (at most 2 MiB) is read and encoded
+ * once per process, not on every theme change.
+ */
+private fun fontFace(context: Context, name: String, id: Int): String? =
+    fontFaces.getOrPut("$id/$name") { readFontFace(context, name, id) ?: "" }.ifEmpty { null }
+
+private fun readFontFace(context: Context, name: String, id: Int): String? = try {
     val bytes = context.resources.openRawResource(id).use { it.readBytes() }
     val format = when {
         bytes.size < 4 || bytes.size > MAX_FONT_BYTES -> null

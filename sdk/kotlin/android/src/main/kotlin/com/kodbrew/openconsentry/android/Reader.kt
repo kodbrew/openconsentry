@@ -345,7 +345,9 @@ private fun screenReaderOn(context: Context): Boolean {
  * The reader's WebView. JavaScript is on only for the page's own script, which
  * reports the progress and the end through [READER_BRIDGE]. No network loads,
  * no file or content access, no new windows; navigation follows
- * [readerNavigation]. The text size follows the system's.
+ * [readerNavigation]. The text size follows the system's. A new [html] (another
+ * document, theme or layout) loads in the same WebView; the same one never
+ * loads again.
  */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
@@ -373,10 +375,15 @@ private fun ReaderWebView(
                 // The page is complete as given: no images, fonts or frames from the network.
                 settings.blockNetworkLoads = true
                 settings.textZoom = (context.resources.configuration.fontScale * 100).toInt()
-                setBackgroundColor(background)
                 webViewClient = ReaderClient()
                 addJavascriptInterface(ReaderBridge({ latestOnEnd() }, { latestOnProgress(it) }), READER_BRIDGE)
-                loadDataWithBaseURL("about:blank", html, "text/html", "utf-8", null)
+            }
+        },
+        update = { view ->
+            view.setBackgroundColor(background)
+            if (view.tag != html) {
+                view.tag = html
+                view.loadDataWithBaseURL("about:blank", html, "text/html", "utf-8", null)
             }
         },
         onRelease = { view ->
