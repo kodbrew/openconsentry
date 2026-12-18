@@ -138,6 +138,7 @@ The shape is the same as everywhere: `{"error": {"code", "message", "details"}}`
 
 | Status | Code | When |
 |---|---|---|
+| 400 | `placeholder_declaration_invalid` | A draft's `placeholders` declaration breaks its rules; `details.field` points at the field. See [Placeholders](../system/documents.md#placeholders) |
 | 401 | `wrong_credential` | A `/v1` key or client token, or a token on an old panel path (`/api/w/…`, `/api/admin/…`) |
 | 401 | `token_invalid` | Unknown, malformed or revoked token |
 | 401 | `token_expired` | The token's `expires_at` has passed |
@@ -150,6 +151,7 @@ The shape is the same as everywhere: `{"error": {"code", "message", "details"}}`
 | 409 | `rotation_chain_too_long`, `rotation_successor_inactive` | A workspace created by a token more than three rotations old, or one whose successor is revoked or expired |
 | 409 | `idempotency_mismatch`, `idempotency_result_unknown`, `secret_not_replayable` | See below |
 | 413 | `body_too_large` | See limits |
+| 422 | `placeholder_malformed`, `placeholder_language_mismatch` | A draft's text breaks the placeholder rules on save or publish; `details` has `reason`, `language` and `name` |
 | 429 | `rate_limited` | With `Retry-After` |
 
 Rights are checked when the request arrives and again inside the write's own database transaction, so a token revoked while a request is running cannot complete it.

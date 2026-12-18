@@ -139,7 +139,13 @@ func (s *Service) Translate(ctx context.Context, provider string, req Request) (
 		trace.WithAttributes(attribute.String("translate.provider", provider),
 			attribute.String("translate.from", req.From), attribute.String("translate.to", req.To)))
 	defer span.End()
+	// Placeholders travel as opaque markers and are put back afterwards.
+	var tokens []string
+	req.HTML, tokens = protectPlaceholders(req.HTML)
 	res, err := p.Translate(ctx, req)
+	if err == nil {
+		res.HTML = restorePlaceholders(res.HTML, tokens)
+	}
 	if err != nil {
 		var pe *ProviderError
 		if errors.As(err, &pe) {

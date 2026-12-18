@@ -156,6 +156,10 @@ func (s *Service) Import(ctx context.Context, sc Scope, in ImportInput) (ImportR
 			if v.EffectiveAt == nil || v.EffectiveAt.After(now) {
 				return apperr.Invalid("events[%d]: version %d of %q is not in effect yet", i, e.Version, e.Document).With("index", i)
 			}
+			// An imported decision carries no render of the filled-in text.
+			if !v.Placeholders.Empty() {
+				return withIndex(errRenderRequired(e.Document), i)
+			}
 			if occ.Before(*v.EffectiveAt) {
 				return apperr.Invalid("events[%d]: occurred_at is before version %d of %q took effect (%s)", i, e.Version, e.Document,
 					v.EffectiveAt.UTC().Format(time.RFC3339)).With("index", i).With("effective_at", v.EffectiveAt)

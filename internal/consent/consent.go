@@ -19,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/kodbrew/openconsentry/internal/apperr"
+	"github.com/kodbrew/openconsentry/internal/placeholder"
 	"github.com/kodbrew/openconsentry/internal/store"
 )
 
@@ -77,8 +78,12 @@ type DocumentView struct {
 	AcceptedVersion *int `json:"accepted_version,omitempty"`
 	// PublicURL is the document's public page, or null when its public link
 	// is off. Filled by the HTTP layer (SetPublicURLs), which knows the base.
-	PublicURL  *string `json:"public_url"`
-	publicSlug *string
+	PublicURL *string `json:"public_url"`
+	// Placeholders declares the version's {{name}} placeholders; left out
+	// when it has none. BodyHTML is then the template, not a text to show:
+	// only a server render fills it.
+	Placeholders *placeholder.Declaration `json:"placeholders,omitempty"`
+	publicSlug   *string
 }
 
 // SetPublicURL fills PublicURL from base (OC_PUBLIC_URL) and the workspace's
@@ -162,6 +167,7 @@ func view(r resolvedDoc, required bool, status string, withBody bool) DocumentVi
 		VersionID: r.version.ID, Version: r.version.Number, EffectiveAt: *r.version.EffectiveAt,
 		PublishedAt: *r.version.PublishedAt, Backdated: r.version.Backdated,
 		Language: r.content.Language, Title: r.content.Title, SHA256: r.content.SHA256,
+		Placeholders: r.version.Placeholders,
 	}
 	if withBody {
 		v.BodyHTML = r.content.BodyHTML
@@ -654,6 +660,9 @@ func (s *Service) Record(ctx context.Context, sc Scope, in RecordInput, source s
 				return apperr.Conflict("version_mismatch", "the text of %q does not match what is in effect; show it again", doc.Key).
 					With("document", doc.Key).With("current_version_id", r.version.ID)
 			}
+			if !r.version.Placeholders.Empty() {
+				return errRenderRequired(doc.Key)
+			}
 			sum, _ := hex.DecodeString(r.content.SHA256)
 			action := "accepted"
 			if d.Action == "decline" {
@@ -697,6 +706,15 @@ func (s *Service) Record(ctx context.Context, sc Scope, in RecordInput, source s
 		}
 	}
 	return rec, nil
+}
+
+// errRenderRequired refuses a decision about a version with placeholders
+// that names no server render: the evidence must hold the text as filled in
+// and shown, which only a render records.
+func errRenderRequired(document string) error {
+	return apperr.New(http.StatusBadRequest, "render_required",
+		"document %q has placeholders: render it on the server and record the decision with its render", document).
+		With("document", document)
 }
 
 // WithdrawInput withdraws a customer's acceptance of a document.

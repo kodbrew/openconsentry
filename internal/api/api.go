@@ -18,6 +18,7 @@ import (
 	"github.com/kodbrew/openconsentry/internal/auth"
 	"github.com/kodbrew/openconsentry/internal/consent"
 	"github.com/kodbrew/openconsentry/internal/httpx"
+	"github.com/kodbrew/openconsentry/internal/placeholder"
 	"github.com/kodbrew/openconsentry/internal/store"
 )
 
@@ -257,6 +258,9 @@ type publicDocument struct {
 	Title       string     `json:"title"`
 	BodyHTML    string     `json:"body_html,omitempty"`
 	SHA256      string     `json:"sha256"`
+	// Placeholders declares the version's placeholders; left out when it
+	// has none. BodyHTML is then the template, not a text to show.
+	Placeholders *placeholder.Declaration `json:"placeholders,omitempty"`
 }
 
 func (s *Server) publicDoc(r *http.Request, sc consent.Scope, d store.Document, v store.Version, lang string, body bool) (publicDocument, error) {
@@ -269,7 +273,8 @@ func (s *Server) publicDoc(r *http.Request, sc consent.Scope, d store.Document, 
 	c, _ := store.PickContent(cs, consent.NormalizeLanguage(sc.Workspace, lang), sc.Workspace.DefaultLanguage)
 	p := publicDocument{Document: d.Key, DocumentID: d.ID, Name: d.Name, Kind: d.Kind, Category: d.Category, PublicURL: d.PublicURL,
 		VersionID: v.ID, Version: v.Number,
-		EffectiveAt: v.EffectiveAt, PublishedAt: v.PublishedAt, Backdated: v.Backdated, Language: c.Language, Languages: v.Languages, Title: c.Title, SHA256: c.SHA256}
+		EffectiveAt: v.EffectiveAt, PublishedAt: v.PublishedAt, Backdated: v.Backdated, Language: c.Language, Languages: v.Languages, Title: c.Title, SHA256: c.SHA256,
+		Placeholders: v.Placeholders}
 	if body {
 		p.BodyHTML = c.BodyHTML
 	}
