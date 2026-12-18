@@ -53,8 +53,11 @@ final class ConsentGateModel: ObservableObject {
     var requireScrollToEnd: Bool?
 
     private var generation = 0
-    /// The idempotency key of a recording that failed, reused while the decisions stay the same.
-    private var retryKey: (decisions: [DecisionInput], key: String)?
+    /// The idempotency key of a recording that failed, with the request it was sent with. Continue sends
+    /// the same key while the request stays the same (decisions, presentation, metadata, language and
+    /// gate), so a recording the server did make is not made twice; any change takes a new key, as the
+    /// server refuses a key reused with another body. A new check (another gate, say) forgets it.
+    private var retry: (request: Data, key: String)?
 
     var key: Key {
         Key(client: ObjectIdentifier(client), gate: gate, language: language, offerOptional: offerOptional)
@@ -92,6 +95,7 @@ final class ConsentGateModel: ObservableObject {
         generation += 1
         let mine = generation
         let asked = key
+        retry = nil
         setState(.loading)
         do {
             let res = try await client.checkGate(gate, language: language)
@@ -227,8 +231,16 @@ final class ConsentGateModel: ObservableObject {
             DecisionInput(document: $0.document, versionId: $0.versionId, sha256: $0.sha256,
                           action: agreed.contains($0.versionId) ? .accept : .decline)
         }
-        let idempotencyKey = retryKey?.decisions == decisions ? retryKey!.key : UUID().uuidString.lowercased()
-        retryKey = (decisions, idempotencyKey)
+        let presentation = self.presentation
+        let request = signature(gate: gate, language: res.language, decisions: decisions, metadata: metadata,
+                                presentation: presentation)
+        let idempotencyKey: String
+        if let retry, retry.request == request {
+            idempotencyKey = retry.key
+        } else {
+            idempotencyKey = UUID().uuidString.lowercased()
+        }
+        retry = (request, idempotencyKey)
         // The gate or client may change while the answer is on its way; an
         // answer for the old one must not open the new one.
         let mine = generation
@@ -243,7 +255,7 @@ final class ConsentGateModel: ObservableObject {
                                                   idempotencyKey: idempotencyKey, metadata: metadata,
                                                   presentation: presentation)
             guard !stale() else { return }
-            retryKey = nil
+            retry = nil
             if let g = receipt.gate, g.gate != gate || g.customer != res.customer {
                 await check() // the receipt is for another gate or customer: ask again
             } else if let g = receipt.gate, isAllowed(g) {
@@ -259,7 +271,6 @@ final class ConsentGateModel: ObservableObject {
             onError?(error)
             // The server refused these decisions (a version changed, say): show the gate as it is now.
             if let e = error as? ConsentError, (400..<500).contains(e.status), e.status != 408, e.status != 429 {
-                retryKey = nil
                 await check()
             }
             if case .consent = state { saveError = true }
@@ -289,6 +300,23 @@ final class ConsentGateModel: ObservableObject {
         stateKey = key
         state = new
     }
+}
+
+/// The recording's request as JSON with sorted keys: equal only for the same gate, language, decisions,
+/// metadata and presentation.
+private func signature(gate: String, language: String, decisions: [DecisionInput], metadata: [String: JSONValue]?,
+                       presentation: Presentation) -> Data {
+    struct Request: Encodable {
+        let gate: String
+        let language: String
+        let decisions: [DecisionInput]
+        let metadata: [String: JSONValue]?
+        let presentation: Presentation
+    }
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = .sortedKeys
+    return (try? encoder.encode(Request(gate: gate, language: language, decisions: decisions, metadata: metadata,
+                                        presentation: presentation))) ?? Data()
 }
 
 private func unique(_ keys: [String]) -> [String] {

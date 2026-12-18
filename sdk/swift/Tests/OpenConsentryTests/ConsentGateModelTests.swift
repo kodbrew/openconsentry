@@ -231,6 +231,64 @@ final class ConsentGateModelTests: XCTestCase {
         XCTAssertEqual(Set(keys).count, 1, "the retry reuses the idempotency key")
     }
 
+    func recordKeys() -> [String] {
+        StubProtocol.requests.filter { $0.request.url!.path.hasSuffix("/consents") }
+            .compactMap { $0.json?["idempotency_key"] as? String }
+    }
+
+    func testAChangedPresentationTakesANewKey() async throws {
+        serve(check: { .respond(200, Fixtures.gate("consent_required", pending: [self.terms], optional: [self.news])) },
+              record: { .respond(503, "") })
+        let m = model()
+        await m.check()
+        m.readAndAccept(m.documents[0])
+        await m.submit()
+        await m.submit()
+        // The person opens the optional document in between: the presentation, and so the body, changes.
+        m.open(m.documents[1])
+        m.didOpen(m.documents[1])
+        m.close()
+        await m.submit()
+        let keys = recordKeys()
+        XCTAssertEqual(keys.count, 6, "two attempts per Continue")
+        XCTAssertEqual(Set(keys[0..<4]).count, 1, "the same body keeps its key")
+        XCTAssertEqual(keys[4], keys[5])
+        XCTAssertNotEqual(keys[4], keys[0], "another body takes a new key")
+    }
+
+    func testChangedMetadataTakesANewKey() async throws {
+        serve(check: { .respond(200, Fixtures.gate("consent_required", pending: [self.terms])) },
+              record: { .respond(503, "") })
+        let m = model(metadata: ["screen": "signup"])
+        await m.check()
+        m.readAndAccept(m.documents[0])
+        await m.submit()
+        m.metadata = ["screen": "onboarding"]
+        await m.submit()
+        let keys = recordKeys()
+        XCTAssertEqual(keys.count, 4)
+        XCTAssertNotEqual(keys[0], keys[2])
+    }
+
+    func testAnotherGateForgetsTheKey() async throws {
+        serve(check: { .respond(200, Fixtures.gate("consent_required", pending: [self.terms])) },
+              record: { .respond(503, "") })
+        let m = model()
+        await m.check()
+        m.readAndAccept(m.documents[0])
+        await m.submit()
+        m.gate = "checkout"
+        await m.check()
+        m.gate = "signup"
+        await m.check()
+        // The same answers on the same gate again: a new form, so a new key.
+        m.readAndAccept(m.documents[0])
+        await m.submit()
+        let keys = recordKeys()
+        XCTAssertEqual(keys.count, 4)
+        XCTAssertNotEqual(keys[0], keys[2])
+    }
+
     func versionId(_ doc: String) -> String {
         (try? JSONDecoder().decode(ConsentDocument.self, from: Data(doc.utf8)))?.versionId ?? ""
     }
