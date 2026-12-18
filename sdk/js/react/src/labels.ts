@@ -119,6 +119,14 @@ export const labelsTr: ConsentLabels = {
   documentEmptyMessage: 'Yayıncı bu dil için metin eklemedi.',
 }
 
+/**
+ * The built-in labels for a language: Turkish for `tr` (and `tr-…`), English
+ * for anything else. The gate starts from these when it has a `language`.
+ */
+export function labelsFor(language?: string): ConsentLabels {
+  return /^tr(-|$)/i.test(language ?? '') ? labelsTr : labelsEn
+}
+
 /** "VERSION 4 · YOU ACCEPTED V3", upper-cased in the labels' language. */
 export function versionLine(l: ConsentLabels, version: number, accepted?: number): string {
   let s = l.version(version)

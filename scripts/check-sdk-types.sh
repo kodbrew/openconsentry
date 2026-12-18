@@ -19,7 +19,8 @@ import * as react from '@openconsentry/react'
 import * as reactClient from '@openconsentry/react/client'
 import * as reactTheme from '@openconsentry/react/theme'
 import * as reactLabels from '@openconsentry/react/labels'
-export const all = [node, react, reactClient, reactTheme, reactLabels]
+import * as reactHeadless from '@openconsentry/react/headless'
+export const all = [node, react, reactClient, reactTheme, reactLabels, reactHeadless]
 TS
 cat > "$dir/native/consumer.mts" <<'TS'
 import * as native from '@openconsentry/react-native'

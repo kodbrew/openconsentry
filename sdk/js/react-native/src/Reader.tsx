@@ -1,7 +1,7 @@
 // The reader: full screen on phones, a 760-wide modal on tablets (600 and
 // wider). From the gate it has a reading-progress bar and the Accept footer;
 // from openDocument only Close.
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AccessibilityInfo, ActivityIndicator, Linking, Modal, SafeAreaView, Text, View, useWindowDimensions } from 'react-native'
 import { WebView } from 'react-native-webview'
 import type { ConsentDocument } from '@openconsentry/react/client'
@@ -87,6 +87,8 @@ function ReaderBody({
 }) {
   const doc = content.kind === 'doc' ? content.doc : null
   const empty = !!doc && !(doc.body_html ?? '').trim()
+  // Made once per document and theme: a new page (and nonce) would reload the web view.
+  const html = useMemo(() => (doc && !empty ? page(doc, theme) : ''), [doc, empty, theme])
   // Every open starts at the top with no progress and Accept locked: reaching
   // the end is evidence for this open only, even when an earlier one got there.
   const [progress, setProgress] = useState(0)
@@ -95,21 +97,21 @@ function ReaderBody({
   const gateRef = useRef(gate)
   gateRef.current = gate
 
-  const reach = () => {
+  const accept = labels.acceptAndClose
+  const reach = useCallback(() => {
     setProgress(1)
     if (endedRef.current) return
     endedRef.current = true
     setEnded(true)
     gateRef.current?.onEnd()
     // Tell a screen reader that Accept is available now.
-    if (gateRef.current?.requireScrollToEnd) AccessibilityInfo.announceForAccessibility?.(labels.acceptAndClose)
-  }
+    if (gateRef.current?.requireScrollToEnd) AccessibilityInfo.announceForAccessibility?.(accept)
+  }, [accept])
 
   // A document without text counts as read to its end.
   useEffect(() => {
     if (empty) reach()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [empty])
+  }, [empty, reach])
 
   let main
   if (content.kind === 'loading') {
@@ -133,7 +135,7 @@ function ReaderBody({
       <WebView
         style={s.flex}
         originWhitelist={['*']}
-        source={{ html: page(doc!, theme) }}
+        source={{ html }}
         onMessage={(e) => {
           const m = e.nativeEvent.data
           if (m === 'end') reach()
@@ -195,11 +197,17 @@ const esc = (t: string) => t.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&l
 // the theme's styling and a script that reports the reading progress and the
 // end. The end is the last element in view, found by an IntersectionObserver:
 // a screen reader that moves to it scrolls it into view, so that counts too.
+// The page's Content Security Policy is a second line behind the sanitizer:
+// only the reader's own script runs (by its nonce), nothing is fetched but
+// images, and no form posts anywhere.
 export function page(d: ConsentDocument, theme: ResolvedTheme): string {
+  const nonce = Array.from({ length: 4 }, () => Math.floor(Math.random() * 0x100000000).toString(36)).join('')
+  const csp = `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; img-src https: data:; form-action 'none'; base-uri 'none'`
   return `<!doctype html><html lang="${esc(d.language)}"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="${csp}">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>${readerCss(theme)}</style></head><body><main>${d.body_html ?? ''}</main><div id="oc-end" aria-hidden="true"></div>
-<script>(function(){var sent=false,last=-1;function post(m){window.ReactNativeWebView&&window.ReactNativeWebView.postMessage(m)}
+<script nonce="${nonce}">(function(){var sent=false,last=-1;function post(m){window.ReactNativeWebView&&window.ReactNativeWebView.postMessage(m)}
 function end(){if(sent)return;sent=true;post('end')}
 function check(){var e=document.scrollingElement||document.documentElement;var max=e.scrollHeight-window.innerHeight;
 if(max<=2||e.scrollTop>=max-2){end();return}var p=Math.round(e.scrollTop/max*100)/100;if(p!==last){last=p;post('p:'+p)}}

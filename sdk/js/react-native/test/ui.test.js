@@ -40,6 +40,7 @@ function fakeClient({ check = async () => result(), record = async () => allow }
     record: async (input) => (calls.records.push(input), record(input)),
     withdraw: async () => ({}),
     status: async () => ({}),
+    markDocumentOpened() {},
   }
 }
 
@@ -153,6 +154,11 @@ test('reading and accepting in the reader ticks the box; Continue records and op
   assert.match(html, /<p>text<\/p>/)
   assert.match(html, /id="oc-end"/, 'the end is the last element, seen by an IntersectionObserver')
   assert.match(html, /IntersectionObserver/)
+  // Only the reader's own script runs: a script in the text has no nonce.
+  const nonce = html.match(/script-src 'nonce-([a-z0-9]+)'/)[1]
+  assert.match(html, /http-equiv="Content-Security-Policy" content="default-src 'none';/)
+  assert.ok(html.includes(`<script nonce="${nonce}">`))
+  assert.equal(r.root.findByType('WebView').props.source.html, html, 'the same page on every render, so the web view does not reload')
   // Not required to scroll: Accept right away.
   await press(button(r, 'Accept'))
   assert.equal(modal(r).props.visible, false)
@@ -372,6 +378,42 @@ test('submitting, then a save error that keeps the answers; a 4xx checks again',
   assert.equal(client.calls.checks, 2, 'a 4xx asks the server again')
 })
 
+test('one idempotency key while the form is open; changed answers take a new one', async () => {
+  let fail = true
+  const client = fakeClient({
+    check: async () => result({ pending: [terms], optional_pending: [news] }),
+    record: async () => {
+      if (fail) throw new ConsentError(0, 'network', 'offline')
+      return allow
+    },
+  })
+  const r = await gate({ client })
+  await open(r, 'Terms of Use')
+  await press(button(r, 'Accept'))
+  await press(button(r, 'Continue'))
+  await act(async () => wait(0))
+  await press(button(r, 'Continue'))
+  await act(async () => wait(0))
+  const [a, b] = client.calls.records
+  assert.ok(a.idempotency_key)
+  assert.equal(b.idempotency_key, a.idempotency_key)
+  await open(r, 'Newsletter')
+  await press(button(r, 'Close'))
+  await press(boxes(r)[1])
+  fail = false
+  await press(button(r, 'Continue'))
+  await act(async () => wait(0))
+  const c = client.calls.records[2]
+  assert.equal(c.decisions[1].action, 'accept')
+  assert.notEqual(c.idempotency_key, a.idempotency_key)
+  assert.ok(r.root.findAll((n) => n.props.id === 'secret').length > 0)
+})
+
+test('language="tr" gives the Turkish labels', async () => {
+  const r = await gate({ client: fakeClient(), language: 'tr' })
+  assert.ok(hasText(r, 'Devam etmeden önce'))
+})
+
 test('Turkish labels', async () => {
   const r = await gate({ client: fakeClient({ check: async () => result({ pending: [terms], optional_pending: [news] }) }), labels: labelsTr })
   assert.ok(hasText(r, 'Devam etmeden önce'))
@@ -400,7 +442,7 @@ test('the reader is full screen on phones and a 760 modal on tablets', async () 
   assert.equal(flat(card[0].props.style).height, 720)
 })
 
-test('the theme: prop over provider over server over defaults, accentColor as an alias, dark mode', async () => {
+test('the theme: prop over provider over server over defaults, dark mode', async () => {
   const seen = []
   const Probe = (props) => {
     const t = useResolvedTheme(props, props.server)
@@ -418,13 +460,10 @@ test('the theme: prop over provider over server over defaults, accentColor as an
   assert.equal(t.tokens.surface, '#FAFAFA', 'server over defaults')
   assert.equal(t.radius, 4)
 
-  await render(h(Probe, { accentColor: '#F59E0B' }))
+  await render(h(Probe, { theme: { light: { accent: '#F59E0B' } } }))
   t = seen.at(-1)
   assert.equal(t.tokens.accent, '#F59E0B')
   assert.equal(t.derived.accentNeedsEdge, true)
-
-  await render(h(Probe, { accentColor: '#F59E0B', theme: { light: { accent: '#2563EB' } } }))
-  assert.equal(seen.at(-1).tokens.accent, '#2563EB', 'theme wins over the alias')
 
   env.scheme = 'dark'
   await render(h(Probe, {}))
@@ -467,7 +506,7 @@ test('DocumentReader shows loading, then an error with Try again, then the docum
     if (fail) throw new TypeError('offline')
     return new Response(JSON.stringify({ ...terms, theme: { light: { accent: '#0F766E' } } }), { status: 200 })
   }
-  const client = createClient({ baseUrl: 'https://consent.example.com', token: 't' })
+  const client = createClient({ baseUrl: 'https://consent.example.com', token: 'oc_ct_t' })
   const r = await render(h(DocumentReader, { client }))
   let opening
   await act(async () => {

@@ -38,6 +38,12 @@ function fakeClient({ check = async () => gateRes(), record = async () => ({ eve
   }
 }
 
+function deferred() {
+  let resolve
+  const promise = new Promise((r) => (resolve = r))
+  return { promise, resolve }
+}
+
 async function show(props = {}, child = h('p', { 'data-testid': 'content' }, 'content')) {
   const client = props.client ?? fakeClient()
   let r
@@ -361,7 +367,7 @@ test('Continue records explicit decisions with the presentation', async () => {
 test('the wire presentation carries scrolled_documents and scroll_required only when given', async () => {
   const bodies = []
   globalThis.fetch = async (_url, init) => (bodies.push(JSON.parse(init.body)), new Response(JSON.stringify({ events: [], replayed: false }), { status: 201 }))
-  const c = createBrowserClient({ baseUrl: 'https://consent.example.com', token: 't' })
+  const c = createBrowserClient({ baseUrl: 'https://consent.example.com', token: 'oc_ct_t' })
   await c.record({ decisions: [], presentation: { method: 'explicit', opened_documents: ['a'], scrolled_documents: ['a'], scroll_required: false } })
   await c.record({ decisions: [], presentation: { method: 'explicit' } })
   assert.deepEqual(bodies[0].presentation, { method: 'explicit', opened_documents: ['a'], scrolled_documents: ['a'], scroll_required: false })
@@ -400,6 +406,75 @@ test('submitting shows Saving…; a failed save keeps the answers and shows the 
   assert.equal(client.calls.check, 1, 'no new check for a network error')
   await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Continue' })))
   assert.ok(screen.getByTestId('content'))
+})
+
+test('one idempotency key while the form is open: the same answers reuse it, changed answers take a new one', async () => {
+  let fail = true
+  const client = fakeClient({
+    check: async () => gateRes({ pending: [terms], optional_pending: [marketing] }),
+    record: async () => {
+      if (fail) throw new ConsentError(0, 'timeout', 'no answer')
+      return { events: [], replayed: true, gate: allow() }
+    },
+  })
+  await show({ client, metadata: { screen: 'signup' } })
+  await readAndAccept('Terms of Use')
+  const cont = () => screen.getByRole('button', { name: 'Continue' })
+  await act(async () => fireEvent.click(cont()))
+  await act(async () => fireEvent.click(cont()))
+  const [first, second] = client.calls.record
+  assert.ok(first.idempotency_key, 'the gate sends a key')
+  assert.equal(second.idempotency_key, first.idempotency_key, 'Continue again sends the same body with the same key')
+  // Opening the optional document changes the presentation; ticking it changes the decisions.
+  await act(async () => fireEvent.click(within(card('Marketing emails')).getByRole('button', { name: /^Read/ })))
+  await act(async () => fireEvent.click(within(dialog()).getByRole('button', { name: 'Close' })))
+  await act(async () => fireEvent.click(cont()))
+  const third = client.calls.record[2]
+  assert.deepEqual(third.presentation.opened_documents, ['terms', 'marketing'])
+  assert.notEqual(third.idempotency_key, first.idempotency_key, 'another body, another key')
+  await act(async () => fireEvent.click(within(card('Marketing emails')).getByRole('checkbox')))
+  fail = false
+  await act(async () => fireEvent.click(cont()))
+  const fourth = client.calls.record[3]
+  assert.equal(fourth.decisions[1].action, 'accept')
+  assert.notEqual(fourth.idempotency_key, third.idempotency_key)
+  assert.ok(screen.getByTestId('content'))
+})
+
+test('a new check starts with a new idempotency key', async () => {
+  let n = 0
+  const client = fakeClient({
+    check: async () => gateRes({ pending: [terms], optional_pending: [] }),
+    record: async () => {
+      if (++n === 1) throw new ConsentError(409, 'version_not_current', 'stale') // checks again
+      return { events: [], replayed: false, gate: allow() }
+    },
+  })
+  await show({ client })
+  await readAndAccept('Terms of Use')
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Continue' })))
+  await waitFor(() => assert.equal(client.calls.check, 2))
+  await readAndAccept('Terms of Use')
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Continue' })))
+  const [a, b] = client.calls.record
+  assert.deepEqual(a.decisions, b.decisions)
+  assert.notEqual(a.idempotency_key, b.idempotency_key)
+})
+
+test('the gate calls the latest onAllow, not the one from when its check started', async () => {
+  const pending = deferred()
+  const client = fakeClient({ check: () => pending.promise })
+  const calls = []
+  const { rerender } = await show({ client, onAllow: () => calls.push('old') })
+  await act(async () => rerender(h(ConsentGate, { client, gate: 'signup', onAllow: () => calls.push('new') }, h('p', {}, 'content'))))
+  await act(async () => pending.resolve(allow()))
+  assert.deepEqual(calls, ['new'])
+})
+
+test('language="tr" gives the Turkish labels; labels still override them', async () => {
+  await show({ language: 'tr', labels: { submit: 'İleri' } })
+  assert.ok(screen.getByRole('heading', { name: 'Devam etmeden önce' }))
+  assert.ok(screen.getByRole('button', { name: 'İleri' }))
 })
 
 test('a 4xx from the server checks the gate again instead', async () => {
@@ -515,7 +590,7 @@ test('DocumentReader: loading, a failed load with Try again, then the document; 
   const full = { ...terms, versions: [], theme: { light: { accent: '#2563EB' } } }
   let answer = () => Promise.reject(new TypeError('offline'))
   globalThis.fetch = (url) => answer(url)
-  const client = createBrowserClient({ baseUrl: 'https://consent.example.com', token: 't' })
+  const client = createBrowserClient({ baseUrl: 'https://consent.example.com', token: 'oc_ct_t' })
   await act(async () => {
     render(h(DocumentReader, { client }))
   })

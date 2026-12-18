@@ -12,11 +12,11 @@ import {
   mergeThemes,
   mixColors,
   resolveTheme,
-  themeVariables,
   validateTheme,
   wireName,
-} from '../dist/index.js'
-import * as themeOnly from '../dist/theme.js'
+} from '../dist/theme.js'
+import { themeVariables } from '../dist/ui.js'
+import * as root from '../dist/index.js'
 
 const vectors = JSON.parse(readFileSync(new URL('../../../theme-vectors.json', import.meta.url), 'utf8'))
 
@@ -67,8 +67,10 @@ test('accent and accentForeground resolve as one pair', () => {
   assert.deepEqual(mergeThemes(a, b, server).light, { accent: '#2563EB', text: '#111111' })
 })
 
-test('the theme module has no DOM or React dependency and resolves the same', () => {
-  assert.deepEqual(themeOnly.resolveTheme('dark', {}).derived, resolveTheme('dark', {}).derived)
+test('the theme module has no DOM or React dependency; the root export leaves its maths out', () => {
+  const src = readFileSync(new URL('../dist/theme.js', import.meta.url), 'utf8')
+  assert.doesNotMatch(src, /^import /m)
+  for (const name of ['resolveTheme', 'mergeThemes', 'mixColors', 'autoForeground', 'wireName', 'themeVariables', 'fontStack']) assert.equal(root[name], undefined, name)
 })
 
 test('contrast maths: WCAG ratios and mixing', () => {
