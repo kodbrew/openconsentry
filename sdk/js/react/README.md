@@ -126,7 +126,7 @@ The gate and the reader take their colours, corner radius and font from three pl
 - `<DocumentReader>` takes the same `theme`, `colorScheme` and `unstyled`.
 - The theme is applied as CSS custom properties on the root element, and the stylesheet is added to the page once at runtime (no CSS import or bundler loader needed; React 19 also renders it on the server). With a strict Content Security Policy, allow inline styles or use `unstyled`.
 - `unstyled` renders the bare markup with the `oc-gate__…` and `oc-reader__…` class names and no styles, for apps that style it themselves.
-- The resolver is exported on its own, without React, from `@openconsentry/react/theme` (`resolveTheme`, `mergeThemes`, `fromServerTheme`, `validateTheme`, `contrastRatio` and the rest); the package root exports only the theme's types.
+- The resolver is exported on its own, without React, from `@openconsentry/react/theme` (`resolveTheme`, `mergeThemes`, `fromServerTheme`, `validateTheme`, `contrastRatio` and the rest), with `themeVariables`, `fontStack` and `consentStylesheet` for server rendering and shadow DOM. The package root exports only the types its props use.
 
 More in the [theming guide](https://kodbrew.github.io/openconsentry/integrate/theming).
 

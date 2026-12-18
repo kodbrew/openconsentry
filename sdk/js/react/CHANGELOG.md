@@ -7,7 +7,12 @@
 ### Breaking
 
 - The deprecated labels are removed: `ConsentLabels.updated` and `ConsentLabels.scrollHint`. The root's `labelsEn`, `labelsTr` and `ConsentLabels` are now those of `@openconsentry/react/labels`. Remove the two keys from your labels.
-- The package root no longer exports the theme's maths: `resolveTheme`, `mergeThemes`, `fromServerTheme`, `validateTheme`, `contrastRatio`, `contrastWarning`, `defaultTheme`, `mixColors`, `autoForeground`, `isHexColor`, `tokenNames`, `wireName`, and `fontStack`, `themeVariables`, `consentStylesheet`. Import the first twelve from `@openconsentry/react/theme`. The root keeps the theme's types (`ConsentTheme`, `ThemeColors`, `ServerTheme`, `ServerThemeColors`, `ColorScheme`, `ThemeProps`).
+- The package root no longer exports the theme's maths and CSS. Import them from `@openconsentry/react/theme` instead:
+  - functions and values: `resolveTheme`, `mergeThemes`, `fromServerTheme`, `validateTheme`, `contrastRatio`, `contrastWarning`, `defaultTheme`, `mixColors`, `autoForeground`, `isHexColor`, `tokenNames`, `wireName`;
+  - for server rendering and shadow DOM: `fontStack`, `themeVariables`, and `consentStylesheet` (the stylesheet string);
+  - types: `ColorMode`, `ContrastCheck`, `DerivedColors`, `ResolvedTheme`.
+
+  For example `import { themeVariables, consentStylesheet } from '@openconsentry/react/theme'`. The root keeps the types its props use: `ConsentTheme`, `ThemeColors`, `ServerTheme`, `ServerThemeColors`, `ColorScheme`, `ThemeProps`.
 - Every client failure is a `ConsentError`. Without an answer it has `status` 0 and `code` `network` or `timeout` (the original error in `cause`), instead of a raw `TypeError` or `AbortError`. A 2xx body that is not JSON throws `code` `bad_response` instead of resolving to `{}`. In a browser a redirect is not followed (`redirect: 'manual'`) and throws `code` `redirect`. React Native's fetch ignores `redirect: 'manual'` and follows it (see the React Native CHANGELOG). `ConsentRequiresExplicitError` is unchanged.
 - The token must be a client token: a `token` string, or one the token function returns, that does not start with `oc_ct_` throws `ConsentError` with `code` `invalid_token` (from `createBrowserClient` for a string). A secret key must never be in a browser.
 - `language="tr"` on `ConsentGate` gives the Turkish labels; `labels` still overrides them. Before, the labels were English unless `labelsTr` was passed.

@@ -14,8 +14,10 @@ import {
   resolveTheme,
   validateTheme,
   wireName,
+  themeVariables,
+  fontStack,
+  consentStylesheet,
 } from '../dist/theme.js'
-import { themeVariables } from '../dist/ui.js'
 import * as root from '../dist/index.js'
 
 const vectors = JSON.parse(readFileSync(new URL('../../../theme-vectors.json', import.meta.url), 'utf8'))
@@ -69,8 +71,14 @@ test('accent and accentForeground resolve as one pair', () => {
 
 test('the theme module has no DOM or React dependency; the root export leaves its maths out', () => {
   const src = readFileSync(new URL('../dist/theme.js', import.meta.url), 'utf8')
-  assert.doesNotMatch(src, /^import /m)
-  for (const name of ['resolveTheme', 'mergeThemes', 'mixColors', 'autoForeground', 'wireName', 'themeVariables', 'fontStack']) assert.equal(root[name], undefined, name)
+  // Its only import is the stylesheet, a string.
+  assert.deepEqual(src.match(/^import .*$/gm), ["import { css } from './styles.js';"])
+  assert.doesNotMatch(readFileSync(new URL('../dist/styles.js', import.meta.url), 'utf8'), /^import /m)
+  for (const name of ['resolveTheme', 'mergeThemes', 'mixColors', 'autoForeground', 'wireName', 'themeVariables', 'fontStack', 'consentStylesheet'])
+    assert.equal(root[name], undefined, name)
+  // What left the root is in /theme, for server rendering and shadow DOM.
+  assert.match(fontStack('Inter'), /^"Inter",/)
+  assert.match(consentStylesheet, /\.oc-gate/)
 })
 
 test('contrast maths: WCAG ratios and mixing', () => {
