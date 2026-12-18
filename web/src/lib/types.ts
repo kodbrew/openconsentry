@@ -295,6 +295,10 @@ export interface Member {
 export interface AuditEntry {
   id: number
   user_email: string
+  /** Who acted: a person (email), a management token (name and prefix), or the server. */
+  actor?: { type: 'user' | 'token' | 'system'; email?: string; token_id?: string; token_name?: string; token_prefix?: string }
+  /** Through what the change came. */
+  via?: 'panel' | 'token' | 'cli' | 'api' | 'system' | string
   action: string
   target: string
   details: Record<string, unknown>

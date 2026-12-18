@@ -6,6 +6,7 @@ import { del, get, patch, post } from '@/lib/api'
 import { useWsApi } from '@/lib/ws'
 import { can, useMe, useWorkspace } from '@/lib/session'
 import type { ApiKey, AuditEntry, Member, Role } from '@/lib/types'
+import { revokeToken, type MgmtToken } from '@/lib/tokens'
 import { useI18n } from '@/i18n'
 import { en, type MessageKey } from '@/i18n/en'
 import { PageHeader } from '@/components/shell'
@@ -190,13 +191,16 @@ export function TeamPage() {
 function RemoveMember({ member, onClose, onRemoved }: { member: Member; onClose: () => void; onRemoved: () => void }) {
   const { t, date, relative } = useI18n()
   const api = useWsApi()
+  const qc = useQueryClient()
   const created = useQuery({
     queryKey: ['created-by', api.slug, member.user.id],
-    queryFn: () => get<{ accounts: CreatedAccount[]; keys: ApiKey[] }>(api.path(`/members/${member.user.id}/created`)),
-    enabled: member.role === 'admin',
+    queryFn: () =>
+      get<{ accounts: CreatedAccount[]; keys: ApiKey[]; tokens?: MgmtToken[] }>(api.path(`/members/${member.user.id}/created`)),
+    // Not only for admins: someone demoted since may still have created keys and tokens.
   })
   const accounts = created.data?.accounts.filter((a) => a.still_member) ?? []
   const keys = created.data?.keys ?? []
+  const tokens = created.data?.tokens ?? []
   return (
     <Dialog
       open
@@ -240,6 +244,39 @@ function RemoveMember({ member, onClose, onRemoved }: { member: Member; onClose:
                       await del(api.path(`/keys/${k.id}`))
                       toast.success(t('dev.revoked'))
                       created.refetch()
+                    } catch (e) {
+                      toast.error((e as Error).message)
+                    }
+                  }}
+                >
+                  {t('dev.revoke')}
+                </Button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {tokens.length > 0 && (
+        <div className="mb-4 space-y-2 text-[13.5px]">
+          <p className="text-amber">{t('tokens.memberReview', { n: tokens.length })}</p>
+          <ul className="divide-y divide-rule rounded-md border border-rule">
+            {tokens.map((tok) => (
+              <li key={tok.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+                <span>
+                  {tok.name} <Mono className="text-muted">{tok.prefix}…</Mono>{' '}
+                  <span className="text-[12.5px] text-muted">
+                    {tok.scopes.join(', ')} · {tok.last_used_at ? t('tokens.lastUsedAgo', { when: relative(tok.last_used_at) }) : t('tokens.neverUsed')}
+                  </span>
+                </span>
+                <Button
+                  size="sm"
+                  variant="dangerOutline"
+                  onClick={async () => {
+                    try {
+                      await revokeToken('workspace', tok.id, api.slug)
+                      toast.success(t('tokens.revokedToast'))
+                      created.refetch()
+                      qc.invalidateQueries({ queryKey: ['tokens', api.slug] })
                     } catch (e) {
                       toast.error((e as Error).message)
                     }
@@ -370,7 +407,8 @@ function AuditLog() {
             {rows.map((a) => (
               <li key={a.id} className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 px-4 py-2 text-[13px]">
                 <span className="w-36 shrink-0 text-[12.5px] text-muted">{dateTime(a.created_at)}</span>
-                <span className="text-ink-2">{a.user_email || t('team.system')}</span>
+                <span className="text-ink-2">{auditActor(a, t)}</span>
+                {a.via && <ViaLabel via={a.via} />}
                 {`audit.${a.action}` in en ? <span>{t(`audit.${a.action}` as MessageKey)}</span> : <Mono>{a.action}</Mono>}
                 {a.target && <span className="min-w-0 truncate text-muted">{a.target}</span>}
                 {a.action === 'version.published' && a.details.backdated === true && typeof a.details.effective_at === 'string' && (
@@ -391,5 +429,25 @@ function AuditLog() {
         </>
       )}
     </Panel>
+  )
+}
+
+/** Who made an audited change: the person's email, "token: name (prefix)", or the system. */
+export function auditActor(a: Pick<AuditEntry, 'actor' | 'user_email'>, t: (k: MessageKey, v?: Record<string, string>) => string) {
+  if (a.actor?.type === 'token') return t('audit.actorToken', { name: a.actor.token_name ?? '', prefix: (a.actor.token_prefix ?? '') + '…' })
+  const email = a.actor?.email || a.user_email
+  return email || t('team.system')
+}
+
+const knownVia = ['panel', 'token', 'cli', 'api', 'system']
+
+/** Through what an audited change came, as a small label. */
+export function ViaLabel({ via }: { via: string }) {
+  const { t } = useI18n()
+  return (
+    <Badge className="font-normal">
+      <span className="sr-only">{t('audit.via')} </span>
+      {knownVia.includes(via) ? t(`audit.via.${via}` as MessageKey) : via}
+    </Badge>
   )
 }
