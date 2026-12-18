@@ -18,6 +18,7 @@ Changes to the server. The SDKs keep their own changelogs under `sdk/`.
 - An hourly job deletes renders 72 hours after they expired, used or not (`job=render_purge`).
 - `POST /v1/consents`, `/v1/client/consents` and the withdraw routes accept the idempotency key in an `Idempotency-Key` header as well.
 - Go SDK: `Render(ctx, key, values, language, opts)`, `Money`, `AcceptingRender`, `DecliningRender`, and `RenderID` on decisions.
+- Go SDK catches up with `/v1`: `RecordInput.Presentation` (method, action label, surface, opened and scrolled documents, `scroll_required`) so a Go backend can record clickwrap evidence; `Document.Category` and `PublicURL`; `GateResult.Theme` and `RequireScrollToEnd`; and the event's presentation, import, hash and erase-time fields. The node SDK now sends `scrolled_documents` and `scroll_required` (it dropped them before) and types `theme`, `require_scroll_to_end` and the same event fields.
 - Migration 0007: `document_renders`, `event_evidence` (changed only by erasure, guarded by a trigger), `consent_events.rendered_hash` and `values_hash`, `documents.values_from_server_only`.
 
 ### Fixed

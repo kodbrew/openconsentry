@@ -39,6 +39,20 @@ const (
 	Decline = "decline"
 )
 
+// Document categories. Only contracts and notices may be accepted through
+// clickwrap; consent always needs an explicit decision.
+const (
+	CategoryConsent  = "consent"
+	CategoryContract = "contract"
+	CategoryNotice   = "notice"
+)
+
+// Presentation methods (Presentation.Method).
+const (
+	PresentationExplicit  = "explicit"
+	PresentationClickwrap = "clickwrap"
+)
+
 // Client talks to one OpenConsentry server with one secret API key. The key
 // decides the workspace and mode (live or test). Never ship it to a browser or
 // mobile app; use CreateClientToken for those.
@@ -86,10 +100,12 @@ func IsCode(err error, code string) bool {
 
 // Document is a document version as shown to a customer.
 type Document struct {
-	Document    string     `json:"document"`
-	DocumentID  string     `json:"document_id"`
-	Name        string     `json:"name"`
-	Kind        string     `json:"kind"`
+	Document   string `json:"document"`
+	DocumentID string `json:"document_id"`
+	Name       string `json:"name"`
+	Kind       string `json:"kind"`
+	// Category is CategoryConsent, CategoryContract or CategoryNotice.
+	Category    string     `json:"category"`
 	Required    bool       `json:"required"`
 	Status      string     `json:"status"` // missing, outdated, accepted, declined, withdrawn
 	VersionID   string     `json:"version_id"`
@@ -107,6 +123,9 @@ type Document struct {
 	SHA256    string   `json:"sha256"`
 	// AcceptedVersion is the version the customer last accepted, if any.
 	AcceptedVersion *int `json:"accepted_version,omitempty"`
+	// PublicURL is the document's public page, or nil while its public link
+	// is off or the server has no OC_PUBLIC_URL.
+	PublicURL *string `json:"public_url"`
 }
 
 // GateResult is the server's answer for a gate.
@@ -120,6 +139,38 @@ type GateResult struct {
 	OptionalPending []Document `json:"optional_pending"`
 	Documents       []Document `json:"documents"`
 	CheckedAt       time.Time  `json:"checked_at"`
+	// Theme is the workspace's appearance for consent screens: only the
+	// values set in the panel.
+	Theme Theme `json:"theme"`
+	// RequireScrollToEnd is the gate's setting: a document's checkbox
+	// unlocks only once the customer reached the end of its text. Your
+	// screen may override it; send the rule you applied as
+	// Presentation.ScrollRequired.
+	RequireScrollToEnd bool `json:"require_scroll_to_end"`
+}
+
+// Theme is a workspace's appearance for consent screens. Only the values set
+// in the panel are filled; the rest are zero.
+type Theme struct {
+	Light *ThemeColors `json:"light,omitempty"`
+	Dark  *ThemeColors `json:"dark,omitempty"`
+	// CornerRadius is in dp, pt or px: 0 to 24.
+	CornerRadius *float64 `json:"corner_radius,omitempty"`
+	// FontFamily names a font the app already has.
+	FontFamily string `json:"font_family,omitempty"`
+}
+
+// ThemeColors are the colour tokens of one mode, each "#RRGGBB" or empty
+// when not set.
+type ThemeColors struct {
+	Accent           string `json:"accent,omitempty"`
+	AccentForeground string `json:"accent_foreground,omitempty"`
+	Background       string `json:"background,omitempty"`
+	Surface          string `json:"surface,omitempty"`
+	Text             string `json:"text,omitempty"`
+	SecondaryText    string `json:"secondary_text,omitempty"`
+	Border           string `json:"border,omitempty"`
+	Error            string `json:"error,omitempty"`
 }
 
 // Allowed reports whether the customer may continue. It is false unless the
@@ -257,6 +308,39 @@ type RecordInput struct {
 	IP        string          `json:"ip,omitempty"`
 	UserAgent string          `json:"user_agent,omitempty"`
 	Metadata  json.RawMessage `json:"metadata,omitempty"`
+	// Presentation says how the decisions were asked for and is stored with
+	// each event as evidence. Optional: without it nothing about the
+	// presentation is stored.
+	Presentation *Presentation `json:"presentation,omitempty"`
+}
+
+// Presentation is how your application presented the decisions of one
+// Record call. With PresentationClickwrap every decision must be Accept and
+// every document a contract or notice; otherwise the server answers 422
+// consent_requires_explicit and records nothing.
+type Presentation struct {
+	// Method is PresentationExplicit (the customer decided about each
+	// document) or PresentationClickwrap (they pressed the button that
+	// completes an action, such as "Buy").
+	Method string `json:"method"`
+	// ActionLabel is the button's words exactly as shown, at most 80
+	// characters. Required for clickwrap.
+	ActionLabel string `json:"action_label"`
+	// Surface names where the decision was made, such as "paywall": at
+	// most 40 of a-z, 0-9, _ and -.
+	Surface string `json:"surface"`
+	// OpenedDocuments lists the keys of the documents the customer opened;
+	// each must be one of the request's decisions. Sent as [] when nil.
+	OpenedDocuments []string `json:"opened_documents"`
+	// ScrolledDocuments lists the keys of the opened documents whose end
+	// the customer reached in the reader. Leave it nil when your screen does
+	// not track scrolling; a pointer to an empty slice means none was read
+	// to the end.
+	ScrolledDocuments *[]string `json:"scrolled_documents,omitempty"`
+	// ScrollRequired is whether the screen required reading to the end
+	// before accepting (the gate's RequireScrollToEnd or your override).
+	// Optional; the server records it and does not enforce it.
+	ScrollRequired *bool `json:"scroll_required,omitempty"`
 }
 
 // Event is one recorded decision in the evidence chain.
@@ -286,6 +370,35 @@ type Event struct {
 	// RenderedHash and ValuesHash are set on decisions recorded with a render.
 	RenderedHash string `json:"rendered_hash,omitempty"`
 	ValuesHash   string `json:"values_hash,omitempty"`
+	// HMACs of the personal fields, which the chain covers instead of the
+	// values themselves.
+	SubjectHash  string `json:"subject_hash"`
+	IPHash       string `json:"ip_hash"`
+	UAHash       string `json:"ua_hash"`
+	MetadataHash string `json:"metadata_hash"`
+	// NetworkErasedAt and PersonalErasedAt are when the network data (IP,
+	// user agent) and the other personal data were erased; nil until then.
+	NetworkErasedAt  *time.Time `json:"network_erased_at"`
+	PersonalErasedAt *time.Time `json:"personal_erased_at"`
+	// For imported decisions (Source "import"): the source system, the HMAC
+	// of the system and the source id that the chain holds, and the source
+	// id itself, which is empty once the customer is erased.
+	ImportSystem string `json:"import_system,omitempty"`
+	ImportRef    string `json:"import_ref,omitempty"`
+	ImportID     string `json:"import_id,omitempty"`
+	// Set only on decisions recorded with a Presentation. DocumentOpened
+	// says whether this event's document was among OpenedDocuments;
+	// DocumentScrolledToEnd is set only when the request listed
+	// ScrolledDocuments, and ScrollRequired only when it was sent.
+	PresentationMethod    string `json:"presentation_method,omitempty"`
+	ActionLabel           string `json:"action_label,omitempty"`
+	Surface               string `json:"surface,omitempty"`
+	DocumentOpened        *bool  `json:"document_opened,omitempty"`
+	DocumentScrolledToEnd *bool  `json:"document_scrolled_to_end,omitempty"`
+	ScrollRequired        *bool  `json:"scroll_required,omitempty"`
+	// PresentationText says the same in one sentence, for display; it is
+	// not evidence.
+	PresentationText string `json:"presentation_text,omitempty"`
 }
 
 // Receipt is the result of recording decisions.
@@ -300,6 +413,11 @@ type Receipt struct {
 func (c *Client) Record(ctx context.Context, in RecordInput) (*Receipt, error) {
 	if in.IdempotencyKey == "" {
 		in.IdempotencyKey = newKey()
+	}
+	if p := in.Presentation; p != nil && p.OpenedDocuments == nil {
+		cp := *p
+		cp.OpenedDocuments = []string{}
+		in.Presentation = &cp
 	}
 	var out Receipt
 	if err := c.do(ctx, http.MethodPost, "/v1/consents", in, &out); err != nil {

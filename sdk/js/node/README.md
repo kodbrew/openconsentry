@@ -63,6 +63,7 @@ await oc.record({
 ```
 
 - `method` is `explicit` or `clickwrap`; `action_label` (at most 80 characters) is required for clickwrap; `surface` is at most 40 characters of `a-z`, `0-9`, `_` and `-`; `opened_documents` is sent as `[]` when omitted.
+- `scrolled_documents` lists the opened documents the customer read to the end, and `scroll_required` says whether your screen required that (the gate's `require_scroll_to_end`, or your override). Both are optional and sent only when set; leave `scrolled_documents` out when you do not track scrolling, since `[]` means none was read to the end.
 - Clickwrap accepts only `contract` and `notice` documents. A consent document is refused with `422 consent_requires_explicit`, thrown as `ConsentRequiresExplicitError` with `documents`, the keys to ask about explicitly. Nothing is recorded then.
 
 See the [clickwrap guide](https://kodbrew.github.io/openconsentry/integrate/clickwrap).
@@ -70,6 +71,14 @@ See the [clickwrap guide](https://kodbrew.github.io/openconsentry/integrate/clic
 ## Timeouts
 
 Each attempt times out after `timeoutMs` (default 5000). A dropped connection, a timeout or a 502/503/504 is retried once with the same idempotency key; a 4xx is never retried. Keep the timeout short: a gate check sits on your user's path.
+
+## Unreleased
+
+Only additions.
+
+- `presentation` takes `scrolled_documents` and `scroll_required`; they were dropped before.
+- `checkGate` results carry `theme` (`ServerTheme`, the workspace's appearance) and `require_scroll_to_end`.
+- Events carry `document_scrolled_to_end`, `scroll_required`, `import_system`, `import_ref`, `import_id`, `canonical`, `subject_hash`, `ip_hash`, `ua_hash`, `metadata_hash`, `network_erased_at`, `personal_erased_at`, `rendered_hash` and `values_hash`.
 
 ## Changes in 0.2.0
 

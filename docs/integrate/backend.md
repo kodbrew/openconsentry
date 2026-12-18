@@ -196,7 +196,9 @@ try {
 
 - `action_label` is the button's words exactly as shown (at most 80 characters); `surface` is at most 40 characters of `a-z`, `0-9`, `_` and `-`; `opened_documents` must be among the request's documents and is sent as `[]` when omitted.
 - With `method: 'clickwrap'` every decision must be an accept, and every document a `contract` or `notice` (see `category`; a document without one counts as consent). Otherwise the server answers `422 consent_requires_explicit`, thrown as `ConsentRequiresExplicitError` with `documents`.
+- `scrolled_documents` (the opened documents read to the end) and `scroll_required` (whether your screen required that) are optional and sent only when set. Leave `scrolled_documents` out when you do not track scrolling; `[]` means none was read to the end.
 - Without `presentation`, none is sent and the events are recorded as before.
+- The Go SDK takes the same fields as `RecordInput.Presentation` (`ScrolledDocuments` and `ScrollRequired` are pointers, so that "not tracked" and "none" stay apart); see [Go services](./go#how-the-decision-was-asked-for).
 
 ## Withdrawing
 

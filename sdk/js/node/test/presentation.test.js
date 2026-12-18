@@ -32,6 +32,24 @@ test('record sends a presentation only when given, with opened_documents always 
     assert.deepEqual(bodies[1].presentation, { method: 'clickwrap', action_label: 'Buy', surface: 'paywall', opened_documents: [] })
     await oc.record({ customer: 'u1', decisions: [decision], presentation: { method: 'explicit', opened_documents: ['terms'] } })
     assert.deepEqual(bodies[2].presentation, { method: 'explicit', opened_documents: ['terms'] })
+    await oc.record({
+      customer: 'u1',
+      decisions: [decision],
+      presentation: { method: 'explicit', opened_documents: ['terms'], scrolled_documents: ['terms'], scroll_required: true },
+    })
+    assert.deepEqual(bodies[3].presentation, {
+      method: 'explicit',
+      opened_documents: ['terms'],
+      scrolled_documents: ['terms'],
+      scroll_required: true,
+    })
+    // An empty list and false are evidence too, and are sent as they are.
+    await oc.record({
+      customer: 'u1',
+      decisions: [decision],
+      presentation: { method: 'explicit', opened_documents: ['terms'], scrolled_documents: [], scroll_required: false },
+    })
+    assert.deepEqual(bodies[4].presentation, { method: 'explicit', opened_documents: ['terms'], scrolled_documents: [], scroll_required: false })
   } finally {
     srv.close()
   }
