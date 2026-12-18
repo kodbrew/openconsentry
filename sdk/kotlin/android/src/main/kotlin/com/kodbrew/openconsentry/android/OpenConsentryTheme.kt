@@ -174,17 +174,6 @@ internal fun ThemeColors.toInput() = TokenInput(
     Rgb.parse(text), Rgb.parse(secondaryText), Rgb.parse(border), Rgb.parse(error),
 )
 
-/** The deprecated `accentColor` parameter: the accent in both modes, unless the theme sets one. */
-internal fun OpenConsentryTheme.withAccent(accentColor: Color): OpenConsentryTheme =
-    if (!accentColor.isSpecified) {
-        this
-    } else {
-        copy(
-            light = if (light.accent.isSpecified) light else light.copy(accent = accentColor),
-            dark = if (dark.accent.isSpecified) dark else dark.copy(accent = accentColor),
-        )
-    }
-
 /** The corner radius after merging: code, then server, then 8; within 0–24. */
 internal fun mergedRadius(code: Dp, server: Double?): Float =
     (if (code.isSpecified) code.value else server?.toFloat() ?: 8f).coerceIn(0f, 24f)

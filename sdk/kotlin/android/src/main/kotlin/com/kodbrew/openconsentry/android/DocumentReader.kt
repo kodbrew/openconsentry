@@ -9,7 +9,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.graphics.Color
 import com.kodbrew.openconsentry.ConsentClient
 import com.kodbrew.openconsentry.ConsentDocument
 import com.kodbrew.openconsentry.ConsentTheme
@@ -168,11 +167,4 @@ public fun DocumentReaderSheet(
         }
     }
     if (doc != null) LaunchedEffect(doc) { reader.presented(doc) }
-}
-
-/** The earlier signature: [accentColor] sets the accent in both modes. */
-@Deprecated("Use theme = OpenConsentryTheme(light = OpenConsentryColors(accent = …), dark = OpenConsentryColors(accent = …)).")
-@Composable
-public fun DocumentReaderSheet(reader: DocumentReader, labels: ConsentLabels = ConsentLabels.En, accentColor: Color) {
-    DocumentReaderSheet(reader, labels, LocalOpenConsentryTheme.current.withAccent(accentColor))
 }

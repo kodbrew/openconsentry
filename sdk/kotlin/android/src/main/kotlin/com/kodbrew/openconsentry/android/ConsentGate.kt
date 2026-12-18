@@ -45,7 +45,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -174,51 +174,8 @@ internal fun GateView(shown: GateState, ui: GateUi, model: ConsentGateModel, lab
     }
 }
 
-/** The earlier signature: [accentColor] sets the accent in both modes. */
-@Deprecated(
-    "Use theme = OpenConsentryTheme(light = OpenConsentryColors(accent = …), dark = OpenConsentryColors(accent = …)).",
-)
-@Composable
-public fun ConsentGate(
-    client: ConsentClient,
-    gate: String,
-    modifier: Modifier = Modifier,
-    language: String? = null,
-    labels: ConsentLabels = ConsentLabels.En,
-    offerOptional: Boolean = false,
-    metadata: JsonObject? = null,
-    accentColor: Color,
-    onAllow: ((GateResult, Receipt?) -> Unit)? = null,
-    onError: ((Throwable) -> Unit)? = null,
-    loading: (@Composable () -> Unit)? = null,
-    content: @Composable () -> Unit,
-) {
-    ConsentGate(
-        client = client,
-        gate = gate,
-        modifier = modifier,
-        language = language,
-        labels = labels,
-        offerOptional = offerOptional,
-        metadata = metadata,
-        theme = LocalOpenConsentryTheme.current.withAccent(accentColor),
-        onAllow = onAllow,
-        onError = onError,
-        loading = loading,
-        content = content,
-    )
-}
-
 /** Defaults of [ConsentGate]. */
 public object ConsentGateDefaults {
-    /** #0E7A6D (Seal), the default accent in light mode. */
-    @Deprecated("Use OpenConsentryColors.DefaultLight.accent.", ReplaceWith("OpenConsentryColors.DefaultLight.accent"))
-    public val AccentColor: Color = OpenConsentryColors.DefaultLight.accent
-
-    /** #3FB9A7 (Seal Light), the default accent in dark mode. */
-    @Deprecated("Use OpenConsentryColors.DefaultDark.accent.", ReplaceWith("OpenConsentryColors.DefaultDark.accent"))
-    public val AccentColorDark: Color = OpenConsentryColors.DefaultDark.accent
-
     /** A plain loading view: a spinner. The gate's own loading view is its title with placeholder cards. */
     @Composable
     public fun Spinner(label: String, modifier: Modifier = Modifier) {

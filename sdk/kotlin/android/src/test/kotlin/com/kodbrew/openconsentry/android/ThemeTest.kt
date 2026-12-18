@@ -180,18 +180,6 @@ class ThemeTest {
     }
 
     @Test
-    fun theDeprecatedAccentColorSetsBothModesUnlessTheThemeDoes() {
-        val blue = Color(0xFF2563EB)
-        val t = OpenConsentryTheme().withAccent(blue)
-        assertEquals(blue, t.light.accent)
-        assertEquals(blue, t.dark.accent)
-        val keep = OpenConsentryTheme(dark = OpenConsentryColors(accent = Color.Red)).withAccent(blue)
-        assertEquals(blue, keep.light.accent)
-        assertEquals(Color.Red, keep.dark.accent)
-        assertEquals(OpenConsentryTheme(), OpenConsentryTheme().withAccent(Color.Unspecified))
-    }
-
-    @Test
     fun fontFamilyWinsOverEveryName() {
         val server = ConsentTheme(fontFamily = "Inter")
         assertEquals(null, fontName(OpenConsentryTheme(fontFamily = FontFamily.Serif, fontFamilyName = "Lato"), server))
