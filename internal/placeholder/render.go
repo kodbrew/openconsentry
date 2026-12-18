@@ -41,22 +41,31 @@ func Render(body []byte, d *Declaration, values []byte, lang string) (Rendered, 
 	if err != nil {
 		return Rendered{}, err
 	}
-	filled := map[string]string{}
-	if d != nil {
-		for _, it := range d.Items {
-			s := ""
-			if v, ok := vals[it.Name]; ok {
-				s = v.format(it, lang)
-			}
-			filled[it.Name] = html.EscapeString(s)
-		}
+	if d.Empty() {
+		// Never checked for placeholders: braces are plain text.
+		return Rendered{HTML: body, SHA256: hexSHA(body)}, nil
 	}
-	out := make([]byte, 0, len(body)+len(body)/4)
-	rest := body
-	for {
+	filled := map[string]string{}
+	for _, it := range d.Items {
+		s := ""
+		if v, ok := vals[it.Name]; ok {
+			if it.Type == TypeEnum {
+				if _, ok := v.label(it, lang); !ok {
+					return Rendered{}, apperr.New(http.StatusBadRequest, "invalid_request",
+						"option %q of {{%s}} has no %s label", v.s, it.Name, lang).With("name", it.Name).With("language", lang)
+				}
+			}
+			s = v.format(it, lang)
+		}
+		filled[it.Name] = html.EscapeString(s)
+	}
+	// The size is known before anything is allocated.
+	tooLarge := apperr.New(http.StatusBadRequest, "render_too_large",
+		"the filled-in text would be larger than %d bytes", MaxOutputBytes).With("limit", MaxOutputBytes)
+	size := len(body)
+	for rest := body; ; {
 		i := bytes.Index(rest, openB)
 		if i < 0 {
-			out = append(out, rest...)
 			break
 		}
 		end := bytes.Index(rest[i+2:], closeB)
@@ -68,10 +77,33 @@ func Render(body []byte, d *Declaration, values []byte, lang string) (Rendered, 
 		if !ok {
 			return Rendered{}, fmt.Errorf("placeholder: the text uses an undeclared placeholder")
 		}
-		out = append(out, rest[:i]...)
-		out = append(out, s...)
+		size += len(s) - (end + 4)
 		rest = rest[i+2+end+2:]
 	}
-	sum := sha256.Sum256(out)
-	return Rendered{HTML: out, SHA256: hex.EncodeToString(sum[:])}, nil
+	if size > MaxOutputBytes {
+		return Rendered{}, tooLarge
+	}
+	out := make([]byte, 0, size)
+	rest := body
+	for {
+		i := bytes.Index(rest, openB)
+		if i < 0 {
+			out = append(out, rest...)
+			break
+		}
+		end := bytes.Index(rest[i+2:], closeB)
+		out = append(out, rest[:i]...)
+		out = append(out, filled[string(rest[i+2:i+2+end])]...)
+		rest = rest[i+2+end+2:]
+	}
+	return Rendered{HTML: out, SHA256: hexSHA(out)}, nil
+}
+
+// MaxOutputBytes is the largest text Render produces: 4 MiB. Larger is
+// 400 render_too_large, decided before the text is built.
+const MaxOutputBytes = 4 << 20
+
+func hexSHA(b []byte) string {
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
 }

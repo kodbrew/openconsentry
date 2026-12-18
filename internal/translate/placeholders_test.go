@@ -53,3 +53,20 @@ func TestRestoreIgnoresUnknownMarkers(t *testing.T) {
 		t.Errorf("got %s", got)
 	}
 }
+
+// Only text is rewritten: a {{name}} in a tag or an attribute stays as it is.
+func TestProtectOnlyText(t *testing.T) {
+	in := `<p><a href="https://example.test/?p={{price}}" rel="noreferrer noopener" target="_blank">{{price}}</a> &amp; {{count}}</p>`
+	got, tokens := protectPlaceholders(in)
+	want := `<p><a href="https://example.test/?p={{price}}" rel="noreferrer noopener" target="_blank">` +
+		`<span translate="no" data-oc-ph="0">{{price}}</span></a> &amp; <span translate="no" data-oc-ph="1">{{count}}</span></p>`
+	if got != want || len(tokens) != 2 {
+		t.Errorf("got %s %v", got, tokens)
+	}
+	if back := restorePlaceholders(got, tokens); back != in {
+		t.Errorf("round trip: %s", back)
+	}
+	if got, tokens := protectPlaceholders(`<p>plain</p>`); got != `<p>plain</p>` || tokens != nil {
+		t.Errorf("plain: %s %v", got, tokens)
+	}
+}

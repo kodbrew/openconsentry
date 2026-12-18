@@ -3,6 +3,7 @@ package placeholder
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"regexp"
@@ -22,19 +23,25 @@ const MaxInteger = 1 << 53
 
 // Reasons a value, an example or a label is refused.
 const (
-	ReasonEmpty               = "empty"
-	ReasonNotText             = "not_text"
-	ReasonControlCharacter    = "control_character"
-	ReasonSurroundingSpace    = "surrounding_space"
-	ReasonTooLong             = "too_long"
-	ReasonNotInteger          = "not_integer"
-	ReasonOutOfRange          = "out_of_range"
-	ReasonNotMoney            = "not_money"
-	ReasonCurrencyNotAllowed  = "currency_not_allowed"
-	ReasonNotDate             = "not_date"
-	ReasonNotOption           = "not_option"
-	ReasonDuplicateKey        = "duplicate_key"
-	ReasonUnsupportedLanguage = "unsupported_language"
+	ReasonEmpty            = "empty"
+	ReasonNotText          = "not_text"
+	ReasonControlCharacter = "control_character"
+	// ReasonFormatCharacter: an invisible format character (Unicode Cf),
+	// such as a bidirectional control or a zero-width space.
+	ReasonFormatCharacter = "format_character"
+	// ReasonReplacementCharacter: U+FFFD, also what a lone surrogate
+	// escape such as "\ud800" decodes to.
+	ReasonReplacementCharacter = "replacement_character"
+	ReasonSurroundingSpace     = "surrounding_space"
+	ReasonTooLong              = "too_long"
+	ReasonNotInteger           = "not_integer"
+	ReasonOutOfRange           = "out_of_range"
+	ReasonNotMoney             = "not_money"
+	ReasonCurrencyNotAllowed   = "currency_not_allowed"
+	ReasonNotDate              = "not_date"
+	ReasonNotOption            = "not_option"
+	ReasonDuplicateKey         = "duplicate_key"
+	ReasonUnsupportedLanguage  = "unsupported_language"
 )
 
 // value is one checked value.
@@ -83,14 +90,21 @@ func (v value) format(it Item, lang string) string {
 	case TypeDate:
 		return formatDate(v.date.Year(), int(v.date.Month()), v.date.Day(), it.Display, lang)
 	case TypeEnum:
-		for _, o := range it.Options {
-			if o.Key == v.s {
-				return o.Labels[lang]
-			}
-		}
-		return ""
+		l, _ := v.label(it, lang)
+		return l
 	}
 	return v.s
+}
+
+// label is an enum value's label in lang, and whether it has one.
+func (v value) label(it Item, lang string) (string, bool) {
+	for _, o := range it.Options {
+		if o.Key == v.s {
+			l, ok := o.Labels[lang]
+			return l, ok
+		}
+	}
+	return "", false
 }
 
 var integerRe = regexp.MustCompile(`^-?(0|[1-9][0-9]*)$`)
@@ -131,8 +145,17 @@ func (it Item) parse(raw json.RawMessage) (value, string) {
 		}
 		v.n = n
 	case TypeMoney:
-		var m map[string]json.RawMessage
-		if len(raw) == 0 || raw[0] != '{' || json.Unmarshal(raw, &m) != nil || len(m) != 2 || m["minor"] == nil || m["currency"] == nil {
+		if len(raw) == 0 || raw[0] != '{' {
+			return v, ReasonNotMoney
+		}
+		m, order, dup, err := objectFields(raw)
+		if err != nil {
+			return v, ReasonNotMoney
+		}
+		if dup != "" {
+			return v, ReasonDuplicateKey
+		}
+		if len(order) != 2 || m["minor"] == nil || m["currency"] == nil {
 			return v, ReasonNotMoney
 		}
 		n, reason := parseInteger(bytes.TrimSpace(m["minor"]))
@@ -172,6 +195,45 @@ func (it Item) parse(raw json.RawMessage) (value, string) {
 	return v, ""
 }
 
+// objectFields reads a JSON object token by token, so a key sent twice is
+// seen (encoding/json would keep the last one silently). It returns the
+// fields, the keys in order and the first repeated key.
+func objectFields(raw []byte) (fields map[string]json.RawMessage, order []string, dup string, err error) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
+		return nil, nil, "", errNotObject
+	}
+	fields = map[string]json.RawMessage{}
+	for dec.More() {
+		tok, err := dec.Token()
+		if err != nil {
+			return nil, nil, "", errNotObject
+		}
+		key, _ := tok.(string)
+		var v json.RawMessage
+		if err := dec.Decode(&v); err != nil {
+			return nil, nil, "", errNotObject
+		}
+		if _, seen := fields[key]; seen {
+			if dup == "" {
+				dup = key
+			}
+			continue
+		}
+		fields[key] = v
+		order = append(order, key)
+	}
+	if _, err := dec.Token(); err != nil {
+		return nil, nil, "", errNotObject
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return nil, nil, "", errNotObject
+	}
+	return fields, order, dup, nil
+}
+
+var errNotObject = errors.New("not a single JSON object")
+
 // Invalid is one refused value.
 type Invalid struct {
 	Name   string `json:"name"`
@@ -195,36 +257,14 @@ func checkValues(d *Declaration, raw []byte) (map[string]value, error) {
 	if !utf8.Valid(raw) {
 		return nil, apperr.Invalid("values must be UTF-8")
 	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
-		return nil, apperr.Invalid("values must be a JSON object")
+	given, order, dup, err := objectFields(raw)
+	if err != nil {
+		return nil, apperr.Invalid("values must be a single JSON object")
 	}
-	given := map[string]json.RawMessage{}
-	var order []string
 	missing, unknown := []string{}, []string{}
 	invalid := []Invalid{}
-	for dec.More() {
-		tok, err := dec.Token()
-		if err != nil {
-			return nil, apperr.Invalid("values must be a JSON object")
-		}
-		key := tok.(string)
-		var v json.RawMessage
-		if err := dec.Decode(&v); err != nil {
-			return nil, apperr.Invalid("values must be a JSON object")
-		}
-		if _, dup := given[key]; dup {
-			invalid = append(invalid, Invalid{key, ReasonDuplicateKey})
-			continue
-		}
-		given[key] = v
-		order = append(order, key)
-	}
-	if _, err := dec.Token(); err != nil {
-		return nil, apperr.Invalid("values must be a JSON object")
-	}
-	if _, err := dec.Token(); err != io.EOF {
-		return nil, apperr.Invalid("values must be a single JSON object")
+	if dup != "" {
+		invalid = append(invalid, Invalid{dup, ReasonDuplicateKey})
 	}
 	for _, k := range order {
 		if _, ok := d.Item(k); !ok {

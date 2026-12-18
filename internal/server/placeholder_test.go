@@ -207,12 +207,18 @@ func TestNoPlaceholdersUnchanged(t *testing.T) {
 			t.Errorf("event has %s", k)
 		}
 	}
-	// A draft may not use {{ }} without declaring it.
-	var draft store.Version
-	s.admin.must("POST", "/api/v1/workspaces/shop/documents/"+d.ID.String()+"/draft", nil, &draft)
-	st, g := s.admin.do("PUT", "/api/v1/workspaces/shop/documents/"+d.ID.String()+"/draft", map[string]any{"revision": draft.Revision,
-		"contents": []map[string]any{{"language": "tr", "title": "Terms", "body_html": "<p>{{price}}</p>"}}}, nil)
-	if st != 422 || errCode(g) != "placeholder_malformed" || !reflect.DeepEqual(errDetails(g)["name"], "price") {
-		t.Fatalf("undeclared in a document without placeholders: %d %v", st, g)
+	// Without a declaration, braces are plain text: such a version is never
+	// rendered, so it saves and publishes as before.
+	braces := map[string][2]string{"tr": {"Terms {{x}}", `<p>{{x}} and a lone }}</p><pre>{"a":{"b":1}}</pre>`}}
+	v2 := s.publish(d, braces, nil)
+	if v2.Number != 2 || v2.Placeholders != nil {
+		t.Fatalf("published with braces: %+v", v2)
+	}
+	st, doc = s.api("GET", "/v1/documents/terms", nil)
+	if _, has := doc["placeholders"]; st != 200 || has || !strings.Contains(doc["body_html"].(string), "{{x}}") {
+		t.Fatalf("braces read back: %d %v", st, doc)
+	}
+	if !reflect.DeepEqual(doc["version"], float64(2)) {
+		t.Fatalf("version: %v", doc["version"])
 	}
 }

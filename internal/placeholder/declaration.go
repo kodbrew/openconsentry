@@ -283,8 +283,12 @@ func textProblem(s string, max int) string {
 		return ReasonEmpty
 	case !utf8.ValidString(s):
 		return ReasonNotText
+	case strings.ContainsRune(s, utf8.RuneError):
+		return ReasonReplacementCharacter
 	case strings.IndexFunc(s, isControl) >= 0:
 		return ReasonControlCharacter
+	case strings.IndexFunc(s, isFormat) >= 0:
+		return ReasonFormatCharacter
 	case strings.TrimSpace(s) != s:
 		return ReasonSurroundingSpace
 	case utf8.RuneCountInString(s) > max:
@@ -292,6 +296,12 @@ func textProblem(s string, max int) string {
 	}
 	return ""
 }
+
+// isFormat covers the invisible format characters (Unicode category Cf):
+// bidirectional controls such as U+202E, which can make a text read
+// differently from its bytes, zero-width characters, the soft hyphen and
+// U+FEFF.
+func isFormat(r rune) bool { return unicode.Is(unicode.Cf, r) }
 
 // isControl covers C0, DEL, C1 and the line and paragraph separators.
 func isControl(r rune) bool {

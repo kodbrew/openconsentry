@@ -100,6 +100,7 @@ func TestNormalizeRefuses(t *testing.T) {
 		{item(`{"name":"a","type":"enum","options":[{"key":"x","labels":{}}]}`), "items[0].options[0].labels"},
 		{item(`{"name":"a","type":"enum","options":[{"key":"x","labels":{"de":"X"}}]}`), "items[0].options[0].labels"},
 		{item(`{"name":"a","type":"enum","options":[{"key":"x","labels":{"en":" X"}}]}`), "items[0].options[0].labels.en"},
+		{item(`{"name":"a","type":"enum","options":[{"key":"x","labels":{"en":"every \u202e3 months"}}]}`), "items[0].options[0].labels.en"},
 		{item(`{"name":"a","type":"enum","options":[{"key":"X","labels":{"en":"X"}}]}`), "items[0].options[0].key"},
 		{item(`{"name":"a","type":"enum","options":[{"key":"x","labels":{"en":"X"}},{"key":"x","labels":{"en":"Y"}}]}`), "items[0].options[1].key"},
 		{item(`{"name":"a","type":"integer","options":[]}`), "items[0].options"},
@@ -168,12 +169,24 @@ func TestCheck(t *testing.T) {
 		}
 	}
 
-	// Without a declaration every placeholder is undeclared.
-	if _, err := Check(nil, "en", "T", `<p>{{price}}</p>`); code(err) != "placeholder_malformed" {
-		t.Errorf("no declaration: %v", err)
+	// Without a declaration the text is never rendered and not checked:
+	// braces are plain text, in the body and in the title.
+	for _, body := range []string{`<p>{{price}}</p>`, `<p>}} alone</p>`, `<pre>{"a":{"b":1}}</pre>`, `<p>{{pro<b>duct</b>}}</p>`} {
+		if used, err := Check(nil, "en", "T {{x}}", htmlsafe.Sanitize(body)); err != nil || used != nil {
+			t.Errorf("no declaration, %s: %v %v", body, used, err)
+		}
+		if used, err := Check(&Declaration{FormatVersion: 1, Items: []Item{}}, "en", "T", htmlsafe.Sanitize(body)); err != nil || used != nil {
+			t.Errorf("empty declaration, %s: %v %v", body, used, err)
+		}
 	}
-	if used, err := Check(nil, "en", "T", `<p>plain</p>`); err != nil || used != nil {
-		t.Errorf("no declaration, plain text: %v %v", used, err)
+
+	// At most MaxOccurrences placeholders per text, repeats included.
+	if _, err := Check(d, "en", "T", "<p>"+strings.Repeat("{{count}} ", MaxOccurrences)+"</p>"); err != nil {
+		t.Errorf("%d placeholders: %v", MaxOccurrences, err)
+	}
+	_, err := Check(d, "en", "T", "<p>"+strings.Repeat("{{count}} ", MaxOccurrences+1)+"</p>")
+	if code(err) != "placeholder_malformed" || details(err)["reason"] != ReasonTooMany {
+		t.Errorf("%d placeholders: %v %v", MaxOccurrences+1, err, details(err))
 	}
 }
 
@@ -331,6 +344,15 @@ func TestRenderReportsAllValueProblems(t *testing.T) {
 		{"product", `"a\u0007b"`, ReasonControlCharacter},
 		{"product", `"a\u0085b"`, ReasonControlCharacter},
 		{"product", `"a\u2028b"`, ReasonControlCharacter},
+		{"product", `"Pro \u202eanuf"`, ReasonFormatCharacter},
+		{"product", `"Pro\u2066x\u2069"`, ReasonFormatCharacter},
+		{"product", `"Pro\u200bPlus"`, ReasonFormatCharacter},
+		{"product", `"Pro\u00adPlus"`, ReasonFormatCharacter},
+		{"product", `"\ufeffPro"`, ReasonFormatCharacter},
+		{"product", `"Pro\ud800"`, ReasonReplacementCharacter},
+		{"product", `"Pro \ufffd"`, ReasonReplacementCharacter},
+		{"price", `{"minor":1,"currency":"TRY","minor":2}`, ReasonDuplicateKey},
+		{"price", `{"minor":1,"minor":2}`, ReasonDuplicateKey},
 		{"product", `"x "`, ReasonSurroundingSpace},
 		{"product", `""`, ReasonEmpty},
 		{"product", `"` + strings.Repeat("ğ", 101) + `"`, ReasonTooLong},
@@ -379,14 +401,45 @@ func TestRenderRefusesBadValuesObject(t *testing.T) {
 	}
 }
 
-// A version without placeholders renders to its own bytes.
+// A version without placeholders renders to its own bytes, braces included.
 func TestRenderWithoutPlaceholders(t *testing.T) {
-	body := []byte(`<p>Plain &amp; simple</p>`)
+	body := []byte(`<p>Plain &amp; {{simple}} }}</p>`)
 	r, err := Render(body, nil, nil, "de")
 	if err != nil || string(r.HTML) != string(body) {
 		t.Fatalf("%s %v", r.HTML, err)
 	}
 	if _, err := Render(body, nil, []byte(`{"a":1}`), "en"); code(err) != "placeholder_unknown" {
 		t.Errorf("value for a version without placeholders: %v", err)
+	}
+}
+
+// An enum value without a label in the language is an error, never "".
+func TestRenderEnumWithoutLabel(t *testing.T) {
+	d := decl(t, `{"format_version":1,"items":[{"name":"e","type":"enum","options":[{"key":"x","labels":{"tr":"X"}}]}]}`)
+	if r, err := Render([]byte(`{{e}}`), d, []byte(`{"e":"x"}`), "tr"); err != nil || string(r.HTML) != "X" {
+		t.Fatalf("tr: %s %v", r.HTML, err)
+	}
+	if _, err := Render([]byte(`{{e}}`), d, []byte(`{"e":"x"}`), "en"); code(err) != "invalid_request" || details(err)["name"] != "e" {
+		t.Errorf("en: %v %v", err, details(err))
+	}
+	// Left out, an optional enum is "" in any language.
+	if r, err := Render([]byte(`[{{e}}]`), d, nil, "en"); err != nil || string(r.HTML) != "[]" {
+		t.Errorf("absent: %s %v", r.HTML, err)
+	}
+}
+
+// The output size is checked before the text is built.
+func TestRenderOutputLimit(t *testing.T) {
+	d := decl(t, `{"format_version":1,"items":[{"name":"a","type":"text","max_length":1000}]}`)
+	value := []byte(`{"a":"` + strings.Repeat("&", 100) + `"}`) // escapes to 500 bytes
+	pad := func(n int) []byte { return []byte(strings.Repeat("x", n) + "{{a}}") }
+	// Exactly at the limit: body without the token plus the escaped value.
+	r, err := Render(pad(MaxOutputBytes-500), d, value, "en")
+	if err != nil || len(r.HTML) != MaxOutputBytes {
+		t.Fatalf("at the limit: %d %v", len(r.HTML), err)
+	}
+	_, err = Render(pad(MaxOutputBytes-499), d, value, "en")
+	if e, ok := apperr.As(err); !ok || e.Code != "render_too_large" || e.Status != 400 {
+		t.Errorf("over the limit: %v", err)
 	}
 }

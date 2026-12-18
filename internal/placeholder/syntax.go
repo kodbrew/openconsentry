@@ -20,10 +20,15 @@ const (
 	ReasonSplit          = "split"         // markup inside a placeholder: {{pro<b>duct</b>}}
 	ReasonInAttribute    = "in_attribute"  // in a tag or an attribute such as href
 	ReasonInTitle        = "in_title"      // in the document title
+	ReasonTooMany        = "too_many"      // more than MaxOccurrences placeholders in one text
 	ReasonMissing        = "missing"       // a declared placeholder the text does not use
 	ReasonMissingLabel   = "missing_label" // an enum option without a label in the language
 	ReasonUnsupportedLan = "unsupported_language"
 )
+
+// MaxOccurrences is the most placeholders one language's text may contain,
+// counting repeats, so a short values object cannot blow up into a huge text.
+const MaxOccurrences = 200
 
 var (
 	openB  = []byte("{{")
@@ -57,12 +62,19 @@ func shortName(b []byte) string {
 // tag or an attribute. It returns the names the body uses, in order of first
 // use. Errors are 422 placeholder_malformed with `name` (when there is one),
 // `reason` and `language`.
+//
+// A version without a declaration is never rendered, so its text is not
+// checked at all: braces in it are plain text, as they always were.
 func Check(d *Declaration, lang, title, bodyHTML string) ([]string, error) {
+	if d.Empty() {
+		return nil, nil
+	}
 	if strings.Contains(title, "{{") || strings.Contains(title, "}}") {
 		return nil, malformed(lang, "", ReasonInTitle, "placeholders cannot be used in the title")
 	}
 	var used []string
 	seen := map[string]bool{}
+	count := 0
 	z := html.NewTokenizer(strings.NewReader(bodyHTML))
 	// pending is the text after an unclosed {{, carried over the following
 	// tags to name a placeholder split by markup.
@@ -128,6 +140,9 @@ func Check(d *Declaration, lang, title, bodyHTML string) ([]string, error) {
 			}
 			if _, ok := d.Item(name); !ok {
 				return nil, malformed(lang, name, ReasonUndeclared, "{{%s}} is not declared", name)
+			}
+			if count++; count > MaxOccurrences {
+				return nil, malformed(lang, name, ReasonTooMany, "at most %d placeholders per text", MaxOccurrences)
 			}
 			if !seen[name] {
 				seen[name] = true
