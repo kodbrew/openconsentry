@@ -12,7 +12,7 @@ func docCategory(t *testing.T, s *shop, id string) (string, bool) {
 	var d struct {
 		Document store.Document `json:"document"`
 	}
-	s.admin.must("GET", "/api/w/shop/documents/"+id, nil, &d)
+	s.admin.must("GET", "/api/v1/workspaces/shop/documents/"+id, nil, &d)
 	return d.Document.Category, d.Document.CategoryConfirmedAt != nil
 }
 
@@ -28,7 +28,7 @@ func TestCategoryDefaultAndConfirmation(t *testing.T) {
 		var list struct {
 			Documents []store.DocumentSummary `json:"documents"`
 		}
-		s.admin.must("GET", "/api/w/shop/documents", nil, &list)
+		s.admin.must("GET", "/api/v1/workspaces/shop/documents", nil, &list)
 		n := 0
 		for _, d := range list.Documents {
 			if d.CategoryConfirmedAt == nil {
@@ -46,12 +46,12 @@ func TestCategoryDefaultAndConfirmation(t *testing.T) {
 	if c, ok := docCategory(t, s, notice.ID.String()); c != "notice" || !ok {
 		t.Fatalf("created as notice: %q confirmed=%v", c, ok)
 	}
-	if st, g := s.admin.do("POST", "/api/w/shop/documents", map[string]any{"key": "x", "name": "X", "category": "other"}, nil); st != 400 {
+	if st, g := s.admin.do("POST", "/api/v1/workspaces/shop/documents", map[string]any{"key": "x", "name": "X", "category": "other"}, nil); st != 400 {
 		t.Fatalf("unknown category: %d %v", st, g)
 	}
 
 	// Saving the form without a category keeps it unconfirmed; saving one confirms it.
-	path := "/api/w/shop/documents/" + terms.ID.String()
+	path := "/api/v1/workspaces/shop/documents/" + terms.ID.String()
 	s.admin.must("PATCH", path, map[string]any{"key": "terms", "name": "Kullanım Koşulları", "kind": "terms"}, nil)
 	if c, ok := docCategory(t, s, terms.ID.String()); c != "consent" || ok {
 		t.Fatalf("saved without a category: %q confirmed=%v", c, ok)
@@ -69,7 +69,7 @@ func TestCategoryDefaultAndConfirmation(t *testing.T) {
 	if n := unconfirmed(); n != 1 {
 		t.Fatalf("new unconfirmed document: %d", n)
 	}
-	s.admin.must("POST", "/api/w/shop/documents/"+old.ID.String()+"/archive", nil, nil)
+	s.admin.must("POST", "/api/v1/workspaces/shop/documents/"+old.ID.String()+"/archive", nil, nil)
 	if n := unconfirmed(); n != 0 {
 		t.Fatalf("archived document still counted: %d", n)
 	}
@@ -90,7 +90,7 @@ func TestCategoryDefaultAndConfirmation(t *testing.T) {
 func TestCategoryChangeIsAudited(t *testing.T) {
 	s := newShop(t, nil)
 	d := s.doc("terms", "Terms", "")
-	path := "/api/w/shop/documents/" + d.ID.String()
+	path := "/api/v1/workspaces/shop/documents/" + d.ID.String()
 	ed := s.member("ed@example.com", "editor")
 
 	// An editor may edit the details, but not decide the category.
@@ -98,7 +98,7 @@ func TestCategoryChangeIsAudited(t *testing.T) {
 	if st, _ := ed.do("PATCH", path, map[string]any{"key": "terms", "name": "Terms of use", "category": "contract"}, nil); st != 403 {
 		t.Fatalf("editor changed the category: %d", st)
 	}
-	if st, _ := ed.do("POST", "/api/w/shop/documents", map[string]any{"key": "x", "name": "X", "category": "contract"}, nil); st != 403 {
+	if st, _ := ed.do("POST", "/api/v1/workspaces/shop/documents", map[string]any{"key": "x", "name": "X", "category": "contract"}, nil); st != 403 {
 		t.Fatalf("editor created with a category: %d", st)
 	}
 	if n := auditCount(t, s.e, "document.category_changed"); n != 0 {

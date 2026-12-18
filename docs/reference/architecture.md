@@ -82,7 +82,7 @@ internal/store           data access, transactions, hash chain
 internal/consent         gate evaluation and recording rules
 internal/auth            panel sessions, password hashing, OIDC, roles
 internal/api             public REST API (/v1), API key + client tokens, CORS
-internal/panel           panel REST API (/api) and embedded SPA
+internal/panel           panel REST API (/api, /api/v1) and embedded SPA
 internal/obs             slog JSON logging, optional OpenTelemetry
 web/                     panel SPA (React, Vite, TanStack Router + Query, Tailwind)
 sdk/js                   @openconsentry/node (server), @openconsentry/react,
@@ -128,6 +128,14 @@ honoured only from `OC_TRUSTED_PROXIES`; `OC_CLIENT_IP_HEADER` picks
 `true-client-ip`.
 
 ### 4.3 Panel API (`/api`)
+
+Sign-in and account routes stay at `/api/auth/*` and `/api/me*`. The
+management routes are under `/api/v1`: instance routes at `/api/v1/workspaces`
+and `/api/v1/users`, workspace routes at `/api/v1/workspaces/{ws}/…`. One
+table in `internal/panel/routes.go` registers them with their minimum role.
+The old paths, `/api/admin/…` and `/api/w/{ws}/…`, still answer from the same
+handlers until the next minor version, so panel tabs opened before an update
+keep working; new code uses `/api/v1`.
 
 Cookie session, `SameSite=Lax`, CSRF token header on unsafe methods, exact
 Origin check. Roles per workspace:

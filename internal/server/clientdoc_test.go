@@ -16,11 +16,11 @@ func TestClientDocument(t *testing.T) {
 	u := s.setLink(terms, true)
 
 	// Another workspace with its own "terms" and a document "secret".
-	s.admin.must("POST", "/api/admin/workspaces", map[string]any{"slug": "other", "name": "Other", "default_language": "en"}, nil)
+	s.admin.must("POST", "/api/v1/workspaces", map[string]any{"slug": "other", "name": "Other", "default_language": "en"}, nil)
 	var other struct {
 		ID string `json:"id"`
 	}
-	s.admin.must("POST", "/api/w/other/documents", map[string]any{"key": "secret", "name": "Secret"}, &other)
+	s.admin.must("POST", "/api/v1/workspaces/other/documents", map[string]any{"key": "secret", "name": "Secret"}, &other)
 
 	ct := s.clientToken("user-1")
 	get := func(path string) (int, map[string]any) {
@@ -66,11 +66,11 @@ func TestClientDocument(t *testing.T) {
 	if st, _ := get("/v1/client/documents/draft"); st != 404 {
 		t.Fatalf("draft-only document: %d", st)
 	}
-	s.admin.must("POST", "/api/w/shop/documents/"+terms.ID.String()+"/archive", nil, nil)
+	s.admin.must("POST", "/api/v1/workspaces/shop/documents/"+terms.ID.String()+"/archive", nil, nil)
 	if st, _ := get("/v1/client/documents/terms"); st != 404 {
 		t.Fatalf("archived document: %d", st)
 	}
-	s.admin.must("POST", "/api/w/shop/documents/"+terms.ID.String()+"/restore", nil, nil)
+	s.admin.must("POST", "/api/v1/workspaces/shop/documents/"+terms.ID.String()+"/restore", nil, nil)
 	_ = draft
 	// A server key cannot use the client route, and a client token needs an allowed origin.
 	if st, _ := s.api("GET", "/v1/client/documents/terms", nil); st != 401 {

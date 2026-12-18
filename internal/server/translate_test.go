@@ -110,13 +110,13 @@ func TestTranslation(t *testing.T) {
 	e.user("vi@example.com", "viewer password 1", false)
 	e.user("wa@example.com", "wsadmin password 1", false)
 	root := e.login("root@example.com", "correct horse battery")
-	root.must("POST", "/api/admin/workspaces", map[string]any{"slug": "shop", "name": "Shop", "default_language": "tr", "languages": []string{"tr", "en", "ja"}}, nil)
-	root.must("POST", "/api/w/shop/members", map[string]any{"email": "ed@example.com", "role": "editor"}, nil)
-	root.must("POST", "/api/w/shop/members", map[string]any{"email": "vi@example.com", "role": "viewer"}, nil)
-	root.must("POST", "/api/w/shop/members", map[string]any{"email": "wa@example.com", "role": "admin"}, nil)
+	root.must("POST", "/api/v1/workspaces", map[string]any{"slug": "shop", "name": "Shop", "default_language": "tr", "languages": []string{"tr", "en", "ja"}}, nil)
+	root.must("POST", "/api/v1/workspaces/shop/members", map[string]any{"email": "ed@example.com", "role": "editor"}, nil)
+	root.must("POST", "/api/v1/workspaces/shop/members", map[string]any{"email": "vi@example.com", "role": "viewer"}, nil)
+	root.must("POST", "/api/v1/workspaces/shop/members", map[string]any{"email": "wa@example.com", "role": "admin"}, nil)
 	var doc store.Document
-	root.must("POST", "/api/w/shop/documents", map[string]any{"key": "signup-agreement", "name": "Signup agreement"}, &doc)
-	path := "/api/w/shop/documents/" + doc.ID.String() + "/translate"
+	root.must("POST", "/api/v1/workspaces/shop/documents", map[string]any{"key": "signup-agreement", "name": "Signup agreement"}, &doc)
+	path := "/api/v1/workspaces/shop/documents/" + doc.ID.String() + "/translate"
 	body := func(provider string) map[string]any {
 		return map[string]any{"from": "tr", "to": "en", "provider": provider, "title": "Kullanım koşulları",
 			"html": "<p>Merhaba <strong>dünya</strong></p>"}
@@ -140,25 +140,25 @@ func TestTranslation(t *testing.T) {
 	}
 	// Only an instance superadmin may turn it on, not even the workspace admin.
 	for _, c := range []*client{ed, wa} {
-		if st, _ := c.do("PATCH", "/api/admin/workspaces/shop", map[string]any{"ai_translation": true}, nil); st != 403 {
+		if st, _ := c.do("PATCH", "/api/v1/workspaces/shop", map[string]any{"ai_translation": true}, nil); st != 403 {
 			t.Fatalf("non-superadmin toggled: %d", st)
 		}
 	}
 	var upd struct {
 		Workspace store.Workspace `json:"workspace"`
 	}
-	root.must("PATCH", "/api/admin/workspaces/shop", map[string]any{"ai_translation": true}, &upd)
+	root.must("PATCH", "/api/v1/workspaces/shop", map[string]any{"ai_translation": true}, &upd)
 	if !upd.Workspace.AITranslation {
 		t.Fatal("not turned on")
 	}
-	root.must("PATCH", "/api/admin/workspaces/shop", map[string]any{"ai_translation": true}, nil) // no change, no entry
+	root.must("PATCH", "/api/v1/workspaces/shop", map[string]any{"ai_translation": true}, nil) // no change, no entry
 	if n := auditCount(t, e, "workspace.ai_translation_changed"); n != 1 {
 		t.Fatalf("toggle audit entries: %d", n)
 	}
 	var settings struct {
 		Workspace store.Workspace `json:"workspace"`
 	}
-	wa.must("GET", "/api/w/shop/settings", nil, &settings)
+	wa.must("GET", "/api/v1/workspaces/shop/settings", nil, &settings)
 	if !settings.Workspace.AITranslation {
 		t.Fatal("settings do not show the permission")
 	}
@@ -250,7 +250,7 @@ func TestTranslation(t *testing.T) {
 	}
 
 	// Turned off again: refused at once.
-	root.must("PATCH", "/api/admin/workspaces/shop", map[string]any{"ai_translation": false}, nil)
+	root.must("PATCH", "/api/v1/workspaces/shop", map[string]any{"ai_translation": false}, nil)
 	if st, g := ed.do("POST", path, body("openai"), nil); st != 403 || errCode(g) != "translation_disabled" {
 		t.Fatalf("after turning off: %d %v", st, g)
 	}
@@ -267,11 +267,11 @@ func TestTranslationAuditedWhenRoleLostMidCall(t *testing.T) {
 	e.user("root@example.com", "correct horse battery", true)
 	e.user("ed@example.com", "editor password 1", false)
 	root := e.login("root@example.com", "correct horse battery")
-	root.must("POST", "/api/admin/workspaces", map[string]any{"slug": "shop", "name": "Shop", "default_language": "tr", "languages": []string{"tr", "en"}}, nil)
-	root.must("POST", "/api/w/shop/members", map[string]any{"email": "ed@example.com", "role": "editor"}, nil)
-	root.must("PATCH", "/api/admin/workspaces/shop", map[string]any{"ai_translation": true}, nil)
+	root.must("POST", "/api/v1/workspaces", map[string]any{"slug": "shop", "name": "Shop", "default_language": "tr", "languages": []string{"tr", "en"}}, nil)
+	root.must("POST", "/api/v1/workspaces/shop/members", map[string]any{"email": "ed@example.com", "role": "editor"}, nil)
+	root.must("PATCH", "/api/v1/workspaces/shop", map[string]any{"ai_translation": true}, nil)
 	var doc store.Document
-	root.must("POST", "/api/w/shop/documents", map[string]any{"key": "terms", "name": "Terms"}, &doc)
+	root.must("POST", "/api/v1/workspaces/shop/documents", map[string]any{"key": "terms", "name": "Terms"}, &doc)
 	ed := e.login("ed@example.com", "editor password 1")
 
 	f.mu.Lock()
@@ -282,7 +282,7 @@ func TestTranslationAuditedWhenRoleLostMidCall(t *testing.T) {
 		}
 	}
 	f.mu.Unlock()
-	ed.do("POST", "/api/w/shop/documents/"+doc.ID.String()+"/translate",
+	ed.do("POST", "/api/v1/workspaces/shop/documents/"+doc.ID.String()+"/translate",
 		map[string]any{"from": "tr", "to": "en", "provider": "deepl", "title": "Başlık", "html": "<p>Metin</p>"}, nil)
 	if len(f.deepl) != 1 {
 		t.Fatalf("provider calls: %d", len(f.deepl))
@@ -296,11 +296,11 @@ func TestTranslationNotConfigured(t *testing.T) {
 	e := newEnv(t)
 	e.user("root@example.com", "correct horse battery", true)
 	root := e.login("root@example.com", "correct horse battery")
-	root.must("POST", "/api/admin/workspaces", map[string]any{"slug": "shop", "name": "Shop", "default_language": "tr", "languages": []string{"tr", "en"}}, nil)
-	root.must("PATCH", "/api/admin/workspaces/shop", map[string]any{"ai_translation": true}, nil)
+	root.must("POST", "/api/v1/workspaces", map[string]any{"slug": "shop", "name": "Shop", "default_language": "tr", "languages": []string{"tr", "en"}}, nil)
+	root.must("PATCH", "/api/v1/workspaces/shop", map[string]any{"ai_translation": true}, nil)
 	var doc store.Document
-	root.must("POST", "/api/w/shop/documents", map[string]any{"key": "terms", "name": "Terms"}, &doc)
-	st, g := root.do("POST", "/api/w/shop/documents/"+doc.ID.String()+"/translate",
+	root.must("POST", "/api/v1/workspaces/shop/documents", map[string]any{"key": "terms", "name": "Terms"}, &doc)
+	st, g := root.do("POST", "/api/v1/workspaces/shop/documents/"+doc.ID.String()+"/translate",
 		map[string]any{"from": "tr", "to": "en", "provider": "deepl", "title": "Başlık", "html": "<p>Metin</p>"}, nil)
 	if st != 409 || errCode(g) != "translation_not_configured" {
 		t.Fatalf("no provider: %d %v", st, g)

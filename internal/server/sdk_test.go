@@ -17,29 +17,29 @@ func TestGoSDK(t *testing.T) {
 	ctx := context.Background()
 	e.user("root@example.com", "correct horse battery", true)
 	root := e.login("root@example.com", "correct horse battery")
-	root.must("POST", "/api/admin/workspaces", map[string]any{"slug": "shop", "name": "Shop", "default_language": "tr", "languages": []string{"en"}}, nil)
+	root.must("POST", "/api/v1/workspaces", map[string]any{"slug": "shop", "name": "Shop", "default_language": "tr", "languages": []string{"en"}}, nil)
 	var doc store.Document
-	root.must("POST", "/api/w/shop/documents", map[string]any{"key": "terms", "name": "Koşullar"}, &doc)
+	root.must("POST", "/api/v1/workspaces/shop/documents", map[string]any{"key": "terms", "name": "Koşullar"}, &doc)
 	publish := func(body string, effectiveAt any) {
 		var d store.Version
-		root.must("POST", "/api/w/shop/documents/"+doc.ID.String()+"/draft", nil, &d)
+		root.must("POST", "/api/v1/workspaces/shop/documents/"+doc.ID.String()+"/draft", nil, &d)
 		var saved struct {
 			Version store.Version `json:"version"`
 		}
-		root.must("PUT", "/api/w/shop/documents/"+doc.ID.String()+"/draft", map[string]any{"revision": d.Revision,
+		root.must("PUT", "/api/v1/workspaces/shop/documents/"+doc.ID.String()+"/draft", map[string]any{"revision": d.Revision,
 			"contents": []map[string]any{{"language": "tr", "title": "Koşullar", "body_html": body}}}, &saved)
-		root.must("POST", "/api/w/shop/documents/"+doc.ID.String()+"/draft/publish",
+		root.must("POST", "/api/v1/workspaces/shop/documents/"+doc.ID.String()+"/draft/publish",
 			map[string]any{"revision": saved.Version.Revision, "effective_at": effectiveAt}, nil)
 	}
 	// The first text was shown by an earlier system since 2023, so decisions
 	// from then can be imported below.
 	publish("<p>Birinci sürüm</p>", "2023-01-01T00:00:00Z")
-	root.must("POST", "/api/w/shop/gates", map[string]any{"key": "signup", "name": "Kayıt",
+	root.must("POST", "/api/v1/workspaces/shop/gates", map[string]any{"key": "signup", "name": "Kayıt",
 		"documents": []map[string]any{{"document_id": doc.ID, "required": true}}}, nil)
 	var key struct {
 		Secret string `json:"secret"`
 	}
-	root.must("POST", "/api/w/shop/keys", map[string]any{"name": "backend", "mode": "live"}, &key)
+	root.must("POST", "/api/v1/workspaces/shop/keys", map[string]any{"name": "backend", "mode": "live"}, &key)
 
 	oc := openconsentry.New(e.srv.URL, key.Secret)
 	res, err := oc.CheckGate(ctx, "signup", openconsentry.CheckInput{Customer: "u-1"})
@@ -107,7 +107,7 @@ func TestGoSDK(t *testing.T) {
 	var ik struct {
 		Secret string `json:"secret"`
 	}
-	root.must("POST", "/api/w/shop/keys", map[string]any{"name": "migration", "mode": "live", "purpose": "import"}, &ik)
+	root.must("POST", "/api/v1/workspaces/shop/keys", map[string]any{"name": "migration", "mode": "live", "purpose": "import"}, &ik)
 	past := []openconsentry.ImportEvent{{ID: "old-1", Customer: "u-old", Document: "terms", Version: 1, Action: "accepted",
 		OccurredAt: time.Date(2023, 6, 1, 8, 0, 0, 0, time.UTC)}}
 	if _, err := oc.ImportEvents(ctx, "legacy", past); !openconsentry.IsCode(err, "forbidden") {
