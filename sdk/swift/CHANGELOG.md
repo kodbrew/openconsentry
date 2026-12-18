@@ -31,7 +31,7 @@ Fixed:
 - The reader's web view is stricter: a content security policy (only its own styles and https or data images), page scripts off (the progress script runs in the app's own script world), no stored website data, and only a tapped link opens outside the app, through SwiftUI's `openURL`.
 - The theme is resolved again only when it, the workspace's appearance or the colour scheme changes, not on every view update (with a font lookup each time).
 - A 401 is retried once with a new token, and that is the call's one retry: a call makes at most two requests (it could make four).
-- After a failed save, Continue sends the same idempotency key only while the whole request (decisions, presentation, metadata, language and gate) stays the same. Opening a document in between used to send the old key with a new presentation, which the server refuses (409 `idempotency_mismatch`). A new gate check starts with a new key.
+- After a failed save, Continue sends the same idempotency key only while the whole request (decisions, presentation, metadata, language and gate) stays the same. Opening a document in between used to send the old key with a new presentation, which the server refuses (409 `idempotency_mismatch`). A new gate check starts with a new key. After a save that got no answer, a changed request first checks the gate: an allowed gate means the first save was recorded, and the gate opens without recording again.
 
 ## 0.1.0
 

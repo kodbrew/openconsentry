@@ -55,10 +55,12 @@ final class ConsentGateModel: ObservableObject {
     private var generation = 0
     /// Work the gate's buttons started, cancelled by ``stopWork()``.
     private var work: [UUID: Task<Void, Never>] = [:]
-    /// The idempotency key of a recording that failed, with the request it was sent with. Continue sends
-    /// the same key while the request stays the same (decisions, presentation, metadata, language and
-    /// gate), so a recording the server did make is not made twice; any change takes a new key, as the
-    /// server refuses a key reused with another body. A new check (another gate, say) forgets it.
+    /// The idempotency key of a recording that failed without a refusal, with the request it was sent
+    /// with. Continue sends the same key while the request stays the same (decisions, presentation,
+    /// metadata, language and gate), so a recording the server did make is not made twice. A changed
+    /// request cannot use that key (the server refuses a key reused with another body): Continue first
+    /// checks the gate, and an allowed gate means the first save was recorded; otherwise it sends with a
+    /// new key. A new check (another gate, say) forgets it.
     private var retry: (request: Data, key: String)?
 
     var key: Key {
@@ -252,13 +254,6 @@ final class ConsentGateModel: ObservableObject {
         let presentation = self.presentation
         let request = signature(gate: gate, language: res.language, decisions: decisions, metadata: metadata,
                                 presentation: presentation)
-        let idempotencyKey: String
-        if let retry, retry.request == request {
-            idempotencyKey = retry.key
-        } else {
-            idempotencyKey = UUID().uuidString.lowercased()
-        }
-        retry = (request, idempotencyKey)
         // The gate or client may change while the answer is on its way; an
         // answer for the old one must not open the new one.
         let mine = generation
@@ -269,6 +264,20 @@ final class ConsentGateModel: ObservableObject {
             mine != generation || client !== self.client || gate != self.gate || Task.isCancelled
         }
         do {
+            if let retry, retry.request != request {
+                // The last save got no answer and may have been recorded, but its key cannot carry a
+                // changed request: ask the gate first.
+                let now = try await client.checkGate(gate, language: language)
+                guard !stale() else { return }
+                if isAllowed(now) && (!offerOptional || now.optionalPending.isEmpty) {
+                    self.retry = nil // it was recorded
+                    setState(.allowed, for: asked)
+                    onAllow?(now, nil)
+                    return
+                }
+            }
+            let idempotencyKey = retry.flatMap { $0.request == request ? $0.key : nil } ?? UUID().uuidString.lowercased()
+            retry = (request, idempotencyKey)
             let receipt = try await client.record(gate: gate, language: res.language, decisions: decisions,
                                                   idempotencyKey: idempotencyKey, metadata: metadata,
                                                   presentation: presentation)

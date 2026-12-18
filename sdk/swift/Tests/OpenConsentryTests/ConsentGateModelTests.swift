@@ -256,6 +256,30 @@ final class ConsentGateModelTests: XCTestCase {
         XCTAssertNotEqual(keys[4], keys[0], "another body takes a new key")
     }
 
+    func testAChangedRequestAfterALostSaveOpensWhenTheSaveLanded() async throws {
+        var checks = 0
+        serve(check: {
+                  checks += 1
+                  // The first save reached the server; its answer was lost.
+                  return checks == 1 ? .respond(200, Fixtures.gate("consent_required", pending: [self.terms],
+                                                                    optional: [self.news]))
+                                     : .respond(200, Fixtures.allow)
+              },
+              record: { .respond(503, "") })
+        let m = model()
+        await m.check()
+        m.readAndAccept(m.documents[0])
+        await m.submit()
+        m.open(m.documents[1])
+        m.didOpen(m.documents[1])
+        m.close()
+        await m.submit()
+        XCTAssertEqual(m.state, .allowed)
+        XCTAssertEqual(checks, 2, "the gate is asked before a new key")
+        XCTAssertEqual(recordKeys().count, 2, "nothing is recorded twice")
+        XCTAssertNil(allowed.last?.1)
+    }
+
     func testChangedMetadataTakesANewKey() async throws {
         serve(check: { .respond(200, Fixtures.gate("consent_required", pending: [self.terms])) },
               record: { .respond(503, "") })
