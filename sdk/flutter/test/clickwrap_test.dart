@@ -210,15 +210,54 @@ void main() {
     await expectLater(
       c.recordClickwrap(res, actionLabel: 'Buy', surface: 'paywall'),
       throwsA(
-        isA<ConsentRequiresExplicitException>().having(
-          (e) => e.documents,
-          'documents',
-          ['kvkk', 'legacy'],
-        ),
+        isA<ConsentRequiresExplicitError>()
+            .having((e) => e.documents, 'documents', ['kvkk', 'legacy'])
+            .having((e) => e.status, 'status', 422)
+            .having((e) => e.code, 'code', 'consent_requires_explicit'),
       ),
     );
     expect(requests, isEmpty);
   });
+
+  test(
+    'the server\'s 422 consent_requires_explicit is the same error',
+    () async {
+      final c = ConsentClient(
+        baseUrl: 'https://consent.example.com',
+        token: 'oc_ct_1',
+        httpClient: MockClient(
+          (_) async => http.Response(
+            js({
+              'error': {
+                'code': 'consent_requires_explicit',
+                'message': 'kvkk cannot be accepted with clickwrap',
+                'details': {
+                  'documents': ['kvkk'],
+                },
+              },
+            }),
+            422,
+          ),
+        ),
+      );
+      final res = GateResult.fromJson(
+        paywall([doc('terms', category: 'contract')]),
+      );
+      await expectLater(
+        c.recordClickwrap(res, actionLabel: 'Buy', surface: 'paywall'),
+        throwsA(
+          isA<ConsentRequiresExplicitError>()
+              .having((e) => e.documents, 'documents', ['kvkk'])
+              .having((e) => e.status, 'status', 422)
+              .having(
+                (e) => e.message,
+                'message',
+                'kvkk cannot be accepted with clickwrap',
+              ),
+        ),
+      );
+    },
+  );
 
   test('with nothing to accept recordClickwrap sends nothing', () async {
     final c = client((_) => receipt());

@@ -222,9 +222,22 @@ if (!isAllowed(res)) {
 
 **Fail closed.** `isAllowed(res)` is true only for an explicit `allow`. Treat any thrown error, timeout or other answer as "not allowed".
 
-Errors:
-- A server error throws `ConsentError` with `status`, `code` (for example `version_mismatch`), `message` and `details`.
-- A network error, or an answer larger than 16 MiB, throws the `http` package's `ClientException` (or the platform's error); a timeout throws `TimeoutException`.
+Errors: every call throws a `ConsentError` with `status`, `code`, `message` and `details`, so one `on ConsentError` catches them all.
+- A server error has the HTTP `status` and the server's `code`, for example 409 `version_mismatch`.
+- With no usable answer `status` is 0 and `code` says why: `network` (the request did not get through), `timeout`, `bad_response` (an answer that is not what the API sends, or one larger than 16 MiB) or `invalid_token`.
+- A redirect is never followed: a 3xx answer fails with its `status` and `code` `redirect`.
+- `ConsentRequiresExplicitError` is the `ConsentError` (422 `consent_requires_explicit`) for documents that need explicit consent; see [Purchase buttons](#purchase-buttons-clickwrap).
+- An error your token provider throws is passed on as it is, unless it is a network error.
+
+```dart
+try {
+  final res = await client.checkGate('signup');
+  if (isAllowed(res)) showSignupForm();
+} on ConsentError catch (e) {
+  // Not allowed (fail closed). e.status == 0 means no answer came.
+  showError(e.code == 'network' ? 'You are offline' : 'Try again');
+}
+```
 
 Requests time out after 5 s and are retried once on network errors, timeouts and 502/503/504. An expired token is replaced once. An error your token provider throws is retried once only when it is a network error or a timeout. Pass your own `http.Client` with `httpClient:`, for example in tests.
 
@@ -307,7 +320,7 @@ class _PaywallState extends State<Paywall> {
         actionLabel: 'Subscribe',
         surface: 'paywall',
       );
-    } on ConsentRequiresExplicitException catch (e) {
+    } on ConsentRequiresExplicitError catch (e) {
       // e.documents need explicit consent: show them with ConsentGate, then
       // check the gate again.
       return showConsentGate(e.documents);
@@ -344,7 +357,7 @@ class _PaywallState extends State<Paywall> {
 }
 ```
 
-`recordClickwrap` accepts the gate's pending contracts and notices and sends a `presentation`: `method` `clickwrap`, the button's `action_label` (at most 80 characters), the `surface` (at most 40 characters of `a-z`, `0-9`, `_` and `-`) and `opened_documents`. With nothing to accept it sends nothing and returns an empty receipt. It throws `ConsentRequiresExplicitException` before sending anything when the gate also has pending consent documents (`explicitDocuments(res)`); its `documents` are their keys.
+`recordClickwrap` accepts the gate's pending contracts and notices and sends a `presentation`: `method` `clickwrap`, the button's `action_label` (at most 80 characters), the `surface` (at most 40 characters of `a-z`, `0-9`, `_` and `-`) and `opened_documents`. With nothing to accept it sends nothing and returns an empty receipt. It throws `ConsentRequiresExplicitError` before sending anything when the gate also has pending consent documents (`explicitDocuments(res)`); its `documents` are their keys. The server's own 422 `consent_requires_explicit`, for a gate result that went stale, throws the same error.
 
 `opened_documents` comes from `client.openedDocuments`: the documents opened with `openDocument` in this session on this client object, in the order first opened. Only keys among the accepted documents are sent. If you show documents in your own reader, call `client.markDocumentOpened(key)` once one is on screen; `client.resetOpenedDocuments()` forgets them.
 

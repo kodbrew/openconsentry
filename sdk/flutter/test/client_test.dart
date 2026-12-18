@@ -1,10 +1,12 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:openconsentry_flutter/openconsentry_flutter.dart';
+import 'package:openconsentry_flutter/src/client.dart' show sdkVersion;
 
 import 'fixtures.dart';
 
@@ -231,9 +233,14 @@ void main() {
     );
     await expectLater(
       c.status(),
-      throwsA(isA<ConsentError>().having((e) => e.status, 'status', 302)),
+      throwsA(
+        isA<ConsentError>()
+            .having((e) => e.status, 'status', 302)
+            .having((e) => e.code, 'code', 'redirect'),
+      ),
     );
     expect(rec.requests.single.followRedirects, isFalse);
+    expect(rec.requests, hasLength(1), reason: 'a redirect is not retried');
   });
 
   test('an error without a JSON body is http_error', () async {
@@ -296,7 +303,47 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 300));
       return ok(gate('allow'));
     }, timeout: const Duration(milliseconds: 50));
-    await expectLater(c.checkGate('signup'), throwsA(isA<TimeoutException>()));
+    await expectLater(
+      c.checkGate('signup'),
+      throwsA(
+        isA<ConsentError>()
+            .having((e) => e.status, 'status', 0)
+            .having((e) => e.code, 'code', 'timeout'),
+      ),
+    );
+    expect(rec.requests, hasLength(2));
+  });
+
+  test('a network error twice is a network ConsentError', () async {
+    final c = fixed((_, _) => throw http.ClientException('offline'));
+    await expectLater(
+      c.checkGate('signup'),
+      throwsA(
+        isA<ConsentError>()
+            .having((e) => e.status, 'status', 0)
+            .having((e) => e.code, 'code', 'network'),
+      ),
+    );
+    expect(rec.requests, hasLength(2));
+  });
+
+  test('sends a User-Agent with the SDK version', () async {
+    final c = fixed((_, _) => ok(gate('allow')));
+    await c.checkGate('signup');
+    expect(
+      rec.requests.single.headers['User-Agent'],
+      'openconsentry-flutter/$sdkVersion',
+    );
+  });
+
+  test('the SDK version matches pubspec.yaml', () {
+    final pubspec = File('pubspec.yaml').readAsStringSync();
+    expect(pubspec, contains('\nversion: $sdkVersion\n'));
+  });
+
+  test('close leaves a passed-in http client open', () async {
+    final c = fixed((_, _) => ok(gate('allow')))..close();
+    expect(isAllowed(await c.checkGate('signup')), isTrue);
   });
 
   test('a provider token is cached and refreshed once on 401', () async {
@@ -383,15 +430,34 @@ void main() {
     );
     await expectLater(
       c.checkGate('signup'),
-      throwsA(isA<http.ClientException>()),
+      throwsA(isA<ConsentError>().having((e) => e.code, 'code', 'network')),
     );
     expect(calls, 2);
   });
 
-  test('a body that does not decode is not retried', () async {
+  Matcher badResponse() => throwsA(
+    isA<ConsentError>()
+        .having((e) => e.status, 'status', 0)
+        .having((e) => e.code, 'code', 'bad_response'),
+  );
+
+  test('a body that does not decode is bad_response, not retried', () async {
     final c = fixed((_, _) => http.Response('not json', 200));
-    await expectLater(c.checkGate('signup'), throwsA(isA<FormatException>()));
+    await expectLater(c.checkGate('signup'), badResponse());
     expect(rec.requests, hasLength(1));
+  });
+
+  test('an empty body is bad_response', () async {
+    final c = fixed((_, _) => http.Response('', 200));
+    await expectLater(c.record(decisions: const []), badResponse());
+    await expectLater(c.status(), badResponse());
+  });
+
+  test('a body of the wrong shape is bad_response, not a TypeError', () async {
+    final c = fixed((_, _) => ok({'decision': 42}));
+    await expectLater(c.checkGate('signup'), badResponse());
+    final list = fixed((_, _) => ok([1, 2]));
+    await expectLater(list.status(), badResponse());
   });
 
   group('base URL', () {
@@ -459,17 +525,17 @@ void main() {
       }),
     );
 
-    test('a body over 16 MiB fails as a ClientException', () async {
+    test('a body over 16 MiB is bad_response', () async {
       await expectLater(
         streaming(limit + 1).checkGate('signup'),
-        throwsA(isA<http.ClientException>()),
+        badResponse(),
       );
     });
 
     test('an announced body over 16 MiB fails before reading', () async {
       await expectLater(
         streaming(limit + 1, announce: true).checkGate('signup'),
-        throwsA(isA<http.ClientException>()),
+        badResponse(),
       );
     });
   });

@@ -5,7 +5,7 @@
 library;
 
 export 'src/client.dart'
-    show ConsentClient, ConsentError, ConsentRequiresExplicitException;
+    show ConsentClient, ConsentError, ConsentRequiresExplicitError;
 export 'src/consent_gate.dart' show ConsentGate;
 export 'src/document_reader.dart' show openDocument;
 export 'src/labels.dart' show ConsentLabels;

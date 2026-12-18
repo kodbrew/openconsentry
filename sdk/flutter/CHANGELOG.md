@@ -3,6 +3,15 @@
 ### Breaking
 
 - The deprecated `accentColor` parameter of `ConsentGate` and `openDocument`, and `ConsentGate.defaultAccentColor` and `defaultAccentColorDark`, are gone. Use `theme: OpenConsentryTheme.accent(color)`.
+- One error type: every `ConsentClient` call throws a `ConsentError`. Network errors are `ConsentError(0, 'network')` instead of `http.ClientException`, timeouts `ConsentError(0, 'timeout')` instead of `TimeoutException`, and an answer that does not decode, is empty or is larger than 16 MiB `ConsentError(0, 'bad_response')` instead of a `FormatException`, `TypeError` or `ClientException`. A 3xx answer has `code` `redirect`.
+- `ConsentRequiresExplicitException` is now `ConsentRequiresExplicitError`, a `ConsentError` (422 `consent_requires_explicit`). The server's 422 with that code throws it too, so one `on ConsentRequiresExplicitError` catches the client-side check and a stale gate result.
+- `status()` returns `Map<String, dynamic>` instead of `Object?`.
+
+### Added
+
+- `ConsentClient.close()` closes the HTTP client the client made.
+- Native builds send `User-Agent: openconsentry-flutter/<version>`; web builds send none, as the server's CORS rules do not allow it.
+- A timed-out request is aborted rather than left running.
 
 ## 0.1.0
 
