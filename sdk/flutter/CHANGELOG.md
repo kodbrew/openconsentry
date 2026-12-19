@@ -3,7 +3,7 @@
 ### Breaking
 
 - The deprecated `accentColor` parameter of `ConsentGate` and `openDocument`, and `ConsentGate.defaultAccentColor` and `defaultAccentColorDark`, are gone. Use `theme: OpenConsentryTheme.accent(color)`.
-- One error type: every `ConsentClient` call throws a `ConsentError`. Network errors are `ConsentError(0, 'network')` instead of `http.ClientException`, timeouts `ConsentError(0, 'timeout')` instead of `TimeoutException`, and an answer that does not decode, is empty or is larger than 16 MiB `ConsentError(0, 'bad_response')` instead of a `FormatException`, `TypeError` or `ClientException`. A 3xx answer has `code` `redirect`.
+- One error type: every `ConsentClient` call throws a `ConsentError`. Network errors are `ConsentError(0, 'network')` instead of `http.ClientException`, timeouts `ConsentError(0, 'timeout')` instead of `TimeoutException`, and an answer that does not decode, is empty or is larger than 16 MiB `ConsentError(0, 'bad_response')` instead of a `FormatException`, `TypeError` or `ClientException`. A 3xx answer has `code` `redirect`. A bad base URL is `ConsentError(0, 'invalid_base_url')` instead of an `ArgumentError`, a request that cannot be sent as JSON (metadata with a `DateTime`, say) `ConsentError(0, 'bad_request')` instead of a `JsonUnsupportedObjectError`, and an error the token provider throws `ConsentError(0, 'token_provider')` with the error as the new `cause` instead of the error itself (a `ClientException` stays `network`).
 - `ConsentRequiresExplicitException` is now `ConsentRequiresExplicitError`, a `ConsentError` (422 `consent_requires_explicit`). The server's 422 with that code throws it too, so one `on ConsentRequiresExplicitError` catches the client-side check and a stale gate result.
 - `status()` returns `Map<String, dynamic>` instead of `Object?`.
 - The client accepts only client tokens: a fixed token or a provider's token that does not start with `oc_ct_` fails as `ConsentError(0, 'invalid_token')` and is never sent.
@@ -17,7 +17,7 @@
 - `DecisionAction` and `PresentationMethod`, which the SDK only sends, stay enums and have a `value` getter with the wire value.
 - Requests send `User-Agent: openconsentry-flutter/<version>`.
 - A timed-out request is aborted rather than left running.
-- The token provider: calls that need a token at the same time share one call of it, and it has its own timeout (`tokenTimeout`, 10 s), apart from the request's.
+- The token provider: calls that need a token at the same time share one call of it, and it has its own timeout (`tokenTimeout`, 5 s like the request's and the Kotlin and Swift clients'), apart from the request's.
 - The reader's page has a Content-Security-Policy: only its own styles, https or data images and its own script.
 
 ### Fixed

@@ -105,7 +105,7 @@ A token lasts 15 minutes. With a provider, an expired token is replaced once and
 
 **No backend?** Without one there is nothing to hold the secret key or to say who the user is, so the app cannot record acceptance: a recorded decision must be tied to a verified user. What you can do is show a document read-only. Turn on **Public link** for the document in the panel, then link to its public page (`https://<your server>/doc/<workspace>/<document>`, the `public_url` the API returns). Anyone can open that page without a token. Copy that address from the panel. (`client.documentUrl('terms')` returns it too, but it needs a client token, so it is for apps that have a backend.)
 
-The base URL must use `https`: the constructor throws an `ArgumentError` for plain `http` unless the host is `localhost`, `127.0.0.1` or `::1`, or you pass `allowInsecureHttp: true`. Redirects are never followed: a 3xx answer fails as a `ConsentError`, so the token is never sent to another URL.
+The base URL must use `https`: the constructor throws a `ConsentError` `invalid_base_url` for plain `http` (or any other scheme) unless the host is `localhost`, `127.0.0.1` or `::1`, or you pass `allowInsecureHttp: true`. Redirects are never followed: a 3xx answer fails as a `ConsentError`, so the token is never sent to another URL.
 
 Mobile requests carry no browser origin, so the workspace's allowed origins don't apply to them. The client token alone limits what the app can do: one customer, for 15 minutes.
 
@@ -237,10 +237,10 @@ if (isAllowed(res)) {
 
 Errors: every call throws a `ConsentError` with `status`, `code`, `message` and `details`, so one `on ConsentError` catches them all.
 - A server error has the HTTP `status` and the server's `code`, for example 409 `version_mismatch`.
-- With no usable answer `status` is 0 and `code` says why: `network` (the request did not get through), `timeout`, `bad_response` (an answer that is not what the API sends, or one larger than 16 MiB) or `invalid_token`.
+- With no usable answer `status` is 0 and `code` says why: `network` (the request did not get through), `timeout`, `bad_response` (an answer that is not what the API sends, or one larger than 16 MiB), `invalid_token`, `bad_request` (a request that cannot be sent as JSON, for example metadata with a `DateTime`), `token_provider` or `invalid_base_url` (thrown by the constructor).
 - A redirect is never followed: a 3xx answer fails with its `status` and `code` `redirect`.
 - `ConsentRequiresExplicitError` is the `ConsentError` (422 `consent_requires_explicit`) for documents that need explicit consent; see [Purchase buttons](#purchase-buttons-clickwrap).
-- An error your token provider throws is passed on as it is, unless it is a network error.
+- An error your token provider throws is `token_provider`, with the error in `cause`; a network error (`http.ClientException`) is `network` and a provider slower than `tokenTimeout` (default 5 s) is `timeout`.
 
 ```dart
 try {
@@ -252,7 +252,7 @@ try {
 }
 ```
 
-Requests time out after 5 s and are retried once on network errors, timeouts and 502/503/504. An expired token is replaced once. An error your token provider throws is retried once only when it is a network error or a timeout. Pass your own `http.Client` with `httpClient:`, for example in tests.
+Requests time out after 5 s and are retried once on network errors, timeouts and 502/503/504. An expired token is replaced once. An error your token provider throws is retried once only when it is a network error or a timeout; any other fails at once as `token_provider`. Pass your own `http.Client` with `httpClient:`, for example in tests.
 
 ## Open a single document
 

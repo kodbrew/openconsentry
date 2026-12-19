@@ -13,16 +13,19 @@ import 'models.dart';
 /// [status] is 0 when no answer came: [code] is then `network` (the request
 /// did not get through), `timeout` (no answer in time), `bad_response` (an
 /// answer that is not what the API sends, or larger than 16 MiB) or
-/// `invalid_token` (a token that is not a client token) or `bad_request` (a
+/// `invalid_token` (a token that is not a client token), `bad_request` (a
 /// request that cannot be sent as JSON, for example metadata with a
-/// `DateTime`). A 3xx answer is
-/// `redirect`, as redirects are never followed. Treat every error as "not
-/// allowed" (fail closed).
-///
-/// An error thrown by your token provider is passed on as it is, unless it
-/// is a network error or the provider took too long.
+/// `DateTime`) or `token_provider` (your token provider threw; see [cause]).
+/// A 3xx answer is `redirect`, as redirects are never followed. Treat every
+/// error as "not allowed" (fail closed).
 final class ConsentError implements Exception {
-  const ConsentError(this.status, this.code, this.message, [this.details]);
+  const ConsentError(
+    this.status,
+    this.code,
+    this.message, [
+    this.details,
+    this.cause,
+  ]);
 
   /// The HTTP status, or 0 when no answer came.
   final int status;
@@ -32,6 +35,10 @@ final class ConsentError implements Exception {
   final String code;
   final String message;
   final Map<String, dynamic>? details;
+
+  /// The error behind this one: for `token_provider`, what your token
+  /// provider threw; for `network`, the HTTP client's error.
+  final Object? cause;
 
   @override
   String toString() => 'ConsentError($status $code): $message';
@@ -66,9 +73,9 @@ final class ConsentRequiresExplicitError extends ConsentError {
 /// Every call fails closed: on any error it throws a [ConsentError], and
 /// [isAllowed] is false for anything but an explicit `allow`.
 ///
-/// The base URL must use `https`. Plain `http` throws an [ArgumentError]
-/// unless the host is `localhost`, `127.0.0.1` or `::1`, or
-/// `allowInsecureHttp` is true. Redirects are never followed.
+/// The base URL must use `https`. Plain `http` throws a [ConsentError] with
+/// code `invalid_base_url` unless the host is `localhost`, `127.0.0.1` or
+/// `::1`, or `allowInsecureHttp` is true. Redirects are never followed.
 ///
 /// Create one client and keep it (for example in a top-level variable or
 /// your dependency injection), not one per `build`.
@@ -98,17 +105,17 @@ final class ConsentClient {
   /// while a fetch is under way share it. When the server answers 401, the
   /// token is replaced once and the call tried once more.
   ///
-  /// [tokenTimeout] (default 10 s) limits each call of [tokenProvider], apart
+  /// [tokenTimeout] (default 5 s) limits each call of [tokenProvider], apart
   /// from the request's own [timeout]; when it runs out the call fails with
-  /// code `timeout`. An error thrown by [tokenProvider] is passed on as it
-  /// is, except a network error (`http.ClientException`), which becomes a
-  /// [ConsentError] with code `network` and is tried once more like the
-  /// request itself.
+  /// code `timeout`. An error thrown by [tokenProvider] becomes a
+  /// [ConsentError] with code `token_provider` and the error as its
+  /// [ConsentError.cause], except a network error (`http.ClientException`),
+  /// which is code `network` and is tried once more like the request itself.
   ConsentClient.withTokenProvider({
     required String baseUrl,
     required Future<String> Function() tokenProvider,
     Duration timeout = const Duration(seconds: 5),
-    Duration tokenTimeout = const Duration(seconds: 10),
+    Duration tokenTimeout = const Duration(seconds: 5),
     http.Client? httpClient,
     bool allowInsecureHttp = false,
   }) : this._(
@@ -385,7 +392,7 @@ final class ConsentClient {
     } on ConsentError {
       rethrow;
     } on Exception catch (e) {
-      throw ConsentError(0, 'network', 'OpenConsentry: $e');
+      throw ConsentError(0, 'network', 'OpenConsentry: $e', null, e);
     }
   }
 
@@ -400,9 +407,9 @@ final class ConsentClient {
   }
 
   Future<String> _fetchToken() async {
+    final String token;
     try {
-      final token = await _provider!().timeout(_tokenTimeout);
-      return _cached = _checkToken(token);
+      token = await _provider!().timeout(_tokenTimeout);
     } on TimeoutException {
       throw ConsentError(
         0,
@@ -411,8 +418,28 @@ final class ConsentClient {
             '${_tokenTimeout.inMilliseconds} ms',
       );
     } on http.ClientException catch (e) {
-      throw ConsentError(0, 'network', 'OpenConsentry: token provider: $e');
+      throw ConsentError(
+        0,
+        'network',
+        'OpenConsentry: token provider: $e',
+        null,
+        e,
+      );
+    } on ConsentError {
+      rethrow;
+    } catch (e, stack) {
+      Error.throwWithStackTrace(
+        ConsentError(
+          0,
+          'token_provider',
+          'OpenConsentry: the token provider failed: $e',
+          null,
+          e,
+        ),
+        stack,
+      );
     }
+    return _cached = _checkToken(token);
   }
 }
 
@@ -557,28 +584,29 @@ String _checkBaseUrl(String baseUrl, bool allowInsecureHttp) {
   final scheme = uri?.scheme.toLowerCase();
   final host = uri?.host.toLowerCase() ?? '';
   if ((scheme != 'https' && scheme != 'http') || host.isEmpty) {
-    throw ArgumentError.value(
-      baseUrl,
-      'baseUrl',
-      'OpenConsentry: must be an http(s) URL with a host',
+    throw ConsentError(
+      0,
+      'invalid_base_url',
+      'OpenConsentry: baseUrl must be an http(s) URL with a host, got '
+          '$baseUrl',
     );
   }
   if (scheme == 'http' &&
       !allowInsecureHttp &&
       !_loopbackHosts.contains(host)) {
-    throw ArgumentError.value(
-      baseUrl,
-      'baseUrl',
-      'OpenConsentry: must use https; plain http is allowed only for '
-          'localhost, 127.0.0.1 and ::1, or with allowInsecureHttp: true',
+    throw ConsentError(
+      0,
+      'invalid_base_url',
+      'OpenConsentry: baseUrl must use https (got $baseUrl); plain http is '
+          'allowed only for localhost, 127.0.0.1 and ::1, or with '
+          'allowInsecureHttp: true',
     );
   }
   return baseUrl.replaceFirst(RegExp(r'/+$'), '');
 }
 
 /// Worth one more try: 502, 503 and 504, a network error or a timeout. Other
-/// answers are final, and so are other errors, for example one your token
-/// provider throws.
+/// answers are final, and so are other errors, for example `token_provider`.
 bool _retryable(ConsentError e) =>
     e.status == 502 ||
     e.status == 503 ||

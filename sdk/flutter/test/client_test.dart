@@ -510,20 +510,31 @@ void main() {
     expect(rec.requests, hasLength(1));
   });
 
-  test('a provider error that is not a network error is not retried', () async {
-    var calls = 0;
-    final c = ConsentClient.withTokenProvider(
-      baseUrl: 'https://consent.example.com',
-      tokenProvider: () async {
-        calls++;
-        throw StateError('signed out');
-      },
-      httpClient: rec.client((_, _) => ok(gate('allow'))),
-    );
-    await expectLater(c.checkGate('signup'), throwsA(isA<StateError>()));
-    expect(calls, 1);
-    expect(rec.requests, isEmpty);
-  });
+  test(
+    'a provider error is token_provider with the cause, not retried',
+    () async {
+      var calls = 0;
+      final c = ConsentClient.withTokenProvider(
+        baseUrl: 'https://consent.example.com',
+        tokenProvider: () async {
+          calls++;
+          throw StateError('signed out');
+        },
+        httpClient: rec.client((_, _) => ok(gate('allow'))),
+      );
+      await expectLater(
+        c.checkGate('signup'),
+        throwsA(
+          isA<ConsentError>()
+              .having((e) => e.status, 'status', 0)
+              .having((e) => e.code, 'code', 'token_provider')
+              .having((e) => e.cause, 'cause', isA<StateError>()),
+        ),
+      );
+      expect(calls, 1);
+      expect(rec.requests, isEmpty);
+    },
+  );
 
   test('a provider network error is retried once', () async {
     var calls = 0;
@@ -589,26 +600,27 @@ void main() {
       allowInsecureHttp: insecure,
     );
 
+    Matcher invalidBaseUrl([Object? message = anything]) => throwsA(
+      isA<ConsentError>()
+          .having((e) => e.status, 'status', 0)
+          .having((e) => e.code, 'code', 'invalid_base_url')
+          .having((e) => e.message, 'message', message),
+    );
+
     test('plain http is refused for a remote host', () {
       expect(
         () => make('http://consent.example.com'),
-        throwsA(
-          isA<ArgumentError>().having(
-            (e) => e.message,
-            'message',
-            contains('https'),
-          ),
-        ),
+        invalidBaseUrl(contains('https')),
       );
       expect(
         () => ConsentClient.withTokenProvider(
           baseUrl: 'http://consent.example.com',
           tokenProvider: () async => 'oc_ct_test',
         ),
-        throwsArgumentError,
+        invalidBaseUrl(),
       );
-      expect(() => make('ftp://consent.example.com'), throwsArgumentError);
-      expect(() => make('consent.example.com'), throwsArgumentError);
+      expect(() => make('ftp://consent.example.com'), invalidBaseUrl());
+      expect(() => make('consent.example.com'), invalidBaseUrl());
     });
 
     test('https, loopback http and the opt-in are accepted', () {
