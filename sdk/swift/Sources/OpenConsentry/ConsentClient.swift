@@ -476,7 +476,8 @@ private func encodeComponent(_ s: String) -> String {
     return s.addingPercentEncoding(withAllowedCharacters: allowed) ?? s
 }
 
-/// Sent as the User-Agent: `openconsentry-swift/<version>`. Raise it with every release (CHANGELOG).
+/// Sent as the User-Agent: `openconsentry-swift/<version>`. A test keeps it equal to the newest
+/// version in CHANGELOG.md, which the release adds.
 let sdkVersion = "0.1.0"
 private let userAgent = "openconsentry-swift/\(sdkVersion)"
 

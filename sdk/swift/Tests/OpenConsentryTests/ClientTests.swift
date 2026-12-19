@@ -9,6 +9,20 @@ final class ClientTests: XCTestCase {
         try! ConsentClient(baseURL: base, token: token, timeout: timeout, session: StubProtocol.session())
     }
 
+    /// The release adds its version to CHANGELOG.md (docs/development/releasing.md), so the
+    /// User-Agent's version must be the newest released one there. The path works both here and in
+    /// the openconsentry-swift copy, where CHANGELOG.md sits next to Tests.
+    func testTheSDKVersionIsTheNewestInTheChangelog() throws {
+        let changelog = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("CHANGELOG.md")
+        let text = try String(contentsOf: changelog, encoding: .utf8)
+        let newest = text.split(separator: "\n")
+            .first { $0.range(of: #"^## \d+\.\d+\.\d+$"#, options: .regularExpression) != nil }
+        XCTAssertEqual(newest.map { String($0.dropFirst(3)) }, sdkVersion,
+                       "raise sdkVersion in ConsentClient.swift with every release")
+    }
+
     func testCheckGateRequestShapeAndDecoding() async throws {
         StubProtocol.set { _ in .respond(200, Fixtures.gate("consent_required", pending: [Fixtures.doc("terms", version: "v2")])) }
         let res = try await client().checkGate("sign up/ü", language: "tr")
