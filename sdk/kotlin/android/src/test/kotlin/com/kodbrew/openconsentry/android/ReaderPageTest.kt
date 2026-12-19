@@ -103,7 +103,7 @@ class ReaderPageTest {
         assertTrue(
             html.contains(
                 "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; " +
-                    "font-src data:; img-src data:; script-src 'nonce-n0nce'\">",
+                    "font-src data:; img-src data:; script-src 'nonce-n0nce'; form-action 'none'; base-uri 'none'\">",
             ),
         )
         assertTrue(html.contains("<script nonce=\"n0nce\">"))

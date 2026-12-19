@@ -97,14 +97,16 @@ private const val SYSTEM_FONT = "system-ui,Roboto,sans-serif"
  *
  * A Content-Security-Policy allows only the page's own styles, an embedded
  * font or image (data:) and the reader's script, by its [nonce]: no other
- * script, not even an inline handler in the text, and no network.
+ * script, not even an inline handler in the text, and no network. A form
+ * in the text cannot submit anywhere, and a <base> tag cannot move its links
+ * (form-action and base-uri, which default-src does not cover).
  */
 internal fun readerPage(d: ConsentDocument, style: PageStyle, nonce: String = newNonce()): String {
     val scheme = if (style.dark) "dark" else "light"
     val font = style.font?.let { "\"${cssString(it)}\",$SYSTEM_FONT" } ?: SYSTEM_FONT
     val pad = if (style.wide) "28px 40px" else "20px 20px 32px"
     return """<!doctype html><html lang="${esc(d.language)}"><head><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; font-src data:; img-src data:; script-src 'nonce-$nonce'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; font-src data:; img-src data:; script-src 'nonce-$nonce'; form-action 'none'; base-uri 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="$scheme">
 <style>${style.fontFace ?: ""}

@@ -131,7 +131,7 @@ The gate sends what happened with the decisions: `presentation` with `method: "e
 
 The text is HTML that the server sanitized when it was saved. The reader adds styles (the theme's colours as CSS variables) and a small script that reports the reading progress and the end, then shows it in an `android.webkit.WebView`. The page has no `prefers-color-scheme` rule, so neither the Activity theme nor the system can change its colours. The title, the version and language and **Close** are Compose views above the WebView, so they show on the first frame without a scroll; the text size follows the system's:
 - JavaScript is on only for that script, which calls one bridge method; network loads (so images from the web too), file and content access, DOM storage, geolocation and new windows are off.
-- A Content-Security-Policy allows only the page's own styles, embedded fonts and images (`data:`), and the reader's script by its nonce: no other script runs, not even an inline handler in the text.
+- A Content-Security-Policy allows only the page's own styles, embedded fonts and images (`data:`), and the reader's script by its nonce: no other script runs, not even an inline handler in the text. A form in the text cannot submit anywhere, and a `<base>` tag cannot redirect its links.
 - Only the page itself (`about:blank`) and its anchors load in the reader.
 - `http`, `https`, `mailto` and `tel` links open outside the app through an `ACTION_VIEW` intent; anything else (`data:`, `file:`, `content:`, `intent:`, app links) is blocked. WebView runs `javascript:` links without asking the app, so those rely on the server removing them when it sanitizes the text.
 

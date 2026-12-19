@@ -23,7 +23,7 @@ Fixed:
 Added:
 - Requests carry `User-Agent: openconsentry-kotlin/<version>`.
 - `ConsentException` constants for the client-side codes (`NETWORK`, `TIMEOUT`, `BAD_RESPONSE`, `REDIRECT`, `INVALID_TOKEN`, `TOKEN_PROVIDER`, `CONSENT_REQUIRES_EXPLICIT`).
-- The reader's page has a Content-Security-Policy: only its own styles, embedded fonts and images (`data:`), and its own script.
+- The reader's page has a Content-Security-Policy: only its own styles, embedded fonts and images (`data:`), and its own script; no form submission (`form-action 'none'`) and no `<base>` (`base-uri 'none'`).
 
 Changed:
 - Built for Kotlin 2.2: apps need Kotlin 2.1 or newer (0.1.0 needed 2.3). `kotlinx-serialization-json` is 1.9.0 or newer (was 1.13.0).
