@@ -8,7 +8,7 @@ How to add a consent gate to a Flutter app with the `openconsentry_flutter` pack
 flutter pub add openconsentry_flutter
 ```
 
-Flutter 3.47 or newer (Dart 3.13), on Android and iOS. The reader uses `webview_flutter`, and links open with `url_launcher`.
+Flutter 3.32 or newer (Dart 3.8), on Android and iOS. The reader uses `webview_flutter`, and links open with `url_launcher`.
 
 On Android 11 and later, `url_launcher` can open `mailto:` and `tel:` links in a document only if your app declares them. Add this to `android/app/src/main/AndroidManifest.xml`, inside `<manifest>`:
 
@@ -133,7 +133,7 @@ Or pass it to one gate, which also works without a `MaterialApp` theme: `Consent
 - Your colours are used as given. The shades derived from them adapt: with only `accent` set, the label on it is white or dark, whichever contrasts more; links and the focus ring get darker or lighter until they are readable.
 - `fontFamily` must be a font your app declares in `pubspec.yaml` (a package font counts); the SDK never downloads fonts. Sizes follow the text scaler.
 - In debug builds, each failed contrast check and a font the app does not declare print one warning (`[OpenConsentry] theme: accent_foreground on accent 2.15:1 < 4.5:1`). Nothing is refused, and release builds stay silent. `theme.validate(Brightness.light)` returns the failed checks, so you can assert them in your own tests.
-- `accentColor:` still works on `ConsentGate` and `openDocument`, but is deprecated.
+- The old `accentColor:` parameter is removed from `ConsentGate` and `openDocument`. Use `theme: OpenConsentryTheme.accent(color)`.
 
 The tokens, the derived colours and the panel setting are described in the [theming guide](./theming).
 
@@ -246,7 +246,7 @@ class _PaywallState extends State<Paywall> {
         actionLabel: 'Subscribe',
         surface: 'paywall',
       );
-    } on ConsentRequiresExplicitException catch (e) {
+    } on ConsentRequiresExplicitError catch (e) {
       // e.documents need explicit consent: show them with ConsentGate, then
       // check the gate again.
       return showConsentGate(e.documents);
@@ -287,7 +287,7 @@ class _PaywallState extends State<Paywall> {
 |---|---|
 | ![A paywall with a Subscribe button and the line: By tapping Subscribe you agree to Terms of Use and Privacy Notice, with both names as links](/screenshots/flutter-paywall.webp) | ![The terms of use in the reader, with only a Close button](/screenshots/flutter-document.webp) |
 
-`recordClickwrap` accepts the gate's pending contracts and notices and sends a `presentation`: `method` `clickwrap`, the button's `action_label` (at most 80 characters), the `surface` (at most 40 characters of `a-z`, `0-9`, `_` and `-`) and `opened_documents`. With nothing to accept it sends nothing and returns an empty receipt. It throws `ConsentRequiresExplicitException` before sending anything when the gate also has pending consent documents (`explicitDocuments(res)`); its `documents` are their keys.
+`recordClickwrap` accepts the gate's pending contracts and notices and sends a `presentation`: `method` `clickwrap`, the button's `action_label` (at most 80 characters), the `surface` (at most 40 characters of `a-z`, `0-9`, `_` and `-`) and `opened_documents`. With nothing to accept it sends nothing and returns an empty receipt. It throws `ConsentRequiresExplicitError` before sending anything when the gate also has pending consent documents (`explicitDocuments(res)`); its `documents` are their keys.
 
 `opened_documents` comes from `client.openedDocuments`: the documents opened with `openDocument` in this session on this client object, in the order first opened. Only keys among the accepted documents are sent. If you show documents in your own reader, call `client.markDocumentOpened(key)` once one is on screen; `client.resetOpenedDocuments()` forgets them.
 
@@ -297,7 +297,7 @@ The [clickwrap guide](https://kodbrew.github.io/openconsentry/integrate/clickwra
 
 ## Plain http in development
 
-The base URL must use `https`. `ConsentClient` throws an `ArgumentError` for plain `http` unless the host is `localhost`, `127.0.0.1` or `::1`.
+The base URL must use `https`. `ConsentClient` throws a `ConsentError` with code `invalid_base_url` for plain `http` unless the host is `localhost`, `127.0.0.1` or `::1`.
 
 The iOS simulator reaches your machine at `localhost`, so `http://localhost:8080` works as is. The Android emulator reaches it at `10.0.2.2`, which is **not** covered by that exception: pass `allowInsecureHttp: true`, in debug builds only:
 
@@ -315,14 +315,14 @@ final client = ConsentClient.withTokenProvider(
 );
 ```
 
-The platforms block cleartext traffic too: on Android allow it for `10.0.2.2` in a debug-only network security config, and on iOS a host other than `localhost` needs an App Transport Security exception in debug builds. Redirects are never followed: a 3xx answer fails as a `ConsentError`, so the token is never sent to another URL.
+The platforms block cleartext traffic too: on Android allow it for `10.0.2.2` in a debug-only network security config, and on iOS a host other than `localhost` needs an App Transport Security exception in debug builds. Redirects are never followed: a 3xx answer fails as a `ConsentError` with code `redirect`, so the token is never sent to another URL.
 
 ## Errors and retries
 
 - Each request times out after 5 seconds (`timeout:` on the constructor). A network error, a timeout or a 502/503/504 is retried once with the same idempotency key; a 4xx never is.
 - When the check fails, the gate shows an error with **Try again** and calls `onError`. The child stays hidden.
 - When saving fails, the gate calls `onError` and shows "Your answers were not saved. Try again." above **Continue**, which tries again with the same idempotency key. When the server refused the decisions (a 4xx, for example `version_mismatch`), the gate checks again first, so it shows the documents now in effect.
-- `onError` gets a `ConsentError` (with `status`, `code`, for example `version_mismatch`, `message` and `details`) for an error answer, a `TimeoutException` for a timeout, or the `http` package's `ClientException` for a network error or an answer larger than 16 MiB. An error thrown by your token provider is passed on too; it is retried once only when it is a network error (`ClientException`) or a timeout.
+- `onError` always gets a `ConsentError`, with `status`, `code`, `message` and `details`. An error answer has the server's code, for example `version_mismatch`. A failure with no answer has status 0 and the code `network`, `timeout` (also when your token provider runs out of time) or `bad_response` (an answer that cannot be read, or larger than 16 MiB). A 3xx answer is `redirect`. A token that does not start with `oc_ct_` is `invalid_token` and is never sent: only client tokens are accepted. An error thrown by your token provider is `token_provider`, with the error as `cause`; it is retried once only when it is a network error or a timeout, and any other fails at once.
 
 Pass your own `http.Client` with `httpClient:`, for example in tests.
 

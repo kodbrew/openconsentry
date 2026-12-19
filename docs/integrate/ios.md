@@ -19,7 +19,7 @@ targets: [
 ]
 ```
 
-iOS 15 or newer (macOS 12 for the client alone), Swift 5.9 or newer. No other dependencies.
+iOS 15 or newer (macOS 12 for the client alone), Swift 5.10 or newer (Xcode 15.3). No other dependencies.
 
 ## 1. Get a token from your backend
 
@@ -113,7 +113,7 @@ ConsentGate(client: client, gate: "signup") {
 - Your colours are used as given. The shades derived from them adapt: with only `accent` set, the label on it is white or dark, whichever contrasts more; links and the focus ring get darker or lighter until they are readable.
 - `fontFamily` must be a font your app bundles; the SDK never downloads fonts. A family the app does not have falls back to the system font. Sizes follow Dynamic Type.
 - In debug builds, each failed contrast check and a missing font log one warning (`[OpenConsentry] theme: accent_foreground on accent 2.15:1 < 4.5:1`). Nothing is refused, and release builds stay silent. `theme.validate(.light)` returns the failed checks, so you can assert them in your own tests.
-- `accentColor:` still works on `ConsentGate` and `documentReaderSheet`, but is deprecated.
+- The old `accentColor:` parameter is removed from `ConsentGate` and `documentReaderSheet`. Use `.openConsentryTheme(OpenConsentryTheme(accent: color))`.
 
 The tokens, the derived colours and the panel setting are described in the [theming guide](./theming).
 
@@ -157,14 +157,14 @@ struct TermsLink: View {
 
     var body: some View {
         Button("Terms of use") {
-            Task { try? await reader.openDocument("terms") }
+            reader.openDocument("terms")
         }
         .documentReaderSheet(reader, labels: .en)
     }
 }
 ```
 
-- `openDocument(_:version:language:)` shows the reader at once with a loading state and fetches the text with `client.getDocument(...)`. When the fetch fails, the reader shows the error with **Try again**, and the error is thrown.
+- `openDocument(_:version:language:)` shows the reader at once with a loading state and fetches the text with `client.getDocument(...)`. When the fetch fails, the reader shows the error with **Try again**. The call is not `async` and does not throw.
 - Once the text is on screen, the key is added to `client.openedDocuments`. A purchase button sends these as evidence (below).
 - `documentReaderSheet(_:labels:)` takes the same `labels` as `ConsentGate` and the theme from `.openConsentryTheme(_:)`.
 
@@ -201,7 +201,7 @@ struct Paywall: View {
                     .environment(\.openURL, OpenURLAction { url in
                         guard let i = Int(url.absoluteString.dropFirst(4)), docs.indices.contains(i) else { return .systemAction }
                         let doc = docs[i]
-                        Task { try? await reader.openDocument(doc.document, version: doc.version, language: doc.language) }
+                        reader.openDocument(doc.document, version: doc.version, language: doc.language)
                         return .handled
                     })
             }
@@ -225,7 +225,7 @@ struct Paywall: View {
         do {
             _ = try await client.recordClickwrap(gate: gate, actionLabel: "Subscribe", surface: "paywall")
             // Now start the purchase.
-        } catch let e as ConsentRequiresExplicitError {
+        } catch let e as ConsentError where e.requiresExplicitConsent {
             // e.documents need explicit consent: show them with ConsentGate first, then check the gate again.
             _ = e.documents
         } catch {
@@ -240,7 +240,7 @@ struct Paywall: View {
 | ![A paywall with a Subscribe button and the line: By tapping Subscribe you agree to Terms of Use and Privacy Notice, with both names as links](/screenshots/ios-paywall.webp) | ![The terms of use in the reader sheet, with only a Close button](/screenshots/ios-document.webp) |
 
 - It accepts every document in `clickwrapDocuments(gate)` and sends a `presentation`: `method: "clickwrap"`, the button's `action_label`, the `surface`, and `opened_documents`, the keys of those documents the person opened in the reader in this session (`client.openedDocuments`). The evidence then reads, for example, "Clickwrap: 'Subscribe' on paywall. Terms of use opened; privacy notice not opened."
-- When the gate also has pending `consent` documents (`explicitDocuments(gate)`), it throws `ConsentRequiresExplicitError` with their keys and sends nothing.
+- When the gate also has pending `consent` documents (`explicitDocuments(gate)`), it throws a `ConsentError` with `requiresExplicitConsent` (code `consent_requires_explicit`) and their keys in `documents`, and sends nothing.
 - With nothing to accept, it sends nothing and returns an empty receipt.
 - Pass the button's text exactly as shown (at most 80 characters) and a `surface` of at most 40 characters of `a-z`, `0-9`, `_` and `-`.
 - `client.resetOpenedDocuments()` forgets the opened documents, for example when another person signs in on the same client. A reader you build yourself can call `client.markDocumentOpened(_:)`.
@@ -249,7 +249,7 @@ The full guide, with the evidence it stores: [Clickwrap](https://kodbrew.github.
 
 ## Plain http in development
 
-The base URL must use `https`. The `ConsentClient` initializer throws `URLError(.appTransportSecurityRequiresSecureConnection)` for plain `http` unless the host is `localhost`, `127.0.0.1` or `::1`. The simulator shares your Mac's network, so `http://localhost:8080` works as is:
+The base URL must use `https`. The `ConsentClient` initializer throws a `ConsentError` with code `invalid_base_url` for plain `http` unless the host is `localhost`, `127.0.0.1` or `::1`. The simulator shares your Mac's network, so `http://localhost:8080` works as is:
 
 ```swift
 #if DEBUG
@@ -260,14 +260,14 @@ let base = URL(string: "https://consent.example.com")!
 let client = try ConsentClient(baseURL: base, tokenProvider: fetchConsentToken)
 ```
 
-For a server on another host over `http`, for example your Mac's address seen from a phone, pass `allowInsecureHttp: true` in debug builds only. App Transport Security also blocks plain `http` to such a host, so the debug build needs an ATS exception for it too. Never ship either in a release build. Redirects are never followed: a 3xx answer fails as a `ConsentError`, so the token is never sent to another URL.
+For a server on another host over `http`, for example your Mac's address seen from a phone, pass `allowInsecureHttp: true` in debug builds only. App Transport Security also blocks plain `http` to such a host, so the debug build needs an ATS exception for it too. Never ship either in a release build. Redirects are never followed: a 3xx answer fails as a `ConsentError` with code `redirect`, so the token is never sent to another URL.
 
 ## Errors and retries
 
 - Each request times out after 5 seconds (`timeout:` on the initializer). A network error, a timeout or a 502/503/504 is retried once with the same idempotency key; a 4xx never is.
 - When the check fails, the gate shows an error with **Try again** and calls `onError`. The content stays hidden.
 - When saving fails, the gate calls `onError` and checks again, so it shows the documents now in effect, or the error with **Try again**.
-- `onError` gets a `ConsentError` (with `status`, `code`, for example `version_mismatch`, `message` and `details`) for an error answer, or a `URLError` for a network error, a timeout or an answer larger than 16 MiB. An error thrown by your token closure is passed on too; it is retried once only when it is a `URLError`.
+- `onError` always gets a `ConsentError`, with `status`, `code`, `message` and `details`. An error answer has the server's code, for example `version_mismatch`. A failure with no answer has status 0 and the code `network`, `timeout` or `bad_response` (an answer that cannot be read, or larger than 16 MiB). A 3xx answer is `redirect`. A token that does not start with `oc_ct_` is `invalid_token` and is never sent: only client tokens are accepted. An error thrown by your token closure is `token_provider`, with the error as `cause`; it is retried once only when it is a `URLError`, and any other fails at once. When your task is cancelled, the client throws `CancellationError`.
 
 ## Check on the server too
 
