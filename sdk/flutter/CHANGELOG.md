@@ -7,13 +7,14 @@
 - `ConsentRequiresExplicitException` is now `ConsentRequiresExplicitError`, a `ConsentError` (422 `consent_requires_explicit`). The server's 422 with that code throws it too, so one `on ConsentRequiresExplicitError` catches the client-side check and a stale gate result.
 - `status()` returns `Map<String, dynamic>` instead of `Object?`.
 - The client accepts only client tokens: a fixed token or a provider's token that does not start with `oc_ct_` fails as `ConsentError(0, 'invalid_token')` and is never sent.
-- Every fixed API value is an extension type over its string, so they share one pattern: `Decision`, `DocumentCategory`, `DecisionAction` and `PresentationMethod` (before: a class, string constants and two enums), and the new `DocumentStatus` (`ConsentDocument.status`), `GateMode` (`GateResult.mode`) and `EventAction` (`ReceiptEvent.action`), which were `String`. Compare with the constants (`DocumentStatus.accepted`) or read `.value`; `DecisionAction.accept.name` is now `.value`. An unknown server value still decodes.
+- Every fixed value the API sends is an extension type over its string, so they share one pattern: `Decision` and `DocumentCategory` (before: a class and string constants), and the new `DocumentStatus` (`ConsentDocument.status`), `GateMode` (`GateResult.mode`) and `EventAction` (`ReceiptEvent.action`), which were `String`. Compare with the constants (`DocumentStatus.accepted`) or read `.value`. An unknown server value still decodes.
 - `openDocument`'s future completes when the reader closes and never fails: the reader shows a failed fetch with Try again. It used to fail with the first fetch's error, an unhandled async error for every caller without `catchError`.
 - Requires Flutter 3.32 and Dart 3.8 (was Flutter 3.47 and Dart 3.13). `platforms:` lists Android and iOS.
 
 ### Added
 
 - `ConsentClient.close()` closes the HTTP client the client made.
+- `DecisionAction` and `PresentationMethod`, which the SDK only sends, stay enums and have a `value` getter with the wire value.
 - Native builds send `User-Agent: openconsentry-flutter/<version>`; web builds send none, as the server's CORS rules do not allow it.
 - A timed-out request is aborted rather than left running.
 - The token provider: calls that need a token at the same time share one call of it, and it has its own timeout (`tokenTimeout`, 10 s), apart from the request's.

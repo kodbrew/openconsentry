@@ -1,6 +1,7 @@
-// Every value the API sends or takes from a fixed list is an extension type
-// over its string: it compares by value, a value the SDK does not know still
-// decodes, and `.value` is what goes over the wire.
+// Every value the API sends from a fixed list is an extension type over its
+// string: it compares by value, and a value the SDK does not know still
+// decodes. The values the SDK only sends are enums. On both, `.value` is what
+// goes over the wire.
 
 /// The answer of a gate: [Decision.allow] or [Decision.consentRequired].
 ///
@@ -48,18 +49,28 @@ extension type const EventAction(String value) {
 }
 
 /// What to record for a document.
-extension type const DecisionAction(String value) {
-  static const accept = DecisionAction('accept');
-  static const decline = DecisionAction('decline');
+enum DecisionAction {
+  accept('accept'),
+  decline('decline');
+
+  const DecisionAction(this.value);
+
+  /// What goes over the wire.
+  final String value;
 }
 
 /// How the decisions were asked for.
-extension type const PresentationMethod(String value) {
+enum PresentationMethod {
   /// A form where each document is accepted on its own, such as the gate.
-  static const explicit = PresentationMethod('explicit');
+  explicit('explicit'),
 
   /// A purchase button with the documents linked next to it.
-  static const clickwrap = PresentationMethod('clickwrap');
+  clickwrap('clickwrap');
+
+  const PresentationMethod(this.value);
+
+  /// What goes over the wire.
+  final String value;
 }
 
 /// A document version as shown to the person.
