@@ -4,9 +4,12 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withTimeout
@@ -60,8 +63,10 @@ public class ConsentClient private constructor(
 
     /**
      * A client that asks [tokenProvider] for a token, and again for a fresh one
-     * after a 401. The function runs on a background thread; make it throw
-     * when your backend answers an error.
+     * after a 401. The function runs on a background thread (Dispatchers.IO)
+     * and may block; a call that runs longer than `timeoutMillis` is given up
+     * on and cancelled, and the next call that needs a token asks it again.
+     * Make it throw when your backend answers an error.
      */
     public constructor(
         baseUrl: String,
@@ -73,7 +78,8 @@ public class ConsentClient private constructor(
     private val lock = Any()
     private var cached: String? = fixedToken
     private var pending: Deferred<String>? = null
-    private val tokenScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    // The token function may block (a plain HTTP call in a suspend lambda), so it runs on the IO threads.
+    private val tokenScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private val http: Transport = Transport(
         baseUrl,
@@ -86,7 +92,8 @@ public class ConsentClient private constructor(
     /**
      * The cached token, unless a 401 just [rejected] it; else one shared call
      * of the token function. The wait is bounded even when the function
-     * ignores cancellation.
+     * ignores cancellation: a caller that gives up cancels the shared call and
+     * stops sharing it, so the next call asks the function again.
      */
     private suspend fun token(rejected: String?): String {
         val fetch = synchronized(lock) {
@@ -94,7 +101,21 @@ public class ConsentClient private constructor(
             if (current != null && current != rejected) return checkToken(current)
             pending ?: tokenScope.async { fetchToken() }.also { pending = it }
         }
-        return withTimeoutOrNull(timeoutMillis) { fetch.await() } ?: throw tokenTimeout(null)
+        val token = try {
+            withTimeoutOrNull(timeoutMillis) { fetch.await() }
+        } catch (e: CancellationException) {
+            // The caller's own cancellation goes on as it is. Any other one came
+            // out of the shared call: another caller gave up on it (a timeout),
+            // or the token function threw it.
+            currentCoroutineContext().ensureActive()
+            throw if (fetch.isCancelled) tokenTimeout(e) else tokenFailed(e)
+        }
+        if (token == null) {
+            synchronized(lock) { if (pending === fetch) pending = null }
+            fetch.cancel()
+            throw tokenTimeout(null)
+        }
+        return token
     }
 
     private suspend fun fetchToken(): String = try {
@@ -103,16 +124,25 @@ public class ConsentClient private constructor(
         } catch (e: TimeoutCancellationException) {
             throw tokenTimeout(e)
         } catch (e: CancellationException) {
-            throw e
+            // This call was cancelled (every caller gave up): stop. Otherwise the
+            // token function threw it itself, which is a failure like any other.
+            currentCoroutineContext().ensureActive()
+            throw tokenFailed(e)
         } catch (e: ConsentException) {
             throw e
-        } catch (e: Exception) {
-            throw ConsentException(0, ConsentException.TOKEN_PROVIDER, "OpenConsentry: the token function failed: $e", cause = e)
+        } catch (e: Throwable) { // an Error too, such as TODO()'s NotImplementedError
+            throw tokenFailed(e)
         }
+        // A call that was given up on never replaces the cached token.
+        currentCoroutineContext().ensureActive()
         checkToken(token).also { synchronized(lock) { cached = it } }
     } finally {
-        synchronized(lock) { pending = null }
+        val me = currentCoroutineContext()[Job]
+        synchronized(lock) { if (pending === me) pending = null }
     }
+
+    private fun tokenFailed(cause: Throwable) =
+        ConsentException(0, ConsentException.TOKEN_PROVIDER, "OpenConsentry: the token function failed: $cause", cause = cause)
 
     private fun tokenTimeout(cause: Throwable?) =
         ConsentException(0, ConsentException.TIMEOUT, "OpenConsentry: no token from the token function within $timeoutMillis ms", cause = cause)

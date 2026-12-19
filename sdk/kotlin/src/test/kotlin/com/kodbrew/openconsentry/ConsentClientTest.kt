@@ -1,7 +1,9 @@
 package com.kodbrew.openconsentry
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -17,6 +19,7 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.io.IOException
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicInteger
 
 class ConsentClientTest {
@@ -196,6 +199,73 @@ class ConsentClientTest {
             assertEquals(ConsentException.TOKEN_PROVIDER, e.code)
             assertTrue(e.cause is IOException)
             assertTrue(srv.requests.isEmpty())
+        }
+    }
+
+    @Test
+    fun `a token function that throws CancellationException is a token_provider error`() {
+        StubServer { StubServer.Reply(200, GATE_ALLOW) }.use { srv ->
+            val client = ConsentClient(srv.url) { throw CancellationException("the app's own scope was cancelled") }
+            val e = assertThrows(ConsentException::class.java) { runBlocking { client.checkGate("signup") } }
+            assertEquals(0, e.status)
+            assertEquals(ConsentException.TOKEN_PROVIDER, e.code)
+            assertTrue(srv.requests.isEmpty())
+        }
+    }
+
+    @Test
+    fun `a token function that throws an Error such as TODO() is a token_provider error`() {
+        StubServer { StubServer.Reply(200, GATE_ALLOW) }.use { srv ->
+            val client = ConsentClient(srv.url) { TODO("fetch the token") }
+            val e = assertThrows(ConsentException::class.java) { runBlocking { client.checkGate("signup") } }
+            assertEquals(ConsentException.TOKEN_PROVIDER, e.code)
+            assertTrue(e.cause is NotImplementedError)
+        }
+    }
+
+    @Test
+    fun `the caller's own cancellation is not turned into an error`() = runBlocking {
+        StubServer { StubServer.Reply(200, GATE_ALLOW) }.use { srv ->
+            val client = ConsentClient(srv.url, timeoutMillis = 5_000) { awaitCancellation() }
+            var thrown: Throwable? = null
+            val job = launch {
+                try {
+                    client.checkGate("signup")
+                } catch (e: Throwable) {
+                    thrown = e
+                }
+            }
+            delay(100)
+            job.cancelAndJoin()
+            assertTrue(thrown is CancellationException && thrown !is ConsentException, "got $thrown")
+        }
+    }
+
+    @Test
+    fun `a stuck token function is given up on, and the next call asks it again`() {
+        val calls = AtomicInteger()
+        val release = CountDownLatch(1)
+        StubServer { StubServer.Reply(200, GATE_ALLOW) }.use { srv ->
+            val client = ConsentClient(srv.url, timeoutMillis = 200) {
+                if (calls.incrementAndGet() == 1) {
+                    release.await() // blocks and ignores cancellation
+                    "oc_ct_stale"
+                } else {
+                    "oc_ct_2"
+                }
+            }
+            try {
+                val e = assertThrows(ConsentException::class.java) { runBlocking { client.checkGate("signup") } }
+                assertEquals(ConsentException.TIMEOUT, e.code)
+                runBlocking { client.checkGate("signup") }
+                assertEquals(2, calls.get())
+                assertEquals("Bearer oc_ct_2", srv.requests.single().header("Authorization"))
+            } finally {
+                release.countDown()
+            }
+            Thread.sleep(100)
+            runBlocking { client.checkGate("signup") }
+            assertEquals("Bearer oc_ct_2", srv.requests.last().header("Authorization"), "the given-up call never replaces the token")
         }
     }
 
