@@ -9,7 +9,7 @@
 - The client accepts only client tokens: a fixed token or a provider's token that does not start with `oc_ct_` fails as `ConsentError(0, 'invalid_token')` and is never sent.
 - Every fixed value the API sends is an extension type over its string, so they share one pattern: `Decision` and `DocumentCategory` (before: a class and string constants), and the new `DocumentStatus` (`ConsentDocument.status`), `GateMode` (`GateResult.mode`) and `EventAction` (`ReceiptEvent.action`), which were `String`. Compare with the constants (`DocumentStatus.accepted`) or read `.value`. An unknown server value still decodes.
 - `openDocument`'s future completes when the reader closes and never fails: the reader shows a failed fetch with Try again. It used to fail with the first fetch's error, an unhandled async error for every caller without `catchError`.
-- Requires Flutter 3.32 and Dart 3.8 (was Flutter 3.47 and Dart 3.13). `platforms:` lists Android and iOS.
+- Requires Flutter 3.32 and Dart 3.8 (was Flutter 3.47 and Dart 3.13); Dart 3.8 is the floor because the code uses null-aware elements. The dependencies' lower bounds go down to the oldest versions the code works with, so none needs more: `http` 1.5.0 (aborting requests), `url_launcher` 6.1.0, `webview_flutter` 4.10.0 and `webview_flutter_android` 4.2.0 (`setAllowFileAccess`). `platforms:` lists Android and iOS.
 
 ### Added
 
