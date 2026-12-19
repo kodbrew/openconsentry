@@ -361,8 +361,11 @@ private func unique(_ keys: [String]) -> [String] {
     return keys.filter { seen.insert($0).inserted }
 }
 
-/// Whether the server may have stored a recording that failed this way: no answer came, or a server error.
+/// Whether the server may have stored a recording that failed this way: the request went out and no
+/// clear answer came (no answer, a timeout, a broken body), or a server error. A client-side failure
+/// (a token, a body that could not be encoded) sent nothing.
 private func unsure(_ error: Error) -> Bool {
     guard let e = error as? ConsentError else { return false }
-    return e.status == 0 || e.status == 408 || e.status >= 500
+    if e.status == 0 { return ["network", "timeout", "bad_response"].contains(e.code) }
+    return e.status == 408 || e.status >= 500
 }

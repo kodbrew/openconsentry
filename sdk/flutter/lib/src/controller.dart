@@ -434,7 +434,12 @@ class ConsentGateController extends ChangeNotifier {
   }
 }
 
-/// Whether the server may have stored a recording that failed this way: no
-/// answer came, or a server error.
+/// Whether the server may have stored a recording that failed this way: the
+/// request went out and no clear answer came (no answer, a timeout, a broken
+/// body), or a server error. A client-side failure (a token, a body that could
+/// not be encoded) sent nothing.
 bool _unsure(Object e) =>
-    e is ConsentError && (e.status == 0 || e.status == 408 || e.status >= 500);
+    e is ConsentError &&
+    (e.status == 0
+        ? const {'network', 'timeout', 'bad_response'}.contains(e.code)
+        : e.status == 408 || e.status >= 500);

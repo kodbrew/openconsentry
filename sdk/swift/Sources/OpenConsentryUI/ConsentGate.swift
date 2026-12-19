@@ -40,7 +40,8 @@ public struct ConsentGate<Content: View, Loading: View>: View {
     ///   - onAllow: Called once the gate allows, with the receipt when decisions were just recorded.
     ///   - onError: Called when the check or the recording fails. The gate stays closed.
     ///   - loading: Shown while checking.
-    ///   - content: Shown only after the server answers allow.
+    ///   - content: Shown only after the server answers allow. Pass one root view (a `VStack`, a
+    ///     `NavigationStack`); several sibling views are stacked on top of each other.
     public init(
         client: ConsentClient,
         gate: String,
