@@ -3,7 +3,6 @@ import 'dart:convert';
 import 'dart:math';
 import 'dart:typed_data';
 
-import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:http/http.dart' as http;
 
 import 'models.dart';
@@ -361,11 +360,8 @@ final class ConsentClient {
           // A redirect would carry the token to another URL; a 3xx is
           // returned as an error instead.
           ..followRedirects = false
-          ..headers['Authorization'] = 'Bearer $token';
-    // Browsers refuse a User-Agent the server's CORS rules do not list.
-    if (!kIsWeb) {
-      req.headers['User-Agent'] = 'openconsentry-flutter/$sdkVersion';
-    }
+          ..headers['Authorization'] = 'Bearer $token'
+          ..headers['User-Agent'] = 'openconsentry-flutter/$sdkVersion';
     if (body != null) {
       req.headers['Content-Type'] = 'application/json';
       req.body = body;

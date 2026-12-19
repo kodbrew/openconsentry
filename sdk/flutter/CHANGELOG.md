@@ -15,7 +15,7 @@
 
 - `ConsentClient.close()` closes the HTTP client the client made.
 - `DecisionAction` and `PresentationMethod`, which the SDK only sends, stay enums and have a `value` getter with the wire value.
-- Native builds send `User-Agent: openconsentry-flutter/<version>`; web builds send none, as the server's CORS rules do not allow it.
+- Requests send `User-Agent: openconsentry-flutter/<version>`.
 - A timed-out request is aborted rather than left running.
 - The token provider: calls that need a token at the same time share one call of it, and it has its own timeout (`tokenTimeout`, 10 s), apart from the request's.
 - The reader's page has a Content-Security-Policy: only its own styles, https or data images and its own script.
