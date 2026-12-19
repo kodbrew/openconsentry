@@ -101,6 +101,27 @@ void main() {
     expect(errors.single, isA<ConsentError>());
   });
 
+  test(
+    'metadata JSON cannot hold is reported and the form leaves busy',
+    () async {
+      final errors = <Object>[];
+      server.checks.add(gate('consent_required', pending: [terms]));
+      final c = make(errors: errors);
+      c.metadata = {'at': DateTime.now()};
+      await c.check();
+      readAndAccept(c, c.documents.single);
+      await c.submit();
+      expect(server.recorded, isEmpty, reason: 'nothing was sent');
+      expect(
+        errors.single,
+        isA<ConsentError>().having((e) => e.code, 'code', 'bad_request'),
+      );
+      expect(c.busy, isFalse);
+      expect(c.state, isA<GateConsent>());
+      expect(c.saveError, isTrue);
+    },
+  );
+
   test('an unknown decision is an error', () async {
     server.checks.add(gate('maybe'));
     final c = make();

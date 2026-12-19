@@ -169,6 +169,19 @@ void main() {
     expect(r.gate, isNull);
   });
 
+  test('a body JSON cannot hold is bad_request and nothing is sent', () async {
+    final c = fixed((_, _) => ok(receipt()));
+    await expectLater(
+      c.record(decisions: const [], metadata: {'at': DateTime.utc(2026)}),
+      throwsA(
+        isA<ConsentError>()
+            .having((e) => e.status, 'status', 0)
+            .having((e) => e.code, 'code', 'bad_request'),
+      ),
+    );
+    expect(rec.requests, isEmpty);
+  });
+
   test('withdraw', () async {
     await fixed(
       (_, _) => ok(receipt(), 201),

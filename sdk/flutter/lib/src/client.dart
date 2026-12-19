@@ -13,7 +13,9 @@ import 'models.dart';
 /// [status] is 0 when no answer came: [code] is then `network` (the request
 /// did not get through), `timeout` (no answer in time), `bad_response` (an
 /// answer that is not what the API sends, or larger than 16 MiB) or
-/// `invalid_token` (a token that is not a client token). A 3xx answer is
+/// `invalid_token` (a token that is not a client token) or `bad_request` (a
+/// request that cannot be sent as JSON, for example metadata with a
+/// `DateTime`). A 3xx answer is
 /// `redirect`, as redirects are never followed. Treat every error as "not
 /// allowed" (fail closed).
 ///
@@ -325,7 +327,7 @@ final class ConsentClient {
   /// or an unavailable server, or with a fresh token after a 401. Writes
   /// carry an idempotency key, so a second attempt never records twice.
   Future<Object?> _request(String method, String path, Object? body) async {
-    final encoded = body == null ? null : jsonEncode(body);
+    final encoded = body == null ? null : encodeBody(body);
     String? rejected;
     for (var attempt = 1; ; attempt++) {
       try {
@@ -425,6 +427,21 @@ String _checkToken(String token) {
         'from your backend; never put a secret key (oc_live_..., oc_test_...) '
         'in an app.',
   );
+}
+
+/// [body] as JSON. A value JSON cannot hold, for example a `DateTime` in
+/// the metadata, is a `bad_request` error and nothing is sent.
+String encodeBody(Object body) {
+  try {
+    return jsonEncode(body);
+  } on JsonUnsupportedObjectError catch (e) {
+    throw ConsentError(
+      0,
+      'bad_request',
+      'OpenConsentry: the request cannot be sent as JSON: a '
+          '${e.unsupportedObject.runtimeType} is not a JSON value',
+    );
+  }
 }
 
 /// The version sent in the User-Agent; a test keeps it equal to pubspec's.

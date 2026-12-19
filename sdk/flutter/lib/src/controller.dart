@@ -262,9 +262,6 @@ class ConsentGateController extends ChangeNotifier {
   Future<void> submit() async {
     final state = _state;
     if (!ready || _busy || state is! GateConsent) return;
-    _busy = true;
-    _saveError = false;
-    _notify();
     final decisions = [
       for (final d in documents)
         DecisionInput(
@@ -281,13 +278,6 @@ class ConsentGateController extends ChangeNotifier {
     final metadata = this.metadata;
     final presentation = this.presentation;
     final chosen = jsonEncode([for (final d in decisions) d.toJson()]);
-    final body = jsonEncode({
-      'gate': gate,
-      'language': language,
-      'decisions': chosen,
-      'metadata': metadata,
-      'presentation': presentation.toJson(),
-    });
     // The gate or client may change while the answer is on its way; an
     // answer for the old one must not open the new one.
     final mine = _generation;
@@ -297,7 +287,20 @@ class ConsentGateController extends ChangeNotifier {
         mine != _generation ||
         !identical(client, this.client) ||
         gate != this.gate;
+    _busy = true;
+    _saveError = false;
+    _notify();
+    String? body;
     try {
+      // Inside the try: metadata JSON cannot hold (a DateTime, say) fails
+      // here, and the form must still leave busy and report it.
+      body = encodeBody({
+        'gate': gate,
+        'language': language,
+        'decisions': chosen,
+        'metadata': metadata,
+        'presentation': presentation.toJson(),
+      });
       final retry = _retryKey;
       if (retry == null || retry.body != body) {
         if (retry != null && retry.unsure && retry.decisions == chosen) {
