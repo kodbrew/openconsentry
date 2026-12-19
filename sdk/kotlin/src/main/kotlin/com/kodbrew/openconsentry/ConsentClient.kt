@@ -39,8 +39,10 @@ import kotlinx.serialization.serializer
  *
  * Each HTTP attempt times out after `timeoutMillis` (default 5 000), and so
  * does each call of the token function, separately. A dropped connection, a
- * timeout or a 502/503/504 is retried once; a 4xx never is. Every failure is a
- * [ConsentException]. From Java, use [blocking] and [withTokenSupplier].
+ * timeout or a 502/503/504 is retried once. A 4xx is not retried, with one
+ * exception: with a token function, a 401 is retried once with a fresh token.
+ * Every failure is a [ConsentException]. From Java, use [blocking] and
+ * [withTokenSupplier].
  *
  * The base URL must use https; plain http is refused unless the host is
  * localhost, 127.0.0.1 or ::1, or `allowInsecureHttp` is true.
