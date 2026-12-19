@@ -26,7 +26,7 @@ dependencies {
 </dependency>
 ```
 
-Java 11 or newer. On Android it uses only what Android has: `HttpURLConnection` (not `java.net.http`) and no `java.time`. Your app needs the `INTERNET` permission. Dependencies: `kotlinx-serialization-json` and `kotlinx-coroutines-core`.
+Java 11 or newer; from Kotlin, Kotlin 2.1 or newer. On Android (7.0, API 24, or newer) it uses only what Android has: `HttpURLConnection` (not `java.net.http`) and no `java.time`. Your app needs the `INTERNET` permission. Dependencies: `kotlinx-serialization-json` 1.9 or newer and `kotlinx-coroutines-core` 1.11 or newer.
 
 ## Gate a step (server)
 
@@ -37,11 +37,12 @@ val oc = OpenConsentry("https://consent.example.com", System.getenv("OPENCONSENT
 
 val res = runCatching { oc.checkGate("checkout", customer = user.id, language = "tr") }.getOrNull()
 if (!isAllowed(res)) {
-    // Show res.pending (each has title, bodyHtml, versionId, sha256), or block.
+    // Block the step. When the check answered (res != null), show res.pending:
+    // each has title, bodyHtml, versionId and sha256.
 }
 
-// After the customer accepted what you showed:
-oc.record(RecordInput(customer = user.id, gate = "checkout", decisions = res!!.pending.map(::accepting), ip = ip, userAgent = ua))
+// Later, once the customer accepted the documents you showed (`shown`):
+oc.record(RecordInput(customer = user.id, gate = "checkout", decisions = shown.map(::accepting), ip = ip, userAgent = ua))
 ```
 
 `isAllowed` is true only for an explicit `allow`. Errors, timeouts and `null` count as not allowed. Keep it that way: never let a failed check pass.
@@ -56,7 +57,7 @@ OpenConsentry.Blocking oc = new OpenConsentry("https://consent.example.com", Sys
 GateResult res;
 try {
     res = oc.checkGate("checkout", userId, "tr");
-} catch (Exception e) {
+} catch (ConsentException e) {
     res = null; // fail closed
 }
 if (!Consent.isAllowed(res)) {
@@ -137,26 +138,31 @@ In the app (Android or desktop), the function you give `ConsentClient` calls you
 
 ```kotlin
 val client = ConsentClient("https://consent.example.com") {
-    // yourBackend is your app's existing login and API client, not part of OpenConsentry.
-    // This suspend call does POST /consent-token with that login and returns the "token" field.
-    yourBackend.consentToken()
+    // yourBackend is your app's existing API client (Retrofit here), not part of OpenConsentry:
+    // POST /consent-token with the app's usual login.
+    val res = yourBackend.consentToken()
+    if (!res.isSuccessful) throw IOException("consent token: HTTP ${res.code()}")
+    checkNotNull(res.body()).token
 }
 
 val res = runCatching { client.checkGate("signup", language = "en") }.getOrNull()
 if (!isAllowed(res)) {
-    // Show res!!.pending, then:
-    client.record(res!!.pending.map(::accepting), gate = "signup")
+    // Block the step. When the check answered (res != null), show res.pending; once the
+    // customer accepted the documents you showed (`shown`):
+    // client.record(shown.map(::accepting), gate = "signup")
 }
 ```
 
-A token lasts 15 minutes. When it expires (the server answers 401), the client calls your function again to get a new one and retries once, so you do not refresh anything yourself.
+Make the function throw when your backend answers an error, as above: the call then fails with a `ConsentException` (code `token_provider`) and the gate stays closed, instead of sending a broken token. A token that does not start with `oc_ct_` is refused before anything is sent (code `invalid_token`), so a secret key never leaves the app.
+
+A token lasts 15 minutes. When it expires (the server answers 401), the client calls your function again to get a new one and retries once, so you do not refresh anything yourself. Calls that need a token at the same time share one call of your function.
 
 **No backend?** Without one there is nothing to hold the secret key or to say who the user is, so the app cannot record acceptance: a recorded decision must be tied to a verified user. What you can do is show a document read-only. Turn on **Public link** for the document in the panel, then link to its public page (`https://<your server>/doc/<workspace>/<document>`, the `public_url` the API returns). Anyone can open that page without a token.
 
 | Method | |
 |---|---|
 | `checkGate(gate, language?)` | The gate's answer for the token's customer |
-| `record(decisions, gate?, language?, idempotencyKey?, metadata?)` | Store decisions |
+| `record(decisions, gate?, language?, idempotencyKey?, metadata?, presentation?)` | Store decisions. To retry the same request, pass the same `idempotencyKey`. |
 | `withdraw(document, idempotencyKey?, metadata?)` | Withdraw the latest acceptance |
 | `status()` | Which version of each document the customer accepted |
 | `getDocument(key, version?, language?)` | One document with its text, `category`, `publicUrl` and the versions in effect |
@@ -166,9 +172,10 @@ A token lasts 15 minutes. When it expires (the server answers 401), the client c
 `ConsentClient(baseUrl, token)` takes a fixed token instead; then a 401 is an error. From Java:
 
 ```java
+// fetchConsentToken throws when your backend answers an error.
 ConsentClient.Blocking client = ConsentClient.withTokenSupplier(
         "https://consent.example.com", () -> backend.fetchConsentToken()).blocking();
-GateResult res = client.checkGate("signup", "en");
+GateResult res = client.checkGate("signup", "en"); // on a worker thread, never Android's main thread
 ```
 
 ## Open a single document
@@ -183,26 +190,51 @@ val url: String? = client.documentUrl("terms")           // null when the public
 Documents have a `category`: `consent`, `contract` or `notice`. Contracts and notices may be accepted with a tap on a purchase button, with the documents named next to it; consent never may.
 
 ```kotlin
-val res = client.checkGate("paywall")
-// Name clickwrapDocuments(res) next to the button, each opening the document, then on tap:
+// res: the gate check whose clickwrapDocuments(res) are named next to the button,
+// each opening the document. On tap:
 try {
     client.recordClickwrap(res, actionLabel = "Subscribe", surface = "paywall")
 } catch (e: ConsentRequiresExplicitException) {
     // e.documents need explicit consent: ask for them with a consent form first
+} catch (e: ConsentException) {
+    // not recorded: do not complete the purchase; let the customer try again
 }
 ```
 
-It sends `presentation` with `opened_documents` from `client.openedDocuments`, which the Android SDK's reader fills in; a reader of your own calls `client.markDocumentOpened(key)`. See the [clickwrap guide](https://kodbrew.github.io/openconsentry/integrate/clickwrap) (published with the server release that adds clickwrap).
+It sends `presentation` with `opened_documents` from `client.openedDocuments`, which the Android SDK's reader fills in; a reader of your own calls `client.markDocumentOpened(key)`. See the [clickwrap guide](https://kodbrew.github.io/openconsentry/integrate/clickwrap).
 
 ## Errors
 
-An error answer from the server throws `OpenConsentryException`, with `status`, `code`, `message` and `details`; `code` matches the [API error codes](https://kodbrew.github.io/openconsentry/reference/api#errors). A network failure or a timeout throws `java.io.IOException` (`SocketTimeoutException` for a timeout). Catch both and treat the gate as closed.
+Every call throws only `ConsentException`, with `status`, `code`, `message` and `details`. Catch it and treat the gate as closed.
+
+| `status` | `code` | When |
+|---|---|---|
+| the HTTP status | an [API error code](https://kodbrew.github.io/openconsentry/reference/api#errors), such as `not_found` or `version_mismatch`; `http_error` when the answer had no error body | the server answered an error |
+| 3xx | `redirect` | the server answered a redirect, which is never followed |
+| 422 | `consent_requires_explicit` | `ConsentRequiresExplicitException`: clickwrap with pending consent documents, found by the client before sending or by the server |
+| 0 | `network` | the connection failed or dropped |
+| 0 | `timeout` | no answer, or no token from your function, in time |
+| 0 | `bad_response` | an answer that does not decode, or is larger than 16 MiB |
+| 0 | `invalid_token` | `ConsentClient`: a token that does not start with `oc_ct_`; nothing was sent |
+| 0 | `token_provider` | `ConsentClient`: your token function threw; its exception is the `cause` |
+
+```kotlin
+try {
+    client.recordClickwrap(res, actionLabel = "Subscribe", surface = "paywall")
+} catch (e: ConsentRequiresExplicitException) {
+    // show e.documents with a consent form first
+} catch (e: ConsentException) {
+    if (e.status == 0) showOffline() else log.warn("consent: ${e.code}", e)
+}
+```
 
 ## Timeouts
 
-Each attempt times out after `timeoutMillis` (default 5000), a constructor argument of both clients. A dropped connection, a timeout or a 502/503/504 is retried once with the same idempotency key; a 4xx is never retried. Keep the timeout short: a gate check sits on your user's path.
+Each HTTP attempt times out after `timeoutMillis` (default 5000), a constructor argument of both clients; `ConsentClient`'s token function gets its own `timeoutMillis`, apart from the attempt's. A dropped connection, a timeout or a 502/503/504 is retried once with the same idempotency key; any other answer, a 4xx or 3xx included, is never retried. With a token function, a 401 fetches a fresh token and tries once more, so a call sends at most three requests. Keep the timeout short: a gate check sits on your user's path.
 
-The base URL must use `https`: both clients refuse plain `http` unless the host is `localhost`, `127.0.0.1` or `::1`, or you pass `allowInsecureHttp = true`; redirects are never followed, so a 3xx fails as an `OpenConsentryException`.
+The blocking methods wait for all of that: several times `timeoutMillis` at worst. Never call them on Android's main thread.
+
+The base URL must use `https`: both clients refuse plain `http` unless the host is `localhost`, `127.0.0.1` or `::1`, or you pass `allowInsecureHttp = true`. Redirects are never followed, so a key or token never goes to another URL. Requests carry `User-Agent: openconsentry-kotlin/<version>`.
 
 ## License
 

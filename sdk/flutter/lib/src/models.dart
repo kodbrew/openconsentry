@@ -1,38 +1,76 @@
+// Every value the API sends from a fixed list is an extension type over its
+// string: it compares by value, and a value the SDK does not know still
+// decodes. The values the SDK only sends are enums. On both, `.value` is what
+// goes over the wire.
+
 /// The answer of a gate: [Decision.allow] or [Decision.consentRequired].
 ///
 /// A value the SDK does not know still decodes, and is never `allow`.
-final class Decision {
-  const Decision(this.value);
-
-  /// The raw value, for example `allow`.
-  final String value;
-
+extension type const Decision(String value) {
   static const allow = Decision('allow');
   static const consentRequired = Decision('consent_required');
-
-  @override
-  bool operator ==(Object other) => other is Decision && other.value == value;
-
-  @override
-  int get hashCode => value.hashCode;
-
-  @override
-  String toString() => value;
 }
 
 /// The category of a document: whether it may be accepted with a purchase
 /// button ([ConsentClient.recordClickwrap]). Only contracts and notices may.
-abstract final class DocumentCategory {
+extension type const DocumentCategory(String value) {
   /// Explicit consent, for example marketing. Never accepted with a purchase
   /// button.
-  static const consent = 'consent';
+  static const consent = DocumentCategory('consent');
 
   /// A contract, such as terms of use. May be accepted with a purchase button.
-  static const contract = 'contract';
+  static const contract = DocumentCategory('contract');
 
   /// A notice, such as a privacy notice. Acknowledged, and may be shown with a
   /// purchase button.
-  static const notice = 'notice';
+  static const notice = DocumentCategory('notice');
+}
+
+/// Where the person stands with a document.
+extension type const DocumentStatus(String value) {
+  static const missing = DocumentStatus('missing');
+  static const outdated = DocumentStatus('outdated');
+  static const accepted = DocumentStatus('accepted');
+  static const declined = DocumentStatus('declined');
+  static const withdrawn = DocumentStatus('withdrawn');
+}
+
+/// Whether a gate result came from a live or a test token.
+extension type const GateMode(String value) {
+  static const live = GateMode('live');
+  static const test = GateMode('test');
+}
+
+/// What a recorded event did.
+extension type const EventAction(String value) {
+  static const accepted = EventAction('accepted');
+  static const declined = EventAction('declined');
+  static const withdrawn = EventAction('withdrawn');
+}
+
+/// What to record for a document.
+enum DecisionAction {
+  accept('accept'),
+  decline('decline');
+
+  const DecisionAction(this.value);
+
+  /// What goes over the wire.
+  final String value;
+}
+
+/// How the decisions were asked for.
+enum PresentationMethod {
+  /// A form where each document is accepted on its own, such as the gate.
+  explicit('explicit'),
+
+  /// A purchase button with the documents linked next to it.
+  clickwrap('clickwrap');
+
+  const PresentationMethod(this.value);
+
+  /// What goes over the wire.
+  final String value;
 }
 
 /// A document version as shown to the person.
@@ -67,11 +105,10 @@ final class ConsentDocument {
 
   /// [DocumentCategory.consent], [DocumentCategory.contract] or
   /// [DocumentCategory.notice]. A document without one counts as consent.
-  final String category;
+  final DocumentCategory category;
   final bool required;
 
-  /// One of `missing`, `outdated`, `accepted`, `declined` or `withdrawn`.
-  final String status;
+  final DocumentStatus status;
   final String versionId;
   final int version;
 
@@ -108,9 +145,11 @@ final class ConsentDocument {
         documentId: json['document_id'] as String,
         name: json['name'] as String,
         kind: json['kind'] as String,
-        category: json['category'] as String? ?? DocumentCategory.consent,
+        category: DocumentCategory(
+          json['category'] as String? ?? DocumentCategory.consent.value,
+        ),
         required: json['required'] as bool,
-        status: json['status'] as String,
+        status: DocumentStatus(json['status'] as String),
         versionId: json['version_id'] as String,
         version: (json['version'] as num).toInt(),
         effectiveAt: json['effective_at'] as String?,
@@ -179,8 +218,7 @@ final class GateResult {
   final String gate;
   final String customer;
 
-  /// `live` or `test`.
-  final String mode;
+  final GateMode mode;
   final String language;
   final List<ConsentDocument> pending;
   final List<ConsentDocument> optionalPending;
@@ -201,7 +239,7 @@ final class GateResult {
     decision: Decision(json['decision'] as String),
     gate: json['gate'] as String,
     customer: json['customer'] as String,
-    mode: json['mode'] as String,
+    mode: GateMode(json['mode'] as String),
     language: json['language'] as String,
     pending: _docs(json['pending']),
     optionalPending: _docs(json['optional_pending']),
@@ -333,9 +371,6 @@ List<ConsentDocument> _docs(Object? v) => List.unmodifiable(
   ),
 );
 
-/// What to record for a document.
-enum DecisionAction { accept, decline }
-
 /// One decision to record: the document and the exact version the person was
 /// shown.
 final class DecisionInput {
@@ -355,17 +390,8 @@ final class DecisionInput {
     'document': document,
     'version_id': versionId,
     'sha256': sha256,
-    'action': action.name,
+    'action': action.value,
   };
-}
-
-/// How the decisions were asked for.
-enum PresentationMethod {
-  /// A form where each document is accepted on its own, such as the gate.
-  explicit,
-
-  /// A purchase button with the documents linked next to it.
-  clickwrap,
 }
 
 /// How the decisions were asked for, sent with a recording. The consent gate
@@ -404,7 +430,7 @@ final class Presentation {
 
   /// `opened_documents` is always sent, `[]` included.
   Map<String, dynamic> toJson() => {
-    'method': method.name,
+    'method': method.value,
     'action_label': ?actionLabel,
     'surface': ?surface,
     'opened_documents': openedDocuments,
@@ -427,14 +453,14 @@ final class ReceiptEvent {
   final int seq;
   final String document;
   final int version;
-  final String action;
+  final EventAction action;
 
   factory ReceiptEvent.fromJson(Map<String, dynamic> json) => ReceiptEvent(
     id: json['id'] as String,
     seq: (json['seq'] as num).toInt(),
     document: json['document'] as String,
     version: (json['version'] as num).toInt(),
-    action: json['action'] as String,
+    action: EventAction(json['action'] as String),
   );
 }
 

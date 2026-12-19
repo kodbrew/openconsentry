@@ -137,6 +137,19 @@ extension View {
     }
 }
 
+/// The theme a view resolved last and what from, so a body pass resolves it (and looks the font up)
+/// only when the code's theme, the workspace's or the colour scheme changed. Keep one in `@State`.
+final class ThemeCache {
+    private var last: (code: OpenConsentryTheme, server: WorkspaceTheme?, colorScheme: ColorScheme, theme: ResolvedTheme)?
+
+    func resolve(code: OpenConsentryTheme, server: WorkspaceTheme?, colorScheme: ColorScheme) -> ResolvedTheme {
+        if let last, last.code == code, last.server == server, last.colorScheme == colorScheme { return last.theme }
+        let theme = ResolvedTheme.resolve(code: code, server: server, dark: colorScheme == .dark)
+        last = (code, server, colorScheme, theme)
+        return theme
+    }
+}
+
 // MARK: - Colour maths
 
 /// An sRGB colour with 8-bit channels, for the contrast maths.
@@ -426,18 +439,34 @@ struct ResolvedTheme: Equatable {
 /// Debug-only theme warnings: each distinct message is logged once, at fault level so Xcode shows it.
 /// Release builds stay silent.
 enum ThemeWarnings {
-    private static let lock = NSLock()
-    private static var seen: Set<String> = []
+    /// The messages logged so far and the tests' sink, behind a lock: themes resolve on any thread.
+    private final class State: @unchecked Sendable {
+        let lock = NSLock()
+        var seen: Set<String> = []
+        var sink: ((String) -> Void)?
+    }
+
+    private static let state = State()
+
     /// Tests capture the messages here.
-    nonisolated(unsafe) static var sink: ((String) -> Void)?
+    static var sink: ((String) -> Void)? {
+        get {
+            state.lock.lock(); defer { state.lock.unlock() }
+            return state.sink
+        }
+        set {
+            state.lock.lock(); defer { state.lock.unlock() }
+            state.sink = newValue
+        }
+    }
 
     static func emit(_ message: String) {
         #if DEBUG
         let text = "[OpenConsentry] \(message)"
-        lock.lock()
-        let first = seen.insert(text).inserted
-        let sink = self.sink
-        lock.unlock()
+        state.lock.lock()
+        let first = state.seen.insert(text).inserted
+        let sink = state.sink
+        state.lock.unlock()
         if let sink {
             sink(text)
             return

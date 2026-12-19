@@ -10,15 +10,6 @@ public struct Decision: RawRepresentable, Hashable, Codable, Sendable, CustomStr
     public static let allow = Decision(rawValue: "allow")
     public static let consentRequired = Decision(rawValue: "consent_required")
 
-    public init(from decoder: Decoder) throws {
-        rawValue = try decoder.singleValueContainer().decode(String.self)
-    }
-
-    public func encode(to encoder: Encoder) throws {
-        var c = encoder.singleValueContainer()
-        try c.encode(rawValue)
-    }
-
     public var description: String { rawValue }
 }
 
@@ -40,20 +31,28 @@ public struct DocumentCategory: RawRepresentable, Hashable, Codable, Sendable, C
     /// may accept it.
     public var allowsClickwrap: Bool { self == .contract || self == .notice }
 
-    public init(from decoder: Decoder) throws {
-        rawValue = try decoder.singleValueContainer().decode(String.self)
-    }
-
-    public func encode(to encoder: Encoder) throws {
-        var c = encoder.singleValueContainer()
-        try c.encode(rawValue)
-    }
-
     public var description: String { rawValue }
 }
 
 /// A document version as shown to the person.
 public struct ConsentDocument: Codable, Hashable, Sendable {
+    /// Where the person stands with the document: `missing`, `outdated`, `accepted`, `declined` or
+    /// `withdrawn`. A value the SDK does not know still decodes.
+    public struct Status: RawRepresentable, Hashable, Codable, Sendable, CustomStringConvertible {
+        public let rawValue: String
+        public init(rawValue: String) { self.rawValue = rawValue }
+
+        /// Never decided.
+        public static let missing = Status(rawValue: "missing")
+        /// An earlier version was accepted.
+        public static let outdated = Status(rawValue: "outdated")
+        public static let accepted = Status(rawValue: "accepted")
+        public static let declined = Status(rawValue: "declined")
+        public static let withdrawn = Status(rawValue: "withdrawn")
+
+        public var description: String { rawValue }
+    }
+
     public var document: String
     public var documentId: String
     public var name: String
@@ -63,8 +62,7 @@ public struct ConsentDocument: Codable, Hashable, Sendable {
     /// A server that sends none means consent.
     public var category: DocumentCategory
     public var required: Bool
-    /// One of `missing`, `outdated`, `accepted`, `declined` or `withdrawn`.
-    public var status: String
+    public var status: Status
     public var versionId: String
     public var version: Int
     /// When the version took effect, RFC 3339.
@@ -101,6 +99,35 @@ public struct ConsentDocument: Codable, Hashable, Sendable {
         case publicUrl = "public_url"
         case versions, theme
     }
+
+    /// A document as the server would send it, for previews and tests; the client decodes the real ones.
+    public init(document: String, documentId: String = "", name: String = "", kind: String = "",
+                category: DocumentCategory = .consent, required: Bool = true, status: Status = .missing,
+                versionId: String, version: Int = 1, effectiveAt: String? = nil, publishedAt: String? = nil,
+                backdated: Bool = false, language: String = "", title: String, bodyHtml: String? = nil,
+                sha256: String = "", acceptedVersion: Int? = nil, publicUrl: String? = nil,
+                versions: [DocumentVersion]? = nil, theme: WorkspaceTheme? = nil) {
+        self.document = document
+        self.documentId = documentId
+        self.name = name
+        self.kind = kind
+        self.category = category
+        self.required = required
+        self.status = status
+        self.versionId = versionId
+        self.version = version
+        self.effectiveAt = effectiveAt
+        self.publishedAt = publishedAt
+        self.backdated = backdated
+        self.language = language
+        self.title = title
+        self.bodyHtml = bodyHtml
+        self.sha256 = sha256
+        self.acceptedVersion = acceptedVersion
+        self.publicUrl = publicUrl
+        self.versions = versions
+        self.theme = theme
+    }
 }
 
 extension ConsentDocument {
@@ -112,7 +139,7 @@ extension ConsentDocument {
         kind = try c.decode(String.self, forKey: .kind)
         category = try c.decodeIfPresent(DocumentCategory.self, forKey: .category) ?? .consent
         required = try c.decode(Bool.self, forKey: .required)
-        status = try c.decode(String.self, forKey: .status)
+        status = try c.decode(Status.self, forKey: .status)
         versionId = try c.decode(String.self, forKey: .versionId)
         version = try c.decode(Int.self, forKey: .version)
         effectiveAt = try c.decodeIfPresent(String.self, forKey: .effectiveAt)
@@ -158,11 +185,21 @@ public struct DocumentVersion: Codable, Hashable, Sendable {
 
 /// The answer to a gate check.
 public struct GateResult: Codable, Hashable, Sendable {
+    /// The client token's mode: `live` or `test`. A value the SDK does not know still decodes.
+    public struct Mode: RawRepresentable, Hashable, Codable, Sendable, CustomStringConvertible {
+        public let rawValue: String
+        public init(rawValue: String) { self.rawValue = rawValue }
+
+        public static let live = Mode(rawValue: "live")
+        public static let test = Mode(rawValue: "test")
+
+        public var description: String { rawValue }
+    }
+
     public var decision: Decision
     public var gate: String
     public var customer: String
-    /// `live` or `test`.
-    public var mode: String
+    public var mode: Mode
     public var language: String
     public var pending: [ConsentDocument]
     public var optionalPending: [ConsentDocument]
@@ -184,12 +221,30 @@ public struct GateResult: Codable, Hashable, Sendable {
         case requireScrollToEnd = "require_scroll_to_end"
     }
 
+    /// A gate result as the server would send it, for previews and tests; the client decodes the real ones.
+    public init(decision: Decision, gate: String = "", customer: String = "", mode: Mode = .test, language: String = "",
+                pending: [ConsentDocument] = [], optionalPending: [ConsentDocument] = [],
+                documents: [ConsentDocument] = [], checkedAt: String = "", theme: WorkspaceTheme? = nil,
+                requireScrollToEnd: Bool = false) {
+        self.decision = decision
+        self.gate = gate
+        self.customer = customer
+        self.mode = mode
+        self.language = language
+        self.pending = pending
+        self.optionalPending = optionalPending
+        self.documents = documents
+        self.checkedAt = checkedAt
+        self.theme = theme
+        self.requireScrollToEnd = requireScrollToEnd
+    }
+
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         decision = try c.decode(Decision.self, forKey: .decision)
         gate = try c.decode(String.self, forKey: .gate)
         customer = try c.decode(String.self, forKey: .customer)
-        mode = try c.decode(String.self, forKey: .mode)
+        mode = try c.decode(Mode.self, forKey: .mode)
         language = try c.decode(String.self, forKey: .language)
         pending = try c.decode([ConsentDocument].self, forKey: .pending)
         optionalPending = try c.decode([ConsentDocument].self, forKey: .optionalPending)
@@ -284,11 +339,32 @@ public struct Presentation: Codable, Hashable, Sendable {
 /// The result of recording or withdrawing.
 public struct Receipt: Codable, Hashable, Sendable {
     public struct Event: Codable, Hashable, Sendable {
+        /// What the event recorded: `accepted`, `declined` or `withdrawn`. A value the SDK does not know
+        /// still decodes.
+        public struct Action: RawRepresentable, Hashable, Codable, Sendable, CustomStringConvertible {
+            public let rawValue: String
+            public init(rawValue: String) { self.rawValue = rawValue }
+
+            public static let accepted = Action(rawValue: "accepted")
+            public static let declined = Action(rawValue: "declined")
+            public static let withdrawn = Action(rawValue: "withdrawn")
+
+            public var description: String { rawValue }
+        }
+
         public var id: String
         public var seq: Int64
         public var document: String
         public var version: Int
-        public var action: String
+        public var action: Action
+
+        public init(id: String, seq: Int64, document: String, version: Int, action: Action) {
+            self.id = id
+            self.seq = seq
+            self.document = document
+            self.version = version
+            self.action = action
+        }
     }
 
     public var events: [Event]

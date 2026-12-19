@@ -4,8 +4,6 @@ import WebKit
 
 #if canImport(UIKit)
 import UIKit
-#elseif canImport(AppKit)
-import AppKit
 #endif
 
 /// What the reader does with a navigation.
@@ -56,18 +54,19 @@ private func cssFamily(_ name: String?) -> String? {
 }
 
 /// The text is sanitized by the server when it is saved; the reader adds the
-/// theme's colours and font as CSS variables, and a script that reports the
-/// reading progress and the end. The end counts once the bottom of the last
-/// element is on screen, which is also where a screen reader's last element
-/// scrolls to.
+/// theme's colours and font as CSS variables. The page loads nothing (its
+/// content security policy allows only its own styles and https or data
+/// images) and its own scripts never run; ``readerScript`` reports the reading
+/// progress.
 ///
 /// - Parameter textScale: Dynamic Type's scale of the 16 pt body text.
-func readerPage(_ d: ConsentDocument, theme: ResolvedTheme = ResolvedThemeKeyDefault.value, textScale: CGFloat = 1) -> String {
+func readerPage(_ d: ConsentDocument, theme: ResolvedTheme, textScale: CGFloat = 1) -> String {
     let t = theme
     let family = cssFamily(t.fontFamily) ?? ""
     let scale = String(format: "%.3f", max(0.5, min(textScale, 4)))
     return """
     <!doctype html><html lang="\(esc(d.language))"><head><meta charset="utf-8">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src https: data:">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <style>
     :root{--oc-text:\(t.tokens.text);--oc-surface:\(t.tokens.surface);--oc-accent-text:\(t.accentText);\
@@ -85,28 +84,32 @@ func readerPage(_ d: ConsentDocument, theme: ResolvedTheme = ResolvedThemeKeyDef
     img{max-width:100%;height:auto}
     #oc-end{height:1px}
     </style></head><body><main>\(d.bodyHtml ?? "")</main><div id="oc-end" aria-hidden="true"></div>
-    <script>(function(){var h=window.webkit.messageHandlers.\(readerMessage),sent=false,last=-1;
-    function check(){var e=document.scrollingElement||document.documentElement,max=e.scrollHeight-window.innerHeight;
-    var p=max<=0?1:Math.min(1,Math.max(0,e.scrollTop/max)),m=document.getElementById('oc-end');
-    if((m&&m.getBoundingClientRect().top<=window.innerHeight+1)||e.scrollTop+window.innerHeight>=e.scrollHeight-24){p=1;
-    if(!sent){sent=true;h.postMessage('end');}}var q=Math.round(p*100);if(q!==last){last=q;h.postMessage('p:'+q);}}
-    window.addEventListener('scroll',check,{passive:true});window.addEventListener('resize',check);
-    window.addEventListener('load',check);document.addEventListener('focusin',check);setTimeout(check,300);
-    if('IntersectionObserver' in window){new IntersectionObserver(function(x){if(x.some(function(i){return i.isIntersecting}))check();})
-    .observe(document.getElementById('oc-end'));}})();</script>
     </body></html>
     """
 }
 
-/// The default resolved theme (light), for callers that pass none.
-enum ResolvedThemeKeyDefault {
-    static let value = ResolvedTheme.resolve(code: OpenConsentryTheme(), server: nil, dark: false, warn: false)
-}
+/// Reports the reading progress (`p:0` to `p:100`) and the end (`end`). It runs in the app's own script
+/// world, so it works while the page's scripts are off. The end counts once the bottom of the last
+/// element is on screen, which is also where a screen reader's last element scrolls to.
+let readerScript = """
+(function(){var h=window.webkit.messageHandlers.\(readerMessage),sent=false,last=-1;
+function check(){var e=document.scrollingElement||document.documentElement,max=e.scrollHeight-window.innerHeight;
+var p=max<=0?1:Math.min(1,Math.max(0,e.scrollTop/max)),m=document.getElementById('oc-end');
+if((m&&m.getBoundingClientRect().top<=window.innerHeight+1)||e.scrollTop+window.innerHeight>=e.scrollHeight-24){p=1;
+if(!sent){sent=true;h.postMessage('end');}}var q=Math.round(p*100);if(q!==last){last=q;h.postMessage('p:'+q);}}
+window.addEventListener('scroll',check,{passive:true});window.addEventListener('resize',check);
+window.addEventListener('load',check);document.addEventListener('focusin',check);setTimeout(check,300);
+var end=document.getElementById('oc-end');
+if(end&&'IntersectionObserver' in window){new IntersectionObserver(function(x){if(x.some(function(i){return i.isIntersecting}))check();})
+.observe(end);}})();
+"""
 
 @MainActor
 final class ReaderCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
     var onEnd: () -> Void
     var onProgress: (Double) -> Void
+    /// Opens a web, mail or phone link outside the app.
+    var openURL: OpenURLAction?
     var html = ""
 
     init(onEnd: @escaping () -> Void, onProgress: @escaping (Double) -> Void) {
@@ -117,8 +120,13 @@ final class ReaderCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKS
     func makeWebView(html: String) -> WKWebView {
         self.html = html
         let config = WKWebViewConfiguration()
+        config.websiteDataStore = .nonPersistent()
         config.preferences.javaScriptCanOpenWindowsAutomatically = false
-        config.userContentController.add(WeakHandler(self), name: readerMessage)
+        // The page's own scripts never run; the reader's script runs in the app's world.
+        config.defaultWebpagePreferences.allowsContentJavaScript = false
+        config.userContentController.addUserScript(WKUserScript(source: readerScript, injectionTime: .atDocumentEnd,
+                                                                forMainFrameOnly: true, in: .defaultClient))
+        config.userContentController.add(WeakHandler(self), contentWorld: .defaultClient, name: readerMessage)
         let view = WKWebView(frame: .zero, configuration: config)
         view.navigationDelegate = self
         view.uiDelegate = self
@@ -139,7 +147,7 @@ final class ReaderCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKS
     }
 
     static func dismantle(_ view: WKWebView) {
-        view.configuration.userContentController.removeScriptMessageHandler(forName: readerMessage)
+        view.configuration.userContentController.removeScriptMessageHandler(forName: readerMessage, contentWorld: .defaultClient)
         view.navigationDelegate = nil
         view.uiDelegate = nil
     }
@@ -154,33 +162,27 @@ final class ReaderCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKS
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction) async -> WKNavigationActionPolicy {
-        decide(navigationAction.request.url) ? .allow : .cancel
+        decide(navigationAction) ? .allow : .cancel
     }
 
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-        _ = decide(navigationAction.request.url)
+        _ = decide(navigationAction)
         return nil
     }
 
-    private func decide(_ url: URL?) -> Bool {
+    private func decide(_ action: WKNavigationAction) -> Bool {
+        let url = action.request.url
         switch readerNavigation(url) {
         case .allow:
             return true
         case .openExternally:
-            if let url { openExternally(url) }
+            // Only a tap on a link leaves the app, never a navigation the page starts by itself.
+            if action.navigationType == .linkActivated, let url { openURL?(url) }
             return false
         case .block:
             return false
         }
-    }
-
-    private func openExternally(_ url: URL) {
-        #if canImport(UIKit)
-        UIApplication.shared.open(url)
-        #elseif canImport(AppKit)
-        NSWorkspace.shared.open(url)
-        #endif
     }
 }
 
@@ -202,12 +204,17 @@ struct ReaderWebView: UIViewRepresentable {
     let html: String
     let onEnd: () -> Void
     var onProgress: (Double) -> Void = { _ in }
+    @Environment(\.openURL) private var openURL
 
     func makeCoordinator() -> ReaderCoordinator { ReaderCoordinator(onEnd: onEnd, onProgress: onProgress) }
 
-    func makeUIView(context: Context) -> WKWebView { context.coordinator.makeWebView(html: html) }
+    func makeUIView(context: Context) -> WKWebView {
+        context.coordinator.openURL = openURL
+        return context.coordinator.makeWebView(html: html)
+    }
 
     func updateUIView(_ view: WKWebView, context: Context) {
+        context.coordinator.openURL = openURL
         context.coordinator.onEnd = onEnd
         context.coordinator.onProgress = onProgress
         context.coordinator.update(view, html: html)
@@ -220,12 +227,17 @@ struct ReaderWebView: NSViewRepresentable {
     let html: String
     let onEnd: () -> Void
     var onProgress: (Double) -> Void = { _ in }
+    @Environment(\.openURL) private var openURL
 
     func makeCoordinator() -> ReaderCoordinator { ReaderCoordinator(onEnd: onEnd, onProgress: onProgress) }
 
-    func makeNSView(context: Context) -> WKWebView { context.coordinator.makeWebView(html: html) }
+    func makeNSView(context: Context) -> WKWebView {
+        context.coordinator.openURL = openURL
+        return context.coordinator.makeWebView(html: html)
+    }
 
     func updateNSView(_ view: WKWebView, context: Context) {
+        context.coordinator.openURL = openURL
         context.coordinator.onEnd = onEnd
         context.coordinator.onProgress = onProgress
         context.coordinator.update(view, html: html)

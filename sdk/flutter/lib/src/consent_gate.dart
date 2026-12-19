@@ -35,20 +35,14 @@ class ConsentGate extends StatefulWidget {
     this.requireScrollToEnd,
     this.metadata,
     this.theme,
-    @Deprecated('Use theme: OpenConsentryTheme.accent(color) instead.')
-    this.accentColor,
     required this.child,
   });
 
-  /// #0E7A6D, the default accent in light mode.
-  @Deprecated('The accent is part of OpenConsentryTheme now.')
-  static const defaultAccentColor = Color(0xFF0E7A6D);
-
-  /// #3FB9A7, the default accent in dark mode.
-  @Deprecated('The accent is part of OpenConsentryTheme now.')
-  static const defaultAccentColorDark = Color(0xFF3FB9A7);
-
-  /// The client, with a client token from your backend.
+  /// The client, with a client token from your backend. Create it once,
+  /// outside `build` (a field of your `State`, your service locator or
+  /// provider): a new client starts a new check, so
+  /// `ConsentGate(client: ConsentClient(...))` in `build` checks again on
+  /// every rebuild.
   final ConsentClient client;
 
   /// Gate key, for example `signup`.
@@ -87,10 +81,6 @@ class ConsentGate extends StatefulWidget {
   /// workspace's appearance, then from the defaults.
   final OpenConsentryTheme? theme;
 
-  /// The accent in both modes. Use [theme] instead.
-  @Deprecated('Use theme: OpenConsentryTheme.accent(color) instead.')
-  final Color? accentColor;
-
   /// Shown only after the server answers allow.
   final Widget child;
 
@@ -101,9 +91,6 @@ class ConsentGate extends StatefulWidget {
 class _ConsentGateState extends State<ConsentGate> {
   late final ConsentGateController _controller;
   Route<void>? _reader;
-
-  // ignore: deprecated_member_use_from_same_package
-  Color? get _accentColor => widget.accentColor;
 
   @override
   void initState() {
@@ -146,7 +133,34 @@ class _ConsentGateState extends State<ConsentGate> {
     _controller
       ..removeListener(_syncReader)
       ..dispose();
+    // The reader belongs to this gate and goes with it; the navigator may
+    // not change while the tree is being torn down, so after this frame.
+    final reader = _reader;
+    _reader = null;
+    if (reader != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (reader.isActive) reader.navigator?.removeRoute(reader);
+      });
+    }
     super.dispose();
+  }
+
+  (OpenConsentryTheme?, WorkspaceTheme?, Brightness)? _themeFor;
+  ResolvedTheme? _theme;
+
+  /// The resolved theme, again only when its inputs change: an unchanged
+  /// theme keeps OcScope from rebuilding its dependents, and debug builds
+  /// warn once per theme rather than on every build.
+  ResolvedTheme _resolve(
+    OpenConsentryTheme? code,
+    WorkspaceTheme? server,
+    Brightness brightness,
+  ) {
+    final inputs = (code, server, brightness);
+    final cached = _theme;
+    if (cached != null && inputs == _themeFor) return cached;
+    _themeFor = inputs;
+    return _theme = resolveTheme(code, server, brightness);
   }
 
   /// Opens the reader route for the open document, and closes it when the
@@ -155,7 +169,7 @@ class _ConsentGateState extends State<ConsentGate> {
     final doc = _controller.openDocument;
     final open = _reader;
     if (doc != null && open == null) {
-      final code = codeTheme(context, widget.theme, _accentColor);
+      final code = codeTheme(context, widget.theme);
       final route = readerRoute(
         (context) => ListenableBuilder(
           listenable: _controller,
@@ -207,7 +221,7 @@ class _ConsentGateState extends State<ConsentGate> {
   @override
   Widget build(BuildContext context) {
     final labels = widget.labels;
-    final code = codeTheme(context, widget.theme, _accentColor);
+    final code = codeTheme(context, widget.theme);
     final brightness = Theme.of(context).brightness;
     return ListenableBuilder(
       listenable: _controller,
@@ -217,7 +231,7 @@ class _ConsentGateState extends State<ConsentGate> {
         final custom = widget.loading;
         if (state is GateLoading && custom != null) return custom;
         return OcScope(
-          theme: resolveTheme(code, _controller.serverTheme, brightness),
+          theme: _resolve(code, _controller.serverTheme, brightness),
           child: switch (state) {
             GateFailed() => GatePage(
               labels: labels,
@@ -647,111 +661,9 @@ class DocumentCard extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Semantics(
-                        header: true,
-                        child: OcText(
-                          doc.title,
-                          TextRole.docTitle,
-                          color: t.text,
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      OcText(
-                        labels.versionLine(doc.version, doc.acceptedVersion),
-                        TextRole.label,
-                        color: t.secondaryText,
-                      ),
-                    ],
-                  ),
-                ),
-                if (!doc.required) ...[
-                  const SizedBox(width: 12),
-                  Semantics(
-                    label: labels.optional,
-                    excludeSemantics: true,
-                    child: Container(
-                      constraints: const BoxConstraints(minHeight: 22),
-                      padding: const EdgeInsets.symmetric(horizontal: 7),
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        color: t.subtleFill,
-                        borderRadius: BorderRadius.circular(t.smallRadius),
-                        border: Border.all(color: t.divider),
-                      ),
-                      child: OcText(
-                        labels.upper(labels.optional),
-                        TextRole.label,
-                        color: t.secondaryText,
-                      ),
-                    ),
-                  ),
-                ],
-              ],
-            ),
+            _CardHeader(doc: doc, labels: labels),
             if (unlocked)
-              Padding(
-                padding: const EdgeInsets.only(top: 4),
-                // The link at its own width, the mark on the card's right edge.
-                child: Row(
-                  children: [
-                    Pressable(
-                      onTap: onRead,
-                      radius: 4,
-                      builder: (context, pressed) => Opacity(
-                        opacity: pressed ? 0.7 : 1,
-                        child: ConstrainedBox(
-                          constraints: const BoxConstraints(minHeight: 48),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              OcIcon(
-                                OcGlyph.doc,
-                                size: 17,
-                                color: t.accentText,
-                              ),
-                              const SizedBox(width: 8),
-                              OcText(
-                                labels.reread,
-                                TextRole.link,
-                                color: t.accentText,
-                                underline: true,
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    const Spacer(),
-                    MergeSemantics(
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          OcIcon(
-                            OcGlyph.check,
-                            size: 18,
-                            stroke: 2,
-                            color: t.secondaryText,
-                          ),
-                          const SizedBox(width: 6),
-                          OcText(
-                            labels.readDone,
-                            TextRole.hint,
-                            color: t.secondaryText,
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              )
+              _ReadAgain(labels: labels, onRead: onRead)
             else
               Padding(
                 padding: const EdgeInsets.only(top: 12, bottom: 8),
@@ -761,63 +673,211 @@ class DocumentCard extends StatelessWidget {
               padding: const EdgeInsets.only(top: 4),
               child: Container(height: 1, color: t.divider),
             ),
-            Pressable(
-              onTap: unlocked ? onToggle : null,
-              radius: t.smallRadius,
-              gap: 3,
-              checked: agreed,
-              label: labels.agree,
-              hint: unlocked ? null : labels.readFirst,
-              builder: (context, pressed) => Opacity(
-                opacity: pressed ? 0.7 : 1,
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(minHeight: 48),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 4),
-                    child: Row(
-                      children: [
-                        CheckBox(checked: agreed, locked: !unlocked),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: OcText(
-                            labels.agree,
-                            TextRole.checkbox,
-                            color: unlocked ? t.text : t.secondaryText,
-                          ),
-                        ),
-                      ],
+            _AgreeBox(
+              labels: labels,
+              unlocked: unlocked,
+              agreed: agreed,
+              onToggle: onToggle,
+            ),
+            if (!unlocked) _ReadFirstHint(text: labels.readFirst),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// The card's title, version line and, for an optional document, its badge.
+class _CardHeader extends StatelessWidget {
+  const _CardHeader({required this.doc, required this.labels});
+
+  final ConsentDocument doc;
+  final ConsentLabels labels;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = OcScope.of(context);
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Semantics(
+                header: true,
+                child: OcText(doc.title, TextRole.docTitle, color: t.text),
+              ),
+              const SizedBox(height: 2),
+              OcText(
+                labels.versionLine(doc.version, doc.acceptedVersion),
+                TextRole.label,
+                color: t.secondaryText,
+              ),
+            ],
+          ),
+        ),
+        if (!doc.required) ...[
+          const SizedBox(width: 12),
+          Semantics(
+            label: labels.optional,
+            excludeSemantics: true,
+            child: Container(
+              constraints: const BoxConstraints(minHeight: 22),
+              padding: const EdgeInsets.symmetric(horizontal: 7),
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: t.subtleFill,
+                borderRadius: BorderRadius.circular(t.smallRadius),
+                border: Border.all(color: t.divider),
+              ),
+              child: OcText(
+                labels.upper(labels.optional),
+                TextRole.label,
+                color: t.secondaryText,
+              ),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+/// Once the box is unlocked: the Read again link at its own width, and the
+/// "✓ Read" mark on the card's right edge.
+class _ReadAgain extends StatelessWidget {
+  const _ReadAgain({required this.labels, required this.onRead});
+
+  final ConsentLabels labels;
+  final VoidCallback onRead;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = OcScope.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(top: 4),
+      child: Row(
+        children: [
+          Pressable(
+            onTap: onRead,
+            radius: 4,
+            builder: (context, pressed) => Opacity(
+              opacity: pressed ? 0.7 : 1,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 48),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    OcIcon(OcGlyph.doc, size: 17, color: t.accentText),
+                    const SizedBox(width: 8),
+                    OcText(
+                      labels.reread,
+                      TextRole.link,
+                      color: t.accentText,
+                      underline: true,
                     ),
-                  ),
+                  ],
                 ),
               ),
             ),
-            if (!unlocked)
-              ExcludeSemantics(
-                child: Padding(
-                  padding: const EdgeInsets.only(left: 36, bottom: 8),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Padding(
-                        padding: const EdgeInsets.only(top: 2),
-                        child: OcIcon(
-                          OcGlyph.info,
-                          size: 16,
-                          color: t.secondaryText,
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: OcText(
-                          labels.readFirst,
-                          TextRole.hint,
-                          color: t.secondaryText,
-                        ),
-                      ),
-                    ],
+          ),
+          const SizedBox(width: 12),
+          const Spacer(),
+          MergeSemantics(
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                OcIcon(
+                  OcGlyph.check,
+                  size: 18,
+                  stroke: 2,
+                  color: t.secondaryText,
+                ),
+                const SizedBox(width: 6),
+                OcText(labels.readDone, TextRole.hint, color: t.secondaryText),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The card's checkbox row; locked until the document was read.
+class _AgreeBox extends StatelessWidget {
+  const _AgreeBox({
+    required this.labels,
+    required this.unlocked,
+    required this.agreed,
+    required this.onToggle,
+  });
+
+  final ConsentLabels labels;
+  final bool unlocked;
+  final bool agreed;
+  final VoidCallback onToggle;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = OcScope.of(context);
+    return Pressable(
+      onTap: unlocked ? onToggle : null,
+      radius: t.smallRadius,
+      gap: 3,
+      checked: agreed,
+      label: labels.agree,
+      hint: unlocked ? null : labels.readFirst,
+      builder: (context, pressed) => Opacity(
+        opacity: pressed ? 0.7 : 1,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 48),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: Row(
+              children: [
+                CheckBox(checked: agreed, locked: !unlocked),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: OcText(
+                    labels.agree,
+                    TextRole.checkbox,
+                    color: unlocked ? t.text : t.secondaryText,
                   ),
                 ),
-              ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The hint under a locked box (screen readers get it as the box's hint).
+class _ReadFirstHint extends StatelessWidget {
+  const _ReadFirstHint({required this.text});
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = OcScope.of(context);
+    return ExcludeSemantics(
+      child: Padding(
+        padding: const EdgeInsets.only(left: 36, bottom: 8),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.only(top: 2),
+              child: OcIcon(OcGlyph.info, size: 16, color: t.secondaryText),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: OcText(text, TextRole.hint, color: t.secondaryText),
+            ),
           ],
         ),
       ),

@@ -34,8 +34,6 @@ struct Reader: View {
     var gate: ReaderGateOptions?
     let onClose: () -> Void
     var onRetry: (() -> Void)?
-    /// Test hook: the reading progress to start from (0 to 1).
-    var initialProgress: Double = 0
     @Environment(\.ocResolved) private var theme
     @Environment(\.ocReaderModal) private var modal
     @ScaledMetric(relativeTo: .body) private var bodySize: CGFloat = 16
@@ -48,8 +46,6 @@ struct Reader: View {
         }
     }
 
-    private var shownProgress: Double { max(gate?.progress ?? 0, initialProgress) }
-
     var body: some View {
         VStack(spacing: 0) {
             header
@@ -61,8 +57,13 @@ struct Reader: View {
                     StateView(kind: .error, title: labels.documentErrorTitle, message: labels.errorMessage,
                               actionLabel: onRetry == nil ? nil : labels.retry, actionIcon: "arrow.clockwise",
                               action: onRetry)
-                case .loaded(let d) where (d.bodyHtml ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty:
+                case .loaded(let d) where !hasText(d):
                     StateView(kind: .done, title: labels.documentEmptyTitle, message: labels.documentEmptyMessage)
+                        .onAppear {
+                            // Nothing to scroll: shown and read to the end, so Accept works.
+                            gate?.onShown()
+                            gate?.onEnd()
+                        }
                 case .loaded(let d):
                     ReaderWebView(html: readerPage(d, theme: theme, textScale: bodySize / 16),
                                   onEnd: { gate?.onEnd() },
@@ -71,7 +72,7 @@ struct Reader: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            if let gate, case .loaded(let d) = content, !(d.bodyHtml ?? "").isEmpty {
+            if let gate, case .loaded = content {
                 footer(gate)
             }
         }
@@ -114,7 +115,7 @@ struct Reader: View {
                 if gate != nil, case .loaded = content {
                     GeometryReader { g in
                         Rectangle().fill(theme.accentLine.color)
-                            .frame(width: g.size.width * shownProgress, height: 3)
+                            .frame(width: g.size.width * (gate?.progress ?? 0), height: 3)
                     }
                     .frame(height: 3)
                     .offset(y: -1)
@@ -163,6 +164,11 @@ struct Reader: View {
     }
 }
 
+/// Whether the document has text to show; whitespace alone is none.
+func hasText(_ d: ConsentDocument) -> Bool {
+    !(d.bodyHtml ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+}
+
 /// Lays the reader out full screen under 600 pt wide, else as a 760 pt modal on the scrim.
 struct ReaderFrame<Content: View>: View {
     @ViewBuilder let content: Content
@@ -179,13 +185,7 @@ struct ReaderFrame<Content: View>: View {
                     content
                         .environment(\.ocReaderModal, true)
                         .frame(width: min(760, g.size.width - 48), height: max(320, g.size.height * 0.9))
-                        .clipShape(RoundedRectangle(cornerRadius: theme.modalRadius))
-                        .overlay(RoundedRectangle(cornerRadius: theme.modalRadius).strokeBorder(theme.divider.color, lineWidth: 1))
-                        .background(
-                            RoundedRectangle(cornerRadius: theme.modalRadius)
-                                .fill(theme.surface)
-                                .shadow(color: Color(red: 14 / 255, green: 18 / 255, blue: 34 / 255).opacity(0.45), radius: 30, y: 24)
-                        )
+                        .ocModalPanel(theme, fill: theme.surface)
                 }
                 .frame(width: g.size.width, height: g.size.height)
             } else {

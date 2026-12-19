@@ -13,6 +13,9 @@ final client = ConsentClient.withTokenProvider(
       Uri.parse('https://api.example.com/consent-token'),
       headers: {'Authorization': 'Bearer your-login-session'},
     );
+    if (res.statusCode != 200) {
+      throw StateError('consent token: HTTP ${res.statusCode}');
+    }
     return (jsonDecode(res.body) as Map<String, dynamic>)['token'] as String;
   },
 );

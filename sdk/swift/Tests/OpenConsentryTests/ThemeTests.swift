@@ -41,13 +41,14 @@ private struct Vector: Decodable {
 final class ThemeTests: XCTestCase {
     private func vectors() throws -> [Vector] {
         // In this repository: sdk/swift/Tests/OpenConsentryTests/ThemeTests.swift -> sdk/theme-vectors.json.
-        // In the openconsentry-swift mirror, which has no sdk/ folder, a copy sits next to this file.
-        let here = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-        let copy = here.appendingPathComponent("theme-vectors.json")
+        // In the openconsentry-swift mirror, which has no sdk/ folder, a copy sits at the package root, outside
+        // every target (a file inside the test target would be an unhandled file).
+        let package = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let copy = package.appendingPathComponent("theme-vectors.json")
         let url = FileManager.default.fileExists(atPath: copy.path)
             ? copy
-            : here.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-                .appendingPathComponent("theme-vectors.json")
+            : package.deletingLastPathComponent().appendingPathComponent("theme-vectors.json")
         // Keys are snake_case, as on the wire; nothing else is read.
         return try JSONDecoder().decode([Vector].self, from: Data(contentsOf: url))
     }
@@ -231,6 +232,19 @@ final class ThemeTests: XCTestCase {
         XCTAssertEqual(r.fontFamily, family)
         let server = WorkspaceTheme(fontFamily: family)
         XCTAssertEqual(ResolvedTheme.resolve(code: OpenConsentryTheme(), server: server, dark: false, warn: false).fontFamily, family)
+    }
+
+    func testTheCacheResolvesAgainOnlyWhenAnInputChanges() {
+        let cache = ThemeCache()
+        let blue = OpenConsentryTheme(accent: Color(.sRGB, red: 0x25 / 255, green: 0x63 / 255, blue: 0xEB / 255, opacity: 1))
+        let light = cache.resolve(code: blue, server: nil, colorScheme: .light)
+        XCTAssertEqual(light, ResolvedTheme.resolve(code: blue, server: nil, dark: false))
+        XCTAssertEqual(cache.resolve(code: blue, server: nil, colorScheme: .light), light)
+        XCTAssertTrue(cache.resolve(code: blue, server: nil, colorScheme: .dark).dark)
+        let server = WorkspaceTheme(cornerRadius: 16)
+        XCTAssertEqual(cache.resolve(code: blue, server: server, colorScheme: .light).cornerRadius, 16)
+        XCTAssertEqual(cache.resolve(code: OpenConsentryTheme(), server: server, colorScheme: .light).tokens.accent,
+                       ResolvedTheme.lightDefaults.accent)
     }
 
     func testServerThemeDecoding() throws {

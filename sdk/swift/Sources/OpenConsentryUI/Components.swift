@@ -342,6 +342,19 @@ func announce(_ message: String) {
     #endif
 }
 
+extension View {
+    /// A modal panel on wide screens: clipped to the modal radius and outlined, on a ground of `fill` with
+    /// the modal's shadow.
+    func ocModalPanel(_ theme: ResolvedTheme, fill: Color) -> some View {
+        let shape = RoundedRectangle(cornerRadius: theme.modalRadius)
+        return clipShape(shape)
+            .overlay(shape.strokeBorder(theme.divider.color, lineWidth: 1))
+            .background(shape.fill(fill)
+                .shadow(color: Color(red: 14 / 255, green: 18 / 255, blue: 34 / 255).opacity(0.45), radius: 30, y: 24))
+            .accessibilityAddTraits(.isModal)
+    }
+}
+
 /// Whether a width gets the modal layout (tablets and large windows) rather than the full-screen one.
 func isWide(_ width: CGFloat) -> Bool { width >= 600 }
 

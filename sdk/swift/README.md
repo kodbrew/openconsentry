@@ -8,7 +8,7 @@ Two libraries:
 - **`OpenConsentry`**: the client. Foundation only.
 - **`OpenConsentryUI`**: the SwiftUI `ConsentGate`.
 
-Requires iOS 15+ (or macOS 12+) and Swift 5.9+. No other dependencies.
+Requires iOS 15+ (or macOS 12+) and Swift 5.10+ (Xcode 15.3 or later). No other dependencies.
 
 ## Install
 
@@ -77,22 +77,28 @@ In the app, the token closure calls your backend's `/consent-token` with that sa
 ```swift
 import OpenConsentry
 
+struct NoConsentToken: Error {}
+
 let client = try ConsentClient(baseURL: URL(string: "https://consent.example.com")!) {
     var req = URLRequest(url: URL(string: "https://api.example.com/consent-token")!)
     req.httpMethod = "POST"
     // yourBackend is your app's existing login to its own backend, not part of OpenConsentry.
     req.setValue(await yourBackend.authHeader(), forHTTPHeaderField: "Authorization")
-    let (data, _) = try await URLSession.shared.data(for: req)
+    let (data, res) = try await URLSession.shared.data(for: req)
+    // Not signed in, or your backend failed: no token, so the gate stays closed.
+    guard (res as? HTTPURLResponse)?.statusCode == 200 else { throw NoConsentToken() }
     struct Answer: Decodable { let token: String }
     return try JSONDecoder().decode(Answer.self, from: data).token
 }
 ```
 
-A token lasts 15 minutes. With a provider, an expired token is replaced once and the call retried, so you do not refresh anything yourself. You can also pass a fixed token: `ConsentClient(baseURL:token:)`.
+A token lasts 15 minutes. With a provider, an expired token is replaced once and the call retried, so you do not refresh anything yourself. Calls that need a token at the same time share one call of your provider, which has its own timeout (`tokenTimeout`, default 5 s). You can also pass a fixed token: `ConsentClient(baseURL:token:)`.
+
+The client accepts only a client token: a token that does not start with `oc_ct_` (a secret key, say) fails as `ConsentError` `invalid_token` and is never sent.
 
 **No backend?** Without one there is nothing to hold the secret key or to say who the user is, so the app cannot record acceptance: a recorded decision must be tied to a verified user. What you can do is show a document read-only. Turn on **Public link** for the document in the panel, then link to its public page (`https://<your server>/doc/<workspace>/<document>`, the `public_url` the API returns). Anyone can open that page without a token.
 
-The base URL must use `https`: the initializer throws for plain `http` unless the host is `localhost`, `127.0.0.1` or `::1`, or you pass `allowInsecureHttp: true`. Redirects are never followed: a 3xx answer fails as a `ConsentError`, so the token is never sent to another URL.
+The base URL must use `https`: the initializer throws a `ConsentError` `invalid_base_url` for plain `http` unless the host is `localhost`, `127.0.0.1` or `::1`, or you pass `allowInsecureHttp: true`. Redirects are never followed: a 3xx answer fails as a `ConsentError` `redirect` and is not retried, so the token is never sent to another URL.
 
 Mobile requests carry no browser origin, so the workspace's allowed origins don't apply to them. The client token alone limits what the app can do: one customer, for 15 minutes.
 
@@ -116,9 +122,11 @@ struct SignupScreen: View {
 - **Reading to the end, when asked.** With the gate's panel setting, or `requireScrollToEnd: true`, a box unlocks only once the reader reached the end ("Scroll to the end to accept"). With VoiceOver, reaching the last element counts.
 - **Optional documents never block.** They carry an **Optional** badge and are unticked boxes; an unticked one is recorded as declined.
 - **Continue needs every required box.** The footer says "1 of 2 required accepted"; Continue is grey with an outline until all required boxes are ticked, and then saves the decisions with the documents opened and read to the end.
-- **A failed save keeps the answers.** A banner says so and Continue tries again with the same idempotency key.
-- **Links open outside the app.** Links in a text open in the system browser.
+- **A failed save keeps the answers.** A banner says so and Continue tries again with the same idempotency key, as long as the request is the same; once anything in it changes, it takes a new key. When the save got no answer and only the presentation or metadata changed (another document opened, say), Continue first checks the gate: if the save did land, it is not recorded again. Changed decisions are always recorded.
+- **Links open outside the app.** A tapped link in a text opens with the app's `openURL` (the system browser by default). The text runs no scripts of its own and loads nothing but its images; the web view keeps no data.
+- **A document without text** says so, and its box can be ticked once it was opened.
 - **Errors keep the gate closed.** They show a message with **Try again**, and the content stays hidden.
+- **Leaving the screen stops the gate.** A check or a save still on its way is cancelled, so `onAllow` and `onError` are not called after the gate is gone.
 - **New versions are caught.** If a newer version took effect meanwhile, the gate shows it instead of passing.
 
 Parameters:
@@ -161,7 +169,6 @@ ConsentGate(client: client, gate: "signup") { SignupForm() }
 - Per mode (`light`, `dark`): `accent`, `accentForeground`, `background`, `surface`, `text`, `secondaryText`, `border`, `error`. Shared: `cornerRadius` (0 to 24, default 8) and `fontFamily` (a font the app bundles; nil is the system font). `OpenConsentryTheme(accent:)` sets one accent for both modes.
 - Each value you leave unset falls through to the workspace's appearance from the panel, then to the defaults (Seal `#0E7A6D` light, `#3FB9A7` dark, system font). `accent` and `accentForeground` are a pair: set `accent` alone in code and the panel's `accent_foreground` is ignored; the label on your accent is computed (white or dark).
 - Your colours are used as given; derived shades (pressed, links, focus ring, dividers) adapt to stay readable. Debug builds log one warning per failed contrast check and for a font the app lacks; release builds are silent. `theme.validate(.light)` returns the failed checks for your own tests.
-- `accentColor:` is a deprecated alias of the theme's accent.
 
 The full guide: [Theming the consent UI](https://kodbrew.github.io/openconsentry/integrate/theming).
 
@@ -179,14 +186,14 @@ struct TermsLink: View {
 
     var body: some View {
         Button("Terms of use") {
-            Task { try? await reader.openDocument("terms") }
+            reader.openDocument("terms")
         }
         .documentReaderSheet(reader, labels: .en)
     }
 }
 ```
 
-- `openDocument(_:version:language:)` shows the reader at once with a loading state and fetches the text with `client.getDocument(...)`. When the fetch fails, the reader shows the error with **Try again**, and the error is thrown.
+- `openDocument(_:version:language:)` shows the reader at once with a loading state and fetches the text with `client.getDocument(...)`. When the fetch fails, the reader shows the error with **Try again**. Closing the reader, or opening another document, cancels the fetch.
 - Once the text is on screen, the key is added to `client.openedDocuments`. A purchase button sends these as evidence (below).
 - `documentReaderSheet(_:labels:)` takes the same `labels` as `ConsentGate`, and the theme from `.openConsentryTheme(_:)`.
 
@@ -223,7 +230,7 @@ struct Paywall: View {
                     .environment(\.openURL, OpenURLAction { url in
                         guard let i = Int(url.absoluteString.dropFirst(4)), docs.indices.contains(i) else { return .systemAction }
                         let doc = docs[i]
-                        Task { try? await reader.openDocument(doc.document, version: doc.version, language: doc.language) }
+                        reader.openDocument(doc.document, version: doc.version, language: doc.language)
                         return .handled
                     })
             }
@@ -247,7 +254,7 @@ struct Paywall: View {
         do {
             _ = try await client.recordClickwrap(gate: gate, actionLabel: "Subscribe", surface: "paywall")
             // Now start the purchase.
-        } catch let e as ConsentRequiresExplicitError {
+        } catch let e as ConsentError where e.requiresExplicitConsent {
             // e.documents need explicit consent: show them with ConsentGate first, then check the gate again.
             _ = e.documents
         } catch {
@@ -258,7 +265,7 @@ struct Paywall: View {
 ```
 
 - It accepts every document in `clickwrapDocuments(gate)` and sends a `presentation`: `method: "clickwrap"`, the button's `action_label`, the `surface`, and `opened_documents`, the keys of those documents the person opened in the reader in this session (`client.openedDocuments`). The evidence then reads, for example, "Clickwrap: 'Subscribe' on paywall. Terms of use opened; privacy notice not opened."
-- When the gate also has pending `consent` documents (`explicitDocuments(gate)`), it throws `ConsentRequiresExplicitError` with their keys and sends nothing.
+- When the gate also has pending `consent` documents (`explicitDocuments(gate)`), it throws a `ConsentError` with `requiresExplicitConsent` true and their keys in `documents`, and sends nothing. The server answers the same error (422 `consent_requires_explicit`) when the gate changed after your check, so one `catch` handles both.
 - With nothing to accept, it sends nothing and returns an empty receipt.
 - Pass the button's text exactly as shown (at most 80 characters) and a `surface` of at most 40 characters of `a-z`, `0-9`, `_` and `-`.
 - `client.resetOpenedDocuments()` forgets the opened documents, for example when another person signs in on the same client. A reader you build yourself can call `client.markDocumentOpened(_:)`.
@@ -285,13 +292,33 @@ if !isAllowed(res) {
 }
 ```
 
+For SwiftUI previews and your own tests, `GateResult`, `ConsentDocument` and `Receipt.Event` have initializers with defaults:
+
+```swift
+let terms = ConsentDocument(document: "terms", category: .contract, versionId: "v3", title: "Terms of use")
+let gate = GateResult(decision: .consentRequired, gate: "checkout", pending: [terms])
+```
+
 **Fail closed.** `isAllowed(res)` is true only for an explicit `allow`. Treat any thrown error, timeout or other answer as "not allowed".
 
-Errors:
-- A server error throws `ConsentError` with `status`, `code` (for example `version_mismatch`), `message` and `details`.
-- A network error or a timeout throws `URLError`, as does an answer larger than 16 MiB (`.dataLengthExceedsMaximum`).
+Errors: every error is a `ConsentError` with `status`, `code`, `message` and `details`, except `CancellationError` when your task is cancelled.
+- The server answered: `status` is the HTTP status and `code` the server's code, for example 409 `version_mismatch`.
+- No usable answer: `status` is 0 and `code` is `network`, `timeout`, `bad_response` (a success that is not the expected JSON, or is larger than 16 MiB), `invalid_token`, `invalid_base_url` or `token_provider` (your token provider threw; its error is in `cause`).
+- A redirect is never followed: `status` is the 3xx and `code` is `redirect`.
+- `requiresExplicitConsent` is true for `consent_requires_explicit`, with the document keys in `documents`.
 
-Requests time out after 5 s and are retried once on network errors, timeouts and 502/503/504. An expired token is replaced once. An error your token provider throws is retried once only when it is a `URLError` (a network error or a timeout); any other error is passed on at once.
+```swift
+do {
+    let res = try await client.checkGate("signup")
+    if isAllowed(res) { /* go on */ }
+} catch let e as ConsentError where e.status == 0 {
+    // Offline or no answer: say so, and keep the gate closed.
+} catch {
+    // Anything else: keep the gate closed.
+}
+```
+
+Requests time out after 5 s and are retried once on network errors, timeouts and 502/503/504; with a token provider, a 401 is retried once with a new token. A call makes at most two requests. An error your token provider throws is retried once only when it is a `URLError` (a network error or a timeout, which becomes a `ConsentError` `network` or `timeout`); any other error fails at once as a `ConsentError` `token_provider`. A cancelled task stops waiting for a token at once, while the provider call goes on for other calls that share it.
 
 ## License
 

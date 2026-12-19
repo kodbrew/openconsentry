@@ -20,7 +20,7 @@ dependencies {
 </dependency>
 ```
 
-Java 11 or newer. It depends only on `kotlinx-serialization-json` and `kotlinx-coroutines-core`.
+Java 11 or newer. Kotlin 2.1 or newer. It depends only on `kotlinx-serialization-json` and `kotlinx-coroutines-core`.
 
 ## Two clients
 
@@ -174,7 +174,7 @@ try {
 }
 ```
 
-`recordClickwrap` accepts the gate's pending contracts and notices and sends a `presentation`: `method` `clickwrap`, the button's `action_label`, the `surface` and `opened_documents`. It throws `ConsentRequiresExplicitException` before sending anything when the gate also has pending consent documents.
+`recordClickwrap` accepts the gate's pending contracts and notices and sends a `presentation`: `method` `clickwrap`, the button's `action_label`, the `surface` and `opened_documents`. It throws `ConsentRequiresExplicitException`, a `ConsentException`, before sending anything when the gate also has pending consent documents.
 
 `opened_documents` comes from `client.openedDocuments`, the documents opened in this session on this client object. The Android SDK's reader adds to it; if you show documents yourself, call `client.markDocumentOpened(key)` once one is on screen.
 
@@ -190,22 +190,26 @@ Both clients refuse a base URL that is not `https`, with an `IllegalArgumentExce
 val oc = OpenConsentry("http://localhost:8080", System.getenv("OPENCONSENTRY_KEY"))
 ```
 
-For any other host over `http`, for example a test server on your network, pass `allowInsecureHttp = true`. Use it only in development. Redirects are never followed, so a key or token is never sent to another URL; a 3xx answer fails as an `OpenConsentryException`.
+For any other host over `http`, for example a test server on your network, pass `allowInsecureHttp = true`. Use it only in development. Redirects are never followed, so a key or token is never sent to another URL; a 3xx answer fails as a `ConsentException` with code `redirect`.
 
 ## Errors and retries
 
-- An error answer from the server throws `OpenConsentryException` with `status`, `code`, `message` and `details`. `code` is one of the [API error codes](../reference/api#errors), or `http_error` when the answer had no error body.
-- A network failure throws `java.io.IOException`; a timeout throws `java.net.SocketTimeoutException`.
+- Every call throws only `ConsentException`, with `status`, `code`, `message` and `details`. For an error answer, `code` is one of the [API error codes](../reference/api#errors), or `http_error` when the answer had no error body.
+- A failure with no answer has `status` 0: `network` or `timeout` (the original is the `cause`), or `bad_response` for an answer that cannot be read or is larger than 16 MiB. A 3xx answer is `redirect`.
+- `ConsentClient` accepts only client tokens: a token that does not start with `oc_ct_` is `invalid_token` and is never sent. An error your token function throws is `token_provider`, with the original as `cause`.
 
 ```kotlin
 try {
     oc.record(input)
-} catch (e: OpenConsentryException) {
-    if (e.code == "version_mismatch") {
-        // a newer version took effect: check the gate again and show the new text
+} catch (e: ConsentException) {
+    when (e.code) {
+        "version_mismatch" -> {
+            // a newer version took effect: check the gate again and show the new text
+        }
+        else -> {
+            // network, timeout or anything else: keep the gate closed
+        }
     }
-} catch (e: IOException) {
-    // network or timeout: keep the gate closed
 }
 ```
 

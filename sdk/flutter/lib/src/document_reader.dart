@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 
 import 'client.dart';
@@ -19,9 +17,9 @@ import 'ui.dart';
 /// [ConsentClient.openedDocuments], which [ConsentClient.recordClickwrap]
 /// sends as `opened_documents`.
 ///
-/// The returned future completes when the reader is closed, or with the
-/// error of the first fetch when that fails (the reader stays open with Try
-/// again). It needs a `Navigator` above [context]. The look follows [theme]
+/// The returned future completes when the reader is closed; it never fails,
+/// as the reader shows a failed fetch itself. It needs a `Navigator` above
+/// [context]. The look follows [theme]
 /// and the app `Theme`'s [OpenConsentryTheme] extension, then the
 /// workspace's appearance, like the gate's; full screen on phones, a 760
 /// wide modal on wider screens.
@@ -33,31 +31,20 @@ Future<void> openDocument(
   String? language,
   ConsentLabels labels = ConsentLabels.en,
   OpenConsentryTheme? theme,
-  @Deprecated('Use theme: OpenConsentryTheme.accent(color) instead.')
-  Color? accentColor,
 }) {
-  final done = Completer<void>();
-  final code = codeTheme(context, theme, accentColor);
-  Navigator.of(context)
-      .push(
-        readerRoute(
-          (context) => _DocumentReader(
-            client: client,
-            documentKey: key,
-            version: version,
-            language: language,
-            labels: labels,
-            code: code,
-            onFirstError: (e, s) {
-              if (!done.isCompleted) done.completeError(e, s);
-            },
-          ),
-        ),
-      )
-      .whenComplete(() {
-        if (!done.isCompleted) done.complete();
-      });
-  return done.future;
+  final code = codeTheme(context, theme);
+  return Navigator.of(context).push(
+    readerRoute(
+      (context) => _DocumentReader(
+        client: client,
+        documentKey: key,
+        version: version,
+        language: language,
+        labels: labels,
+        code: code,
+      ),
+    ),
+  );
 }
 
 class _DocumentReader extends StatefulWidget {
@@ -68,7 +55,6 @@ class _DocumentReader extends StatefulWidget {
     required this.language,
     required this.labels,
     required this.code,
-    required this.onFirstError,
   });
 
   final ConsentClient client;
@@ -77,7 +63,6 @@ class _DocumentReader extends StatefulWidget {
   final String? language;
   final ConsentLabels labels;
   final OpenConsentryTheme? code;
-  final void Function(Object error, StackTrace stack) onFirstError;
 
   @override
   State<_DocumentReader> createState() => _DocumentReaderState();
@@ -106,10 +91,9 @@ class _DocumentReaderState extends State<_DocumentReader> {
       );
       if (!mounted || mine != _generation) return;
       setState(() => _content = ReaderContent.loaded(doc));
-    } catch (e, s) {
+    } on Object {
       if (!mounted || mine != _generation) return;
       setState(() => _content = const ReaderContent.failed());
-      widget.onFirstError(e, s);
     }
   }
 

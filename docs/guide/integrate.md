@@ -69,9 +69,9 @@ Clickwrap and single-document calls have the same job in every SDK, under each p
 |---|---|---|---|---|---|
 | Fetch one document | `client.getDocument(key)` | `client.getDocument(key, version, language)` | the core's `client.getDocument` | `try await client.getDocument(key)` | `await client.getDocument(key)` |
 | Its public link | `client.documentUrl(key)` | `client.documentUrl(key): String?` | the core's `client.documentUrl` | `try await client.documentUrl(key) -> URL?` | `await client.documentUrl(key)` (`String?`) |
-| Show it in the SDK's reader | `client.openDocument(key)` | none (no UI) | `rememberDocumentReader(client)` + `DocumentReaderSheet(reader)`, then `reader.openDocument(key)` | `ConsentDocumentReader(client:)` + `.documentReaderSheet(reader)`, then `try await reader.openDocument(key)` | `openDocument(context, client, key)` |
+| Show it in the SDK's reader | `client.openDocument(key)` | none (no UI) | `rememberDocumentReader(client)` + `DocumentReaderSheet(reader)`, then `reader.openDocument(key)` | `ConsentDocumentReader(client:)` + `.documentReaderSheet(reader)`, then `reader.openDocument(key)` | `openDocument(context, client, key)` |
 | Record a clickwrap | `client.recordClickwrap(gate, { actionLabel, surface })` | `client.recordClickwrap(gateResult, actionLabel, surface)` | the core's `client.recordClickwrap` | `try await client.recordClickwrap(gate: gateResult, actionLabel:, surface:)` | `await client.recordClickwrap(gateResult, actionLabel:, surface:)` |
-| Pending consent documents | throws; the server's code is `consent_requires_explicit` | `ConsentRequiresExplicitException` | the core's exception | `ConsentRequiresExplicitError` | `ConsentRequiresExplicitException` |
+| Pending consent documents | throws; the server's code is `consent_requires_explicit` | `ConsentRequiresExplicitException` | the core's exception | a `ConsentError` where `requiresExplicitConsent` | `ConsentRequiresExplicitError` |
 
 The JS `recordClickwrap` takes the gate's key and checks it; the Kotlin, Swift and Flutter calls take the `GateResult` of a check you already made. A document counts as opened only when it was opened through the SDK's reader on the same client.
 

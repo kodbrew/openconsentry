@@ -1,6 +1,7 @@
 package com.kodbrew.openconsentry.android
 
 import com.kodbrew.openconsentry.ConsentDocument
+import java.util.UUID
 
 /** What the reader does with a navigation. */
 internal enum class ReaderNavigation {
@@ -93,12 +94,19 @@ private const val SYSTEM_FONT = "system-ui,Roboto,sans-serif"
  * The end is reached when the page is scrolled to within 24 px of its bottom
  * (or fits without scrolling); with a screen reader on, also as soon as the
  * last element comes into view, which is where its last swipe takes it.
+ *
+ * A Content-Security-Policy allows only the page's own styles, an embedded
+ * font or image (data:) and the reader's script, by its [nonce]: no other
+ * script, not even an inline handler in the text, and no network. A form
+ * in the text cannot submit anywhere, and a <base> tag cannot move its links
+ * (form-action and base-uri, which default-src does not cover).
  */
-internal fun readerPage(d: ConsentDocument, style: PageStyle): String {
+internal fun readerPage(d: ConsentDocument, style: PageStyle, nonce: String = newNonce()): String {
     val scheme = if (style.dark) "dark" else "light"
     val font = style.font?.let { "\"${cssString(it)}\",$SYSTEM_FONT" } ?: SYSTEM_FONT
     val pad = if (style.wide) "28px 40px" else "20px 20px 32px"
     return """<!doctype html><html lang="${esc(d.language)}"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; font-src data:; img-src data:; script-src 'nonce-$nonce'; form-action 'none'; base-uri 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="$scheme">
 <style>${style.fontFace ?: ""}
@@ -112,7 +120,7 @@ a{color:var(--oc-accent-text);text-decoration:underline;text-underline-offset:2p
 table{border-collapse:collapse;width:100%;font-size:15px;line-height:22px;margin:4px 0 12px}
 th,td{border:1px solid var(--oc-divider);padding:6px 10px;text-align:left;vertical-align:top}th{background:var(--oc-subtle);font-weight:600}
 </style></head><body><main id="oc-text">${d.bodyHtml ?: ""}</main>
-<script>(function(){var B=window.$READER_BRIDGE,sent=false,last=-1;
+<script nonce="$nonce">(function(){var B=window.$READER_BRIDGE,sent=false,last=-1;
 function end(){if(sent)return;sent=true;B.postMessage('end');}
 function check(){var e=document.scrollingElement||document.documentElement,h=window.innerHeight,max=e.scrollHeight-h;
 var p=max<=24?1:Math.min(1,Math.max(0,e.scrollTop/max));p=Math.round(p*100)/100;if(p!==last){last=p;B.postMessage('p:'+p);}
@@ -123,3 +131,6 @@ if(n&&n.id!=='oc-text')new IntersectionObserver(function(es){es.forEach(function
 })();</script>
 </body></html>"""
 }
+
+/** A fresh value for the page's script-src nonce. */
+private fun newNonce(): String = UUID.randomUUID().toString().replace("-", "")

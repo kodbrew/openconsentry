@@ -174,17 +174,6 @@ internal fun ThemeColors.toInput() = TokenInput(
     Rgb.parse(text), Rgb.parse(secondaryText), Rgb.parse(border), Rgb.parse(error),
 )
 
-/** The deprecated `accentColor` parameter: the accent in both modes, unless the theme sets one. */
-internal fun OpenConsentryTheme.withAccent(accentColor: Color): OpenConsentryTheme =
-    if (!accentColor.isSpecified) {
-        this
-    } else {
-        copy(
-            light = if (light.accent.isSpecified) light else light.copy(accent = accentColor),
-            dark = if (dark.accent.isSpecified) dark else dark.copy(accent = accentColor),
-        )
-    }
-
 /** The corner radius after merging: code, then server, then 8; within 0–24. */
 internal fun mergedRadius(code: Dp, server: Double?): Float =
     (if (code.isSpecified) code.value else server?.toFloat() ?: 8f).coerceIn(0f, 24f)
@@ -302,8 +291,17 @@ internal fun fontName(code: OpenConsentryTheme, server: ConsentTheme?): String? 
 
 private const val MAX_FONT_BYTES = 2 * 1024 * 1024
 
-/** An @font-face with the resource's file as a data URL, for the reader's page; null for an XML font family. */
-private fun fontFace(context: Context, name: String, id: Int): String? = try {
+private val fontFaces: MutableMap<String, String> = ConcurrentHashMap()
+
+/**
+ * An @font-face with the resource's file as a data URL, for the reader's page;
+ * null for an XML font family. The file (at most 2 MiB) is read and encoded
+ * once per process, not on every theme change.
+ */
+private fun fontFace(context: Context, name: String, id: Int): String? =
+    fontFaces.getOrPut("$id/$name") { readFontFace(context, name, id) ?: "" }.ifEmpty { null }
+
+private fun readFontFace(context: Context, name: String, id: Int): String? = try {
     val bytes = context.resources.openRawResource(id).use { it.readBytes() }
     val format = when {
         bytes.size < 4 || bytes.size > MAX_FONT_BYTES -> null

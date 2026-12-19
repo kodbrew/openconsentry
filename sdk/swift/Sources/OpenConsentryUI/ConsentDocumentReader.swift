@@ -15,7 +15,7 @@ import SwiftUI
 /// ```swift
 /// @StateObject private var reader = ConsentDocumentReader(client: client)
 ///
-/// Button("Terms") { Task { try? await reader.openDocument("terms") } }
+/// Button("Terms") { reader.openDocument("terms") }
 ///     .documentReaderSheet(reader)
 /// ```
 @MainActor
@@ -36,42 +36,47 @@ public final class ConsentDocumentReader: ObservableObject {
     private var openedKey: String?
     private var request: (key: String, version: Int?, language: String?)?
     private var generation = 0
+    /// The fetch on its way; a later open or ``close()`` cancels it.
+    private(set) var loading: Task<Void, Never>?
 
     public init(client: ConsentClient) {
         self.client = client
     }
 
-    /// Shows the reader and fetches the document
+    /// Shows the reader at once and fetches the document
     /// (``OpenConsentry/ConsentClient/getDocument(_:version:language:)``). When the fetch fails, the
-    /// reader shows the error with Try again, and the error is thrown. A later call, or ``close()``,
-    /// drops the answer of an earlier one.
+    /// reader shows the error with Try again. A later call, or ``close()``, cancels an earlier one.
     ///
     /// - Parameters:
     ///   - key: The document's key, for example `"terms"`.
     ///   - version: A version number in effect (default: the current one).
     ///   - language: Language of the text (default: the workspace's).
-    public func openDocument(_ key: String, version: Int? = nil, language: String? = nil) async throws {
+    public func openDocument(_ key: String, version: Int? = nil, language: String? = nil) {
+        loading?.cancel()
         generation += 1
         let mine = generation
         request = (key, version, language)
         openedKey = nil
         document = nil
         phase = .loading
-        do {
-            let doc = try await client.getDocument(key, version: version, language: language)
-            guard mine == generation, !Task.isCancelled else { return }
-            openedKey = key
-            document = doc
-            phase = .shown
-        } catch {
-            guard mine == generation, !Task.isCancelled else { throw error }
-            phase = .failed
-            throw error
+        loading = Task {
+            do {
+                let doc = try await client.getDocument(key, version: version, language: language)
+                guard mine == generation, !Task.isCancelled else { return }
+                openedKey = key
+                document = doc
+                phase = .shown
+            } catch {
+                guard mine == generation, !Task.isCancelled else { return }
+                phase = .failed
+            }
         }
     }
 
     /// Closes the reader.
     public func close() {
+        loading?.cancel()
+        loading = nil
         generation += 1
         openedKey = nil
         request = nil
@@ -82,7 +87,7 @@ public final class ConsentDocumentReader: ObservableObject {
     /// Try again after a failed fetch.
     func retry() {
         guard let r = request else { return }
-        Task { try? await openDocument(r.key, version: r.version, language: r.language) }
+        openDocument(r.key, version: r.version, language: r.language)
     }
 
     /// The sheet calls this once the text of `doc` is on screen.
@@ -100,31 +105,19 @@ extension View {
     ///   - reader: The reader whose ``ConsentDocumentReader/openDocument(_:version:language:)`` you call.
     ///   - labels: ``ConsentLabels/en`` (default), ``ConsentLabels/tr``, or your own.
     public func documentReaderSheet(_ reader: ConsentDocumentReader, labels: ConsentLabels = .en) -> some View {
-        modifier(DocumentReaderSheet(reader: reader, labels: labels, accentColor: nil))
-    }
-
-    /// The same, with `accentColor`: use ``SwiftUI/View/openConsentryTheme(_:)`` instead.
-    @available(*, deprecated, message: "Use .openConsentryTheme(OpenConsentryTheme(accent:)) instead.")
-    public func documentReaderSheet(_ reader: ConsentDocumentReader, labels: ConsentLabels = .en,
-                                    accentColor: Color?) -> some View {
-        modifier(DocumentReaderSheet(reader: reader, labels: labels, accentColor: accentColor))
+        modifier(DocumentReaderSheet(reader: reader, labels: labels))
     }
 }
 
 private struct DocumentReaderSheet: ViewModifier {
     @ObservedObject var reader: ConsentDocumentReader
     let labels: ConsentLabels
-    let accentColor: Color?
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.openConsentryTheme) private var codeTheme
+    @State private var themeCache = ThemeCache()
 
     private var theme: ResolvedTheme {
-        var code = codeTheme
-        if let accentColor {
-            code.light.accent = accentColor
-            code.dark.accent = accentColor
-        }
-        return ResolvedTheme.resolve(code: code, server: reader.document?.theme, dark: colorScheme == .dark)
+        themeCache.resolve(code: codeTheme, server: reader.document?.theme, colorScheme: colorScheme)
     }
 
     func body(content: Content) -> some View {

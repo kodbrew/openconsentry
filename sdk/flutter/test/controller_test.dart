@@ -17,7 +17,7 @@ class Server {
 
   ConsentClient client() => ConsentClient(
     baseUrl: 'https://consent.example.com',
-    token: 't',
+    token: 'oc_ct_test',
     httpClient: MockClient((req) async {
       final Object next;
       if (req.url.path.endsWith('/check')) {
@@ -41,6 +41,10 @@ void readAndAccept(ConsentGateController c, ConsentDocument d) {
     ..reachedEnd(d)
     ..acceptInReader(d);
 }
+
+/// The form's document with this key.
+ConsentDocument byKey(ConsentGateController c, String key) =>
+    c.documents.firstWhere((d) => d.document == key);
 
 void main() {
   late Server server;
@@ -96,6 +100,27 @@ void main() {
     expect(c.state, isA<GateFailed>());
     expect(errors.single, isA<ConsentError>());
   });
+
+  test(
+    'metadata JSON cannot hold is reported and the form leaves busy',
+    () async {
+      final errors = <Object>[];
+      server.checks.add(gate('consent_required', pending: [terms]));
+      final c = make(errors: errors);
+      c.metadata = {'at': DateTime.now()};
+      await c.check();
+      readAndAccept(c, c.documents.single);
+      await c.submit();
+      expect(server.recorded, isEmpty, reason: 'nothing was sent');
+      expect(
+        errors.single,
+        isA<ConsentError>().having((e) => e.code, 'code', 'bad_request'),
+      );
+      expect(c.busy, isFalse);
+      expect(c.state, isA<GateConsent>());
+      expect(c.saveError, isTrue);
+    },
+  );
 
   test('an unknown decision is an error', () async {
     server.checks.add(gate('maybe'));
@@ -231,6 +256,160 @@ void main() {
     expect(c.saveError, isFalse);
     final keys = server.recorded.map((b) => b['idempotency_key']).toSet();
     expect(keys, hasLength(1), reason: 'the retry never records twice');
+  });
+
+  group('one idempotency key per request', () {
+    /// Fails the first save (twice: the client retries a 503 once itself).
+    Future<ConsentGateController> failedSave() async {
+      server.checks.add(
+        gate('consent_required', pending: [terms], optional: [news]),
+      );
+      server.records
+        ..add(http.Response('', 503))
+        ..add(http.Response('', 503))
+        ..add(receipt(gate: gate('allow')));
+      final c = make();
+      await c.check();
+      readAndAccept(c, byKey(c, 'terms'));
+      await c.submit();
+      expect(c.saveError, isTrue);
+      return c;
+    }
+
+    List<Object?> keys() => [
+      for (final b in server.recorded) b['idempotency_key'],
+    ];
+
+    test('the same request is sent again with the same key', () async {
+      final c = await failedSave();
+      await c.submit();
+      expect(c.state, isA<GateAllowed>());
+      expect(keys().toSet(), hasLength(1));
+    });
+
+    test(
+      'a changed request after a lost save opens when the save landed',
+      () async {
+        final allows = <(GateResult, Receipt?)>[];
+        server.checks.add(
+          gate('consent_required', pending: [terms], optional: [news]),
+        );
+        server.records
+          ..add(http.Response('', 503))
+          ..add(http.Response('', 503));
+        final c = make(allows: allows);
+        await c.check();
+        readAndAccept(c, byKey(c, 'terms'));
+        await c.submit();
+        final optional = byKey(c, 'news');
+        c
+          ..open(optional)
+          ..didOpen(optional)
+          ..close();
+        server.checks.add(gate('allow'));
+        await c.submit();
+        expect(c.state, isA<GateAllowed>());
+        expect(server.recorded, hasLength(2), reason: 'nothing recorded twice');
+        expect(allows.single.$2, isNull);
+      },
+    );
+
+    test(
+      'changed decisions after a lost save are recorded with a new key',
+      () async {
+        server.checks.add(
+          gate('consent_required', pending: [terms], optional: [news]),
+        );
+        server.records
+          ..add(
+            http.Response('', 503),
+          ) // both attempts land, their answers are lost
+          ..add(http.Response('', 503))
+          ..add(receipt(gate: gate('allow')));
+        final c = make();
+        await c.check();
+        readAndAccept(c, byKey(c, 'terms'));
+        readAndAccept(c, byKey(c, 'news'));
+        await c.submit();
+        c.toggle(byKey(c, 'news')); // marketing unticked: a new choice
+        await c.submit();
+        expect(c.state, isA<GateAllowed>());
+        expect(server.recorded, hasLength(3));
+        expect(keys()[2], isNot(keys()[0]));
+        final news2 = (server.recorded[2]['decisions'] as List<dynamic>)
+            .cast<Map<String, dynamic>>()
+            .firstWhere((d) => d['document'] == 'news');
+        expect(news2['action'], 'decline');
+      },
+    );
+
+    test(
+      'a landed save is never recorded again, even when the gate now asks for more',
+      () async {
+        final allows = <(GateResult, Receipt?)>[];
+        final privacy = doc('privacy');
+        server.checks.add(
+          gate('consent_required', pending: [terms], optional: [news]),
+        );
+        server.records
+          ..add(http.Response('', 502))
+          ..add(http.Response('', 502));
+        final c = make(allows: allows);
+        await c.check();
+        readAndAccept(c, byKey(c, 'terms'));
+        await c.submit();
+        final optional = byKey(c, 'news');
+        c
+          ..open(optional)
+          ..didOpen(optional)
+          ..close();
+        // The save landed; meanwhile a new required document was published.
+        server.checks.add(gate('consent_required', pending: [privacy]));
+        await c.submit();
+        expect(server.recorded, hasLength(2), reason: 'no second recording');
+        expect(c.state, isA<GateConsent>());
+        expect(c.documents.map((d) => d.document), ['privacy']);
+        expect(allows, isEmpty);
+      },
+    );
+
+    test('opening another document takes a new key', () async {
+      final c = await failedSave();
+      server.checks.add(
+        gate('consent_required', pending: [terms], optional: [news]),
+      );
+      final optional = byKey(c, 'news');
+      c
+        ..open(optional)
+        ..didOpen(optional)
+        ..close();
+      await c.submit();
+      expect(c.state, isA<GateAllowed>());
+      expect(keys()[2], isNot(keys()[0]), reason: 'the presentation changed');
+    });
+
+    test('new metadata takes a new key', () async {
+      final c = await failedSave();
+      server.checks.add(
+        gate('consent_required', pending: [terms], optional: [news]),
+      );
+      c.metadata = {'screen': 'checkout'};
+      await c.submit();
+      expect(keys()[2], isNot(keys()[0]));
+    });
+
+    test('a new check starts with a new key', () async {
+      final c = await failedSave();
+      c.gate = 'checkout';
+      server.checks.add(
+        gate('consent_required', pending: [terms], optional: [news]),
+      );
+      await c.check();
+      readAndAccept(c, byKey(c, 'terms'));
+      await c.submit();
+      expect(keys()[2], isNot(keys()[0]));
+      expect(server.recorded[2]['gate'], 'checkout');
+    });
   });
 
   group('the scroll rule', () {

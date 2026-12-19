@@ -7,7 +7,7 @@ The package has three parts:
 - **`ConsentGate`**: the widget.
 - **`openDocument`**: shows one document in the same reader, for example from links next to a purchase button.
 
-Requires Flutter 3.47+ (Dart 3.13+). Runs on Android and iOS; the reader uses [`webview_flutter`](https://pub.dev/packages/webview_flutter), and links open with [`url_launcher`](https://pub.dev/packages/url_launcher).
+Requires Flutter 3.32+ (Dart 3.8+). Runs on Android and iOS; the reader uses [`webview_flutter`](https://pub.dev/packages/webview_flutter), and links open with [`url_launcher`](https://pub.dev/packages/url_launcher).
 
 ## Install
 
@@ -93,6 +93,9 @@ final client = ConsentClient.withTokenProvider(
       // yourBackend is your app's existing login to its own backend, not part of OpenConsentry.
       headers: {'Authorization': await yourBackend.authHeader()},
     );
+    if (res.statusCode != 200) {
+      throw StateError('consent token: HTTP ${res.statusCode}');
+    }
     return (jsonDecode(res.body) as Map<String, dynamic>)['token'] as String;
   },
 );
@@ -102,7 +105,7 @@ A token lasts 15 minutes. With a provider, an expired token is replaced once and
 
 **No backend?** Without one there is nothing to hold the secret key or to say who the user is, so the app cannot record acceptance: a recorded decision must be tied to a verified user. What you can do is show a document read-only. Turn on **Public link** for the document in the panel, then link to its public page (`https://<your server>/doc/<workspace>/<document>`, the `public_url` the API returns). Anyone can open that page without a token. Copy that address from the panel. (`client.documentUrl('terms')` returns it too, but it needs a client token, so it is for apps that have a backend.)
 
-The base URL must use `https`: the constructor throws an `ArgumentError` for plain `http` unless the host is `localhost`, `127.0.0.1` or `::1`, or you pass `allowInsecureHttp: true`. Redirects are never followed: a 3xx answer fails as a `ConsentError`, so the token is never sent to another URL.
+The base URL must use `https`: the constructor throws a `ConsentError` `invalid_base_url` for plain `http` (or any other scheme) unless the host is `localhost`, `127.0.0.1` or `::1`, or you pass `allowInsecureHttp: true`. Redirects are never followed: a 3xx answer fails as a `ConsentError`, so the token is never sent to another URL.
 
 Mobile requests carry no browser origin, so the workspace's allowed origins don't apply to them. The client token alone limits what the app can do: one customer, for 15 minutes.
 
@@ -123,6 +126,8 @@ class SignupScreen extends StatelessWidget {
 }
 ```
 
+Create the client once, outside `build` (a top-level or `State` field, your service locator or provider). A new client starts a new check, so `ConsentGate(client: ConsentClient(...))` inside `build` checks again on every rebuild.
+
 The gate opens the reader as a full-screen route, so it needs a `Navigator` above it (any `MaterialApp` or `CupertinoApp` has one).
 
 ## How the gate behaves
@@ -130,7 +135,7 @@ The gate opens the reader as a full-screen route, so it needs a `Navigator` abov
 - **Reading unlocks the box.** Each document is a card with a **Read** button. The reader shows the text in a web view, full screen on phones and as a 760 wide modal on wider screens; **Accept** ticks the box. Until its box unlocks (once the document was opened, or once its text was scrolled to the end when the gate requires that), the box shows a lock and a hint; then the card shows **Read again** and a "✓ Read" mark.
 - **Reading to the end, when required.** With the gate's **Require scrolling to the end** setting in the panel, or `requireScrollToEnd: true`, a box unlocks only once the reader reached the end of the text ("Scroll to the end to accept" until then). With TalkBack or VoiceOver, reaching the last element counts as the end.
 - **Optional documents never block.** They carry an **Optional** badge and are unticked boxes; an unticked one is recorded as declined.
-- **Continue needs every required box.** The footer says how many are accepted ("1 of 2 required accepted"); **Continue** is grey with an outline until all are ticked, and then saves the decisions with what was opened and read to the end. If saving fails, a banner says so and **Continue** tries again.
+- **Continue needs every required box.** The footer says how many are accepted ("1 of 2 required accepted"); **Continue** is grey with an outline until all are ticked, and then saves the decisions with what was opened and read to the end. If saving fails, a banner says so and **Continue** tries again with the same idempotency key while the request is the same; any change takes a new key. When the save got no answer and only the presentation or metadata changed (another document opened, say), **Continue** first checks the gate: if the save did land, it is not recorded again. Changed decisions are always recorded.
 - **Links open outside the app.** Web, mail and phone links in a text open in the system browser or app; every other link is blocked.
 - **Errors keep the gate closed.** They show a message with **Try again**, and the child stays hidden.
 - **New versions are caught.** If a newer version took effect meanwhile, the gate shows it instead of passing.
@@ -144,7 +149,6 @@ Parameters:
 - **`onAllow`** and **`onError`**: callbacks. `onAllow` gets the receipt when decisions were just recorded.
 - **`metadata`**: stored with the decisions, for example `{'screen': 'signup'}`.
 - **`offerOptional`**: also offer optional documents when the gate already allows.
-- **`accentColor`**: deprecated; use `theme: OpenConsentryTheme.accent(color)`.
 
 ```dart
 ConsentGate(
@@ -201,33 +205,54 @@ See [Theming the consent UI](https://kodbrew.github.io/openconsentry/integrate/t
 - `getDocument(key, version: ..., language: ...)` and `documentUrl(key)`
 - `recordClickwrap(gate, actionLabel: ..., surface: ...)`
 
+With your own screen, record only what the person saw and chose there. `ConsentGate` does this for you.
+
 ```dart
 final res = await client.checkGate('signup', language: 'en');
-if (!isAllowed(res)) {
-  final decisions = [
-    for (final d in res.pending)
-      DecisionInput(
-        document: d.document,
-        versionId: d.versionId,
-        sha256: d.sha256,
-        action: DecisionAction.accept,
-      ),
-  ];
+if (isAllowed(res)) {
+  showSignupForm();
+} else {
+  // Your screen shows res.pending and returns the versions the person ticked.
+  final ticked = await showMyConsentScreen(res.pending);
   final receipt = await client.record(
     gate: 'signup',
     language: res.language,
-    decisions: decisions,
+    decisions: [
+      for (final d in res.pending)
+        DecisionInput(
+          document: d.document,
+          versionId: d.versionId,
+          sha256: d.sha256,
+          action: ticked.contains(d.versionId)
+              ? DecisionAction.accept
+              : DecisionAction.decline,
+        ),
+    ],
   );
+  if (isAllowed(receipt.gate)) showSignupForm();
 }
 ```
 
 **Fail closed.** `isAllowed(res)` is true only for an explicit `allow`. Treat any thrown error, timeout or other answer as "not allowed".
 
-Errors:
-- A server error throws `ConsentError` with `status`, `code` (for example `version_mismatch`), `message` and `details`.
-- A network error, or an answer larger than 16 MiB, throws the `http` package's `ClientException` (or the platform's error); a timeout throws `TimeoutException`.
+Errors: every call throws a `ConsentError` with `status`, `code`, `message` and `details`, so one `on ConsentError` catches them all.
+- A server error has the HTTP `status` and the server's `code`, for example 409 `version_mismatch`.
+- With no usable answer `status` is 0 and `code` says why: `network` (the request did not get through), `timeout`, `bad_response` (an answer that is not what the API sends, or one larger than 16 MiB), `invalid_token`, `bad_request` (a request that cannot be sent as JSON, for example metadata with a `DateTime`), `token_provider` or `invalid_base_url` (thrown by the constructor).
+- A redirect is never followed: a 3xx answer fails with its `status` and `code` `redirect`.
+- `ConsentRequiresExplicitError` is the `ConsentError` (422 `consent_requires_explicit`) for documents that need explicit consent; see [Purchase buttons](#purchase-buttons-clickwrap).
+- An error your token provider throws is `token_provider`, with the error in `cause`; a network error (`http.ClientException`) is `network` and a provider slower than `tokenTimeout` (default 5 s) is `timeout`.
 
-Requests time out after 5 s and are retried once on network errors, timeouts and 502/503/504. An expired token is replaced once. An error your token provider throws is retried once only when it is a network error or a timeout. Pass your own `http.Client` with `httpClient:`, for example in tests.
+```dart
+try {
+  final res = await client.checkGate('signup');
+  if (isAllowed(res)) showSignupForm();
+} on ConsentError catch (e) {
+  // Not allowed (fail closed). e.status == 0 means no answer came.
+  showError(e.code == 'network' ? 'You are offline' : 'Try again');
+}
+```
+
+Requests time out after 5 s and are retried once on network errors, timeouts and 502/503/504. An expired token is replaced once. An error your token provider throws is retried once only when it is a network error or a timeout; any other fails at once as `token_provider`. Pass your own `http.Client` with `httpClient:`, for example in tests.
 
 ## Open a single document
 
@@ -308,7 +333,7 @@ class _PaywallState extends State<Paywall> {
         actionLabel: 'Subscribe',
         surface: 'paywall',
       );
-    } on ConsentRequiresExplicitException catch (e) {
+    } on ConsentRequiresExplicitError catch (e) {
       // e.documents need explicit consent: show them with ConsentGate, then
       // check the gate again.
       return showConsentGate(e.documents);
@@ -345,7 +370,7 @@ class _PaywallState extends State<Paywall> {
 }
 ```
 
-`recordClickwrap` accepts the gate's pending contracts and notices and sends a `presentation`: `method` `clickwrap`, the button's `action_label` (at most 80 characters), the `surface` (at most 40 characters of `a-z`, `0-9`, `_` and `-`) and `opened_documents`. With nothing to accept it sends nothing and returns an empty receipt. It throws `ConsentRequiresExplicitException` before sending anything when the gate also has pending consent documents (`explicitDocuments(res)`); its `documents` are their keys.
+`recordClickwrap` accepts the gate's pending contracts and notices and sends a `presentation`: `method` `clickwrap`, the button's `action_label` (at most 80 characters), the `surface` (at most 40 characters of `a-z`, `0-9`, `_` and `-`) and `opened_documents`. With nothing to accept it sends nothing and returns an empty receipt. It throws `ConsentRequiresExplicitError` before sending anything when the gate also has pending consent documents (`explicitDocuments(res)`); its `documents` are their keys. The server's own 422 `consent_requires_explicit`, for a gate result that went stale, throws the same error.
 
 `opened_documents` comes from `client.openedDocuments`: the documents opened with `openDocument` in this session on this client object, in the order first opened. Only keys among the accepted documents are sent. If you show documents in your own reader, call `client.markDocumentOpened(key)` once one is on screen; `client.resetOpenedDocuments()` forgets them.
 

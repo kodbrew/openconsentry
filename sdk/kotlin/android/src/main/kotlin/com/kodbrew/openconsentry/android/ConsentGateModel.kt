@@ -2,10 +2,10 @@ package com.kodbrew.openconsentry.android
 
 import com.kodbrew.openconsentry.ConsentClient
 import com.kodbrew.openconsentry.ConsentDocument
+import com.kodbrew.openconsentry.ConsentException
 import com.kodbrew.openconsentry.ConsentTheme
 import com.kodbrew.openconsentry.DecisionInput
 import com.kodbrew.openconsentry.GateResult
-import com.kodbrew.openconsentry.OpenConsentryException
 import com.kodbrew.openconsentry.Presentation
 import com.kodbrew.openconsentry.Receipt
 import com.kodbrew.openconsentry.isAllowed
@@ -18,30 +18,35 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
+import java.util.UUID
+
+/** Everything a recording sends but its idempotency key: two equal requests have the same body. */
+internal data class RecordRequest(
+    val decisions: List<DecisionInput>,
+    val gate: String,
+    val language: String?,
+    val metadata: JsonObject?,
+    val presentation: Presentation,
+)
 
 /** The two calls the gate makes; [ConsentClient] in the app, a fake in tests. */
 internal interface GateApi {
     suspend fun checkGate(gate: String, language: String?): GateResult
 
-    suspend fun record(
-        decisions: List<DecisionInput>,
-        gate: String,
-        language: String?,
-        metadata: JsonObject?,
-        presentation: Presentation,
-    ): Receipt
+    suspend fun record(request: RecordRequest, idempotencyKey: String): Receipt
 }
 
 internal class ClientApi(val client: ConsentClient) : GateApi {
     override suspend fun checkGate(gate: String, language: String?): GateResult = client.checkGate(gate, language)
 
-    override suspend fun record(
-        decisions: List<DecisionInput>,
-        gate: String,
-        language: String?,
-        metadata: JsonObject?,
-        presentation: Presentation,
-    ): Receipt = client.record(decisions, gate = gate, language = language, metadata = metadata, presentation = presentation)
+    override suspend fun record(request: RecordRequest, idempotencyKey: String): Receipt = client.record(
+        request.decisions,
+        gate = request.gate,
+        language = request.language,
+        idempotencyKey = idempotencyKey,
+        metadata = request.metadata,
+        presentation = request.presentation,
+    )
 }
 
 /** What the gate shows. */
@@ -157,6 +162,49 @@ internal class ConsentGateModel(private val scope: CoroutineScope) {
     private var checkJob: Job? = null
     private var submitJob: Job? = null
 
+    // The idempotency key of a recording that failed without a refusal, and
+    // the request it was for. Continue sends the same request with the same
+    // key, so a save that reached the server is never recorded twice. A
+    // changed request takes a new key, as the server refuses one key with two
+    // bodies. When the failure left it unsure whether the save landed and
+    // only the presentation or metadata changed, Continue first checks the
+    // gate: if none of the asked versions is pending any more, that save was
+    // the recording. Changed decisions are a new choice and are always sent.
+    private var recordKey: RecordKey? = null
+
+    private class RecordKey(val request: RecordRequest, val key: String, var unsure: Boolean = false)
+
+    /**
+     * The gate's answer when the unsure save of the same decisions landed
+     * after all (none of its versions is pending any more); null when
+     * [request] must be recorded.
+     */
+    private suspend fun landedSave(api: GateApi, request: RecordRequest): GateResult? {
+        val last = recordKey ?: return null
+        if (!last.unsure || last.request == request || last.request.decisions != request.decisions) return null
+        val now = api.checkGate(request.gate, language)
+        val asked = request.decisions.map { it.versionId }.toSet()
+        return now.takeIf { (it.pending + it.optionalPending).none { d -> d.versionId in asked } }
+    }
+
+    private fun keyFor(request: RecordRequest): String {
+        val last = recordKey
+        if (last != null && last.request == request) return last.key
+        return RecordKey(request, UUID.randomUUID().toString()).also { recordKey = it }.key
+    }
+
+    /** Shows a gate answer: allowed, the form, or an error. */
+    private fun settle(res: GateResult) {
+        if (isAllowed(res) && !(offerOptional && res.optionalPending.isNotEmpty())) {
+            setState(GateState.Allowed, res.theme)
+            reportAllow(res, null)
+        } else if (res.decision == GateResult.ALLOW || res.decision == GateResult.CONSENT_REQUIRED) {
+            setState(GateState.Consent(res))
+        } else {
+            setState(GateState.Error)
+        }
+    }
+
     /**
      * Checks once per [key] (client, gate, language, offerOptional).
      * Recomposition and rotation do not check again; a new key cancels what is
@@ -166,8 +214,46 @@ internal class ConsentGateModel(private val scope: CoroutineScope) {
         if (key == startedFor) return
         startedFor = key
         generation++
+        recordKey = null
+        pendingAllow = null // an allow kept for the old key is not one for the new
         submitJob?.cancel()
         retry()
+    }
+
+    // Between a rotation's dispose and the new composition the callbacks are
+    // the old screen's, so they are dropped. An allow that comes in meanwhile
+    // is kept here and handed to the new screen's onAllow by [attach].
+    private var detached = false
+    private var pendingAllow: Pair<GateResult, Receipt?>? = null
+
+    /**
+     * The screen is recreated (a rotation): its callbacks are dropped, and
+     * what still runs goes on. An allow that comes before [attach] is kept
+     * for the new screen; the old onAllow is never called.
+     */
+    fun detach() {
+        detached = true
+        onAllow = null
+        onError = null
+    }
+
+    /**
+     * The composition hands its callbacks and [key] (see [start]). After a
+     * rotation, an allow that came in meanwhile for the same key is delivered
+     * to the new [onAllow], once.
+     */
+    fun attach(key: Any, onAllow: ((GateResult, Receipt?) -> Unit)?, onError: ((Throwable) -> Unit)?) {
+        this.onAllow = onAllow
+        this.onError = onError
+        detached = false
+        start(key)
+        val kept = pendingAllow ?: return
+        pendingAllow = null
+        onAllow?.invoke(kept.first, kept.second)
+    }
+
+    private fun reportAllow(res: GateResult, receipt: Receipt?) {
+        if (detached) pendingAllow = res to receipt else onAllow?.invoke(res, receipt)
     }
 
     /**
@@ -178,6 +264,8 @@ internal class ConsentGateModel(private val scope: CoroutineScope) {
         generation++
         onAllow = null
         onError = null
+        detached = false
+        pendingAllow = null
         checkJob?.cancel()
         submitJob?.cancel()
     }
@@ -196,21 +284,13 @@ internal class ConsentGateModel(private val scope: CoroutineScope) {
     /** Asks the server and moves to allowed, consent or error. A newer check drops the answer of an older one. */
     suspend fun check() {
         val mine = ++generation
+        recordKey = null // a new gate check drops the key: what it shows is a new request
         setState(GateState.Loading)
         val api = api ?: return
         try {
             val res = api.checkGate(gate, language)
             if (mine != generation) return
-            if (isAllowed(res) && offerOptional && res.optionalPending.isNotEmpty()) {
-                setState(GateState.Consent(res))
-            } else if (isAllowed(res)) {
-                setState(GateState.Allowed, res.theme)
-                onAllow?.invoke(res, null)
-            } else if (res.decision == GateResult.CONSENT_REQUIRED) {
-                setState(GateState.Consent(res))
-            } else {
-                setState(GateState.Error)
-            }
+            settle(res)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
@@ -276,29 +356,41 @@ internal class ConsentGateModel(private val scope: CoroutineScope) {
                     action = if (it.versionId in now.agreed) DecisionInput.ACCEPT else DecisionInput.DECLINE,
                 )
             }
+            val request = RecordRequest(decisions, asked, res.language, metadata, now.presentation())
             val receipt = try {
-                api.record(decisions, asked, res.language, metadata, now.presentation())
+                val landed = landedSave(api, request)
+                if (mine != generation) return
+                if (landed != null) {
+                    // It landed: that save is the recording. Show what the gate asks for now.
+                    recordKey = null
+                    settle(landed)
+                    return
+                }
+                api.record(request, keyFor(request))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
                 if (mine != generation) return
+                recordKey?.takeIf { it.request == request && unsure(e) }?.unsure = true
                 onError?.invoke(e)
                 if (retryable(e)) {
                     // The form stays as it was, with a banner; Continue tries again.
                     ui.update { it.copy(saveError = true) }
                 } else {
                     // The server refused (for example a newer version): show what is in effect now.
+                    recordKey = null
                     check()
                 }
                 return
             }
             if (mine != generation) return // the key changed meanwhile: a newer check owns the state
+            recordKey = null // recorded: a later form is a new request
             // Use the gate's answer only when it is for the gate and customer
             // this form was shown for; otherwise ask again.
             val g = receipt.gate?.takeIf { it.gate == asked && it.customer == res.customer }
             if (g != null && isAllowed(g)) {
                 setState(GateState.Allowed)
-                onAllow?.invoke(g, receipt)
+                reportAllow(g, receipt)
             } else if (g != null && g.decision == GateResult.CONSENT_REQUIRED) {
                 setState(GateState.Consent(g)) // a newer version appeared meanwhile
             } else {
@@ -331,10 +423,29 @@ internal class ConsentGateModel(private val scope: CoroutineScope) {
     }
 }
 
+/** Status-0 failures where the request may have reached the server: no usable answer came back. */
+private val NO_ANSWER = setOf(ConsentException.NETWORK, ConsentException.TIMEOUT, ConsentException.BAD_RESPONSE)
+
 /**
- * Whether a failed recording may succeed when tried again as it is: a network
- * failure, a timeout, a rate limit or a server error. A refusal (for example
- * 409 version_mismatch) is not; the gate then checks again.
+ * Whether a failed recording may succeed when tried again as it is: no usable
+ * answer (a network failure, a timeout, a bad answer), a rate limit or a
+ * server error. A refusal (for example 409 version_mismatch) is not; the gate
+ * then checks again. Of the failures where nothing was sent, a token that is
+ * not a client token (INVALID_TOKEN) is not retryable, as it fails the same
+ * way every time; a failed token function (TOKEN_PROVIDER) is, as a retry may
+ * get past a glitch in the app's backend.
  */
-internal fun retryable(e: Throwable): Boolean =
-    if (e is OpenConsentryException) e.status == 0 || e.status == 408 || e.status == 429 || e.status >= 500 else true
+internal fun retryable(e: Throwable): Boolean = e is ConsentException && when (e.status) {
+    0 -> e.code in NO_ANSWER || e.code == ConsentException.TOKEN_PROVIDER
+    else -> e.status == 408 || e.status == 429 || e.status >= 500
+}
+
+/**
+ * Whether the server may have stored a recording that failed this way: no
+ * answer came, or a server error. Not when nothing was sent (INVALID_TOKEN,
+ * TOKEN_PROVIDER).
+ */
+internal fun unsure(e: Throwable): Boolean = e is ConsentException && when (e.status) {
+    0 -> e.code in NO_ANSWER
+    else -> e.status == 408 || e.status >= 500
+}

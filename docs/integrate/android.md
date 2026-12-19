@@ -11,7 +11,7 @@ dependencies {
 }
 ```
 
-Android 7.0 (API 24) or newer, Jetpack Compose. It brings the [Kotlin client](../sdk/kotlin) (`com.kodbrew:openconsentry`) and the `INTERNET` permission with it.
+Android 7.0 (API 24) or newer, Jetpack Compose, Kotlin 2.1 or newer. It brings the [Kotlin client](../sdk/kotlin) (`com.kodbrew:openconsentry`) and the `INTERNET` permission with it.
 
 ## 1. Get a token from your backend
 
@@ -107,7 +107,7 @@ OpenConsentryTheme(brand) {
 - Set only `accent` and the text on it is picked for you: white or Night (`#0E1222`), whichever contrasts more, even when the panel sets a foreground. A bright accent keeps its fill; links and the focus ring turn into a darker shade of it.
 - `fontFamily = FontFamily(Font(R.font.inter))` uses a font of your app. When it is set, it wins over `fontFamilyName` and the panel's font name, which are then ignored; the reader's page, a web view, cannot use a `FontFamily` and shows the system font. Without it, `fontFamilyName = "Inter"` (or the panel's font name) is looked up as a font resource (`R.font.inter`; `"IBM Plex Sans"` finds `R.font.ibm_plex_sans`) or a system font. The SDK never downloads fonts: a name it cannot find falls back to the system font.
 - Your colours are never changed. In a debuggable build, each failed contrast check logs one warning with the tag `OpenConsentry`, for example `[OpenConsentry] theme: accent_foreground on accent is 2.15:1, needs 4.5:1`, and so does a font it cannot find. Release builds stay silent. `brand.validate()` returns the failed checks, for an assertion in your tests.
-- The earlier `accentColor` parameter still works, as a deprecated alias of `accent` in both modes.
+- The old `accentColor` parameter is removed from `ConsentGate` and `DocumentReaderSheet`. Set `accent` in `theme` instead, for example `OpenConsentryTheme(light = OpenConsentryColors(accent = c), dark = OpenConsentryColors(accent = c))`.
 
 ## Scrolling to the end
 
@@ -130,7 +130,6 @@ The gate records what happened with the decisions: `presentation` with `method` 
 | `labels` | `ConsentLabels.En` (default), `ConsentLabels.Tr`, or your own, for example `ConsentLabels.En.copy(submit = "Next")` |
 | `theme` | Colours, corner radius and font, see [Theming](#theming). Default: `LocalOpenConsentryTheme.current` |
 | `requireScrollToEnd` | `true` or `false` overrides the gate's scroll setting for this screen; `null` (default) follows it |
-| `accentColor` | Deprecated: the accent in both modes; use `theme` |
 | `offerOptional` | Also offer optional documents when the gate already allows |
 | `metadata` | A `JsonObject` stored with the decisions, for example `buildJsonObject { put("screen", "signup") }` |
 | `onAllow(res, receipt)` | Called once the gate allows; `receipt` is set when decisions were just recorded |
@@ -227,7 +226,7 @@ and reference it with `android:networkSecurityConfig="@xml/network_security_conf
 - Each request times out after 5 seconds (`timeoutMillis` on `ConsentClient`). A dropped connection, a timeout or a 502/503/504 is retried once with the same idempotency key; a 4xx never is.
 - When the check fails, the gate shows an error with **Try again** and calls `onError`. The content stays hidden.
 - When saving fails for a network or server error (a timeout, 429 or 5xx), the gate calls `onError` and keeps the form as it was, with the banner "Your answers were not saved. Try again." above **Continue**, which tries again. When the server refuses the decisions (for example `version_mismatch`), it calls `onError` and checks again, so it shows the documents now in effect.
-- `onError` gets an `OpenConsentryException` (with `status` and `code`, for example `version_mismatch`) for an error answer, or an `IOException` for a network failure or timeout. An exception thrown by your token function is passed on too.
+- `onError` always gets a `ConsentException`, with `status`, `code`, `message` and `details`. An error answer has the server's code, for example `version_mismatch`. A failure with no answer has status 0 and the code `network`, `timeout` or `bad_response` (an answer that cannot be read, or larger than 16 MiB); a network failure or timeout keeps the original as `cause`. A 3xx answer is `redirect`: redirects are never followed. A token that does not start with `oc_ct_` is `invalid_token` and is never sent: only client tokens are accepted. An exception thrown by your token function is `token_provider`, with the original as `cause`.
 
 ## Check on the server too
 

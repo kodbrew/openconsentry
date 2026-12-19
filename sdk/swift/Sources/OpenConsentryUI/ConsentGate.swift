@@ -18,9 +18,9 @@ public struct ConsentGate<Content: View, Loading: View>: View {
     private let offerOptional: Bool
     private let requireScrollToEnd: Bool?
     private let metadata: [String: JSONValue]?
-    private let accentColor: Color?
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.openConsentryTheme) private var codeTheme
+    @State private var themeCache = ThemeCache()
     private let onAllow: ((GateResult, Receipt?) -> Void)?
     private let onError: ((Error) -> Void)?
     private let loading: Loading
@@ -40,7 +40,8 @@ public struct ConsentGate<Content: View, Loading: View>: View {
     ///   - onAllow: Called once the gate allows, with the receipt when decisions were just recorded.
     ///   - onError: Called when the check or the recording fails. The gate stays closed.
     ///   - loading: Shown while checking.
-    ///   - content: Shown only after the server answers allow.
+    ///   - content: Shown only after the server answers allow. Pass one root view (a `VStack`, a
+    ///     `NavigationStack`); several sibling views are stacked on top of each other.
     public init(
         client: ConsentClient,
         gate: String,
@@ -55,33 +56,12 @@ public struct ConsentGate<Content: View, Loading: View>: View {
         @ViewBuilder content: () -> Content
     ) {
         self.init(client: client, gate: gate, language: language, labels: labels, offerOptional: offerOptional,
-                  requireScrollToEnd: requireScrollToEnd, metadata: metadata, accent: nil, onAllow: onAllow,
-                  onError: onError, loading: loading(), content: content())
-    }
-
-    /// The same, with `accentColor`: use ``SwiftUI/View/openConsentryTheme(_:)`` instead.
-    @available(*, deprecated, message: "Use .openConsentryTheme(OpenConsentryTheme(accent:)) instead.")
-    public init(
-        client: ConsentClient,
-        gate: String,
-        language: String? = nil,
-        labels: ConsentLabels = .en,
-        offerOptional: Bool = false,
-        requireScrollToEnd: Bool? = nil,
-        metadata: [String: JSONValue]? = nil,
-        accentColor: Color?,
-        onAllow: ((GateResult, Receipt?) -> Void)? = nil,
-        onError: ((Error) -> Void)? = nil,
-        @ViewBuilder loading: () -> Loading,
-        @ViewBuilder content: () -> Content
-    ) {
-        self.init(client: client, gate: gate, language: language, labels: labels, offerOptional: offerOptional,
-                  requireScrollToEnd: requireScrollToEnd, metadata: metadata, accent: accentColor, onAllow: onAllow,
+                  requireScrollToEnd: requireScrollToEnd, metadata: metadata, onAllow: onAllow,
                   onError: onError, loading: loading(), content: content())
     }
 
     init(client: ConsentClient, gate: String, language: String?, labels: ConsentLabels, offerOptional: Bool,
-         requireScrollToEnd: Bool?, metadata: [String: JSONValue]?, accent: Color?,
+         requireScrollToEnd: Bool?, metadata: [String: JSONValue]?,
          onAllow: ((GateResult, Receipt?) -> Void)?, onError: ((Error) -> Void)?, loading: Loading, content: Content) {
         self.client = client
         self.gate = gate
@@ -90,7 +70,6 @@ public struct ConsentGate<Content: View, Loading: View>: View {
         self.offerOptional = offerOptional
         self.requireScrollToEnd = requireScrollToEnd
         self.metadata = metadata
-        self.accentColor = accent
         self.onAllow = onAllow
         self.onError = onError
         self.loading = loading
@@ -99,7 +78,11 @@ public struct ConsentGate<Content: View, Loading: View>: View {
     }
 
     public var body: some View {
-        Group {
+        // A ZStack, not a Group: a Group hands its modifiers to each child, so a
+        // branch change (Try again: error to loading) would fire onDisappear,
+        // cancel the new check, and start the task again. The ZStack stays one
+        // view while the branch inside it changes.
+        ZStack {
             switch model.displayState(for: key) {
             case .allowed:
                 content
@@ -110,7 +93,7 @@ public struct ConsentGate<Content: View, Loading: View>: View {
                     StateView(kind: .error, title: labels.errorTitle, message: labels.errorMessage,
                               actionLabel: labels.retry, actionIcon: "arrow.clockwise") {
                         configure()
-                        Task { await model.check() }
+                        model.perform { await model.check() }
                     }
                 }
             case .consent:
@@ -122,17 +105,13 @@ public struct ConsentGate<Content: View, Loading: View>: View {
             configure()
             await model.check()
         }
+        .onDisappear { model.stopWork() }
         .onChange(of: requireScrollToEnd) { model.requireScrollToEnd = $0 }
     }
 
-    /// Code (with the deprecated accentColor on top) > the workspace's appearance > the defaults.
+    /// Code > the workspace's appearance > the defaults.
     private var theme: ResolvedTheme {
-        var code = codeTheme
-        if let accentColor {
-            code.light.accent = accentColor
-            code.dark.accent = accentColor
-        }
-        return ResolvedTheme.resolve(code: code, server: model.serverTheme, dark: colorScheme == .dark)
+        themeCache.resolve(code: codeTheme, server: model.serverTheme, colorScheme: colorScheme)
     }
 
     /// Hands the latest parameters to the model before it acts.
@@ -167,51 +146,18 @@ extension ConsentGate where Loading == ConsentGateDefaults.LoadingView {
         @ViewBuilder content: () -> Content
     ) {
         self.init(client: client, gate: gate, language: language, labels: labels, offerOptional: offerOptional,
-                  requireScrollToEnd: requireScrollToEnd, metadata: metadata, accent: nil, onAllow: onAllow,
-                  onError: onError, loading: ConsentGateDefaults.LoadingView(labels: labels), content: content())
-    }
-
-    /// The same, with `accentColor`: use ``SwiftUI/View/openConsentryTheme(_:)`` instead.
-    @available(*, deprecated, message: "Use .openConsentryTheme(OpenConsentryTheme(accent:)) instead.")
-    public init(
-        client: ConsentClient,
-        gate: String,
-        language: String? = nil,
-        labels: ConsentLabels = .en,
-        offerOptional: Bool = false,
-        requireScrollToEnd: Bool? = nil,
-        metadata: [String: JSONValue]? = nil,
-        accentColor: Color?,
-        onAllow: ((GateResult, Receipt?) -> Void)? = nil,
-        onError: ((Error) -> Void)? = nil,
-        @ViewBuilder content: () -> Content
-    ) {
-        self.init(client: client, gate: gate, language: language, labels: labels, offerOptional: offerOptional,
-                  requireScrollToEnd: requireScrollToEnd, metadata: metadata, accent: accentColor, onAllow: onAllow,
+                  requireScrollToEnd: requireScrollToEnd, metadata: metadata, onAllow: onAllow,
                   onError: onError, loading: ConsentGateDefaults.LoadingView(labels: labels), content: content())
     }
 }
 
 /// Defaults of ``ConsentGate``.
 public enum ConsentGateDefaults {
-    /// #0E7A6D (Seal), the default accent in light mode.
-    @available(*, deprecated, message: "The accent is part of OpenConsentryTheme now.")
-    public static let accentColor = Color(.sRGB, red: 0x0E / 255, green: 0x7A / 255, blue: 0x6D / 255, opacity: 1)
-
-    /// #3FB9A7 (Seal Light), the default accent in dark mode.
-    @available(*, deprecated, message: "The accent is part of OpenConsentryTheme now.")
-    public static let accentColorDark = Color(.sRGB, red: 0x3F / 255, green: 0xB9 / 255, blue: 0xA7 / 255, opacity: 1)
-
     /// The default loading view: the gate's title and intro, two skeleton cards (after 150 ms) and a
     /// spinner with "Loading documents…".
     public struct LoadingView: View {
         let labels: ConsentLabels
-        @State private var showSkeleton: Bool
-
-        init(labels: ConsentLabels, skeletonAtOnce: Bool = false) {
-            self.labels = labels
-            _showSkeleton = State(initialValue: skeletonAtOnce)
-        }
+        @State private var showSkeleton = false
 
         @Environment(\.ocResolved) private var theme
 
@@ -269,7 +215,6 @@ struct GatePage<Main: View, Footer: View>: View {
     let footer: ((Bool) -> Footer)?
     let main: Main
     @Environment(\.ocResolved) private var theme
-    @Environment(\.ocStaticLayout) private var staticLayout
 
     init(labels: ConsentLabels, header: Bool, footer: ((Bool) -> Footer)?, @ViewBuilder main: () -> Main) {
         self.labels = labels
@@ -286,15 +231,7 @@ struct GatePage<Main: View, Footer: View>: View {
                     theme.scrim.color.opacity(theme.scrimAlpha).ignoresSafeArea()
                     panel(wide: true)
                         .frame(width: min(560, g.size.width - 48))
-                        .background(theme.background)
-                        .clipShape(RoundedRectangle(cornerRadius: theme.modalRadius))
-                        .overlay(RoundedRectangle(cornerRadius: theme.modalRadius).strokeBorder(theme.divider.color, lineWidth: 1))
-                        .background(
-                            RoundedRectangle(cornerRadius: theme.modalRadius)
-                                .fill(theme.background)
-                                .shadow(color: Color(red: 14 / 255, green: 18 / 255, blue: 34 / 255).opacity(0.45), radius: 30, y: 24)
-                        )
-                        .accessibilityAddTraits(.isModal)
+                        .ocModalPanel(theme, fill: theme.background)
                         // The modal hugs its content and stops at 90 % of the height.
                         .frame(maxHeight: max(320, g.size.height * 0.9))
                 }
@@ -311,7 +248,7 @@ struct GatePage<Main: View, Footer: View>: View {
             if wide {
                 modal
             } else {
-                Scroller(isStatic: staticLayout) { content(wide: false) }
+                ScrollView { content(wide: false) }
                     .safeAreaInset(edge: .bottom, spacing: 0) { footerBar(wide: false) }
             }
         } else if wide {
@@ -342,7 +279,7 @@ struct GatePage<Main: View, Footer: View>: View {
 
     private var scrolling: some View {
         VStack(spacing: 0) {
-            Scroller(isStatic: staticLayout) { content(wide: true) }
+            ScrollView { content(wide: true) }
             footerBar(wide: true)
         }
     }
@@ -376,32 +313,6 @@ struct GatePage<Main: View, Footer: View>: View {
 extension GatePage where Footer == EmptyView {
     init(labels: ConsentLabels, header: Bool, @ViewBuilder main: () -> Main) {
         self.init(labels: labels, header: header, footer: nil, main: main)
-    }
-}
-
-/// A vertical ScrollView, or (for snapshot tests, where ImageRenderer draws no scroll view) a clipped stack.
-struct Scroller<C: View>: View {
-    let isStatic: Bool
-    @ViewBuilder let content: C
-
-    var body: some View {
-        if isStatic {
-            GeometryReader { _ in content }.clipped()
-        } else {
-            ScrollView { content }
-        }
-    }
-}
-
-private struct StaticLayoutKey: EnvironmentKey {
-    static let defaultValue = false
-}
-
-extension EnvironmentValues {
-    /// Snapshot tests lay pages out without scroll views.
-    var ocStaticLayout: Bool {
-        get { self[StaticLayoutKey.self] }
-        set { self[StaticLayoutKey.self] = newValue }
     }
 }
 
@@ -466,7 +377,7 @@ struct ConsentForm: View {
                     StateView(kind: .done, title: labels.emptyTitle, message: labels.emptyMessage,
                               actionLabel: labels.submit) {
                         configure()
-                        Task { await model.finishEmpty() }
+                        model.perform { await model.finishEmpty() }
                     }
                 }
             } else {
@@ -519,7 +430,7 @@ struct ConsentForm: View {
                 PrimaryButton(label: model.busy ? labels.submitting : labels.submit, disabled: !model.ready,
                               busy: model.busy, fullWidth: !wide, minWidth: wide ? 180 : 0) {
                     configure()
-                    Task { await model.submit() }
+                    model.perform { await model.submit() }
                 }
             }
         }

@@ -82,7 +82,7 @@ class E2eTest {
         val bad = OpenConsentry(url!!, "oc_test_wrong")
         val res = try {
             bad.checkGate(gate, "x")
-        } catch (e: OpenConsentryException) {
+        } catch (e: ConsentException) {
             assertEquals(401, e.status)
             null
         }

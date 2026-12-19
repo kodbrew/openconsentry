@@ -96,4 +96,17 @@ class ReaderPageTest {
         assertTrue(readerPage(doc, style(screenReader = true)).contains("if(true&&'IntersectionObserver' in window)"))
         assertTrue(readerPage(doc, style(screenReader = false)).contains("if(false&&'IntersectionObserver' in window)"))
     }
+
+    @Test
+    fun aContentSecurityPolicyAllowsOnlyTheReadersOwnScript() {
+        val html = readerPage(doc, style(), nonce = "n0nce")
+        assertTrue(
+            html.contains(
+                "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; " +
+                    "font-src data:; img-src data:; script-src 'nonce-n0nce'; form-action 'none'; base-uri 'none'\">",
+            ),
+        )
+        assertTrue(html.contains("<script nonce=\"n0nce\">"))
+        assertFalse("each page has its own nonce", readerPage(doc, style()).contains("n0nce"))
+    }
 }

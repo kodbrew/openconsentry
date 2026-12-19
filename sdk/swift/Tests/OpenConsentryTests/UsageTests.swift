@@ -61,7 +61,7 @@ private struct Paywall: View {
                     .environment(\.openURL, OpenURLAction { url in
                         guard let i = Int(url.absoluteString.dropFirst(4)), docs.indices.contains(i) else { return .systemAction }
                         let doc = docs[i]
-                        Task { try? await reader.openDocument(doc.document, version: doc.version, language: doc.language) }
+                        reader.openDocument(doc.document, version: doc.version, language: doc.language)
                         return .handled
                     })
             }
@@ -85,7 +85,7 @@ private struct Paywall: View {
         do {
             _ = try await client.recordClickwrap(gate: gate, actionLabel: "Subscribe", surface: "paywall")
             // Now start the purchase.
-        } catch let e as ConsentRequiresExplicitError {
+        } catch let e as ConsentError where e.requiresExplicitConsent {
             // e.documents need explicit consent: show them with ConsentGate first, then check the gate again.
             _ = e.documents
         } catch {
@@ -107,7 +107,7 @@ private struct TermsLink: View {
     var body: some View {
         VStack {
             Button("Terms of use") {
-                Task { try? await reader.openDocument("terms") }
+                reader.openDocument("terms")
             }
             Button("Open in the browser") {
                 Task { if let url = try? await client.documentUrl("terms") { _ = url } }

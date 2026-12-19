@@ -93,4 +93,22 @@ class DocumentReaderTest {
         advanceUntilIdle()
         assertEquals("fast", reader.document!!.document)
     }
+
+    @Test
+    fun anotherDocumentShowsLoadingNotThePreviousOne() = runTest {
+        val next = CompletableDeferred<Unit>()
+        val reader = DocumentReader(this, { key, _, _ ->
+            if (key == "privacy") next.await()
+            doc(key)
+        }, {})
+        reader.openDocument("terms")
+        advanceUntilIdle()
+        assertEquals("terms", reader.document!!.document)
+        reader.openDocument("privacy")
+        assertNull("terms is no longer on screen", reader.document)
+        assertTrue(reader.isLoading)
+        next.complete(Unit)
+        advanceUntilIdle()
+        assertEquals("privacy", reader.document!!.document)
+    }
 }

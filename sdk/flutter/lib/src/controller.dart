@@ -65,9 +65,17 @@ class ConsentGateController extends ChangeNotifier {
   int _generation = 0;
   bool _disposed = false;
 
-  /// The idempotency key of a recording that failed, reused while the
-  /// decisions stay the same.
-  ({String decisions, String key})? _retryKey;
+  /// The idempotency key of a recording that failed without a refusal, with
+  /// the request it was sent with. Continue sends the same key while the
+  /// whole request (decisions, presentation, metadata, language and gate)
+  /// stays the same, so a recording the server did make is not made twice.
+  /// A changed request takes a new key, as the server refuses one key with
+  /// two bodies. When the failure left it unsure whether the save landed
+  /// ([unsure]) and only the presentation or metadata changed, Continue first
+  /// checks the gate: if none of the asked versions is pending any more, that
+  /// save was the recording. Changed decisions are a new choice and are
+  /// always sent. A new check starts with a new key.
+  ({String body, String decisions, String key, bool unsure})? _retryKey;
 
   GateState get state => _state;
 
@@ -112,21 +120,12 @@ class ConsentGateController extends ChangeNotifier {
   /// drops the answer of an older one.
   Future<void> check() async {
     final mine = ++_generation;
+    _retryKey = null;
     _setState(const GateLoading());
     try {
       final res = await client.checkGate(gate, language: language);
       if (mine != _generation || _disposed) return;
-      _serverTheme = res.theme;
-      if (isAllowed(res) && offerOptional && res.optionalPending.isNotEmpty) {
-        _setState(GateConsent(res));
-      } else if (isAllowed(res)) {
-        _setState(const GateAllowed());
-        onAllow?.call(res, null);
-      } else if (res.decision == Decision.consentRequired) {
-        _setState(GateConsent(res));
-      } else {
-        _setState(const GateFailed());
-      }
+      _settle(res);
     } catch (e) {
       if (mine != _generation || _disposed) return;
       _setState(const GateFailed());
@@ -263,9 +262,6 @@ class ConsentGateController extends ChangeNotifier {
   Future<void> submit() async {
     final state = _state;
     if (!ready || _busy || state is! GateConsent) return;
-    _busy = true;
-    _saveError = false;
-    _notify();
     final decisions = [
       for (final d in documents)
         DecisionInput(
@@ -277,26 +273,66 @@ class ConsentGateController extends ChangeNotifier {
               : DecisionAction.decline,
         ),
     ];
-    final signature = jsonEncode([for (final d in decisions) d.toJson()]);
-    final retry = _retryKey;
-    final idempotencyKey = retry != null && retry.decisions == signature
-        ? retry.key
-        : newIdempotencyKey();
-    _retryKey = (decisions: signature, key: idempotencyKey);
+    final gate = this.gate;
+    final language = state.result.language;
+    final metadata = this.metadata;
+    final presentation = this.presentation;
+    final chosen = jsonEncode([for (final d in decisions) d.toJson()]);
     // The gate or client may change while the answer is on its way; an
     // answer for the old one must not open the new one.
     final mine = _generation;
     final client = this.client;
-    final gate = this.gate;
     bool stale() =>
         _disposed ||
         mine != _generation ||
         !identical(client, this.client) ||
         gate != this.gate;
+    _busy = true;
+    _saveError = false;
+    _notify();
+    String? body;
     try {
+      // Inside the try: metadata JSON cannot hold (a DateTime, say) fails
+      // here, and the form must still leave busy and report it.
+      body = encodeBody({
+        'gate': gate,
+        'language': language,
+        'decisions': chosen,
+        'metadata': metadata,
+        'presentation': presentation.toJson(),
+      });
+      final retry = _retryKey;
+      if (retry == null || retry.body != body) {
+        if (retry != null && retry.unsure && retry.decisions == chosen) {
+          // The last save may have landed and the decisions are the same (only
+          // the presentation or metadata changed): a new key would record them
+          // again, so ask first.
+          final now = await client.checkGate(gate, language: this.language);
+          if (stale()) return;
+          final asked = {for (final d in decisions) d.versionId};
+          final open = [
+            ...now.pending,
+            ...now.optionalPending,
+          ].any((d) => asked.contains(d.versionId));
+          if (!open) {
+            // It landed: that save is the recording. Show what the gate asks
+            // for now.
+            _retryKey = null;
+            _settle(now);
+            return;
+          }
+        }
+        _retryKey = (
+          body: body,
+          decisions: chosen,
+          key: newIdempotencyKey(),
+          unsure: false,
+        );
+      }
+      final idempotencyKey = _retryKey!.key;
       final receipt = await client.record(
         gate: gate,
-        language: state.result.language,
+        language: language,
         decisions: decisions,
         idempotencyKey: idempotencyKey,
         metadata: metadata,
@@ -318,6 +354,15 @@ class ConsentGateController extends ChangeNotifier {
       }
     } catch (e) {
       if (stale()) return;
+      final retry = _retryKey;
+      if (retry != null && retry.body == body && _unsure(e)) {
+        _retryKey = (
+          body: retry.body,
+          decisions: retry.decisions,
+          key: retry.key,
+          unsure: true,
+        );
+      }
       onError?.call(e);
       // The server refused these decisions (a version changed, say): show the
       // gate as it is now.
@@ -333,6 +378,20 @@ class ConsentGateController extends ChangeNotifier {
     } finally {
       _busy = false;
       _notify();
+    }
+  }
+
+  /// Shows a gate answer: allowed, the form, or an error.
+  void _settle(GateResult res) {
+    _serverTheme = res.theme;
+    if (isAllowed(res) && !(offerOptional && res.optionalPending.isNotEmpty)) {
+      _setState(const GateAllowed());
+      onAllow?.call(res, null);
+    } else if (res.decision == Decision.allow ||
+        res.decision == Decision.consentRequired) {
+      _setState(GateConsent(res));
+    } else {
+      _setState(const GateFailed());
     }
   }
 
@@ -374,3 +433,13 @@ class ConsentGateController extends ChangeNotifier {
     super.dispose();
   }
 }
+
+/// Whether the server may have stored a recording that failed this way: the
+/// request went out and no clear answer came (no answer, a timeout, a broken
+/// body), or a server error. A client-side failure (a token, a body that could
+/// not be encoded) sent nothing.
+bool _unsure(Object e) =>
+    e is ConsentError &&
+    (e.status == 0
+        ? const {'network', 'timeout', 'bad_response'}.contains(e.code)
+        : e.status == 408 || e.status >= 500);

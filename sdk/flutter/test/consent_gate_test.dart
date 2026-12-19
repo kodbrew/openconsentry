@@ -20,7 +20,7 @@ class Server {
 
   ConsentClient client() => ConsentClient(
     baseUrl: 'https://consent.example.com',
-    token: 't',
+    token: 'oc_ct_test',
     httpClient: MockClient((req) async {
       final Object next;
       if (req.url.path.endsWith('/check')) {
@@ -38,6 +38,7 @@ class Server {
 
 void main() {
   late Server server;
+  tearDown(() => readerViewBuilder = webReaderView);
   setUp(() {
     server = Server();
     // A web view needs a device; this stand-in reaches the end on a tap.
@@ -147,6 +148,60 @@ void main() {
       },
     ]);
     expect(receipts.single, isNotNull);
+  });
+
+  testWidgets('a required document without text can be accepted', (
+    tester,
+  ) async {
+    server.checks.add(
+      gate(
+        'consent_required',
+        pending: [
+          {...doc('terms'), 'body_html': ' '},
+        ],
+        extra: {'require_scroll_to_end': true},
+      ),
+    );
+    server.records.add(receipt(gate: gate('allow')));
+    await pumpGate(tester);
+    await settle(tester);
+    await tester.tap(find.text('Read'));
+    await settle(tester);
+    expect(find.text('This document has no text yet.'), findsOneWidget);
+    await tester.tap(find.text('Accept'));
+    await settle(tester);
+    await tester.tap(find.text('Continue'));
+    await settle(tester);
+    expect(find.text('protected'), findsOneWidget);
+  });
+
+  testWidgets('the reader closes with the gate', (tester) async {
+    final show = ValueNotifier(true);
+    server.checks.add(gate('consent_required', pending: [doc('terms')]));
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ValueListenableBuilder(
+            valueListenable: show,
+            builder: (context, on, _) => on
+                ? ConsentGate(
+                    client: server.client(),
+                    gate: 'signup',
+                    child: const Text('protected'),
+                  )
+                : const Text('gone'),
+          ),
+        ),
+      ),
+    );
+    await settle(tester);
+    await tester.tap(find.text('Read'));
+    await settle(tester);
+    expect(find.text('reach end'), findsOneWidget);
+    show.value = false;
+    await settle(tester);
+    expect(find.text('reach end'), findsNothing);
+    expect(find.text('gone'), findsOneWidget);
   });
 
   testWidgets('an unticked optional document is declined', (tester) async {
@@ -319,6 +374,23 @@ void main() {
     expect(readerNavigation('file:///etc/passwd'), ReaderNavigation.block);
     expect(readerNavigation('intent://x'), ReaderNavigation.block);
     expect(readerNavigation('about:srcdoc'), ReaderNavigation.block);
+  });
+
+  test('reader page allows only its own script', () {
+    final html = readerPage(
+      ConsentDocument.fromJson(doc('terms')),
+      nonce: 'n0nce',
+    );
+    expect(
+      html,
+      contains(
+        "content=\"default-src 'none'; style-src 'unsafe-inline'; "
+        "img-src https: data:; script-src 'nonce-n0nce'\"",
+      ),
+    );
+    expect(html, contains('<script nonce="n0nce">'));
+    final d = ConsentDocument.fromJson(doc('terms'));
+    expect(readerPage(d), readerPage(d), reason: 'a rebuild keeps the page');
   });
 
   test('reader page escapes the title and keeps the body', () {
@@ -821,7 +893,7 @@ void main() {
       List<String> asked,
     ) => ConsentClient(
       baseUrl: 'https://consent.example.com',
-      token: 't',
+      token: 'oc_ct_test',
       httpClient: MockClient((req) {
         final gate = req.url.pathSegments[req.url.pathSegments.length - 2];
         asked.add(gate);
@@ -901,7 +973,7 @@ void main() {
     });
   });
 
-  group('review fixes', () {
+  group('layout and wording', () {
     Rect rectOf(WidgetTester tester, Finder f) => tester.getRect(f);
 
     Future<void> readFirst(WidgetTester tester) async {
@@ -1024,36 +1096,6 @@ void main() {
       ]) {
         expect(s.toLowerCase(), isNot(contains('onay')));
       }
-    });
-
-    test('the system font gets its tracking on Apple platforms only', () {
-      expect(systemTracking(16, platform: TargetPlatform.iOS), -0.31);
-      expect(systemTracking(17, platform: TargetPlatform.macOS), -0.43);
-      expect(
-        systemTracking(24, platform: TargetPlatform.iOS),
-        closeTo(0.28, 1e-9),
-      );
-      expect(systemTracking(16, platform: TargetPlatform.android), 0);
-      expect(
-        systemTracking(16, platform: TargetPlatform.iOS, fontFamily: 'Plex'),
-        0,
-      );
-    });
-
-    test('the large title uses SF Pro Display on Apple platforms', () {
-      const d = 'CupertinoSystemDisplay';
-      expect(systemDisplayFamily(24, platform: TargetPlatform.iOS), d);
-      expect(systemDisplayFamily(20, platform: TargetPlatform.macOS), d);
-      expect(systemDisplayFamily(19, platform: TargetPlatform.iOS), isNull);
-      expect(systemDisplayFamily(24, platform: TargetPlatform.android), isNull);
-      expect(
-        systemDisplayFamily(
-          24,
-          platform: TargetPlatform.iOS,
-          fontFamily: 'Plex',
-        ),
-        isNull,
-      );
     });
   });
 }

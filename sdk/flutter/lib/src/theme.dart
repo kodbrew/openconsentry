@@ -560,6 +560,14 @@ Map<String, Rgb8?> mergeLevels(
       (code['accent'] == null ? server['accent_foreground'] : null),
 };
 
+/// The defaults in light mode, for a page drawn outside a gate or reader.
+final defaultResolvedTheme = resolveTheme(
+  null,
+  null,
+  Brightness.light,
+  warn: false,
+);
+
 ResolvedTheme resolveTheme(
   OpenConsentryTheme? code,
   WorkspaceTheme? server,
