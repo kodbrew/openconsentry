@@ -920,6 +920,54 @@ class ConsentGateModelTest {
     }
 
     @Test
+    fun aLateAllowDuringARotationGoesToTheNewScreenOnly() = runTest(UnconfinedTestDispatcher()) {
+        val answer = CompletableDeferred<GateResult>()
+        val oldScreen = mutableListOf<GateResult>()
+        val newScreen = mutableListOf<GateResult>()
+        val models = ConsentGateModels(this)
+        val m = models.get("a").also { it.api = FakeApi(check = { answer.await() }) }
+        m.attach("signup", { res, _ -> oldScreen += res }, null)
+        models.detach("a") // the activity is recreated
+        answer.complete(allow)
+        assertTrue("the old screen's onAllow is never called", oldScreen.isEmpty())
+        assertEquals(GateState.Allowed, m.ui.state)
+
+        val again = models.get("a")
+        assertTrue("the new screen finds the same model", again === m)
+        again.attach("signup", { res, _ -> newScreen += res }, null)
+        again.attach("signup", { res, _ -> newScreen += res }, null) // a recomposition
+        assertEquals(listOf(allow), newScreen)
+        assertTrue(oldScreen.isEmpty())
+        models.releaseDetached()
+        assertTrue("a model that was taken back stays", models.get("a") === m)
+    }
+
+    @Test
+    fun aModelNoScreenTookBackAfterARotationIsReleased() = runTest(UnconfinedTestDispatcher()) {
+        val answer = CompletableDeferred<GateResult>()
+        val oldScreen = mutableListOf<GateResult>()
+        val models = ConsentGateModels(this)
+        val m = models.get("a").also { it.api = FakeApi(check = { answer.await() }) }
+        m.attach("signup", { res, _ -> oldScreen += res }, null)
+        models.detach("a") // the activity is recreated, and the new one no longer shows the gate
+        models.releaseDetached()
+        answer.complete(allow)
+        assertTrue(oldScreen.isEmpty())
+        assertFalse("shown again: a new model", models.get("a") === m)
+    }
+
+    @Test
+    fun anAllowKeptDuringARotationIsDroppedForANewKey() = runTest(UnconfinedTestDispatcher()) {
+        val newScreen = mutableListOf<GateResult>()
+        val models = ConsentGateModels(this)
+        val m = models.get("a").also { it.api = FakeApi() }
+        models.detach("a")
+        m.start("signup") // answers allow while detached
+        m.attach("other-client", { res, _ -> newScreen += res }, null)
+        assertEquals("only the new key's own check", listOf(allow), newScreen)
+    }
+
+    @Test
     fun anAllowForTheOldUserIsNotShownForTheNewOne() = runTest(UnconfinedTestDispatcher()) {
         val answer = CompletableDeferred<GateResult>()
         val api = FakeApi(check = { n -> if (n == 1) allow else answer.await() })

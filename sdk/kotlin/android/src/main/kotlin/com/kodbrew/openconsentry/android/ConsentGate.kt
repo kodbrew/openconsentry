@@ -1,8 +1,11 @@
 package com.kodbrew.openconsentry.android
 
 import android.app.Activity
+import android.app.Application
 import android.content.Context
 import android.content.ContextWrapper
+import android.os.Bundle
+import android.view.ViewTreeObserver
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -127,10 +130,10 @@ public fun ConsentGate(
         model.language = language
         model.offerOptional = offerOptional
         model.metadata = metadata
-        model.onAllow = onAllow
-        model.onError = onError
         model.setScrollOverride(requireScrollToEnd)
-        model.start(key)
+        // The callbacks, then the check for this key; after a rotation, an
+        // allow that came in meanwhile goes to this onAllow.
+        model.attach(key, onAllow, onError)
     }
 
     val ui by model.state.collectAsState()
@@ -209,6 +212,21 @@ internal class ConsentGateModels(private val scope: CoroutineScope) {
         models.remove(callSite)?.dispose()
     }
 
+    /** The screen is recreated (a rotation): the model keeps running, without the old screen's callbacks. */
+    fun detach(callSite: String) {
+        models[callSite]?.detach()
+    }
+
+    /**
+     * The recreated screen has composed: a model that no call site took back
+     * (its gate is no longer shown, for example `if (show)` with a `show` that
+     * was not saved) is released.
+     */
+    fun releaseDetached() {
+        val gone = models.filterValues { it.isDetached }.keys
+        gone.forEach(::release)
+    }
+
     fun clear() {
         models.values.forEach { it.dispose() }
         models.clear()
@@ -218,9 +236,70 @@ internal class ConsentGateModels(private val scope: CoroutineScope) {
 /** Keeps the gate models in a ViewModel when there is an owner, so a rotation keeps the form. */
 internal class ConsentGateHolder : ViewModel() {
     val models = ConsentGateModels(viewModelScope)
+    private var cancelSweep: (() -> Unit)? = null
+
+    /**
+     * [callSite] left with [activity], which is being recreated: its model
+     * is detached, and every model still detached once the new activity has
+     * composed is released.
+     */
+    fun detach(callSite: String, activity: Activity) {
+        models.detach(callSite)
+        if (cancelSweep == null) {
+            cancelSweep = afterRecreated(activity) {
+                cancelSweep = null
+                models.releaseDetached()
+            }
+        }
+    }
 
     override fun onCleared() {
+        cancelSweep?.invoke()
+        cancelSweep = null
         models.clear()
+    }
+}
+
+/**
+ * Runs [action] once the activity that replaces [old] (same class, same task)
+ * has drawn its first frame, so every call site it still shows has composed:
+ * resumed comes before the window shows the composition, and a call site in a
+ * lazy list or under BoxWithConstraints composes only in the first layout.
+ * Returns a function that cancels it.
+ */
+private fun afterRecreated(old: Activity, action: () -> Unit): () -> Unit {
+    val app = old.application
+    var cancelled = false
+    val callbacks = object : Application.ActivityLifecycleCallbacks {
+        override fun onActivityResumed(activity: Activity) {
+            if (activity === old || activity.javaClass != old.javaClass || activity.taskId != old.taskId) return
+            app.unregisterActivityLifecycleCallbacks(this)
+            val decor = activity.window.decorView
+            decor.viewTreeObserver.addOnPreDrawListener(object : ViewTreeObserver.OnPreDrawListener {
+                override fun onPreDraw(): Boolean {
+                    decor.viewTreeObserver.removeOnPreDrawListener(this)
+                    decor.post { if (!cancelled) action() }
+                    return true
+                }
+            })
+        }
+
+        override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
+
+        override fun onActivityStarted(activity: Activity) = Unit
+
+        override fun onActivityPaused(activity: Activity) = Unit
+
+        override fun onActivityStopped(activity: Activity) = Unit
+
+        override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
+
+        override fun onActivityDestroyed(activity: Activity) = Unit
+    }
+    app.registerActivityLifecycleCallbacks(callbacks)
+    return {
+        cancelled = true
+        app.unregisterActivityLifecycleCallbacks(callbacks)
     }
 }
 
@@ -230,7 +309,10 @@ internal class ConsentGateHolder : ViewModel() {
  * screen never share a model, and a rotation finds the same one. When the
  * call site leaves the composition for any other reason (`if (show)
  * ConsentGate(…)`, navigating away), the model is dropped with what it still
- * runs, so a late answer never calls onAllow. A change of client, gate,
+ * runs, so a late answer never calls onAllow. A rotation detaches the model
+ * from the old screen's callbacks; the new screen's composition takes it back
+ * (and gets an allow that came in meanwhile), and a model it does not take
+ * back is dropped once the new screen has drawn. A change of client, gate,
  * language or offerOptional goes through [ConsentGateModel.start], which drops
  * everything still running for the old one.
  */
@@ -240,12 +322,17 @@ private fun rememberModel(): ConsentGateModel {
     val owner = LocalViewModelStoreOwner.current
     return if (owner != null) {
         val context = LocalContext.current
-        val models = viewModel(viewModelStoreOwner = owner, key = "openconsentry.ConsentGate") { ConsentGateHolder() }.models
-        val model = remember(models, callSite) { models.get(callSite) }
-        DisposableEffect(models, callSite) {
+        val holder = viewModel(viewModelStoreOwner = owner, key = "openconsentry.ConsentGate") { ConsentGateHolder() }
+        val model = remember(holder, callSite) { holder.models.get(callSite) }
+        DisposableEffect(holder, callSite) {
             onDispose {
-                // A rotation recreates the screen and keeps the form.
-                if (context.findActivity()?.isChangingConfigurations != true) models.release(callSite)
+                val activity = context.findActivity()
+                // A rotation recreates the screen and keeps the form, without the old screen's callbacks.
+                if (activity?.isChangingConfigurations == true) {
+                    holder.detach(callSite, activity)
+                } else {
+                    holder.models.release(callSite)
+                }
             }
         }
         model

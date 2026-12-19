@@ -197,7 +197,7 @@ internal class ConsentGateModel(private val scope: CoroutineScope) {
     private fun settle(res: GateResult) {
         if (isAllowed(res) && !(offerOptional && res.optionalPending.isNotEmpty())) {
             setState(GateState.Allowed, res.theme)
-            onAllow?.invoke(res, null)
+            reportAllow(res, null)
         } else if (res.decision == GateResult.ALLOW || res.decision == GateResult.CONSENT_REQUIRED) {
             setState(GateState.Consent(res))
         } else {
@@ -215,8 +215,48 @@ internal class ConsentGateModel(private val scope: CoroutineScope) {
         startedFor = key
         generation++
         recordKey = null
+        pendingAllow = null // an allow kept for the old key is not one for the new
         submitJob?.cancel()
         retry()
+    }
+
+    // Between a rotation's dispose and the new composition the callbacks are
+    // the old screen's, so they are dropped. An allow that comes in meanwhile
+    // is kept here and handed to the new screen's onAllow by [attach].
+    private var detached = false
+    private var pendingAllow: Pair<GateResult, Receipt?>? = null
+
+    /** Whether the call site left with a rotation and has not come back yet. */
+    val isDetached: Boolean get() = detached
+
+    /**
+     * The screen is recreated (a rotation): its callbacks are dropped, and
+     * what still runs goes on. An allow that comes before [attach] is kept
+     * for the new screen; the old onAllow is never called.
+     */
+    fun detach() {
+        detached = true
+        onAllow = null
+        onError = null
+    }
+
+    /**
+     * The composition hands its callbacks and [key] (see [start]). After a
+     * rotation, an allow that came in meanwhile for the same key is delivered
+     * to the new [onAllow], once.
+     */
+    fun attach(key: Any, onAllow: ((GateResult, Receipt?) -> Unit)?, onError: ((Throwable) -> Unit)?) {
+        this.onAllow = onAllow
+        this.onError = onError
+        detached = false
+        start(key)
+        val kept = pendingAllow ?: return
+        pendingAllow = null
+        onAllow?.invoke(kept.first, kept.second)
+    }
+
+    private fun reportAllow(res: GateResult, receipt: Receipt?) {
+        if (detached) pendingAllow = res to receipt else onAllow?.invoke(res, receipt)
     }
 
     /**
@@ -227,6 +267,8 @@ internal class ConsentGateModel(private val scope: CoroutineScope) {
         generation++
         onAllow = null
         onError = null
+        detached = false
+        pendingAllow = null
         checkJob?.cancel()
         submitJob?.cancel()
     }
@@ -351,7 +393,7 @@ internal class ConsentGateModel(private val scope: CoroutineScope) {
             val g = receipt.gate?.takeIf { it.gate == asked && it.customer == res.customer }
             if (g != null && isAllowed(g)) {
                 setState(GateState.Allowed)
-                onAllow?.invoke(g, receipt)
+                reportAllow(g, receipt)
             } else if (g != null && g.decision == GateResult.CONSENT_REQUIRED) {
                 setState(GateState.Consent(g)) // a newer version appeared meanwhile
             } else {
