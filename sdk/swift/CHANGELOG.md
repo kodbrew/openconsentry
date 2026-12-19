@@ -18,7 +18,7 @@ Breaking:
 Added:
 - Public initializers for `GateResult`, `ConsentDocument` and `Receipt.Event`, with defaults, for SwiftUI previews and your own tests.
 - Calls that need a token at the same time share one call of the token provider, which has its own timeout (`tokenTimeout:`, default 5 s) instead of using up the request's.
-- `JSONValue` accessors: `stringValue`, `numberValue`, `boolValue`, `arrayValue` and `objectValue`.
+- `JSONValue` accessors `stringValue` and `arrayValue`.
 - Requests send `User-Agent: openconsentry-swift/<version>`.
 
 Removed:

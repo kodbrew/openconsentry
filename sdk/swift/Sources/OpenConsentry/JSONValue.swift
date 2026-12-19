@@ -51,13 +51,13 @@ public enum JSONValue: Codable, Hashable, Sendable {
     }
 
     /// The number, when this is one.
-    public var numberValue: Double? {
+    var numberValue: Double? {
         if case .number(let n) = self { return n }
         return nil
     }
 
     /// The boolean, when this is one.
-    public var boolValue: Bool? {
+    var boolValue: Bool? {
         if case .bool(let b) = self { return b }
         return nil
     }
@@ -69,7 +69,7 @@ public enum JSONValue: Codable, Hashable, Sendable {
     }
 
     /// The members, when this is an object.
-    public var objectValue: [String: JSONValue]? {
+    var objectValue: [String: JSONValue]? {
         if case .object(let o) = self { return o }
         return nil
     }
