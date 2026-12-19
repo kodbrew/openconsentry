@@ -938,22 +938,27 @@ class ConsentGateModelTest {
         again.attach("signup", { res, _ -> newScreen += res }, null) // a recomposition
         assertEquals(listOf(allow), newScreen)
         assertTrue(oldScreen.isEmpty())
-        models.releaseDetached()
-        assertTrue("a model that was taken back stays", models.get("a") === m)
     }
 
     @Test
-    fun aModelNoScreenTookBackAfterARotationIsReleased() = runTest(UnconfinedTestDispatcher()) {
+    fun aModelNoScreenTookBackAfterARotationIsDroppedWithTheScreen() = runTest(UnconfinedTestDispatcher()) {
         val answer = CompletableDeferred<GateResult>()
         val oldScreen = mutableListOf<GateResult>()
         val models = ConsentGateModels(this)
         val m = models.get("a").also { it.api = FakeApi(check = { answer.await() }) }
         m.attach("signup", { res, _ -> oldScreen += res }, null)
         models.detach("a") // the activity is recreated, and the new one no longer shows the gate
-        models.releaseDetached()
+        models.clear() // the screen's ViewModel is cleared
         answer.complete(allow)
         assertTrue(oldScreen.isEmpty())
+        assertTrue("a disposed model reports nothing, not even to a later attach", newCallsAfterAttach(m).isEmpty())
         assertFalse("shown again: a new model", models.get("a") === m)
+    }
+
+    private fun newCallsAfterAttach(m: ConsentGateModel): List<GateResult> {
+        val got = mutableListOf<GateResult>()
+        m.attach("signup", { res, _ -> got += res }, null)
+        return got
     }
 
     @Test

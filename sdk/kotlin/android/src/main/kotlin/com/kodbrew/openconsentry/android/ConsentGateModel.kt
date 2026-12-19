@@ -226,9 +226,6 @@ internal class ConsentGateModel(private val scope: CoroutineScope) {
     private var detached = false
     private var pendingAllow: Pair<GateResult, Receipt?>? = null
 
-    /** Whether the call site left with a rotation and has not come back yet. */
-    val isDetached: Boolean get() = detached
-
     /**
      * The screen is recreated (a rotation): its callbacks are dropped, and
      * what still runs goes on. An allow that comes before [attach] is kept

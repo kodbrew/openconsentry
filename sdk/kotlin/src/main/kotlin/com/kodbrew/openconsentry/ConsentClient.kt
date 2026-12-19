@@ -95,7 +95,9 @@ public class ConsentClient private constructor(
      * The cached token, unless a 401 just [rejected] it; else one shared call
      * of the token function. The wait is bounded even when the function
      * ignores cancellation: a caller that gives up cancels the shared call and
-     * stops sharing it, so the next call asks the function again.
+     * stops sharing it, so the next call asks the function again. Every other
+     * caller waiting on that call then fails with `timeout` too, so one that
+     * joined later can get `timeout` before its own timeout has run out.
      */
     private suspend fun token(rejected: String?): String {
         val fetch = synchronized(lock) {
