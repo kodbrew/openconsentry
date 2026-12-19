@@ -7,9 +7,11 @@ import com.kodbrew.openconsentry.DecisionInput
 import com.kodbrew.openconsentry.GateResult
 import com.kodbrew.openconsentry.Presentation
 import com.kodbrew.openconsentry.Receipt
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
@@ -438,6 +440,24 @@ class ConsentGateModelTest {
         assertFalse(retryable(ConsentException(409, "version_mismatch", "x")))
         assertFalse(retryable(ConsentException(400, "invalid", "x")))
         assertFalse(retryable(IllegalStateException("a bug")))
+        assertTrue(retryable(ConsentException(0, ConsentException.BAD_RESPONSE, "x")))
+        assertTrue(retryable(ConsentException(408, "timeout", "x")))
+        assertFalse("the same token fails the same way", retryable(ConsentException(0, ConsentException.INVALID_TOKEN, "x")))
+        assertTrue("a glitch in the app's backend may pass", retryable(ConsentException(0, ConsentException.TOKEN_PROVIDER, "x")))
+    }
+
+    @Test
+    fun unsureOnlyWhenTheRequestMayHaveReachedTheServer() {
+        assertTrue(unsure(offline()))
+        assertTrue(unsure(ConsentException(0, ConsentException.TIMEOUT, "x")))
+        assertTrue(unsure(ConsentException(0, ConsentException.BAD_RESPONSE, "x")))
+        assertTrue(unsure(ConsentException(408, "timeout", "x")))
+        assertTrue(unsure(ConsentException(502, "bad_gateway", "x")))
+        assertFalse("nothing was sent", unsure(ConsentException(0, ConsentException.INVALID_TOKEN, "x")))
+        assertFalse("nothing was sent", unsure(ConsentException(0, ConsentException.TOKEN_PROVIDER, "x")))
+        assertFalse(unsure(ConsentException(429, "rate_limited", "x")))
+        assertFalse(unsure(ConsentException(409, "version_mismatch", "x")))
+        assertFalse(unsure(IllegalStateException("a bug")))
     }
 
     @Test
@@ -840,6 +860,39 @@ class ConsentGateModelTest {
         m.check() // retry, or a new client, gate or language
         assertTrue(m.ui.scrolled.isEmpty())
         assertFalse(m.ui.unlocked(m.ui.documents[0]))
+    }
+
+    @Test
+    fun aNewCheckDropsTheIdempotencyKey() = runTest {
+        val api = FakeApi(
+            check = { gate(GateResult.CONSENT_REQUIRED, listOf(terms)) },
+            record = { throw offline() },
+        )
+        val m = model(api)
+        m.check()
+        m.acceptInReader(terms)
+        m.submit()
+        m.check() // retry, or a new client, gate or language
+        m.acceptInReader(terms)
+        m.submit()
+        assertEquals(api.recorded[0], api.recorded[1])
+        assertNotEquals("the form of a new check is a new request", api.keys[0], api.keys[1])
+    }
+
+    @Test
+    fun aTokenFunctionThatThrowsCancellationShowsTheErrorState() = runBlocking {
+        for (provider in listOf<suspend () -> String>({ throw CancellationException("the app's scope") }, { TODO() })) {
+            val m = ConsentGateModel(this).also {
+                it.api = ClientApi(ConsentClient("https://consent.example.com", tokenProvider = provider))
+                it.gate = "signup"
+                it.onAllow = { res, receipt -> allowed += res to receipt }
+                it.onError = { e -> errors += e }
+            }
+            m.check()
+            assertEquals(GateState.Error, m.state.value.state)
+        }
+        assertEquals(listOf(ConsentException.TOKEN_PROVIDER, ConsentException.TOKEN_PROVIDER), errors.map { (it as ConsentException).code })
+        assertTrue(allowed.isEmpty())
     }
 
     @Test

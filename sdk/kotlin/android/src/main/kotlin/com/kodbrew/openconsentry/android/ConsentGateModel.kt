@@ -245,6 +245,7 @@ internal class ConsentGateModel(private val scope: CoroutineScope) {
     /** Asks the server and moves to allowed, consent or error. A newer check drops the answer of an older one. */
     suspend fun check() {
         val mine = ++generation
+        recordKey = null // a new gate check drops the key: what it shows is a new request
         setState(GateState.Loading)
         val api = api ?: return
         try {
@@ -383,15 +384,29 @@ internal class ConsentGateModel(private val scope: CoroutineScope) {
     }
 }
 
+/** Status-0 failures where the request may have reached the server: no usable answer came back. */
+private val NO_ANSWER = setOf(ConsentException.NETWORK, ConsentException.TIMEOUT, ConsentException.BAD_RESPONSE)
+
 /**
  * Whether a failed recording may succeed when tried again as it is: no usable
- * answer (status 0: a network failure, a timeout, a bad answer), a rate limit
- * or a server error. A refusal (for example 409 version_mismatch) is not; the
- * gate then checks again.
+ * answer (a network failure, a timeout, a bad answer), a rate limit or a
+ * server error. A refusal (for example 409 version_mismatch) is not; the gate
+ * then checks again. Of the failures where nothing was sent, a token that is
+ * not a client token (INVALID_TOKEN) is not retryable, as it fails the same
+ * way every time; a failed token function (TOKEN_PROVIDER) is, as a retry may
+ * get past a glitch in the app's backend.
  */
-internal fun retryable(e: Throwable): Boolean =
-    e is ConsentException && (e.status == 0 || e.status == 408 || e.status == 429 || e.status >= 500)
+internal fun retryable(e: Throwable): Boolean = e is ConsentException && when (e.status) {
+    0 -> e.code in NO_ANSWER || e.code == ConsentException.TOKEN_PROVIDER
+    else -> e.status == 408 || e.status == 429 || e.status >= 500
+}
 
-/** Whether the server may have stored a recording that failed this way: no answer came, or a server error. */
-private fun unsure(e: Throwable): Boolean =
-    e is ConsentException && (e.status == 0 || e.status == 408 || e.status >= 500)
+/**
+ * Whether the server may have stored a recording that failed this way: no
+ * answer came, or a server error. Not when nothing was sent (INVALID_TOKEN,
+ * TOKEN_PROVIDER).
+ */
+internal fun unsure(e: Throwable): Boolean = e is ConsentException && when (e.status) {
+    0 -> e.code in NO_ANSWER
+    else -> e.status == 408 || e.status >= 500
+}
