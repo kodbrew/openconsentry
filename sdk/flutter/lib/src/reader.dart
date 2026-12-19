@@ -194,6 +194,14 @@ class _ReaderWebViewState extends State<ReaderWebView> {
       case ReaderNavigation.allow:
         return NavigationDecision.navigate;
       case ReaderNavigation.openExternally:
+        // Every http(s), mailto and tel navigation opens outside the app,
+        // not only a tap: webview_flutter's NavigationRequest does not say
+        // whether a link was tapped (Swift checks .linkActivated instead).
+        // That is safe only because nothing on the page navigates by itself:
+        // the server's HTML sanitizer (internal/htmlsafe) keeps only text
+        // elements and links, so no <meta> refresh, <form> or <iframe>, and
+        // the page's Content-Security-Policy runs no script but the reader's
+        // own. Loosen either and a document could open URLs unasked.
         final uri = Uri.tryParse(url);
         if (uri != null) {
           launchUrl(
