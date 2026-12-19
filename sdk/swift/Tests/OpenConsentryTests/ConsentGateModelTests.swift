@@ -385,6 +385,26 @@ final class ConsentGateModelTests: XCTestCase {
         XCTAssertEqual(m.state, .allowed)
     }
 
+    /// Try again runs the check through `perform`, as the error view's button does. Only the view's
+    /// onDisappear calls stopWork; a state change alone never cancels the retry.
+    func testTryAgainThroughPerformReachesAFinalState() async throws {
+        var checks = 0
+        serve(check: {
+            checks += 1
+            return checks == 1 ? .respond(403, "") : .delayed(0.05, 200, Fixtures.allow)
+        })
+        let m = model()
+        await m.check()
+        XCTAssertEqual(m.state, .error)
+        m.perform { await m.check() }
+        XCTAssertEqual(m.state, .error, "the retry starts on the next turn")
+        for _ in 0..<100 where m.state != .allowed {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertEqual(m.state, .allowed)
+        XCTAssertEqual(allowed.count, 1)
+    }
+
     func testNetworkFailureFailsClosed() async {
         serve(check: { .fail(URLError(.notConnectedToInternet)) })
         let m = model()

@@ -77,7 +77,11 @@ public struct ConsentGate<Content: View, Loading: View>: View {
     }
 
     public var body: some View {
-        Group {
+        // A ZStack, not a Group: a Group hands its modifiers to each child, so a
+        // branch change (Try again: error to loading) would fire onDisappear,
+        // cancel the new check, and start the task again. The ZStack stays one
+        // view while the branch inside it changes.
+        ZStack {
             switch model.displayState(for: key) {
             case .allowed:
                 content
