@@ -175,6 +175,35 @@ void main() {
     expect(find.text('protected'), findsOneWidget);
   });
 
+  testWidgets('the reader closes with the gate', (tester) async {
+    final show = ValueNotifier(true);
+    server.checks.add(gate('consent_required', pending: [doc('terms')]));
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ValueListenableBuilder(
+            valueListenable: show,
+            builder: (context, on, _) => on
+                ? ConsentGate(
+                    client: server.client(),
+                    gate: 'signup',
+                    child: const Text('protected'),
+                  )
+                : const Text('gone'),
+          ),
+        ),
+      ),
+    );
+    await settle(tester);
+    await tester.tap(find.text('Read'));
+    await settle(tester);
+    expect(find.text('reach end'), findsOneWidget);
+    show.value = false;
+    await settle(tester);
+    expect(find.text('reach end'), findsNothing);
+    expect(find.text('gone'), findsOneWidget);
+  });
+
   testWidgets('an unticked optional document is declined', (tester) async {
     server.checks.add(
       gate(

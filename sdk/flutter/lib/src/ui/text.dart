@@ -8,15 +8,9 @@ class OcScope extends InheritedWidget {
 
   final ResolvedTheme theme;
 
-  static final _fallback = resolveTheme(
-    null,
-    null,
-    Brightness.light,
-    warn: false,
-  );
-
   static ResolvedTheme of(BuildContext context) =>
-      context.dependOnInheritedWidgetOfExactType<OcScope>()?.theme ?? _fallback;
+      context.dependOnInheritedWidgetOfExactType<OcScope>()?.theme ??
+      defaultResolvedTheme;
 
   @override
   bool updateShouldNotify(OcScope old) => old.theme != theme;

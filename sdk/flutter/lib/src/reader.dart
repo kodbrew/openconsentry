@@ -69,7 +69,7 @@ String readerPage(
   String? nonce,
 }) {
   final n = nonce ?? _nonce;
-  final t = theme ?? _defaultTheme;
+  final t = theme ?? defaultResolvedTheme;
   final family = _cssFamily(t.fontFamily) ?? '';
   final scale = textScale.clamp(0.5, 4).toStringAsFixed(3);
   return '''<!doctype html><html lang="${_esc(d.language)}"><head><meta charset="utf-8">
@@ -99,8 +99,6 @@ if('IntersectionObserver' in window){new IntersectionObserver(function(x){if(x.s
 .observe(document.getElementById('oc-end'));}})();</script>
 </body></html>''';
 }
-
-final _defaultTheme = resolveTheme(null, null, Brightness.light, warn: false);
 
 /// Builds the view that shows [html], calls [onEnd] once the text was
 /// scrolled to the end and [onProgress] with the reading progress (0 to 1).

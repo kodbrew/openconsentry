@@ -133,7 +133,34 @@ class _ConsentGateState extends State<ConsentGate> {
     _controller
       ..removeListener(_syncReader)
       ..dispose();
+    // The reader belongs to this gate and goes with it; the navigator may
+    // not change while the tree is being torn down, so after this frame.
+    final reader = _reader;
+    _reader = null;
+    if (reader != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (reader.isActive) reader.navigator?.removeRoute(reader);
+      });
+    }
     super.dispose();
+  }
+
+  (OpenConsentryTheme?, WorkspaceTheme?, Brightness)? _themeFor;
+  ResolvedTheme? _theme;
+
+  /// The resolved theme, again only when its inputs change: an unchanged
+  /// theme keeps OcScope from rebuilding its dependents, and debug builds
+  /// warn once per theme rather than on every build.
+  ResolvedTheme _resolve(
+    OpenConsentryTheme? code,
+    WorkspaceTheme? server,
+    Brightness brightness,
+  ) {
+    final inputs = (code, server, brightness);
+    final cached = _theme;
+    if (cached != null && inputs == _themeFor) return cached;
+    _themeFor = inputs;
+    return _theme = resolveTheme(code, server, brightness);
   }
 
   /// Opens the reader route for the open document, and closes it when the
@@ -204,7 +231,7 @@ class _ConsentGateState extends State<ConsentGate> {
         final custom = widget.loading;
         if (state is GateLoading && custom != null) return custom;
         return OcScope(
-          theme: resolveTheme(code, _controller.serverTheme, brightness),
+          theme: _resolve(code, _controller.serverTheme, brightness),
           child: switch (state) {
             GateFailed() => GatePage(
               labels: labels,
