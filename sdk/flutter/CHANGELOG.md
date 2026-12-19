@@ -6,12 +6,31 @@
 - One error type: every `ConsentClient` call throws a `ConsentError`. Network errors are `ConsentError(0, 'network')` instead of `http.ClientException`, timeouts `ConsentError(0, 'timeout')` instead of `TimeoutException`, and an answer that does not decode, is empty or is larger than 16 MiB `ConsentError(0, 'bad_response')` instead of a `FormatException`, `TypeError` or `ClientException`. A 3xx answer has `code` `redirect`.
 - `ConsentRequiresExplicitException` is now `ConsentRequiresExplicitError`, a `ConsentError` (422 `consent_requires_explicit`). The server's 422 with that code throws it too, so one `on ConsentRequiresExplicitError` catches the client-side check and a stale gate result.
 - `status()` returns `Map<String, dynamic>` instead of `Object?`.
+- The client accepts only client tokens: a fixed token or a provider's token that does not start with `oc_ct_` fails as `ConsentError(0, 'invalid_token')` and is never sent.
+- Every fixed API value is an extension type over its string, so they share one pattern: `Decision`, `DocumentCategory`, `DecisionAction` and `PresentationMethod` (before: a class, string constants and two enums), and the new `DocumentStatus` (`ConsentDocument.status`), `GateMode` (`GateResult.mode`) and `EventAction` (`ReceiptEvent.action`), which were `String`. Compare with the constants (`DocumentStatus.accepted`) or read `.value`; `DecisionAction.accept.name` is now `.value`. An unknown server value still decodes.
+- `openDocument`'s future completes when the reader closes and never fails: the reader shows a failed fetch with Try again. It used to fail with the first fetch's error, an unhandled async error for every caller without `catchError`.
+- Requires Flutter 3.32 and Dart 3.8 (was Flutter 3.47 and Dart 3.13). `platforms:` lists Android and iOS.
 
 ### Added
 
 - `ConsentClient.close()` closes the HTTP client the client made.
 - Native builds send `User-Agent: openconsentry-flutter/<version>`; web builds send none, as the server's CORS rules do not allow it.
 - A timed-out request is aborted rather than left running.
+- The token provider: calls that need a token at the same time share one call of it, and it has its own timeout (`tokenTimeout`, 10 s), apart from the request's.
+- The reader's page has a Content-Security-Policy: only its own styles, https or data images and its own script.
+
+### Fixed
+
+- After a failed save, Continue sends the same idempotency key only while the whole request (decisions, presentation, metadata, language and gate) stays the same; any change takes a new key. Opening a document in between used to send the old key with a new presentation, which the server refuses (409 `idempotency_mismatch`). After a save that got no answer (a network error, a timeout or a server error), a request with the same decisions but another presentation or metadata first checks the gate: when none of the asked versions is pending any more, that save was the recording, and the gate shows its answer without recording again. Changed decisions are a new choice and are always recorded, with a new key. A new check starts with a new key.
+- A 401 is retried once with a new token, and that is the call's one retry.
+- A required document without text (or only whitespace) can be accepted: the reader counts it as read to the end and shows Accept.
+- A gate that leaves the screen closes its open reader, which used to stay without an owner.
+- The gate resolves its theme only when the theme, the workspace's appearance or the brightness changes.
+
+### Removed
+
+- The golden tests: CI never compared them (only on macOS, CI runs Linux). Tests are no longer in the published package (`.pubignore`).
+- The SF Pro tracking table, the `CupertinoSystemDisplay` font switch and the Apple line-height rules that tried to match SwiftUI's text metrics.
 
 ## 0.1.0
 
