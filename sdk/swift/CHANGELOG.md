@@ -8,7 +8,7 @@ Breaking:
 - Swift 5.10 or later (Xcode 15.3): the package said 5.9, but did not build with it.
 - The deprecated `accentColor:` parameters of `ConsentGate` and `documentReaderSheet`, and `ConsentGateDefaults.accentColor` and `accentColorDark`, are gone. Set the accent with `.openConsentryTheme(OpenConsentryTheme(accent:))`.
 
-- One error type: the client throws only `ConsentError` (an error your token provider throws is passed on as it is). `ConsentRequiresExplicitError` is gone: `recordClickwrap`'s check and the server's 422 are both `ConsentError` `consent_requires_explicit`; catch it with `catch let e as ConsentError where e.requiresExplicitConsent` and read `e.documents`. A network error, a timeout, a success that cannot be read (also one over 16 MiB) and a bad base URL used to be `URLError` or `DecodingError`; now they are a `ConsentError` with status 0 and `network`, `timeout`, `bad_response` or `invalid_base_url`. A redirect is `redirect` with its 3xx status.
+- One error type: the client throws only `ConsentError`, or `CancellationError` when your task is cancelled. An error your token provider throws is a `ConsentError` `token_provider` with the error as `cause` (a `URLError` is `network` or `timeout`, as before). `ConsentRequiresExplicitError` is gone: `recordClickwrap`'s check and the server's 422 are both `ConsentError` `consent_requires_explicit`; catch it with `catch let e as ConsentError where e.requiresExplicitConsent` and read `e.documents`. A network error, a timeout, a success that cannot be read (also one over 16 MiB) and a bad base URL used to be `URLError` or `DecodingError`; now they are a `ConsentError` with status 0 and `network`, `timeout`, `bad_response` or `invalid_base_url`. A redirect is `redirect` with its 3xx status.
 
 - The client accepts only client tokens: a fixed token or a provider's token that does not start with `oc_ct_` fails as `ConsentError` `invalid_token` and is never sent.
 - `ConsentDocumentReader.openDocument(_:version:language:)` no longer is `async throws`: call it straight from a button (`reader.openDocument("terms")`). It used to show the error in the reader and also throw it, which every example dropped with `try?`.
@@ -20,11 +20,13 @@ Added:
 - Calls that need a token at the same time share one call of the token provider, which has its own timeout (`tokenTimeout:`, default 5 s) instead of using up the request's.
 - `JSONValue` accessors `stringValue` and `arrayValue`.
 - Requests send `User-Agent: openconsentry-swift/<version>`.
+- `ConsentError.cause`: for `token_provider`, the error your token provider threw.
 
 Removed:
 - The snapshot tests and their 24 PNGs: CI never compared them (they matched only on the macOS version they were recorded on), and `swift build` warned about the unhandled files. The test-only hooks they needed are gone from the library.
 
 Fixed:
+- A call whose task is cancelled while it waits for the token provider stops waiting at once; it used to wait until the provider answered or timed out. The provider call goes on for the other calls that share it.
 - A required document without text (or only whitespace) can be accepted: the reader counts it as read to the end. Its Accept button used to show but do nothing, and the gate could not be completed.
 - Leaving the screen cancels the gate's check or save on its way, so `onAllow` is never called after the gate is gone.
 - A label with a placeholder other than `%d`, `%1$d` or `%2$d` no longer crashes the app; it is shown as written.

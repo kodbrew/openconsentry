@@ -1,8 +1,7 @@
 import Foundation
 
-/// Every error ``ConsentClient`` throws, except an error your token provider
-/// throws, which is passed on as it is. Treat every error as "not allowed"
-/// (fail closed).
+/// Every error ``ConsentClient`` throws, except `CancellationError` when your
+/// task is cancelled. Treat every error as "not allowed" (fail closed).
 ///
 /// - The server answered: ``status`` is the HTTP status and ``code`` the
 ///   server's code, for example 409 `version_mismatch`, or `http_error` when
@@ -11,7 +10,8 @@ import Foundation
 /// - No usable answer: ``status`` is 0 and ``code`` is `network` (no or a
 ///   dropped connection), `timeout`, `bad_response` (a success whose body is
 ///   not the expected JSON, or is larger than 16 MiB), `invalid_token` (a token
-///   that is not a client token `oc_ct_…`) or `invalid_base_url`.
+///   that is not a client token `oc_ct_…`), `invalid_base_url` or
+///   `token_provider` (your token provider threw; see ``cause``).
 /// - `consent_requires_explicit` (``requiresExplicitConsent``, with the keys in
 ///   ``documents``): the gate has pending documents that need explicit
 ///   consent, so a purchase button cannot accept them. ``ConsentClient/recordClickwrap(gate:actionLabel:surface:language:idempotencyKey:metadata:)``
@@ -23,12 +23,21 @@ public struct ConsentError: Error, Sendable, Equatable, LocalizedError, CustomSt
     public let code: String
     public let message: String
     public let details: [String: JSONValue]?
+    /// The error behind this one: for `token_provider`, what your token provider threw.
+    public let cause: (any Error)?
 
-    public init(status: Int, code: String, message: String, details: [String: JSONValue]? = nil) {
+    public init(status: Int, code: String, message: String, details: [String: JSONValue]? = nil,
+                cause: (any Error)? = nil) {
         self.status = status
         self.code = code
         self.message = message
         self.details = details
+        self.cause = cause
+    }
+
+    /// Equal when status, code, message and details are; ``cause`` is not compared.
+    public static func == (a: ConsentError, b: ConsentError) -> Bool {
+        a.status == b.status && a.code == b.code && a.message == b.message && a.details == b.details
     }
 
     /// True for `consent_requires_explicit`: show ``documents`` with a consent

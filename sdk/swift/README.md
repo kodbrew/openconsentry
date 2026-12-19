@@ -301,9 +301,9 @@ let gate = GateResult(decision: .consentRequired, gate: "checkout", pending: [te
 
 **Fail closed.** `isAllowed(res)` is true only for an explicit `allow`. Treat any thrown error, timeout or other answer as "not allowed".
 
-Errors: every error is a `ConsentError` with `status`, `code`, `message` and `details`, except an error your token provider throws, which is passed on as it is.
+Errors: every error is a `ConsentError` with `status`, `code`, `message` and `details`, except `CancellationError` when your task is cancelled.
 - The server answered: `status` is the HTTP status and `code` the server's code, for example 409 `version_mismatch`.
-- No usable answer: `status` is 0 and `code` is `network`, `timeout`, `bad_response` (a success that is not the expected JSON, or is larger than 16 MiB), `invalid_token` or `invalid_base_url`.
+- No usable answer: `status` is 0 and `code` is `network`, `timeout`, `bad_response` (a success that is not the expected JSON, or is larger than 16 MiB), `invalid_token`, `invalid_base_url` or `token_provider` (your token provider threw; its error is in `cause`).
 - A redirect is never followed: `status` is the 3xx and `code` is `redirect`.
 - `requiresExplicitConsent` is true for `consent_requires_explicit`, with the document keys in `documents`.
 
@@ -318,7 +318,7 @@ do {
 }
 ```
 
-Requests time out after 5 s and are retried once on network errors, timeouts and 502/503/504; with a token provider, a 401 is retried once with a new token. A call makes at most two requests. An error your token provider throws is retried once only when it is a `URLError` (a network error or a timeout, which becomes a `ConsentError`); any other error is passed on at once, as it is.
+Requests time out after 5 s and are retried once on network errors, timeouts and 502/503/504; with a token provider, a 401 is retried once with a new token. A call makes at most two requests. An error your token provider throws is retried once only when it is a `URLError` (a network error or a timeout, which becomes a `ConsentError` `network` or `timeout`); any other error fails at once as a `ConsentError` `token_provider`. A cancelled task stops waiting for a token at once, while the provider call goes on for other calls that share it.
 
 ## License
 

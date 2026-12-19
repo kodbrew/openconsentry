@@ -43,7 +43,9 @@ public final class ConsentClient: Sendable {
     ///   - tokenProvider: Fetches a fresh client token (`oc_ct_…`) from your server. The token is
     ///     kept until the server answers 401; then it is replaced once and the call retried. Calls
     ///     that need a token at the same time share one provider call. A token that is not a client
-    ///     token fails as ``ConsentError`` `invalid_token`.
+    ///     token fails as ``ConsentError`` `invalid_token`. An error the provider throws fails as
+    ///     ``ConsentError`` `token_provider` with the error as its ``ConsentError/cause``, except a
+    ///     `URLError`, which is `network` or `timeout` and retried once like a request.
     ///   - timeout: Timeout per attempt in seconds (default 5). A failed attempt is retried once.
     ///   - tokenTimeout: Timeout of a provider call in seconds (default 5), apart from `timeout`. The
     ///     call is cancelled then and fails as ``ConsentError`` `timeout`.
@@ -371,30 +373,85 @@ private actor TokenSource {
 
     /// The token to send. With `refused`, a token the server refused, a new one is fetched, unless
     /// another call has replaced it already.
+    ///
+    /// The provider call is shared and runs in its own task, so a caller whose task is cancelled
+    /// stops waiting at once (`CancellationError`) while the call goes on for the others.
     func get(replacing refused: String?) async throws -> String {
         guard let provider else { return fixed ?? "" }
         if let current, current != refused { return current }
-        if let pending { return try await pending.value }
+        if let pending { return try await valueOrCancel(pending) }
         let timeout = self.timeout
-        let call = Task { try await fetchToken(provider, timeout: timeout) }
+        let call = Task {
+            defer { self.pending = nil }
+            let token = try await fetchToken(provider, timeout: timeout)
+            self.current = token
+            return token
+        }
         pending = call
-        defer { pending = nil }
-        let token = try await call.value
-        current = token
-        return token
+        return try await valueOrCancel(call)
     }
 }
 
-/// One provider call within `timeout`; a network error or timeout of its own is a ``ConsentError``.
+/// One provider call within `timeout`. Whatever it throws becomes a ``ConsentError``: a `URLError`
+/// is `network` or `timeout` (retried once), anything else `token_provider` with the error as cause.
 private func fetchToken(_ provider: @escaping @Sendable () async throws -> String, timeout: TimeInterval) async throws -> String {
     let token: String
     do {
         token = try await withTimeout(timeout, "the token provider") { try await provider() }
-    } catch let e as URLError {
+    } catch let e as ConsentError {
+        throw e
+    } catch let e as URLError where e.code != .cancelled {
         throw transportError(e)
+    } catch {
+        throw ConsentError(status: 0, code: "token_provider",
+                           message: "OpenConsentry: the token provider failed: \(error)", cause: error)
     }
     try checkToken(token)
     return token
+}
+
+/// The value of a shared `task`. When the calling task is cancelled it throws `CancellationError`
+/// at once, without cancelling `task`, which others may still wait for. (`task.value` alone would
+/// wait until `task` ends.)
+private func valueOrCancel<T: Sendable>(_ task: Task<T, Error>) async throws -> T {
+    let once = ResumeOnce<T>()
+    return try await withTaskCancellationHandler {
+        try await withCheckedThrowingContinuation { continuation in
+            once.set(continuation)
+            Task { once.resume(with: await task.result) }
+        }
+    } onCancel: {
+        once.resume(with: .failure(CancellationError()))
+    }
+}
+
+/// Resumes a continuation with the first result it gets, even one that comes before the
+/// continuation is set.
+private final class ResumeOnce<T: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<T, Error>?
+    private var result: Result<T, Error>?
+
+    func set(_ c: CheckedContinuation<T, Error>) {
+        lock.lock()
+        if let result {
+            lock.unlock()
+            c.resume(with: result)
+            return
+        }
+        continuation = c
+        lock.unlock()
+    }
+
+    func resume(with r: Result<T, Error>) {
+        lock.lock()
+        guard result == nil else { lock.unlock(); return }
+        result = r
+        let c = continuation
+        continuation = nil
+        lock.unlock()
+        c?.resume(with: r)
+    }
 }
 
 /// Runs `op`, cancelling it after `seconds`: then it fails as ``ConsentError`` `timeout`.

@@ -482,12 +482,71 @@ final class ClientTests: XCTestCase {
         do {
             _ = try await c.checkGate("signup")
             XCTFail("expected an error")
+        } catch let e as ConsentError {
+            XCTAssertEqual(e.status, 0)
+            XCTAssertEqual(e.code, "token_provider")
+            XCTAssertTrue(e.cause is ProviderFailure, "the provider's error is kept as the cause")
         } catch {
-            XCTAssertTrue(error is ProviderFailure, "\(error)")
+            XCTFail("one ConsentError catches it, got \(error)")
         }
         let n = await calls.value
         XCTAssertEqual(n, 1)
         XCTAssertTrue(StubProtocol.requests.isEmpty)
+    }
+
+    func testACancellationErrorTheProviderThrowsByItselfIsATokenProviderError() async {
+        let c = try! ConsentClient(baseURL: base, tokenProvider: { throw CancellationError() },
+                                   session: StubProtocol.session())
+        do {
+            _ = try await c.checkGate("signup")
+            XCTFail("expected an error")
+        } catch {
+            XCTAssertEqual((error as? ConsentError)?.code, "token_provider", "the caller was not cancelled")
+        }
+    }
+
+    func testACancelledCallerStopsWaitingForASharedTokenAtOnce() async throws {
+        let calls = Counter()
+        StubProtocol.set { _ in .respond(200, Fixtures.allow) }
+        let c = try ConsentClient(baseURL: base, tokenProvider: {
+            _ = await calls.next()
+            try await Task.sleep(nanoseconds: 500_000_000)
+            return "oc_ct_slow"
+        }, session: StubProtocol.session())
+        let first = Task { try await c.checkGate("signup") }
+        let second = Task { try await c.checkGate("signup") }
+        try await Task.sleep(nanoseconds: 100_000_000)
+        let started = Date()
+        second.cancel()
+        do {
+            _ = try await second.value
+            XCTFail("expected CancellationError")
+        } catch {
+            XCTAssertTrue(error is CancellationError, "not wrapped: \(error)")
+        }
+        XCTAssertLessThan(Date().timeIntervalSince(started), 0.3, "it does not wait for the provider")
+        let res = try await first.value
+        XCTAssertTrue(isAllowed(res), "the shared call goes on for the other caller")
+        let n = await calls.value
+        XCTAssertEqual(n, 1)
+    }
+
+    func testACancelledFirstCallerLeavesTheProviderCallToTheNextOne() async throws {
+        let calls = Counter()
+        StubProtocol.set { _ in .respond(200, Fixtures.allow) }
+        let c = try ConsentClient(baseURL: base, tokenProvider: {
+            _ = await calls.next()
+            try await Task.sleep(nanoseconds: 300_000_000)
+            return "oc_ct_slow"
+        }, session: StubProtocol.session())
+        let first = Task { try await c.checkGate("signup") }
+        try await Task.sleep(nanoseconds: 50_000_000)
+        first.cancel()
+        _ = try? await first.value
+        let res = try await c.checkGate("signup")
+        XCTAssertTrue(isAllowed(res))
+        let n = await calls.value
+        XCTAssertEqual(n, 1, "the second call joins the call the first one started")
     }
 
     func testTokenProviderTransportErrorIsRetriedOnce() async throws {
