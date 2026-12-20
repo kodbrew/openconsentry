@@ -86,12 +86,12 @@ func (s *shop) evidenceOf(key, query string) (int, evidenceList, map[string]any)
 func TestEvidenceRetentionSetting(t *testing.T) {
 	s := renderShop(t)
 	sales := s.docByKey("sales")
-	if sales.EvidenceRetention != (store.EvidenceRetention{Years: 10}) {
+	if sales.EvidenceRetention != (store.EvidenceRetention{Years: 10, Basis: store.DefaultEvidenceRetentionBasis}) {
 		t.Fatalf("default retention: %+v", sales.EvidenceRetention)
 	}
 	var raw map[string]any
 	s.admin.must("GET", "/api/v1/workspaces/shop/documents/"+sales.ID.String(), nil, &raw)
-	if got := raw["document"].(map[string]any)["evidence_retention"]; fmt.Sprint(got) != "map[basis: years:10]" {
+	if got := raw["document"].(map[string]any)["evidence_retention"]; fmt.Sprint(got) != "map[basis:Evidence of the decision years:10]" {
 		t.Fatalf("retention in JSON: %v", got)
 	}
 	path := "/api/v1/workspaces/shop/documents/" + sales.ID.String()
@@ -104,9 +104,18 @@ func TestEvidenceRetentionSetting(t *testing.T) {
 	if none["evidence_retention"] != "none" {
 		t.Fatalf("none: %v", none["evidence_retention"])
 	}
+	var storedBasis *string
+	if err := s.e.st.Pool.QueryRow(context.Background(), `SELECT evidence_retention_basis FROM documents WHERE key = 'sales'`).Scan(&storedBasis); err != nil ||
+		storedBasis != nil {
+		t.Fatalf("no retention stores no basis: %v %v", storedBasis, err)
+	}
+	if _, err := s.e.st.Pool.Exec(context.Background(), `UPDATE documents SET evidence_retention_years = 5 WHERE key = 'sales'`); err == nil {
+		t.Fatal("a retention without a basis was stored")
+	}
 	for _, bad := range []any{
 		map[string]any{"years": 0}, map[string]any{"years": 101}, map[string]any{"years": -1},
 		map[string]any{"basis": "x"}, map[string]any{"years": 2, "until": "x"}, "forever", 10,
+		map[string]any{"years": 2}, map[string]any{"years": 2, "basis": "  "},
 		map[string]any{"years": 2, "basis": strings.Repeat("a", 201)}, map[string]any{"years": 2, "basis": "a\nb"},
 	} {
 		if st, g := s.admin.do("PATCH", path, map[string]any{"name": "Sales contract", "evidence_retention": bad}, nil); st != 400 {
@@ -127,7 +136,7 @@ func TestEvidenceRetentionSetting(t *testing.T) {
 		t.Fatalf("publisher creates with a retention: %d %v", st, g)
 	}
 	if st, g := pub.do("POST", "/api/v1/workspaces/shop/documents", map[string]any{"key": "z", "name": "Z",
-		"evidence_retention": map[string]any{"years": 10}}, nil); st != 201 {
+		"evidence_retention": map[string]any{"years": 10, "basis": store.DefaultEvidenceRetentionBasis}}, nil); st != 201 {
 		t.Fatalf("publisher creates with the default: %d %v", st, g)
 	}
 	var created store.Document
@@ -267,38 +276,85 @@ func TestEvidenceHeldOnErasure(t *testing.T) {
 	if r := tcall(s.e, s.clientToken("c2"), "GET", "/v1/evidence?customer=c2", nil, nil); r.status != 401 {
 		t.Fatalf("client token: %s", r)
 	}
-	// The panel's export of the erased customer carries the kept evidence and its hold.
+	// The lookups that returned held evidence are audited (three above);
+	// the one before the erasure, the page without it and the empty ones
+	// are not.
+	var reads int
+	if err := s.e.st.Pool.QueryRow(ctx, `SELECT count(*) FROM audit_log WHERE action = 'evidence.read'
+		AND details->>'through' = 'lookup' AND details->'event_ids' ? $1`, salesID).Scan(&reads); err != nil || reads != 3 {
+		t.Fatalf("audited lookups: %d %v", reads, err)
+	}
+	// The panel's export of the erased customer: an admin sees the kept
+	// evidence and its hold, and the read is audited; a viewer gets it
+	// withheld.
 	var custID uuid.UUID
 	if err := s.e.st.Pool.QueryRow(ctx, `SELECT customer_id FROM consent_events WHERE id = $1`, salesID).Scan(&custID); err != nil {
 		t.Fatal(err)
 	}
-	var exp struct {
+	type exported struct {
 		Evidence []struct {
-			EventID          string     `json:"event_id"`
-			RenderedHTML     string     `json:"rendered_html"`
-			RetainUntil      *time.Time `json:"retain_until"`
-			CustomerErasedAt *time.Time `json:"customer_erased_at"`
+			EventID           string          `json:"event_id"`
+			RenderedHTML      string          `json:"rendered_html"`
+			PlaceholderValues json.RawMessage `json:"placeholder_values"`
+			RenderKey         string          `json:"render_key"`
+			RetainUntil       *time.Time      `json:"retain_until"`
+			CustomerErasedAt  *time.Time      `json:"customer_erased_at"`
+			Withheld          bool            `json:"withheld"`
 		} `json:"evidence"`
-		Versions []struct {
-			Placeholders *struct {
-				FormatVersion int `json:"format_version"`
-			} `json:"placeholders"`
-		} `json:"versions"`
-		Chain store.ChainReport `json:"chain"`
+		Versions []map[string]any  `json:"versions"`
+		Chain    store.ChainReport `json:"chain"`
 	}
-	s.admin.must("GET", "/api/v1/workspaces/shop/customers/"+custID.String()+"/export", nil, &exp)
+	path := "/api/v1/workspaces/shop/customers/" + custID.String() + "/export"
+	auditedReads := func() (n int) {
+		t.Helper()
+		if err := s.e.st.Pool.QueryRow(ctx, `SELECT count(*) FROM audit_log WHERE action = 'evidence.read' AND target = $1
+			AND details->>'through' = 'export'`, custID.String()).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	var exp exported
+	s.admin.must("GET", path, nil, &exp)
 	if !exp.Chain.OK || len(exp.Evidence) != 2 || len(exp.Versions) != 2 {
 		t.Fatalf("export: %+v", exp)
 	}
 	for _, x := range exp.Evidence {
-		if x.EventID == salesID && (x.RenderedHTML != salesTR || x.RetainUntil == nil || x.CustomerErasedAt == nil) {
+		if x.EventID == salesID && (x.RenderedHTML != salesTR || x.RetainUntil == nil || x.CustomerErasedAt == nil || x.Withheld || len(x.RenderKey) != 64) {
 			t.Fatalf("exported held evidence: %+v", x)
 		}
 	}
 	for _, v := range exp.Versions {
-		if v.Placeholders == nil || v.Placeholders.FormatVersion != 1 {
-			t.Fatalf("exported declaration: %+v", exp.Versions)
+		if _, ok := v["placeholders"]; ok {
+			t.Fatalf("the export's versions carry no declaration: %v", v)
 		}
+	}
+	if n := auditedReads(); n != 1 {
+		t.Fatalf("admin export audits: %d", n)
+	}
+	viewer := s.member("viewer@example.com", "viewer")
+	var vexp exported
+	viewer.must("GET", path, nil, &vexp)
+	if !vexp.Chain.OK || len(vexp.Evidence) != 2 {
+		t.Fatalf("viewer export: %+v", vexp)
+	}
+	for _, x := range vexp.Evidence {
+		if x.EventID == salesID && (!x.Withheld || x.RenderedHTML != "" || x.RenderKey != "" || string(x.PlaceholderValues) != "null" ||
+			x.RetainUntil == nil || x.CustomerErasedAt == nil) {
+			t.Fatalf("viewer sees held evidence: %+v", x)
+		}
+	}
+	if n := auditedReads(); n != 1 {
+		t.Fatalf("a withheld export was audited as a read: %d", n)
+	}
+	// A live customer's export by a viewer is complete, and no read is audited.
+	var live exported
+	var liveID uuid.UUID
+	if err := s.e.st.Pool.QueryRow(ctx, `SELECT customer_id FROM consent_events WHERE id = $1`, newID).Scan(&liveID); err != nil {
+		t.Fatal(err)
+	}
+	viewer.must("GET", "/api/v1/workspaces/shop/customers/"+liveID.String()+"/export", nil, &live)
+	if len(live.Evidence) != 1 || live.Evidence[0].RenderedHTML != salesTR || live.Evidence[0].Withheld {
+		t.Fatalf("live export: %+v", live)
 	}
 }
 
@@ -347,12 +403,12 @@ func TestEvidenceHoldEnds(t *testing.T) {
 		t.Fatalf("erase: %d %v", st, g)
 	}
 	// The job finds nothing while the holds run.
-	if n, err := s.e.st.ApplyEvidenceRetention(ctx, s.e.st.Pool); err != nil || n != 0 {
-		t.Fatalf("early run: %d %v", n, err)
+	if run, err := s.e.st.ApplyEvidenceRetention(ctx, s.e.st.Pool); err != nil || run.Erased != 0 || len(run.Failed) != 0 {
+		t.Fatalf("early run: %+v %v", run, err)
 	}
 	s.asSuperuser(`UPDATE event_evidence SET retain_until = now() - interval '1 second' WHERE event_id IN ($1, $2)`, ended, live)
-	if n, err := s.e.st.ApplyEvidenceRetention(ctx, s.e.st.Pool); err != nil || n != 1 {
-		t.Fatalf("run: %d %v", n, err)
+	if run, err := s.e.st.ApplyEvidenceRetention(ctx, s.e.st.Pool); err != nil || run.Erased != 1 || len(run.Failed) != 0 {
+		t.Fatalf("run: %+v %v", run, err)
 	}
 	if r := s.evidenceRow(ended); r.html != nil || r.key != nil || r.lookup != nil || r.erasedAt == nil || r.customerErasedAt == nil || r.retainUntil == nil {
 		t.Fatalf("ended hold: %+v", r)
@@ -370,8 +426,8 @@ func TestEvidenceHoldEnds(t *testing.T) {
 	if rep := s.verify(); !rep.OK || rep.EvidenceChecked != 2 {
 		t.Fatalf("verify: %+v", rep)
 	}
-	if n, err := s.e.st.ApplyEvidenceRetention(ctx, s.e.st.Pool); err != nil || n != 0 {
-		t.Fatalf("second run: %d %v", n, err)
+	if run, err := s.e.st.ApplyEvidenceRetention(ctx, s.e.st.Pool); err != nil || run.Erased != 0 || len(run.Failed) != 0 {
+		t.Fatalf("second run: %+v %v", run, err)
 	}
 }
 
@@ -400,7 +456,7 @@ func TestEvidenceExtend(t *testing.T) {
 	if r := s.evidenceRow(a); !r.retainUntil.Equal(until) || !r.retainUntil.After(*before) {
 		t.Fatalf("a: %v", r.retainUntil)
 	}
-	if r := s.evidenceRow(b); r.retainUntil == nil || !r.retainUntil.Equal(until) || r.basis != nil {
+	if r := s.evidenceRow(b); r.retainUntil == nil || !r.retainUntil.Equal(until) || r.basis == nil || *r.basis != store.ExtendedHoldBasis {
 		t.Fatalf("b (had none): %+v", r)
 	}
 	// An earlier date never shortens a hold.
@@ -455,8 +511,8 @@ func TestEvidenceExtend(t *testing.T) {
 	if st, g := s.api("DELETE", "/v1/customers/c1", nil); st != 200 {
 		t.Fatalf("erase c1: %d %v", st, g)
 	}
-	if n, err := s.e.st.ApplyEvidenceRetention(ctx, s.e.st.Pool); err != nil || n != 0 {
-		t.Fatalf("job: %d %v", n, err)
+	if run, err := s.e.st.ApplyEvidenceRetention(ctx, s.e.st.Pool); err != nil || run.Erased != 0 || len(run.Failed) != 0 {
+		t.Fatalf("job: %+v %v", run, err)
 	}
 	if r := s.evidenceRow(b); r.html == nil || r.customerErasedAt == nil {
 		t.Fatalf("extended evidence after erasure: %+v", r)
@@ -570,5 +626,49 @@ func TestTombstoneKeyReplaceCountsLookups(t *testing.T) {
 	if err := s.e.st.Pool.QueryRow(ctx, `SELECT details::text FROM audit_log WHERE action = 'tombstone_key.replaced'`).Scan(&details); err != nil ||
 		!strings.Contains(details, `"evidence_lookups_no_longer_recognized": 1`) {
 		t.Fatalf("audit: %s %v", details, err)
+	}
+}
+
+// The hold of an erased customer's evidence that has ended cannot be
+// extended: the evidence only waits for the hourly job.
+func TestEvidenceExtendAfterHoldEnded(t *testing.T) {
+	s := renderShop(t)
+	id := s.recordOne("sales", "c1", salesValues)
+	if st, g := s.api("DELETE", "/v1/customers/c1", nil); st != 200 {
+		t.Fatalf("erase: %d %v", st, g)
+	}
+	s.asSuperuser(`UPDATE event_evidence SET retain_until = now() - interval '1 second' WHERE event_id = $1`, id)
+	st, g := s.api("POST", "/v1/evidence/extend", map[string]any{"event_ids": []string{id}, "retain_until": time.Now().AddDate(1, 0, 0)})
+	if st != 409 || errCode(g) != "evidence_hold_ended" {
+		t.Fatalf("extend an ended hold: %d %v", st, g)
+	}
+}
+
+// A row the hourly job cannot clear is reported, and the others are cleared.
+func TestEvidenceRetentionSkipsRefusedRow(t *testing.T) {
+	s := renderShop(t)
+	ctx := context.Background()
+	a := s.recordOne("sales", "c1", salesValues)
+	b := s.recordOne("sales", "c1", salesValues)
+	live := s.recordOne("sales", "c2", salesValues)
+	if st, g := s.api("DELETE", "/v1/customers/c1", nil); st != 200 {
+		t.Fatalf("erase: %d %v", st, g)
+	}
+	// A broken row: held although its customer is not erased, so the trigger
+	// refuses to clear it.
+	s.asSuperuser(`UPDATE event_evidence SET customer_erased_at = now() WHERE event_id = $1`, live)
+	s.asSuperuser(`UPDATE event_evidence SET retain_until = now() - interval '1 second' WHERE event_id IN ($1, $2, $3)`, a, b, live)
+	run, err := s.e.st.ApplyEvidenceRetention(ctx, s.e.st.Pool)
+	if err != nil || run.Erased != 2 || len(run.Failed) != 1 || run.Failed[0].EventID.String() != live ||
+		!strings.Contains(run.Failed[0].Err.Error(), "not allowed") {
+		t.Fatalf("run: %+v %v", run, err)
+	}
+	for _, id := range []string{a, b} {
+		if r := s.evidenceRow(id); r.html != nil || r.erasedAt == nil {
+			t.Fatalf("%s not cleared: %+v", id, r)
+		}
+	}
+	if r := s.evidenceRow(live); r.html == nil {
+		t.Fatalf("refused row changed: %+v", r)
 	}
 }

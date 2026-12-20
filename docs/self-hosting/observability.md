@@ -38,7 +38,7 @@ Other fields depend on the event. Request lines carry `http.method`, `http.route
 | `chain.anchor` | info | Hourly, once per chain | `workspace_id`, `mode`, `seq`, `head_hash` |
 | `evidence.chain_broken` | error | A verification failed | `workspace`, `mode`, `first_bad_seq` |
 | `job.finished` | info | An hourly job changed something: `retention` erased network data, `render_purge` cleared expired renders, deleted old ones, or erased what remained of erased customers, `evidence_retention` erased evidence whose retention ended | `job`, `count`, `duration_ms` |
-| `job.retention_failed`, `job.anchor_failed`, `job.purge_failed`, `job.render_purge_failed`, `job.evidence_retention_failed` | warn | An hourly job failed | `err` |
+| `job.retention_failed`, `job.anchor_failed`, `job.purge_failed`, `job.render_purge_failed`, `job.evidence_retention_failed` | warn | An hourly job failed (`job.evidence_retention_failed` also once per evidence row it could not erase, with `evidence_event_id`) | `err` |
 
 ### No personal data in logs
 

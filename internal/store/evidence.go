@@ -20,13 +20,22 @@ import (
 // DefaultEvidenceRetentionYears is the retention of a new document.
 const DefaultEvidenceRetentionYears = 10
 
+// DefaultEvidenceRetentionBasis is the basis of the default retention, and
+// of existing documents when retention was introduced.
+const DefaultEvidenceRetentionBasis = "Evidence of the decision"
+
+// ExtendedHoldBasis is the basis an extension gives evidence that had no
+// hold: every hold has a basis.
+const ExtendedHoldBasis = "Hold extended through the API"
+
 // MaxEvidenceRetentionYears bounds a document's retention and how far an
 // extension may reach.
 const MaxEvidenceRetentionYears = 100
 
 // EvidenceRetention is how long the evidence of a decision on a document
 // (the filled-in text, the values and the render key) is kept after its
-// customer is erased, counted from the decision. Years 0 is none: an erasure
+// customer is erased, counted from the decision, and the basis for keeping
+// it, which a retention always has. Years 0 is none (no basis): an erasure
 // clears the evidence at once. In JSON it is "none" or {"years", "basis"}.
 type EvidenceRetention struct {
 	Years int
@@ -57,7 +66,7 @@ func (r *EvidenceRetention) UnmarshalJSON(b []byte) error {
 	d := json.NewDecoder(bytes.NewReader(b))
 	d.DisallowUnknownFields()
 	if err := d.Decode(&o); err != nil || o.Years == nil {
-		return apperr.Invalid(`evidence_retention must be "none" or {"years": 1-100, "basis": "..."}`)
+		return apperr.Invalid(`evidence_retention must be "none" or {"years": 1-100, "basis": "why it is kept"}`)
 	}
 	if *o.Years < 1 {
 		return apperr.Invalid(`evidence_retention years must be 1-100; use "none" for no retention`)
@@ -74,6 +83,9 @@ func (r *EvidenceRetention) normalize() error {
 	}
 	if r.Years == 0 {
 		r.Basis = ""
+	}
+	if r.Years > 0 && r.Basis == "" {
+		return apperr.Invalid("evidence_retention needs a basis: why the evidence is kept")
 	}
 	if utf8.RuneCountInString(r.Basis) > 200 || !utf8.ValidString(r.Basis) {
 		return apperr.Invalid("evidence_retention basis must be valid text of at most 200 characters")
@@ -116,9 +128,13 @@ func (s *Store) EvidenceLookup(workspaceID uuid.UUID, mode Mode, externalID stri
 // set, the text, values and key stay. It returns the number of rows kept.
 // Without a tombstone key no lookup can be made, and the erasure fails.
 func (s *Store) holdEvidence(ctx context.Context, q Q, workspaceID uuid.UUID, mode Mode, customerID uuid.UUID, externalID string) (int64, error) {
+	// Lock the rows first, in the order ExtendEvidence locks them, so an
+	// extension running alongside is either seen or waits for the erasure.
 	var held int64
-	if err := q.QueryRow(ctx, `SELECT count(*) FROM event_evidence v JOIN consent_events e ON e.id = v.event_id
-		WHERE e.customer_id = $1 AND v.erased_at IS NULL AND v.retain_until > now()`, customerID).Scan(&held); err != nil || held == 0 {
+	if err := q.QueryRow(ctx, `WITH locked AS (
+			SELECT v.retain_until FROM event_evidence v JOIN consent_events e ON e.id = v.event_id
+			WHERE e.customer_id = $1 AND v.erased_at IS NULL ORDER BY v.event_id FOR UPDATE OF v)
+		SELECT count(*) FILTER (WHERE retain_until > now()) FROM locked`, customerID).Scan(&held); err != nil || held == 0 {
 		return 0, err
 	}
 	lookup, err := s.EvidenceLookup(workspaceID, mode, externalID)
@@ -246,23 +262,28 @@ func (s *Store) ExtendEvidence(ctx context.Context, tx pgx.Tx, workspaceID uuid.
 	}
 	// Lock in id order, so concurrent extensions of overlapping sets do not
 	// deadlock.
-	rows, err := tx.Query(ctx, `SELECT v.event_id, v.erased_at IS NOT NULL FROM event_evidence v JOIN consent_events e ON e.id = v.event_id
+	rows, err := tx.Query(ctx, `SELECT v.event_id, v.erased_at IS NOT NULL,
+		v.customer_erased_at IS NOT NULL AND v.retain_until <= now()
+		FROM event_evidence v JOIN consent_events e ON e.id = v.event_id
 		WHERE v.event_id = ANY($1) AND e.workspace_id = $2 AND e.mode = $3 ORDER BY v.event_id FOR UPDATE OF v`, ids, workspaceID, mode)
 	if err != nil {
 		return nil, err
 	}
 	found := map[uuid.UUID]bool{}
-	var erased []string
+	var erased, ended []string
 	for rows.Next() {
 		var id uuid.UUID
-		var gone bool
-		if err := rows.Scan(&id, &gone); err != nil {
+		var gone, over bool
+		if err := rows.Scan(&id, &gone, &over); err != nil {
 			rows.Close()
 			return nil, err
 		}
 		found[id] = true
-		if gone {
+		switch {
+		case gone:
 			erased = append(erased, id.String())
+		case over:
+			ended = append(ended, id.String())
 		}
 	}
 	rows.Close()
@@ -282,8 +303,15 @@ func (s *Store) ExtendEvidence(ctx context.Context, tx pgx.Tx, workspaceID uuid.
 	if len(erased) > 0 {
 		return nil, apperr.Conflict("evidence_erased", "the evidence of some events is already erased").With("erased", erased)
 	}
-	if _, err := tx.Exec(ctx, `UPDATE event_evidence SET retain_until = $2
-		WHERE event_id = ANY($1) AND (retain_until IS NULL OR retain_until < $2)`, ids, until); err != nil {
+	// The hold of an erased customer's evidence ended: the evidence is due
+	// for erasure, and only waits for the hourly job.
+	if len(ended) > 0 {
+		return nil, apperr.Conflict("evidence_hold_ended",
+			"the hold of some events' evidence has ended after their customer was erased; it can no longer be extended").With("ended", ended)
+	}
+	if _, err := tx.Exec(ctx, `UPDATE event_evidence SET retain_until = $2,
+		hold_basis = CASE WHEN retain_until IS NULL THEN $3 ELSE hold_basis END
+		WHERE event_id = ANY($1) AND (retain_until IS NULL OR retain_until < $2)`, ids, until, ExtendedHoldBasis); err != nil {
 		return nil, err
 	}
 	rows, err = tx.Query(ctx, `SELECT event_id, retain_until FROM event_evidence WHERE event_id = ANY($1) ORDER BY event_id`, ids)
@@ -293,16 +321,70 @@ func (s *Store) ExtendEvidence(ctx context.Context, tx pgx.Tx, workspaceID uuid.
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[EvidenceHold])
 }
 
+// EvidenceRetentionBatch is how many rows ApplyEvidenceRetention clears in
+// one statement.
+const EvidenceRetentionBatch = 500
+
+// EvidenceRetentionRun is what ApplyEvidenceRetention did.
+type EvidenceRetentionRun struct {
+	// Erased is the number of evidence rows cleared.
+	Erased int64
+	// Failed lists the rows that could not be cleared, with the reason;
+	// the others were cleared all the same.
+	Failed []EvidenceRetentionFailure
+}
+
+// EvidenceRetentionFailure is a row ApplyEvidenceRetention could not clear.
+type EvidenceRetentionFailure struct {
+	EventID uuid.UUID
+	Err     error
+}
+
 // ApplyEvidenceRetention is the hourly end of holds: the evidence kept for
 // erased customers whose retain_until has passed (by the database clock) is
-// cleared, as an erasure without a hold would have cleared it. It returns
-// the number of rows erased.
-func (s *Store) ApplyEvidenceRetention(ctx context.Context, q Q) (int64, error) {
-	tag, err := q.Exec(ctx, `UPDATE event_evidence SET render_key = NULL, rendered_html = NULL, placeholder_values = NULL,
+// cleared, as an erasure without a hold would have cleared it. It works in
+// batches of EvidenceRetentionBatch rows in event_id order, each in its own
+// statement. When a batch is refused, its rows are cleared one by one, and
+// the rows refused are reported in Failed instead of stopping the rest.
+func (s *Store) ApplyEvidenceRetention(ctx context.Context, q Q) (EvidenceRetentionRun, error) {
+	var run EvidenceRetentionRun
+	const clear = `UPDATE event_evidence SET render_key = NULL, rendered_html = NULL, placeholder_values = NULL,
 		subject_lookup = NULL, erased_at = now()
-		WHERE customer_erased_at IS NOT NULL AND erased_at IS NULL AND retain_until <= now()`)
-	if err != nil {
-		return 0, err
+		WHERE event_id = ANY($1) AND customer_erased_at IS NOT NULL AND erased_at IS NULL AND retain_until <= now()`
+	after := uuid.Nil
+	for {
+		rows, err := q.Query(ctx, `SELECT event_id FROM event_evidence
+			WHERE customer_erased_at IS NOT NULL AND erased_at IS NULL AND retain_until <= now() AND event_id > $1
+			ORDER BY event_id LIMIT $2`, after, EvidenceRetentionBatch)
+		if err != nil {
+			return run, err
+		}
+		ids, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+		if err != nil || len(ids) == 0 {
+			return run, err
+		}
+		after = ids[len(ids)-1]
+		tag, err := q.Exec(ctx, clear, ids)
+		if err == nil {
+			run.Erased += tag.RowsAffected()
+		} else {
+			if ctx.Err() != nil {
+				return run, err
+			}
+			for _, id := range ids {
+				tag, err := q.Exec(ctx, clear, []uuid.UUID{id})
+				if err != nil {
+					if ctx.Err() != nil {
+						return run, err
+					}
+					run.Failed = append(run.Failed, EvidenceRetentionFailure{EventID: id, Err: err})
+					continue
+				}
+				run.Erased += tag.RowsAffected()
+			}
+		}
+		if len(ids) < EvidenceRetentionBatch {
+			return run, nil
+		}
 	}
-	return tag.RowsAffected(), nil
 }

@@ -167,7 +167,7 @@ func (s *Server) createDocument(w http.ResponseWriter, r *http.Request) error {
 		}
 		// The default needs no admin; anything else does.
 		if in.EvidenceRetention != nil && in.EvidenceRetention.Years == store.DefaultEvidenceRetentionYears &&
-			strings.TrimSpace(in.EvidenceRetention.Basis) == "" {
+			strings.TrimSpace(in.EvidenceRetention.Basis) == store.DefaultEvidenceRetentionBasis {
 			in.EvidenceRetention = nil
 		}
 		if in.EvidenceRetention != nil {
@@ -839,12 +839,21 @@ func (s *Server) exportCustomer(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	ws := currentWS(r)
-	exp, err := s.Consent.ExportCustomer(r.Context(), consent.Scope{Workspace: ws, Mode: store.Live}, id)
+	// The evidence a hold keeps after an erasure links the erased customer's
+	// decisions to their name and values: only admins read it.
+	showHeld := store.RoleAtLeast(currentRole(r), "admin")
+	exp, err := s.Consent.ExportCustomerFor(r.Context(), consent.Scope{Workspace: ws, Mode: store.Live}, id, showHeld)
 	if err != nil {
 		return err
 	}
 	if err := s.audit(r, s.Store.Pool, "customer.exported", exp.Customer.ID.String(), map[string]any{"mode": exp.Mode}); err != nil {
 		return err
+	}
+	if n := exp.HeldShown(); n > 0 {
+		if err := s.audit(r, s.Store.Pool, "evidence.read", exp.Customer.ID.String(), map[string]any{"mode": exp.Mode, "held": n,
+			"through": "export"}); err != nil {
+			return err
+		}
 	}
 	w.Header().Set("Content-Disposition", `attachment; filename="openconsentry-`+ws.Slug+`-`+exp.Customer.ID.String()+`.json"`)
 	httpx.JSON(w, 200, exp)

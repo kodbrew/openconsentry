@@ -224,11 +224,16 @@ func serve() error {
 						"count", p.Cleared+p.Deleted+p.Erased+p.Held, "duration_ms", time.Since(start).Milliseconds())
 				}
 				start = time.Now()
-				if n, err := st.ApplyEvidenceRetention(ctx, pool); err != nil && ctx.Err() == nil {
+				run, err := st.ApplyEvidenceRetention(ctx, pool)
+				for _, f := range run.Failed {
+					log.Warn("held evidence could not be erased", "event", "job.evidence_retention_failed", "job", "evidence_retention",
+						"evidence_event_id", f.EventID.String(), obs.Err(f.Err))
+				}
+				if err != nil && ctx.Err() == nil {
 					log.Warn("evidence retention failed", "event", "job.evidence_retention_failed", "job", "evidence_retention", obs.Err(err))
-				} else if n > 0 {
+				} else if run.Erased > 0 {
 					log.Info("held evidence erased after its retention", "event", "job.finished", "job", "evidence_retention",
-						"count", n, "duration_ms", time.Since(start).Milliseconds())
+						"count", run.Erased, "duration_ms", time.Since(start).Milliseconds())
 				}
 				// Anchor: chain heads in the log stream let a later audit detect a
 				// chain rewritten by someone with database write access.

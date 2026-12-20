@@ -11,8 +11,11 @@ export interface RetentionForm {
   basis: string
 }
 
+/** The server's basis of the default retention. */
+export const defaultBasis = 'Evidence of the decision'
+
 export function toRetentionForm(r: EvidenceRetention): RetentionForm {
-  return r === 'none' ? { keep: false, years: '10', basis: '' } : { keep: true, years: String(r.years), basis: r.basis }
+  return r === 'none' ? { keep: false, years: '10', basis: defaultBasis } : { keep: true, years: String(r.years), basis: r.basis }
 }
 
 /** The setting to send, or the message key of what is wrong with the form. */
@@ -21,6 +24,7 @@ export function fromRetentionForm(f: RetentionForm): { value: EvidenceRetention 
   const years = Number(f.years.trim())
   if (!/^\d+$/.test(f.years.trim()) || years < 1 || years > 100) return { error: 'retention.badYears' }
   const basis = f.basis.trim()
+  if (!basis) return { error: 'retention.basisRequired' }
   if ([...basis].length > 200) return { error: 'retention.longBasis' }
   return { value: { years, basis } }
 }
@@ -70,7 +74,8 @@ export function RetentionFields({
               value={value.basis}
               maxLength={200}
               placeholder={t('retention.basisPlaceholder')}
-              aria-invalid={error === 'retention.longBasis' || undefined}
+              required
+              aria-invalid={error === 'retention.longBasis' || error === 'retention.basisRequired' || undefined}
               onChange={(e) => onChange({ ...value, basis: e.target.value })}
             />
           </label>

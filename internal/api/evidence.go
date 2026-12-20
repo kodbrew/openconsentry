@@ -46,6 +46,15 @@ func (s *Server) listEvidence(w http.ResponseWriter, r *http.Request) error {
 	if evs == nil {
 		evs = []store.CustomerEvidence{}
 	}
+	var held []uuid.UUID
+	for _, e := range evs {
+		if e.CustomerErasedAt != nil {
+			held = append(held, e.EventID)
+		}
+	}
+	if err := s.auditHeldRead(r, "", len(held), "lookup", held); err != nil {
+		return err
+	}
 	w.Header().Set("Cache-Control", "no-store")
 	httpx.JSON(w, http.StatusOK, map[string]any{"evidence": evs, "has_more": more})
 	return nil
@@ -82,4 +91,19 @@ func (s *Server) extendEvidence(w http.ResponseWriter, r *http.Request) error {
 		"mode", string(sc.Mode), "count", len(holds))
 	httpx.JSON(w, http.StatusOK, map[string]any{"evidence": holds})
 	return nil
+}
+
+// auditHeldRead writes evidence.read when a request reads n rows of evidence
+// that a hold keeps after the customer's erasure. target is the customer
+// row's id when known; the customer id the caller sent is never stored.
+func (s *Server) auditHeldRead(r *http.Request, target string, n int, through string, events []uuid.UUID) error {
+	if n == 0 {
+		return nil
+	}
+	sc := scopeFrom(r.Context())
+	d := map[string]any{"mode": sc.Mode, "api_key": sc.APIKeyID, "held": n, "through": through}
+	if events != nil {
+		d["event_ids"] = events
+	}
+	return s.Store.Audit(r.Context(), s.Store.Pool, &sc.Workspace.ID, store.Actor{Via: store.ViaAPI}, "evidence.read", target, d)
 }

@@ -103,7 +103,7 @@ func ValidCategory(c string) bool {
 }
 
 const docCols = `id, workspace_id, key, name, kind, description, category, category_confirmed_at, created_at, archived_at, public_slug, public_enabled,
-	coalesce(values_from_server_only, category = 'contract'), evidence_retention_years, evidence_retention_basis`
+	coalesce(values_from_server_only, category = 'contract'), evidence_retention_years, coalesce(evidence_retention_basis, '')`
 
 func docDest(d *Document) []any {
 	return []any{&d.ID, &d.WorkspaceID, &d.Key, &d.Name, &d.Kind, &d.Description, &d.Category, &d.CategoryConfirmedAt,
@@ -256,8 +256,9 @@ func (s *Store) CreateDocument(ctx context.Context, q Q, ws Workspace, in Docume
 	d, err := scanDoc(q.QueryRow(ctx, `INSERT INTO documents (workspace_id, key, name, kind, description, category, category_confirmed_at,
 		values_from_server_only, evidence_retention_years, evidence_retention_basis)
 		VALUES ($1, $2, $3, $4, $5, coalesce($6::text, 'consent'), CASE WHEN $6::text IS NULL THEN NULL ELSE now() END, $7,
-			coalesce($8::integer, $10), coalesce($9::text, '')) RETURNING `+docCols,
-		ws.ID, in.Key, in.Name, in.Kind, in.Description, in.Category, in.ValuesFromServerOnly, years, basis, DefaultEvidenceRetentionYears))
+			coalesce($8::integer, $10), CASE WHEN $8::integer IS NULL THEN $11 ELSE nullif($9::text, '') END) RETURNING `+docCols,
+		ws.ID, in.Key, in.Name, in.Kind, in.Description, in.Category, in.ValuesFromServerOnly, years, basis,
+		DefaultEvidenceRetentionYears, DefaultEvidenceRetentionBasis))
 	if isUnique(err) {
 		return d, apperr.Conflict("key_taken", "a document with this key already exists")
 	}
@@ -292,7 +293,7 @@ func (s *Store) UpdateDocument(ctx context.Context, q Q, workspaceID, id uuid.UU
 		category_confirmed_at = CASE WHEN $6::text IS NULL THEN category_confirmed_at ELSE now() END,
 		values_from_server_only = coalesce($7::boolean, values_from_server_only),
 		evidence_retention_years = coalesce($8::integer, evidence_retention_years),
-		evidence_retention_basis = coalesce($9::text, evidence_retention_basis)
+		evidence_retention_basis = CASE WHEN $8::integer IS NULL THEN evidence_retention_basis ELSE nullif($9::text, '') END
 		WHERE workspace_id = $1 AND id = $2 RETURNING `+docCols, workspaceID, id, in.Name, in.Kind, in.Description, in.Category,
 		in.ValuesFromServerOnly, years, basis))
 	return d, notFound(err, "document")

@@ -532,6 +532,9 @@ func (s *Server) customerExport(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	if err := s.auditHeldRead(r, c.ID.String(), exp.HeldShown(), "export", nil); err != nil {
+		return err
+	}
 	httpx.JSON(w, 200, exp)
 	return nil
 }

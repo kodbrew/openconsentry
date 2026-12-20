@@ -162,7 +162,7 @@ To show such a version, render it (`POST /v1/documents/{key}/render`, or `POST /
 
 A document's `values_from_server_only` setting decides whether a client token may render it. When it is on, the values come only from a render your server makes with a server key for the customer (`customer` in the render request); a client token's render request is refused with `403 values_server_only`, and so is a decision with a render that was made otherwise. The decision itself may still be recorded through the client route: the server fixed the values, so the reader cannot change them.
 
-A document's evidence retention says how long the evidence of a decision on it (the filled-in text and its values) is kept after the customer is erased: `none`, or a number of years with a basis. The default is 10 years; only admins change it, and a change applies to decisions recorded afterwards. See [Evidence retention](./privacy.md#evidence-retention).
+A document's evidence retention says how long the evidence of a decision on it (the filled-in text and its values) is kept after the customer is erased: `none`, or a number of years with a basis, which is required. The default is 10 years with the basis "Evidence of the decision"; only admins change it, and a change applies to decisions recorded afterwards. See [Evidence retention](./privacy.md#evidence-retention).
 
 It is on by default for the `contract` category and off for the others, and follows the category until it is set. Changing it needs the publisher role or the `documents:publish` scope, and is written to the audit log (`document.values_source_changed`). Saving the value already in effect changes nothing.
 
