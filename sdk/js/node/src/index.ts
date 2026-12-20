@@ -61,6 +61,111 @@ export interface ConsentDocument {
   accepted_version?: number
   /** The document's public web page, or null when its public link is off or the server has neither OC_PUBLIC_URL nor OC_PUBLIC_DOCS_URL. */
   public_url?: string | null
+  /**
+   * The version's placeholder declaration, only when it has placeholders.
+   * `body_html` is then the template with `{{name}}` in it, not a text to
+   * show: fill it in with `render` and show the render's `html` instead.
+   */
+  placeholders?: PlaceholderDeclaration
+}
+
+/** The type of a placeholder, which decides the value it takes (see `PlaceholderValue`). */
+export type PlaceholderType = 'text' | 'integer' | 'money' | 'date' | 'enum'
+
+/** One option of an enum placeholder. */
+export interface PlaceholderOption {
+  /** The value to send. */
+  key: string
+  /** The text written in its place, per language. */
+  labels: Record<string, string>
+}
+
+/** One placeholder of a version's declaration. */
+export interface PlaceholderItem {
+  name: string
+  type: PlaceholderType
+  /** A required value must be sent; an optional one left out is filled in as an empty string. */
+  required: boolean
+  /** The value is personal data, such as a buyer's name. */
+  personal: boolean
+  /** What readers are shown in place of the placeholder, per language. */
+  labels?: Record<string, string>
+  /** A valid value of the placeholder's type, for previews. */
+  example?: PlaceholderValue
+  /** Text only: the longest value, in characters. */
+  max_length?: number
+  /** Money only: the ISO 4217 codes a value may use. */
+  currencies?: string[]
+  /** Money: standard. Date: long or iso. */
+  display?: string
+  /** Enum only: the values it takes. */
+  options?: PlaceholderOption[]
+}
+
+/** A version's placeholders, as `GET /v1/documents/{key}` and gate checks return them. */
+export interface PlaceholderDeclaration {
+  format_version: number
+  items: PlaceholderItem[]
+}
+
+/** The value of a money placeholder: an amount in minor units (kuruş, cents), not negative, and an ISO 4217 currency code. */
+export interface Money {
+  minor: number
+  currency: string
+}
+
+/**
+ * A placeholder's value, by its type:
+ * - text: a string;
+ * - integer: a whole number;
+ * - money: a `Money`;
+ * - date: a `YYYY-MM-DD` string;
+ * - enum: an option's key.
+ * `null` leaves an optional value out.
+ */
+export type PlaceholderValue = string | number | Money | null
+
+/** The values of one render, by placeholder name. */
+export type PlaceholderValues = Record<string, PlaceholderValue>
+
+export interface RenderInput {
+  /** The values, by placeholder name: at most 4 KB of JSON. */
+  values: PlaceholderValues
+  /** The language to fill in; the workspace default when the version has no text in it. The answer says which was used. */
+  language?: string
+  /** A version number that has taken effect; the version in effect by default. Only a render of the version in effect can be recorded. */
+  version?: number
+  /**
+   * Binds the render to a customer: a decision with it must be theirs.
+   * Documents whose values come only from the server (contracts, by default)
+   * need it.
+   */
+  customer?: string
+  /**
+   * Sent as the Idempotency-Key header, at most 200 characters: the same key
+   * and values give the same render while it can be used. Generated when
+   * omitted, and reused by the SDK's own retry.
+   */
+  idempotencyKey?: string
+}
+
+/**
+ * A document version filled in by the server. Show `html` exactly as it is,
+ * byte for byte, then record the decision with `acceptingRender` or
+ * `decliningRender` before `expires_at`. A render is good for one decision.
+ */
+export interface Render {
+  render_id: string
+  /** The text to show, byte for byte. */
+  html: string
+  /** The lowercase hex SHA-256 of `html`'s UTF-8 bytes. */
+  rendered_sha256: string
+  document: string
+  version_id: string
+  version: number
+  /** The content's language, after the fallback to the workspace default. */
+  language: string
+  expires_at: string
 }
 
 export interface GateResult {
@@ -105,12 +210,29 @@ export interface ServerTheme {
   font_family?: string
 }
 
-export interface DecisionInput {
+/** A decision about a document version you showed: copy `version_id` and `sha256` from it (see `accepting`). */
+export interface VersionDecisionInput {
   document: string
   version_id: string
   sha256: string
   action: Action
+  render_id?: undefined
 }
+
+/**
+ * A decision about a server render you showed (see `acceptingRender`), for a
+ * document with placeholders. `version_id` and `sha256` may be left out; when
+ * sent, they must be the render's (`sha256` is then its `rendered_sha256`).
+ */
+export interface RenderDecisionInput {
+  document: string
+  render_id: string
+  action: Action
+  version_id?: string
+  sha256?: string
+}
+
+export type DecisionInput = VersionDecisionInput | RenderDecisionInput
 
 /**
  * How the decisions were asked for, stored with each event as evidence.
@@ -320,15 +442,57 @@ export interface CustomerExport {
  * Network errors and timeouts are retried once before they are thrown.
  */
 export class OpenConsentryError extends Error {
+  /**
+   * For 429 rate_limited and 503: the seconds to wait before trying again,
+   * from the Retry-After header, when the server sent one.
+   */
+  readonly retryAfter?: number
+
   constructor(
     readonly status: number,
     readonly code: string,
     message: string,
     readonly details?: Record<string, unknown>,
-    options?: { cause?: unknown },
+    options?: { cause?: unknown; retryAfter?: number },
   ) {
     super(message, options)
     this.name = 'OpenConsentryError'
+    if (options?.retryAfter !== undefined) this.retryAfter = options.retryAfter
+  }
+}
+
+/** A value of a render request that does not fit its placeholder, as `PlaceholderError.invalid` lists it. */
+export interface InvalidPlaceholder {
+  name: string
+  /** For example not_money, not_date, not_option, too_long or out_of_range. */
+  reason: string
+}
+
+/**
+ * 400 placeholder_missing, placeholder_unknown or placeholder_invalid: the
+ * values of a render do not fit the version's declaration. Every problem is
+ * listed, whichever code is reported, and nothing was rendered.
+ * placeholder_unknown without names means the version has no placeholders:
+ * show its text and record it with `accepting` (from `render`, or from
+ * `record` with a `render_id`).
+ */
+export class PlaceholderError extends OpenConsentryError {
+  /** Names of required values that were not sent. */
+  readonly missing: string[]
+  /** Keys that the version does not declare. */
+  readonly unknown: string[]
+  /** Values of the wrong type or format. */
+  readonly invalid: InvalidPlaceholder[]
+
+  constructor(code: 'placeholder_missing' | 'placeholder_unknown' | 'placeholder_invalid', message: string, details: Record<string, unknown> = {}) {
+    super(400, code, message, details)
+    this.name = 'PlaceholderError'
+    this.missing = strings(details.missing)
+    this.unknown = strings(details.unknown)
+    this.invalid = (Array.isArray(details.invalid) ? (details.invalid as unknown[]) : []).flatMap((x) => {
+      const o = x as { name?: unknown; reason?: unknown } | null
+      return o && typeof o.name === 'string' && typeof o.reason === 'string' ? [{ name: o.name, reason: o.reason }] : []
+    })
   }
 }
 
@@ -358,13 +522,23 @@ export function isAllowed(res: GateResult | null | undefined): res is GateResult
 }
 
 /** An accept decision for a document you showed. */
-export function accepting(d: ConsentDocument): DecisionInput {
+export function accepting(d: ConsentDocument): VersionDecisionInput {
   return { document: d.document, version_id: d.version_id, sha256: d.sha256, action: 'accept' }
 }
 
 /** A decline decision for a document you showed. */
-export function declining(d: ConsentDocument): DecisionInput {
+export function declining(d: ConsentDocument): VersionDecisionInput {
   return { document: d.document, version_id: d.version_id, sha256: d.sha256, action: 'decline' }
+}
+
+/** An accept decision for a server render you showed. */
+export function acceptingRender(r: Render): RenderDecisionInput {
+  return { document: r.document, render_id: r.render_id, action: 'accept' }
+}
+
+/** A decline decision for a server render you showed. */
+export function decliningRender(r: Render): RenderDecisionInput {
+  return { document: r.document, render_id: r.render_id, action: 'decline' }
 }
 
 export interface Options {
@@ -496,9 +670,31 @@ export class OpenConsentry {
     return this.request('GET', `/v1/documents/${enc(key)}/versions/${version}${lang(language)}`)
   }
 
-  private async request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  /**
+   * Fills a document version's placeholders in with `values`, stores the
+   * result and returns it. Show its `html` byte for byte, then record the
+   * customer's decision with `acceptingRender(render)` or
+   * `decliningRender(render)`. A version without placeholders is 400
+   * placeholder_unknown; values that do not fit throw `PlaceholderError`.
+   */
+  render(key: string, input: RenderInput): Promise<Render> {
+    const { values, language, version, customer, idempotencyKey } = input
+    return this.request(
+      'POST',
+      `/v1/documents/${enc(key)}/render`,
+      {
+        values: values ?? {},
+        ...(language ? { language } : {}),
+        ...(version !== undefined ? { version } : {}),
+        ...(customer ? { customer } : {}),
+      },
+      { 'Idempotency-Key': idempotencyKey || newKey() },
+    )
+  }
+
+  private async request<T>(method: string, path: string, body?: unknown, headers?: Record<string, string>): Promise<T> {
     try {
-      return await this.once<T>(method, path, body)
+      return await this.once<T>(method, path, body, headers)
     } catch (e) {
       // One retry for a dropped connection, a timeout or an unavailable server.
       // Writes carry an idempotency key, so a retry never records twice.
@@ -506,7 +702,7 @@ export class OpenConsentry {
       // After a 502, 503 or 504 the server answered; only "no answer" may hide a done DELETE.
       const noAnswer = e instanceof OpenConsentryError && e.status === 0
       try {
-        return await this.once<T>(method, path, body)
+        return await this.once<T>(method, path, body, headers)
       } catch (e2) {
         // A DELETE whose first attempt got no answer may have been done: a 404 now means it is gone.
         if (method === 'DELETE' && noAnswer && e2 instanceof OpenConsentryError && e2.status === 404 && e2.code === 'not_found') return undefined as T
@@ -515,7 +711,7 @@ export class OpenConsentry {
     }
   }
 
-  private async once<T>(method: string, path: string, body?: unknown): Promise<T> {
+  private async once<T>(method: string, path: string, body?: unknown, extra?: Record<string, string>): Promise<T> {
     const ctrl = new AbortController()
     const timer = setTimeout(() => ctrl.abort(), this.timeout)
     try {
@@ -529,6 +725,7 @@ export class OpenConsentry {
             Accept: 'application/json',
             'User-Agent': `openconsentry-node/${VERSION}`,
             ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+            ...extra,
           },
           body: body === undefined ? undefined : JSON.stringify(body),
           signal: ctrl.signal,
@@ -544,7 +741,7 @@ export class OpenConsentry {
       if (res.type === 'opaqueredirect' || (res.status >= 300 && res.status < 400)) {
         throw new OpenConsentryError(res.status, 'redirect', 'OpenConsentry: the server answered with a redirect, which is never followed: check baseUrl')
       }
-      if (!res.ok) throw toError(res.status, res.statusText, parse(text))
+      if (!res.ok) throw toError(res.status, res.statusText, parse(text), retryAfter(res.headers.get('Retry-After')))
       if (!text) return {} as T
       try {
         return JSON.parse(text) as T
@@ -568,9 +765,12 @@ function wirePresentation(p: Presentation) {
   }
 }
 
-function toError(status: number, statusText: string, data: any): OpenConsentryError {
+function toError(status: number, statusText: string, data: any, wait?: number): OpenConsentryError {
   const e = data?.error ?? {}
   const details = e.details && typeof e.details === 'object' ? (e.details as Record<string, unknown>) : undefined
+  if (status === 400 && (e.code === 'placeholder_missing' || e.code === 'placeholder_unknown' || e.code === 'placeholder_invalid')) {
+    return new PlaceholderError(e.code, typeof e.message === 'string' ? e.message : statusText, details)
+  }
   if (status === 422 && e.code === 'consent_requires_explicit') {
     const listed = Array.isArray(details?.documents) ? (details.documents as unknown[]) : []
     return new ConsentRequiresExplicitError(
@@ -578,7 +778,20 @@ function toError(status: number, statusText: string, data: any): OpenConsentryEr
       typeof e.message === 'string' ? e.message : undefined,
     )
   }
-  return new OpenConsentryError(status, e.code ?? 'http_error', e.message ?? statusText, details)
+  return new OpenConsentryError(status, e.code ?? 'http_error', e.message ?? statusText, details, wait === undefined ? undefined : { retryAfter: wait })
+}
+
+/** Retry-After in seconds, from delay-seconds or an HTTP date; undefined when missing or unreadable. */
+function retryAfter(h: string | null): number | undefined {
+  if (!h) return undefined
+  const v = h.trim()
+  if (/^\d+$/.test(v)) return Number(v)
+  const at = Date.parse(v)
+  return Number.isNaN(at) ? undefined : Math.max(0, Math.ceil((at - Date.now()) / 1000))
+}
+
+function strings(v: unknown): string[] {
+  return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []
 }
 
 /** An error answer's body, read leniently: a proxy's HTML page is no error code. */

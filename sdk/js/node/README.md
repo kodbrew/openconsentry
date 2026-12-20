@@ -3,6 +3,7 @@
 Server-side client for [OpenConsentry](https://github.com/kodbrew/openconsentry#readme). Use it to:
 - check consent gates;
 - record what a customer accepted, as evidence;
+- fill in documents with placeholders (a price, a period) on the server;
 - read a customer's state;
 - issue short-lived tokens for the browser.
 
@@ -52,11 +53,44 @@ await oc.record({ customer: user.id, gate: 'checkout', decisions: shown.map(acce
 | `eraseCustomer(id)` | Remove personal data. Decisions stay, unlinked. |
 | `createClientToken(customer)` | A 15-minute token for `@openconsentry/react` |
 | `documents(lang?)` / `document(key, lang?)` / `documentVersion(key, n, lang?)` | Published texts |
+| `render(key, { values, language?, version?, customer?, idempotencyKey? })` | Fill a document with placeholders in on the server; record with `acceptingRender` / `decliningRender` (see below) |
 | `importEvents({ system, events })` | Bring in decisions from a previous system (needs an import key) |
 
 Failures throw `OpenConsentryError`, with `status`, `code`, `message` and `details`; `code` matches the [API error codes](https://kodbrew.github.io/openconsentry/api#errors). Without an answer `status` is 0 and `code` is `network`, `timeout` or `bad_response` (a 2xx body that is not JSON); the cause is in `cause`. A redirect is never followed, so the key never goes to another URL: it is an error with the 3xx status and code `redirect`. A `fetch` you pass in must honour `redirect: 'manual'` (return the 3xx instead of following it), as Node's does.
 
-Documents carry `category` (`consent`, `contract` or `notice`; constants in `DocumentCategory`, and none counts as consent) and `public_url` (the public page, or `null`).
+Documents carry `category` (`consent`, `contract` or `notice`; constants in `DocumentCategory`, and none counts as consent) and `public_url` (the public page, or `null`). A version with placeholders also carries `placeholders`, its declaration (`format_version` and `items`, each with `name`, `type`, `required`, `personal` and, by type, `labels`, `example`, `max_length`, `currencies`, `display` and `options`); its `body_html` is then the template, not a text to show.
+
+## Documents with placeholders
+
+A document whose text has placeholders is filled in by the server for each customer. Render it, show the returned `html` byte for byte, then record the decision with the render:
+
+```ts
+import { acceptingRender } from '@openconsentry/node'
+
+const sales = await oc.render('sales', {
+  values: { price: { minor: 149000, currency: 'TRY' }, period: 'month_3' },
+  language: 'tr',
+  customer: user.id,
+  idempotencyKey: `${windowId}:sales`,
+})
+// Show sales.html exactly as it is, for example in a sandboxed iframe.
+
+await oc.record({
+  customer: user.id,
+  gate: 'checkout',
+  decisions: [acceptingRender(sales)],
+  idempotency_key: windowId,
+  ip,
+  user_agent,
+})
+```
+
+- Values by type: `text` a string, `integer` a whole number, `money` `{ minor, currency }` (minor units and an ISO 4217 code), `date` a `'YYYY-MM-DD'` string, `enum` an option's key. `null` leaves an optional value out.
+- `language` falls back to the workspace default when the version has no text in it; `sales.language` says which was used. `version` picks a version that has taken effect; only a render of the version in effect can be recorded.
+- `customer` binds the render to the customer. Contracts take values only from a server render made for the customer, so pass it.
+- `idempotencyKey` is sent as the `Idempotency-Key` header: the same key and values give the same render while it can be used. It is generated when omitted and reused by the SDK's own retry.
+- Values that do not fit the declaration throw `PlaceholderError` (`400 placeholder_missing`, `placeholder_unknown` or `placeholder_invalid`) with every problem listed in `missing`, `unknown` and `invalid` (`{ name, reason }`). A filled-in text over 4 MiB is `400 render_too_large`. Over the rate limit the error is `429 rate_limited`, with `retryAfter` in seconds.
+- A render is good for one decision for 24 hours. `record` then fails with `410 render_expired`, `409 render_used`, or `409 version_mismatch` when a newer version took effect: render again and show the new text. `404 render_not_found`, `409 render_customer_mismatch` and `403 values_server_only` are integration errors; stop on them.
 
 ## Presentation and clickwrap
 
