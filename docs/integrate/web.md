@@ -207,7 +207,7 @@ Without the reader, `getDocument` returns the document as the customer would rea
 const terms = await client.getDocument('terms', { language: 'en' })
 for (const v of terms.versions) console.log(`v${v.version} from ${v.effective_at}: ${v.languages}`)
 
-// The public web page, or null while the public link is off or the server has no OC_PUBLIC_URL.
+// The public web page, or null while the public link is off or the server has neither OC_PUBLIC_URL nor OC_PUBLIC_DOCS_URL.
 const url = await client.documentUrl('terms')
 ```
 

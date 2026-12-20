@@ -289,7 +289,7 @@ final class ConsentClient {
   }
 
   /// The document's public web page, or null when its public link is off or
-  /// the server has no OC_PUBLIC_URL.
+  /// the server has neither OC_PUBLIC_URL nor OC_PUBLIC_DOCS_URL.
   Future<String?> documentUrl(String key) async =>
       (await getDocument(key)).publicUrl;
 

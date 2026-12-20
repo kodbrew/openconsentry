@@ -180,13 +180,40 @@ To give the documents' public pages their own address, for example `https://lega
 ```
 
 ```
-# Caddyfile
+# Caddyfile, next to the consent.example.com site above
 legal.example.com {
-	reverse_proxy openconsentry:8080
+	handle /doc/* {
+		reverse_proxy openconsentry:8080
+	}
+	handle {
+		respond 404
+	}
 }
 ```
 
-Every public link OpenConsentry gives out (`public_url` in the APIs, the panel's link) then starts with `https://legal.example.com/doc/…`. On that host the server answers only `/doc/…`, `/healthz` and `/readyz`; the panel, `/api/…` and `/v1/…` are 404. It tells the hosts apart by the `Host` header, which Caddy passes on unchanged; with nginx, set `proxy_set_header Host $host;`. The pages still answer on `consent.example.com`, so links handed out before keep working.
+Every public link OpenConsentry gives out (`public_url` in the APIs, the panel's link) then starts with `https://legal.example.com/doc/…`. The pages still answer on `consent.example.com`, so links handed out before keep working.
+
+The server tells the hosts apart by the request's `Host`, or by `X-Forwarded-Host` when the request comes from an address in `OC_TRUSTED_PROXIES`. On the documents host it answers only `/doc/…`, `/healthz` and `/readyz`; the panel, `/api/…` and `/v1/…` are 404 there, and a request whose host does not parse cleanly gets 400. This check backs up the proxy's routing; it does not replace it:
+
+- **Route only `/doc/` to the documents host,** as above, and keep the panel's site (`consent.example.com`) a separate site of its own that works without the documents host.
+- **Make sure the proxy sets `X-Forwarded-Host` itself.** Because the proxy is trusted, the server believes that header over `Host`. Caddy sets it to the original host and ignores a value sent by the client unless you configure Caddy's own `trusted_proxies`; if you do, put only the proxies in front of Caddy there. With nginx, set both headers yourself, otherwise a client's `X-Forwarded-Host` passes straight through:
+
+```nginx
+server {
+    server_name legal.example.com;
+    # listen and TLS settings as for your other sites
+    location /doc/ {
+        proxy_pass http://openconsentry:8080;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    }
+    location / {
+        return 404;
+    }
+}
+```
 
 ## Client IP: `OC_TRUSTED_PROXIES`
 

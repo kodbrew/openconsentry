@@ -42,7 +42,8 @@ func New(cfg config.Config, pool *pgxpool.Pool, log *slog.Logger, st *store.Stor
 		PublicURL: cfg.DocsURL()}).Routes(mux)
 	ps := &panel.Server{Store: st, Consent: svc, Log: log, Cfg: cfg, OIDC: oidcClient, Translator: translate.New(cfg)}
 	ps.Routes(mux)
-	(&publicdoc.Handler{Store: st, Log: log, PublicURL: cfg.DocsURL(), Trusted: cfg.TrustedProxies}).Routes(mux)
+	docs := &publicdoc.Handler{Store: st, Log: log, PublicURL: cfg.DocsURL(), Trusted: cfg.TrustedProxies}
+	docs.Routes(mux)
 	// The first-run setup (no user yet) opens only if the users table is empty now, for panel.FirstRunWindow from the
 	// process's start. When the check fails it stays closed until a restart; the rest of the service runs on.
 	fctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -50,8 +51,8 @@ func New(cfg config.Config, pool *pgxpool.Pool, log *slog.Logger, st *store.Stor
 		log.Error("first-run check failed; the setup screen stays closed", "event", "auth.first_run_check_failed", obs.Err(err))
 	}
 	cancel()
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("ok")) })
-	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
+	healthz := func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("ok")) }
+	readyz := func(w http.ResponseWriter, r *http.Request) {
 		if draining.Load() {
 			http.Error(w, "draining", http.StatusServiceUnavailable)
 			return
@@ -63,12 +64,20 @@ func New(cfg config.Config, pool *pgxpool.Pool, log *slog.Logger, st *store.Stor
 			return
 		}
 		_, _ = w.Write([]byte("ok"))
-	})
+	}
+	mux.HandleFunc("GET /healthz", healthz)
+	mux.HandleFunc("GET /readyz", readyz)
 	mux.Handle("/", panelHeaders(ui.Handler()))
 
 	var h http.Handler = mux
 	if cfg.PublicDocsURL != "" {
-		h = docsHostOnly(cfg.PublicDocsURL, cfg.TrustedProxies, mux)
+		// The documents host gets a mux of its own holding only the public pages and the health checks, so nothing
+		// else can match there, however the path is spelled.
+		docsMux := http.NewServeMux()
+		docs.Routes(docsMux)
+		docsMux.HandleFunc("GET /healthz", healthz)
+		docsMux.HandleFunc("GET /readyz", readyz)
+		h = byHost(cfg.PublicDocsURL, cfg.TrustedProxies, docsMux, mux)
 	}
 	return obs.HTTP(httpx.SecurityHeaders(h), log, "/healthz", "/readyz", "/v1/health")
 }
@@ -80,23 +89,23 @@ var draining atomic.Bool
 // reports whether the service works, not whether this instance is leaving.
 func Drain() { draining.Store(true) }
 
-// docsHostOnly keeps the host of OC_PUBLIC_DOCS_URL to the public document pages and the health checks: the panel,
-// its API and the public API answer 404 there. The host is the request's Host, or a trusted proxy's
-// X-Forwarded-Host, as everywhere else; the port is ignored. Other hosts are served as before, /doc/ included, so
-// links made before the setting keep working.
-func docsHostOnly(docsURL string, trusted []netip.Prefix, next http.Handler) http.Handler {
+// byHost sends requests for the host of OC_PUBLIC_DOCS_URL to docs and all others to main. The host is the request's
+// Host, or a trusted proxy's X-Forwarded-Host, as everywhere else, compared with httpx.NormalizeHost (no port, no
+// trailing dot). A host that does not parse cleanly is refused with 400 rather than served as the main host. Other
+// hosts are served as before, /doc/ included, so links made before the setting keep working.
+func byHost(docsURL string, trusted []netip.Prefix, docs, main http.Handler) http.Handler {
 	u, _ := url.Parse(docsURL) // validated by config.Load
-	docsHost := strings.TrimSuffix(u.Hostname(), ".")
+	docsHost, _ := httpx.NormalizeHost(u.Host)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		host := strings.TrimSuffix((&url.URL{Host: httpx.RequestHost(r, trusted)}).Hostname(), ".")
-		if strings.EqualFold(host, docsHost) {
-			p := r.URL.Path
-			if !strings.HasPrefix(p, "/doc/") && p != "/healthz" && p != "/readyz" {
-				http.NotFound(w, r)
-				return
-			}
+		host, ok := httpx.NormalizeHost(httpx.RequestHost(r, trusted))
+		switch {
+		case !ok:
+			http.Error(w, "bad host", http.StatusBadRequest)
+		case host == docsHost:
+			docs.ServeHTTP(w, r)
+		default:
+			main.ServeHTTP(w, r)
 		}
-		next.ServeHTTP(w, r)
 	})
 }
 

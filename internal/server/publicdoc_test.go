@@ -390,12 +390,26 @@ func TestPublicDocsHost(t *testing.T) {
 				t.Fatalf("%s %s: %d", host, path, p.status)
 			}
 		}
-		for _, rq := range [][2]string{{"GET", "/"}, {"GET", "/login"}, {"GET", "/setup"}, {"GET", "/api/v1/me"},
-			{"POST", "/api/v1/auth/login"}, {"GET", "/v1/health"}, {"GET", "/v1/documents/terms"},
-			{"POST", "/v1/client/token"}, {"GET", "/auth/oidc/callback"}, {"GET", "/doc"}} {
+		for _, rq := range offDocsHost {
 			if p := fetchAt(t, base, host, rq[0], rq[1], map[string]string{"Authorization": "Bearer " + s.key}); p.status != 404 {
 				t.Fatalf("%s %s %s on the documents host: %d", host, rq[0], rq[1], p.status)
 			}
+		}
+	}
+	// Every route refused above exists on the main host, so the 404s are the documents host's doing. (Only the
+	// panel's bundle has real files under /assets/; x.js stands for one.)
+	for _, rq := range offDocsHost {
+		if strings.Contains(rq[1], "assets") {
+			continue
+		}
+		if p := fetchAt(t, base, "consent.example.com", rq[0], rq[1], map[string]string{"Authorization": "Bearer " + s.key}); p.status == 404 {
+			t.Fatalf("%s %s on the main host: 404", rq[0], rq[1])
+		}
+	}
+	// A Host that does not parse cleanly is refused, not served as the main host.
+	for _, host := range []string{"legal.example.com..", "legal.example.com%2e", "legal.example.com:443:1", "legal.example.com:x"} {
+		if p := fetchAt(t, base, host, "GET", "/v1/health", nil); p.status != 400 {
+			t.Fatalf("Host %q: %d", host, p.status)
 		}
 	}
 	// The main host keeps serving everything, /doc/ included.
@@ -406,6 +420,13 @@ func TestPublicDocsHost(t *testing.T) {
 		t.Fatalf("API on the main host: %d", st)
 	}
 }
+
+// offDocsHost are real routes of the panel, its API and the public API, and
+// escaped paths that the main host's mux sends to the panel: all 404 on the
+// documents host.
+var offDocsHost = [][2]string{{"GET", "/"}, {"GET", "/login"}, {"GET", "/api/me"}, {"GET", "/api/auth/config"},
+	{"POST", "/api/auth/login"}, {"GET", "/v1/health"}, {"GET", "/v1/documents/terms"}, {"POST", "/v1/client-tokens"},
+	{"GET", "/doc%2fx"}, {"GET", "/doc%2f..%2fanything"}, {"GET", "/doc%2f..%2findex.html"}, {"GET", "/doc%2f..%2fassets/x.js"}}
 
 // X-Forwarded-Host is the documents host only from a trusted proxy.
 func TestPublicDocsHostForwarded(t *testing.T) {

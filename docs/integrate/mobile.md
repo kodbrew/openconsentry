@@ -173,7 +173,7 @@ const terms = await client.getDocument('terms', { language: 'en' })
 const url = await client.documentUrl('terms') // the public web page, or null
 ```
 
-`documentUrl` is `null` while the document's public link is off or the server has no `OC_PUBLIC_URL`.
+`documentUrl` is `null` while the document's public link is off or the server has neither `OC_PUBLIC_URL` nor `OC_PUBLIC_DOCS_URL`.
 
 ## Purchase buttons (clickwrap)
 

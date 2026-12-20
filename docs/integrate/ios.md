@@ -168,7 +168,7 @@ struct TermsLink: View {
 - Once the text is on screen, the key is added to `client.openedDocuments`. A purchase button sends these as evidence (below).
 - `documentReaderSheet(_:labels:)` takes the same `labels` as `ConsentGate` and the theme from `.openConsentryTheme(_:)`.
 
-The client alone has `getDocument(_:version:language:)`, which returns the document with `bodyHtml`, `category`, `publicUrl` and `versions` (the versions in effect, newest first, with their languages), and `documentUrl(_:)`, which returns the document's public web page, or nil when its public link is off in the panel or the server has no OC_PUBLIC_URL.
+The client alone has `getDocument(_:version:language:)`, which returns the document with `bodyHtml`, `category`, `publicUrl` and `versions` (the versions in effect, newest first, with their languages), and `documentUrl(_:)`, which returns the document's public web page, or nil when its public link is off in the panel or the server has neither OC_PUBLIC_URL nor OC_PUBLIC_DOCS_URL.
 
 ## Purchase buttons (clickwrap)
 

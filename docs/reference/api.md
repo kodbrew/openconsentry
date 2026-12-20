@@ -77,7 +77,7 @@ The response:
 - A gate with no documents, or whose required document has no version in effect, returns 409 `gate_misconfigured`. It never returns allow.
 - `body_html` is sanitized when it is saved.
 - `category` is `consent`, `contract` or `notice` (see [documents](../system/documents.md#categories)). Only `contract` and `notice` documents may be accepted through [clickwrap](../integrate/clickwrap.md).
-- `public_url` is the document's [public page](../system/documents.md#public-links), or `null` while its public link is off or `OC_PUBLIC_URL` is not set.
+- `public_url` is the document's [public page](../system/documents.md#public-links), or `null` while its public link is off or neither `OC_PUBLIC_URL` nor `OC_PUBLIC_DOCS_URL` is set.
 - `theme` is the workspace's [appearance](#theme) for the SDKs' consent screens.
 - `require_scroll_to_end` is the gate's setting: the reader unlocks a document's checkbox only once the customer reached the end of its text. An app may override it per screen.
 

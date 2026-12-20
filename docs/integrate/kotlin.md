@@ -147,7 +147,7 @@ It has `checkGate`, `record`, `withdraw`, `status`, `getDocument`, `documentUrl`
 val terms = client.getDocument("terms", language = "en")
 terms.versions?.forEach { println("v${it.version} from ${it.effectiveAt}: ${it.languages}") }
 
-// A link to the document's public page, or null when its public link is off in the panel or the server has no OC_PUBLIC_URL.
+// A link to the document's public page, or null when its public link is off in the panel or the server has neither OC_PUBLIC_URL nor OC_PUBLIC_DOCS_URL.
 val url: String? = client.documentUrl("terms")
 ```
 

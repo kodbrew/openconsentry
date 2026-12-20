@@ -145,7 +145,7 @@ await client.openDocument('terms') // resolves when the reader closes
 `openDocument(key, { version?, language? })` fetches the document with `getDocument` and shows it in the SDK's reader, read-only, with a close button (`labels.close`) and no Accept button. The reader shows the loading, and a failed fetch with Try again; the promise still rejects when the fetch fails or no `<DocumentReader>` for this client is mounted. Once the text is on screen the key is added to `client.openedDocuments`.
 
 - `getDocument(key, { version?, language? })`: the document with `body_html`, `category`, `public_url` and `versions` (every version in effect, newest first).
-- `documentUrl(key)`: the document's public page, or `null` while its public link is off or the server has no `OC_PUBLIC_URL`.
+- `documentUrl(key)`: the document's public page, or `null` while its public link is off or the server has neither `OC_PUBLIC_URL` nor `OC_PUBLIC_DOCS_URL`.
 
 ## Purchase buttons (clickwrap)
 

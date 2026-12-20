@@ -59,7 +59,7 @@ export interface ConsentDocument {
   sha256: string
   /** The version the customer accepted before, when there is one. */
   accepted_version?: number
-  /** The document's public web page, or null when its public link is off or the server has no OC_PUBLIC_URL. */
+  /** The document's public web page, or null when its public link is off or the server has neither OC_PUBLIC_URL nor OC_PUBLIC_DOCS_URL. */
   public_url?: string | null
 }
 

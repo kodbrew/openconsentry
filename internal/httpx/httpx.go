@@ -196,10 +196,11 @@ func RequestHost(r *http.Request, trusted []netip.Prefix) string {
 }
 
 // PublicOrigin is the base of the links inside a public document page (other
-// versions, languages, the printed address): publicURL (OC_PUBLIC_URL) when
-// set, else the origin the visitor used to reach the page. It is never used
-// for public_url in API or panel responses: those are handed to end users by
-// someone else, so they come only from OC_PUBLIC_URL.
+// versions, languages, the printed address): publicURL (the documents' link
+// base, OC_PUBLIC_DOCS_URL or else OC_PUBLIC_URL) when set, else the origin
+// the visitor used to reach the page. It is never used for public_url in API
+// or panel responses: those are handed to end users by someone else, so they
+// come only from that configured base.
 func PublicOrigin(publicURL string, r *http.Request, trusted []netip.Prefix) string {
 	if publicURL != "" {
 		return publicURL
@@ -216,4 +217,49 @@ func SecurityHeaders(next http.Handler) http.Handler {
 		h.Set("X-Frame-Options", "DENY")
 		next.ServeHTTP(w, r)
 	})
+}
+
+// NormalizeHost reduces a Host value (a name or IP, with an optional port) to
+// the lowercase hostname without the port or one trailing dot, so a host is
+// compared the same way in the configuration and in requests. ok is false for
+// anything that is not a plain DNS name or IP literal with a numeric port:
+// empty labels, percent signs, extra colons and the like.
+func NormalizeHost(h string) (host string, ok bool) {
+	name := strings.ToLower(h)
+	if strings.Contains(name, ":") && !strings.HasSuffix(name, "]") {
+		n, port, err := net.SplitHostPort(name)
+		if err != nil || port == "" || len(port) > 5 || strings.Trim(port, "0123456789") != "" {
+			return "", false
+		}
+		if p, _ := strconv.Atoi(port); p > 65535 {
+			return "", false
+		}
+		if strings.Contains(n, ":") {
+			name = "[" + n + "]" // SplitHostPort took the brackets off an IPv6 literal
+		} else {
+			name = n
+		}
+	}
+	if strings.HasPrefix(name, "[") && strings.HasSuffix(name, "]") {
+		a, err := netip.ParseAddr(name[1 : len(name)-1])
+		if err != nil || !a.Is6() || a.Zone() != "" {
+			return "", false
+		}
+		return a.String(), true
+	}
+	name = strings.TrimSuffix(name, ".")
+	if name == "" {
+		return "", false
+	}
+	for _, label := range strings.Split(name, ".") {
+		if label == "" || len(label) > 63 {
+			return "", false
+		}
+		for _, c := range label {
+			if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-' || c == '_') {
+				return "", false
+			}
+		}
+	}
+	return name, true
 }

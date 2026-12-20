@@ -93,7 +93,7 @@ function DocLink({ doc }: { doc: ConsentDocument }) {
 
 - `clickwrapDocuments(res)` is the gate's pending contracts and notices; `explicitDocuments(res)` the pending documents that need explicit consent.
 - `openDocument(key, { version, language })` shows the document in the SDK's reader and notes that the customer opened it.
-- `public_url` (also `await client.documentUrl(key)`) is the document's public page, or `null` while its public link is off or the server has no `OC_PUBLIC_URL`; open the document in the SDK's reader then. Here it is the link's address, so the link still works in a new tab.
+- `public_url` (also `await client.documentUrl(key)`) is the document's public page, or `null` while its public link is off or the server has neither `OC_PUBLIC_URL` nor `OC_PUBLIC_DOCS_URL`; open the document in the SDK's reader then. Here it is the link's address, so the link still works in a new tab.
 - `recordClickwrap(res, …)` records the gate's pending contracts and notices, with the documents opened in this session. If the gate also has pending consent documents, it throws `ConsentRequiresExplicitError` instead of recording: ask for those separately, for example with `<ConsentGate>`.
 
 These SDK calls come with the SDK releases that add clickwrap (`@openconsentry/react` and `@openconsentry/react-native` 0.2.0, and the mobile SDKs' first releases). The [React](web.md#purchase-buttons-clickwrap) and [React Native](mobile.md#purchase-buttons-clickwrap) guides have the details. Without an SDK, record the acceptance yourself when the button is pressed, with the versions and fingerprints from the gate check:

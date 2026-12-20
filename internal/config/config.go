@@ -311,13 +311,19 @@ func Load() (Config, error) {
 // answers nothing but the public document pages. It returns "" when valid.
 func checkDocsURL(docs, public string) string {
 	u, err := url.Parse(docs)
-	if err != nil || u.Host == "" || u.User != nil || u.Path != "" || u.RawPath != "" || u.RawQuery != "" ||
-		u.ForceQuery || u.Fragment != "" || strings.Contains(docs, "#") ||
-		(u.Scheme != "https" && (u.Scheme != "http" || !loopback(u.Hostname()))) {
+	var host string
+	ok := err == nil && u.User == nil && u.Path == "" && u.RawPath == "" && u.RawQuery == "" && !u.ForceQuery &&
+		u.Fragment == "" && !strings.Contains(docs, "#")
+	if ok {
+		host, ok = httpx.NormalizeHost(u.Host)
+	}
+	if !ok || (u.Scheme != "https" && (u.Scheme != "http" || !loopback(host))) {
 		return "OC_PUBLIC_DOCS_URL must be an https origin like https://legal.example.com (http only for localhost)"
 	}
-	if p, err := url.Parse(public); err == nil && public != "" && strings.EqualFold(p.Hostname(), u.Hostname()) {
-		return "OC_PUBLIC_DOCS_URL must use a different host from OC_PUBLIC_URL: that host serves only public documents"
+	if p, err := url.Parse(public); err == nil && public != "" {
+		if ph, _ := httpx.NormalizeHost(p.Host); ph == host {
+			return "OC_PUBLIC_DOCS_URL must use a different host from OC_PUBLIC_URL: that host serves only public documents"
+		}
 	}
 	return ""
 }

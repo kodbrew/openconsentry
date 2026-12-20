@@ -148,7 +148,7 @@ DocumentReaderSheet(reader, labels = ConsentLabels.En) // once on the screen
 TextButton(onClick = { reader.openDocument("terms") }) { Text("Terms of use") }
 ```
 
-`openDocument(key, version?, language?)` shows the current version unless you pass one. The reader opens at once with a loading state; if the fetch fails it shows an error with **Try again**. From here it has only **Close**: no progress bar and no Accept. A document shown this way is added to `client.openedDocuments`, which clickwrap below sends. For a link to the document's public web page instead, `client.documentUrl("terms")` returns it, or null when its public link is off or the server has no OC_PUBLIC_URL.
+`openDocument(key, version?, language?)` shows the current version unless you pass one. The reader opens at once with a loading state; if the fetch fails it shows an error with **Try again**. From here it has only **Close**: no progress bar and no Accept. A document shown this way is added to `client.openedDocuments`, which clickwrap below sends. For a link to the document's public web page instead, `client.documentUrl("terms")` returns it, or null when its public link is off or the server has neither OC_PUBLIC_URL nor OC_PUBLIC_DOCS_URL.
 
 ## Purchase buttons (clickwrap)
 
