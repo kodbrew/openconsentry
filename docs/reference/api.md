@@ -302,7 +302,7 @@ A document whose public link is on can be read by anyone at `public_url`, `<base
 - A changed slug breaks the old address at once; there are no redirects.
 - Headers: a strict `Content-Security-Policy` (only the page's own stylesheet and fonts), `X-Robots-Tag: noindex`, `Referrer-Policy: no-referrer`, and a strong `ETag`. The current version is cached for 5 minutes (`public, max-age=300`); a page pinned with `v` for a day (`public, max-age=86400, immutable`).
 
-The base of `public_url` is [`OC_PUBLIC_URL`](configuration.md), and only that: without it `public_url` is `null`, even while the link is on. The address an app uses to call the API is often an internal one that customers cannot open, so it is never used.
+The base of `public_url` is [`OC_PUBLIC_URL`](configuration.md), or `OC_PUBLIC_DOCS_URL` when set, and only that: without it `public_url` is `null`, even while the link is on. The address an app uses to call the API is often an internal one that customers cannot open, so it is never used.
 
 ## Client tokens
 

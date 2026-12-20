@@ -3,6 +3,7 @@ package server_test
 import (
 	"io"
 	"net/http"
+	"net/netip"
 	"regexp"
 	"strings"
 	"testing"
@@ -328,5 +329,108 @@ func TestPublicURLBase(t *testing.T) {
 	}
 	if p := fetch(t, "GET", s2.e.srv.URL+"/doc/shop/terms", nil); p.status != 200 {
 		t.Fatalf("page without OC_PUBLIC_URL: %d", p.status)
+	}
+}
+
+// fetchAt is fetch with the request's Host set to host.
+func fetchAt(t *testing.T, base, host, method, path string, headers map[string]string) page {
+	t.Helper()
+	req, _ := http.NewRequest(method, base+path, nil)
+	req.Host = host
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(resp.Body)
+	return page{resp.StatusCode, resp.Header, string(b)}
+}
+
+// With OC_PUBLIC_DOCS_URL, public links use its base everywhere, its host
+// serves only /doc/ and the health checks, and the main host still serves
+// /doc/ so links made before keep working.
+func TestPublicDocsHost(t *testing.T) {
+	s := newShop(t, func(c *config.Config) {
+		c.PublicURL = "https://consent.example.com"
+		c.PublicDocsURL = "https://legal.example.com"
+	})
+	d := s.doc("terms", "Terms", "contract")
+	s.publish(d, trTerms, nil)
+	const want = "https://legal.example.com/doc/shop/terms"
+	if u := s.setLink(d, true); u == nil || *u != want {
+		t.Fatalf("panel public_url: %v", u)
+	}
+	if pd := s.panelDoc(d); pd.PublicURL == nil || *pd.PublicURL != want {
+		t.Fatalf("panel document: %v", pd.PublicURL)
+	}
+	if st, g := s.api("GET", "/v1/documents/terms", nil); st != 200 || g["public_url"] != want {
+		t.Fatalf("server API public_url: %d %v", st, g["public_url"])
+	}
+	ct := s.clientToken("user-1")
+	st, g := apiCall(t, s.e.srv.URL, ct, "GET", "/v1/client/documents/terms", nil, map[string]string{"Origin": "https://shop.example.com"})
+	if st != 200 || g["public_url"] != want {
+		t.Fatalf("client API public_url: %d %v", st, g["public_url"])
+	}
+
+	base := s.e.srv.URL
+	for _, host := range []string{"legal.example.com", "LEGAL.example.com:443", "legal.example.com."} {
+		p := fetchAt(t, base, host, "GET", "/doc/shop/terms", nil)
+		if p.status != 200 || !strings.Contains(p.body, "Koşullar") || !strings.Contains(p.body, want+"?v=1") {
+			t.Fatalf("%s: the page: %d", host, p.status)
+		}
+		css := regexp.MustCompile(`/doc/assets/[^"]+\.css`).FindString(p.body)
+		if p := fetchAt(t, base, host, "GET", css, nil); css == "" || p.status != 200 {
+			t.Fatalf("%s: the stylesheet %q: %d", host, css, p.status)
+		}
+		for _, path := range []string{"/healthz", "/readyz"} {
+			if p := fetchAt(t, base, host, "GET", path, nil); p.status != 200 {
+				t.Fatalf("%s %s: %d", host, path, p.status)
+			}
+		}
+		for _, rq := range [][2]string{{"GET", "/"}, {"GET", "/login"}, {"GET", "/setup"}, {"GET", "/api/v1/me"},
+			{"POST", "/api/v1/auth/login"}, {"GET", "/v1/health"}, {"GET", "/v1/documents/terms"},
+			{"POST", "/v1/client/token"}, {"GET", "/auth/oidc/callback"}, {"GET", "/doc"}} {
+			if p := fetchAt(t, base, host, rq[0], rq[1], map[string]string{"Authorization": "Bearer " + s.key}); p.status != 404 {
+				t.Fatalf("%s %s %s on the documents host: %d", host, rq[0], rq[1], p.status)
+			}
+		}
+	}
+	// The main host keeps serving everything, /doc/ included.
+	if p := fetchAt(t, base, "consent.example.com", "GET", "/doc/shop/terms", nil); p.status != 200 {
+		t.Fatalf("page on the main host: %d", p.status)
+	}
+	if st, _ := s.api("GET", "/v1/documents/terms", nil); st != 200 {
+		t.Fatalf("API on the main host: %d", st)
+	}
+}
+
+// X-Forwarded-Host is the documents host only from a trusted proxy.
+func TestPublicDocsHostForwarded(t *testing.T) {
+	fwd := map[string]string{"X-Forwarded-Host": "legal.example.com"}
+	for _, trusted := range []bool{false, true} {
+		e := newEnvWith(t, func(c *config.Config) {
+			c.PublicDocsURL = "https://legal.example.com"
+			if trusted {
+				c.TrustedProxies = []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32"), netip.MustParsePrefix("::1/128")}
+			}
+		})
+		want := 200
+		if trusted {
+			want = 404
+		}
+		if p := fetch(t, "GET", e.srv.URL+"/v1/health", fwd); p.status != want {
+			t.Fatalf("trusted %v: /v1/health with X-Forwarded-Host: %d, want %d", trusted, p.status, want)
+		}
+	}
+}
+
+// Without OC_PUBLIC_DOCS_URL nothing is restricted by host.
+func TestNoPublicDocsHost(t *testing.T) {
+	e := newEnv(t)
+	if p := fetchAt(t, e.srv.URL, "legal.example.com", "GET", "/v1/health", nil); p.status != 200 {
+		t.Fatalf("/v1/health on another host: %d", p.status)
 	}
 }

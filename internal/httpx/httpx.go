@@ -171,7 +171,7 @@ func firstValue(h string) string {
 // or not) and Host, or, from a trusted proxy, its X-Forwarded-Proto and
 // X-Forwarded-Host. Forwarded headers from any other peer are ignored.
 func RequestOrigin(r *http.Request, trusted []netip.Prefix) string {
-	scheme, host := "http", r.Host
+	scheme := "http"
 	if r.TLS != nil {
 		scheme = "https"
 	}
@@ -179,11 +179,20 @@ func RequestOrigin(r *http.Request, trusted []netip.Prefix) string {
 		if p := strings.ToLower(firstValue(r.Header.Get("X-Forwarded-Proto"))); p == "http" || p == "https" {
 			scheme = p
 		}
+	}
+	return scheme + "://" + RequestHost(r, trusted)
+}
+
+// RequestHost is the host (with any port) the client used, lowercased: the
+// request's Host, or a trusted proxy's X-Forwarded-Host.
+func RequestHost(r *http.Request, trusted []netip.Prefix) string {
+	host := r.Host
+	if fromTrusted(r, trusted) {
 		if h := firstValue(r.Header.Get("X-Forwarded-Host")); h != "" {
 			host = h
 		}
 	}
-	return scheme + "://" + strings.ToLower(host)
+	return strings.ToLower(host)
 }
 
 // PublicOrigin is the base of the links inside a public document page (other

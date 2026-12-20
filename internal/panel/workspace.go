@@ -131,7 +131,7 @@ func (s *Server) listDocuments(w http.ResponseWriter, r *http.Request) error {
 	if docs == nil {
 		docs = []store.DocumentSummary{}
 	}
-	base := s.Cfg.PublicURL // never the request's origin: the link is for end users
+	base := s.Cfg.DocsURL() // never the request's origin: the link is for end users
 	for i := range docs {
 		docs[i].SetPublicURL(base, currentWS(r).Slug)
 		for _, v := range []*store.Version{docs[i].Current, docs[i].Draft, docs[i].Scheduled} {
@@ -177,7 +177,7 @@ func (s *Server) createDocument(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	d.SetPublicURL(s.Cfg.PublicURL, currentWS(r).Slug)
+	d.SetPublicURL(s.Cfg.DocsURL(), currentWS(r).Slug)
 	httpx.JSON(w, http.StatusCreated, d)
 	return nil
 }
@@ -257,7 +257,7 @@ func (s *Server) getDocument(w http.ResponseWriter, r *http.Request) error {
 	for i := range vs {
 		redactVersion(r, &vs[i])
 	}
-	d.SetPublicURL(s.Cfg.PublicURL, currentWS(r).Slug)
+	d.SetPublicURL(s.Cfg.DocsURL(), currentWS(r).Slug)
 	httpx.JSON(w, 200, map[string]any{"document": d, "versions": vs, "current_version_id": curID, "gates": uses,
 		"stats": stats, "role": currentRole(r)})
 	return nil
@@ -321,7 +321,7 @@ func (s *Server) updateDocument(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	d.SetPublicURL(s.Cfg.PublicURL, currentWS(r).Slug)
+	d.SetPublicURL(s.Cfg.DocsURL(), currentWS(r).Slug)
 	httpx.JSON(w, 200, d)
 	return nil
 }
@@ -363,7 +363,7 @@ func (s *Server) publicLink(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	d.SetPublicURL(s.Cfg.PublicURL, currentWS(r).Slug)
+	d.SetPublicURL(s.Cfg.DocsURL(), currentWS(r).Slug)
 	httpx.JSON(w, 200, d)
 	return nil
 }
@@ -720,7 +720,7 @@ func (s *Server) previewGate(w http.ResponseWriter, r *http.Request) error {
 	if anonymous {
 		res.Customer = ""
 	}
-	res.SetPublicURLs(s.Cfg.PublicURL, currentWS(r).Slug)
+	res.SetPublicURLs(s.Cfg.DocsURL(), currentWS(r).Slug)
 	httpx.JSON(w, 200, res)
 	return nil
 }

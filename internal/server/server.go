@@ -5,6 +5,8 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
+	"net/netip"
+	"net/url"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -37,10 +39,10 @@ func New(cfg config.Config, pool *pgxpool.Pool, log *slog.Logger, st *store.Stor
 	}
 	mux := http.NewServeMux()
 	(&api.Server{Store: st, Consent: svc, Log: log, ClientIP: cfg.ClientIP(), ClientTokenTTL: cfg.ClientTokenTTL,
-		PublicURL: cfg.PublicURL}).Routes(mux)
+		PublicURL: cfg.DocsURL()}).Routes(mux)
 	ps := &panel.Server{Store: st, Consent: svc, Log: log, Cfg: cfg, OIDC: oidcClient, Translator: translate.New(cfg)}
 	ps.Routes(mux)
-	(&publicdoc.Handler{Store: st, Log: log, PublicURL: cfg.PublicURL, Trusted: cfg.TrustedProxies}).Routes(mux)
+	(&publicdoc.Handler{Store: st, Log: log, PublicURL: cfg.DocsURL(), Trusted: cfg.TrustedProxies}).Routes(mux)
 	// The first-run setup (no user yet) opens only if the users table is empty now, for panel.FirstRunWindow from the
 	// process's start. When the check fails it stays closed until a restart; the rest of the service runs on.
 	fctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -64,7 +66,11 @@ func New(cfg config.Config, pool *pgxpool.Pool, log *slog.Logger, st *store.Stor
 	})
 	mux.Handle("/", panelHeaders(ui.Handler()))
 
-	return obs.HTTP(httpx.SecurityHeaders(mux), log, "/healthz", "/readyz", "/v1/health")
+	var h http.Handler = mux
+	if cfg.PublicDocsURL != "" {
+		h = docsHostOnly(cfg.PublicDocsURL, cfg.TrustedProxies, mux)
+	}
+	return obs.HTTP(httpx.SecurityHeaders(h), log, "/healthz", "/readyz", "/v1/health")
 }
 
 var draining atomic.Bool
@@ -73,6 +79,26 @@ var draining atomic.Bool
 // requests while in-flight ones finish. /v1/health is not affected: it
 // reports whether the service works, not whether this instance is leaving.
 func Drain() { draining.Store(true) }
+
+// docsHostOnly keeps the host of OC_PUBLIC_DOCS_URL to the public document pages and the health checks: the panel,
+// its API and the public API answer 404 there. The host is the request's Host, or a trusted proxy's
+// X-Forwarded-Host, as everywhere else; the port is ignored. Other hosts are served as before, /doc/ included, so
+// links made before the setting keep working.
+func docsHostOnly(docsURL string, trusted []netip.Prefix, next http.Handler) http.Handler {
+	u, _ := url.Parse(docsURL) // validated by config.Load
+	docsHost := strings.TrimSuffix(u.Hostname(), ".")
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		host := strings.TrimSuffix((&url.URL{Host: httpx.RequestHost(r, trusted)}).Hostname(), ".")
+		if strings.EqualFold(host, docsHost) {
+			p := r.URL.Path
+			if !strings.HasPrefix(p, "/doc/") && p != "/healthz" && p != "/readyz" {
+				http.NotFound(w, r)
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
 
 func panelHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
