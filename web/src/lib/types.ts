@@ -113,9 +113,14 @@ export interface Document {
   public_enabled: boolean
   /** Placeholder values come only from renders a server key makes for the customer (client tokens cannot render). On by default for contracts. */
   values_from_server_only: boolean
+  /** How long the evidence of a decision (filled-in text and values) is kept after the customer is erased. Frozen on each decision when recorded. */
+  evidence_retention: EvidenceRetention
   created_at: string
   archived_at: string | null
 }
+
+/** "none", or years (1-100) counted from the decision, with the basis for keeping the evidence. */
+export type EvidenceRetention = 'none' | { years: number; basis: string }
 
 export interface DocumentSummary extends Document {
   current: Version | null

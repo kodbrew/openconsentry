@@ -3,6 +3,7 @@ package panel
 import (
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -123,6 +124,9 @@ func (s *Server) updateAppearance(w http.ResponseWriter, r *http.Request) error 
 
 // ---- documents ----
 
+// evidenceRetentionWhat names the change that needs an admin in errors.
+const evidenceRetentionWhat = "changing how long a document's evidence is kept after an erasure"
+
 func (s *Server) listDocuments(w http.ResponseWriter, r *http.Request) error {
 	docs, err := s.Store.ListDocuments(r.Context(), s.Store.Pool, currentWS(r).ID, r.URL.Query().Get("archived") == "1")
 	if err != nil {
@@ -161,12 +165,22 @@ func (s *Server) createDocument(w http.ResponseWriter, r *http.Request) error {
 				return err
 			}
 		}
+		// The default needs no admin; anything else does.
+		if in.EvidenceRetention != nil && in.EvidenceRetention.Years == store.DefaultEvidenceRetentionYears &&
+			strings.TrimSpace(in.EvidenceRetention.Basis) == store.DefaultEvidenceRetentionBasis {
+			in.EvidenceRetention = nil
+		}
+		if in.EvidenceRetention != nil {
+			if err := s.needRoleTx(r, tx, "admin", store.ScopeSettingsWrite, evidenceRetentionWhat); err != nil {
+				return err
+			}
+		}
 		var err error
 		if d, err = s.Store.CreateDocument(r.Context(), tx, currentWS(r), in, actorRef(r)); err != nil {
 			return err
 		}
 		if err := s.audit(r, tx, "document.created", d.Key, map[string]any{"category": d.Category,
-			"values_from_server_only": d.ValuesFromServerOnly}); err != nil {
+			"values_from_server_only": d.ValuesFromServerOnly, "evidence_retention": d.EvidenceRetention}); err != nil {
 			return err
 		}
 		if in.Category != nil {
@@ -300,8 +314,32 @@ func (s *Server) updateDocument(w http.ResponseWriter, r *http.Request) error {
 				return err
 			}
 		}
+		// How long evidence outlives an erasure is a workspace's legal
+		// decision: changing it needs an admin. Saving the setting in effect
+		// changes nothing.
+		if in.EvidenceRetention != nil {
+			want := *in.EvidenceRetention
+			if want.Years == 0 {
+				want.Basis = ""
+			}
+			want.Basis = strings.TrimSpace(want.Basis)
+			if want == cur.EvidenceRetention {
+				in.EvidenceRetention = nil
+			}
+		}
+		if in.EvidenceRetention != nil {
+			if err := s.needRoleTx(r, tx, "admin", store.ScopeSettingsWrite, evidenceRetentionWhat); err != nil {
+				return err
+			}
+		}
 		if d, err = s.Store.UpdateDocument(r.Context(), tx, currentWS(r).ID, id, in); err != nil {
 			return err
+		}
+		if d.EvidenceRetention != cur.EvidenceRetention {
+			if err := s.audit(r, tx, "document.evidence_retention_changed", d.Key, map[string]any{
+				"from": cur.EvidenceRetention, "to": d.EvidenceRetention}); err != nil {
+				return err
+			}
 		}
 		if d.ValuesFromServerOnly != cur.ValuesFromServerOnly {
 			if err := s.audit(r, tx, "document.values_source_changed", d.Key, map[string]any{
@@ -801,12 +839,21 @@ func (s *Server) exportCustomer(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	ws := currentWS(r)
-	exp, err := s.Consent.ExportCustomer(r.Context(), consent.Scope{Workspace: ws, Mode: store.Live}, id)
+	// The evidence a hold keeps after an erasure links the erased customer's
+	// decisions to their name and values: only admins read it.
+	showHeld := store.RoleAtLeast(currentRole(r), "admin")
+	exp, err := s.Consent.ExportCustomerFor(r.Context(), consent.Scope{Workspace: ws, Mode: store.Live}, id, showHeld)
 	if err != nil {
 		return err
 	}
 	if err := s.audit(r, s.Store.Pool, "customer.exported", exp.Customer.ID.String(), map[string]any{"mode": exp.Mode}); err != nil {
 		return err
+	}
+	if n := exp.HeldShown(); n > 0 {
+		if err := s.audit(r, s.Store.Pool, "evidence.read", exp.Customer.ID.String(), map[string]any{"mode": exp.Mode, "held": n,
+			"through": "export"}); err != nil {
+			return err
+		}
 	}
 	w.Header().Set("Content-Disposition", `attachment; filename="openconsentry-`+ws.Slug+`-`+exp.Customer.ID.String()+`.json"`)
 	httpx.JSON(w, 200, exp)

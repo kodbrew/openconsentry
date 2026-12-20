@@ -291,10 +291,13 @@ func TestRenderGuard(t *testing.T) {
 
 // The hourly job erases what an older server left of an erased customer: the
 // evidence of their decisions and their renders, including one made without a
-// customer that their decision used.
+// customer that their decision used. (The documents keep no evidence after
+// an erasure here; see TestRenderPurgeErasedCustomerHolds.)
 func TestRenderPurgeErasedCustomer(t *testing.T) {
 	s := renderShop(t)
 	ctx := context.Background()
+	s.setRetention("sales", "none")
+	s.setRetention("note", "none")
 	sales := s.mustRender("sales", map[string]any{"values": salesValues, "customer": "c1"})
 	note := s.mustRender("note", map[string]any{"values": map[string]any{"buyer": "Ayşe"}}) // bound to nobody
 	s.mustRender("sales", map[string]any{"values": salesValues, "customer": "c1"})          // unused

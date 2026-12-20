@@ -129,20 +129,25 @@ func (s *Store) CheckTombstoneKey(ctx context.Context, q Q) error {
 }
 
 // ReplaceTombstoneKey makes the current key the database's tombstone key.
-// Existing tombstones, made with the previous key, stop being recognized.
-// It returns the number of tombstones affected and writes an audit entry.
+// Existing tombstones, made with the previous key, stop being recognized,
+// and so do the lookups of erased customers' held evidence (see
+// EvidenceLookup): that evidence stays, but GET /v1/evidence no longer finds
+// it by customer id. It returns the number of tombstones affected and writes
+// an audit entry, which also counts the lookups.
 func (s *Store) ReplaceTombstoneKey(ctx context.Context, q Q) (int64, error) {
 	fp, err := s.tombstoneKeyFingerprint()
 	if err != nil {
 		return 0, err
 	}
-	var n int64
-	if err := q.QueryRow(ctx, `SELECT count(*) FROM import_tombstones`).Scan(&n); err != nil {
+	var n, lookups int64
+	if err := q.QueryRow(ctx, `SELECT (SELECT count(*) FROM import_tombstones),
+		(SELECT count(*) FROM event_evidence WHERE subject_lookup IS NOT NULL)`).Scan(&n, &lookups); err != nil {
 		return 0, err
 	}
 	if _, err := q.Exec(ctx, `INSERT INTO tombstone_key_check (fingerprint) VALUES ($1)
 		ON CONFLICT (id) DO UPDATE SET fingerprint = EXCLUDED.fingerprint, set_at = now()`, fp); err != nil {
 		return 0, err
 	}
-	return n, s.Audit(ctx, q, nil, Actor{Via: ViaCLI}, "tombstone_key.replaced", "", map[string]any{"tombstones_no_longer_recognized": n})
+	return n, s.Audit(ctx, q, nil, Actor{Via: ViaCLI}, "tombstone_key.replaced", "", map[string]any{"tombstones_no_longer_recognized": n,
+		"evidence_lookups_no_longer_recognized": lookups})
 }

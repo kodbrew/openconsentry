@@ -862,12 +862,14 @@ func (s *Service) EraseTx(ctx context.Context, tx pgx.Tx, sc Scope, customerID u
 	if err != nil {
 		return err
 	}
-	if err := s.Store.EraseCustomer(ctx, tx, sc.Workspace.ID, c.ID); err != nil {
+	held, err := s.Store.EraseCustomer(ctx, tx, sc.Workspace.ID, c.ID)
+	if err != nil {
 		return err
 	}
 	by := store.Actor{UserID: actor, Via: store.ViaSystem}
 	if via == store.ViaPanel || via == store.ViaAPI {
 		by.Via = via
 	}
-	return s.Store.Audit(ctx, tx, &sc.Workspace.ID, by, "customer.erased", c.ID.String(), map[string]any{"mode": c.Mode, "via": via})
+	return s.Store.Audit(ctx, tx, &sc.Workspace.ID, by, "customer.erased", c.ID.String(), map[string]any{"mode": c.Mode, "via": via,
+		"evidence_held": held})
 }

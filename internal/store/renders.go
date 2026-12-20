@@ -169,6 +169,9 @@ type RenderPurge struct {
 	// Erased is the number of evidence rows cleared and renders deleted of
 	// customers who are erased (normally none: EraseCustomer does it).
 	Erased int64
+	// Held is the number of evidence rows of such customers that their
+	// hold keeps (marked held instead of cleared).
+	Held int64
 }
 
 // PurgeRenders is the hourly clean-up of renders. It clears the text and
@@ -178,7 +181,9 @@ type RenderPurge struct {
 // event_evidence. It also erases what EraseCustomer would have of customers
 // erased in the last 7 days, in case one was erased by a server that did not
 // know about renders: an older version during a rolling upgrade, which takes
-// minutes, not days. Customers erased earlier are not looked at again.
+// minutes, not days. Evidence whose hold has not ended is kept and marked
+// held instead (see EraseCustomer). Customers erased earlier are not looked
+// at again.
 func (s *Store) PurgeRenders(ctx context.Context, q Q) (RenderPurge, error) {
 	var p RenderPurge
 	now := s.Now()
@@ -196,9 +201,20 @@ func (s *Store) PurgeRenders(ctx context.Context, q Q) (RenderPurge, error) {
 		return p, err
 	}
 	p.Deleted = tag.RowsAffected()
+	// Evidence whose hold has not ended is kept (marked held, without a
+	// lookup: the customer's id is already gone); the rest is cleared.
+	tag, err = q.Exec(ctx, `UPDATE event_evidence v SET customer_erased_at = c.erased_at
+		FROM customers c JOIN consent_events e ON e.customer_id = c.id
+		WHERE c.erased_at > now() - interval '7 days' AND c.salt IS NULL AND e.id = v.event_id AND v.erased_at IS NULL
+		  AND v.customer_erased_at IS NULL AND v.retain_until > now()`)
+	if err != nil {
+		return p, err
+	}
+	p.Held = tag.RowsAffected()
 	tag, err = q.Exec(ctx, `UPDATE event_evidence v SET render_key = NULL, rendered_html = NULL, placeholder_values = NULL, erased_at = now()
 		FROM customers c JOIN consent_events e ON e.customer_id = c.id
-		WHERE c.erased_at > now() - interval '7 days' AND c.salt IS NULL AND e.id = v.event_id AND v.erased_at IS NULL`)
+		WHERE c.erased_at > now() - interval '7 days' AND c.salt IS NULL AND e.id = v.event_id AND v.erased_at IS NULL
+		  AND v.customer_erased_at IS NULL AND (v.retain_until IS NULL OR v.retain_until <= now())`)
 	if err != nil {
 		return p, err
 	}
@@ -260,12 +276,19 @@ type Evidence struct {
 	HTML      string
 	Values    []byte
 	ErasedAt  *time.Time
+	// RetainUntil and HoldBasis are the hold frozen when the decision was
+	// recorded (nil for none); CustomerErasedAt is set when the customer
+	// was erased while it ran.
+	RetainUntil      *time.Time
+	HoldBasis        *string
+	CustomerErasedAt *time.Time
 }
 
 // EvidenceOf reads the evidence rows of the given events, as stored.
 func (s *Store) EvidenceOf(ctx context.Context, q Q, eventIDs []uuid.UUID) (map[uuid.UUID]Evidence, error) {
 	rows, err := q.Query(ctx, `SELECT event_id, version_id, language, render_key, coalesce(rendered_html, ''),
-		coalesce(placeholder_values::text, ''), erased_at FROM event_evidence WHERE event_id = ANY($1)`, eventIDs)
+		coalesce(placeholder_values::text, ''), erased_at, retain_until, hold_basis, customer_erased_at
+		FROM event_evidence WHERE event_id = ANY($1)`, eventIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -274,7 +297,8 @@ func (s *Store) EvidenceOf(ctx context.Context, q Q, eventIDs []uuid.UUID) (map[
 	for rows.Next() {
 		var ev Evidence
 		var vals string
-		if err := rows.Scan(&ev.EventID, &ev.VersionID, &ev.Language, &ev.RenderKey, &ev.HTML, &vals, &ev.ErasedAt); err != nil {
+		if err := rows.Scan(&ev.EventID, &ev.VersionID, &ev.Language, &ev.RenderKey, &ev.HTML, &vals, &ev.ErasedAt,
+			&ev.RetainUntil, &ev.HoldBasis, &ev.CustomerErasedAt); err != nil {
 			return nil, err
 		}
 		if vals != "" {
@@ -291,10 +315,17 @@ func (s *Store) EvidenceOf(ctx context.Context, q Q, eventIDs []uuid.UUID) (map[
 // the event's hashes were computed from (u, read under the caller's row
 // lock): the evidence is the text that was returned, never a second fill.
 func useRender(ctx context.Context, tx pgx.Tx, e Event, u *RenderUse, key []byte) error {
-	tag, err := tx.Exec(ctx, `INSERT INTO event_evidence (event_id, version_id, language, render_key, rendered_html, placeholder_values, recorded_at)
-		SELECT $1, version_id, language, $2, rendered_html, placeholder_values, $3 FROM document_renders
-		WHERE render_id = $4 AND workspace_id = $5 AND mode = $6 AND version_id = $7 AND language = $8
-		  AND used_by_event_id IS NULL AND rendered_sha256 = $9 AND placeholder_values = $10::text::jsonb`,
+	// The hold is the document's retention at this moment, counted from the
+	// decision, and is frozen on the row: a later change of the setting does
+	// not reach it.
+	tag, err := tx.Exec(ctx, `INSERT INTO event_evidence (event_id, version_id, language, render_key, rendered_html, placeholder_values, recorded_at,
+		retain_until, hold_basis)
+		SELECT $1, r.version_id, r.language, $2, r.rendered_html, r.placeholder_values, $3,
+			CASE WHEN d.evidence_retention_years > 0 THEN $3::timestamptz + make_interval(years => d.evidence_retention_years) END,
+			CASE WHEN d.evidence_retention_years > 0 THEN d.evidence_retention_basis END
+		FROM document_renders r JOIN documents d ON d.id = r.document_id
+		WHERE r.render_id = $4 AND r.workspace_id = $5 AND r.mode = $6 AND r.version_id = $7 AND r.language = $8
+		  AND r.used_by_event_id IS NULL AND r.rendered_sha256 = $9 AND r.placeholder_values = $10::text::jsonb`,
 		e.ID, key, e.RecordedAt, u.ID, e.WorkspaceID, e.Mode, e.VersionID, e.Language, u.SHA256, string(u.Values))
 	if err != nil {
 		return err

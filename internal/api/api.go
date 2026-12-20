@@ -88,6 +88,8 @@ func (s *Server) Routes(mux *http.ServeMux) {
 	mux.Handle("DELETE /v1/customers/{id}", key(s.eraseCustomer))
 	mux.Handle("GET /v1/customers/{id}/events", key(s.customerEvents))
 	mux.Handle("GET /v1/customers/{id}/export", key(s.customerExport))
+	mux.Handle("GET /v1/evidence", key(s.listEvidence))
+	mux.Handle("POST /v1/evidence/extend", key(s.extendEvidence))
 	mux.Handle("POST /v1/client-tokens", key(s.createClientToken))
 
 	cl := s.withClientToken
@@ -528,6 +530,9 @@ func (s *Server) customerExport(w http.ResponseWriter, r *http.Request) error {
 	}
 	exp, err := s.Consent.ExportCustomer(r.Context(), sc, c.ID)
 	if err != nil {
+		return err
+	}
+	if err := s.auditHeldRead(r, c.ID.String(), exp.HeldShown(), "export", nil); err != nil {
 		return err
 	}
 	httpx.JSON(w, 200, exp)

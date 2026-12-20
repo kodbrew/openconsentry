@@ -27,8 +27,8 @@ Live and test data are fully separate: customers, decisions and the evidence cha
 | 400 | `invalid_request`; for [placeholders](#rendering-placeholders): `render_required`, `placeholder_missing`, `placeholder_unknown`, `placeholder_invalid`, `render_too_large` |
 | 401 | `unauthorized` |
 | 403 | `forbidden` (origin not allowed, wrong token type), `values_server_only` |
-| 404 | `not_found`, `render_not_found` |
-| 409 | `version_mismatch` (the shown version is no longer in effect), `idempotency_mismatch`, `render_used`, `render_customer_mismatch`, `gate_misconfigured`, `document_unpublished`, `document_archived`, `nothing_to_withdraw`, `import_conflict`, `import_in_progress`, `import_erased` |
+| 404 | `not_found`, `render_not_found`, `evidence_not_found` |
+| 409 | `version_mismatch` (the shown version is no longer in effect), `idempotency_mismatch`, `render_used`, `render_customer_mismatch`, `gate_misconfigured`, `document_unpublished`, `document_archived`, `nothing_to_withdraw`, `import_conflict`, `import_in_progress`, `import_erased`, `evidence_erased`, `evidence_hold_ended` |
 | 410 | `render_expired` |
 | 422 | `consent_requires_explicit` (clickwrap with a consent document; see [Presentation](#presentation)) |
 | 429 | `rate_limited` (renders; with `Retry-After`) |
@@ -194,7 +194,7 @@ Each event has:
 |---|---|
 | `GET /v1/customers/{id}` | `{ "customer": Customer, "documents": [DocumentState] }`: which version of each document they accepted |
 | `PUT /v1/customers/{id}` | Body `{ "display_name"?, "email"? }`. Creates the customer if needed and sets panel display data |
-| `DELETE /v1/customers/{id}` | Erases personal data. Decisions stay in the chain but cannot be linked to the person again. Irreversible |
+| `DELETE /v1/customers/{id}` | Erases personal data. Decisions stay in the chain but cannot be linked to the person again, except the evidence a document's [evidence retention](#evidence) keeps. Irreversible |
 | `GET /v1/customers/{id}/events` | All their decisions, oldest first |
 | `GET /v1/customers/{id}/export` | Evidence bundle with chain verification, for an audit or a data-subject request |
 | `GET /v1/client/status` | Same as `GET /v1/customers/{id}`, for the token's customer |
@@ -292,6 +292,34 @@ A decision names its render with `render_id`; `version_id` and `sha256` may be l
 The event's `language` is the render's, its `sha256` is the template's (the version's text in that language), and it carries `rendered_hash` and `values_hash`. In the same transaction the stored text, values, version and language are copied into the decision's evidence and the render is marked used.
 
 A payment integration renders each document of the checkout window (`Idempotency-Key: <window>:<document>`), shows them, then records them in one request (`Idempotency-Key: <window>`). It fails closed on a timeout or error, re-renders after `render_expired` or `render_used`, and stops on any other 4xx.
+
+## Evidence
+
+The evidence of a decision recorded with a render (the text shown, byte for byte, and its values) can outlive the customer's erasure: each document has an [evidence retention](../system/privacy.md#evidence-retention), 10 years by default, frozen on each decision as `retain_until` when it is recorded. Both requests need an application key and see only its workspace and mode. They read the stored evidence; nothing is filled in again.
+
+`GET /v1/evidence?customer=<id>` finds the evidence of a customer id: that of the customer with this id now, and that kept after customers with this id were erased. The lookup is by customer id, not by person: if your application gives an id that was once someone else's to a new user, the answer includes the earlier holder's kept evidence too. Newest first, at most `limit` (1–100, default 50) a page; for the next page pass `before` = the last entry's `seq`.
+
+```json
+{ "evidence": [ { "event_id": "…", "seq": 812, "document": "sales", "version_id": "…", "version": 3, "language": "tr",
+    "action": "accepted", "recorded_at": "…", "rendered_html": "<p>Fiyat 1.490,00 TL, …</p>", "rendered_sha256": "9a1e…",
+    "placeholder_values": { "period": "month_3", "price": { "currency": "TRY", "minor": 149000 } },
+    "retain_until": "2036-12-20T10:00:00Z", "retention_basis": "Sözleşme delili", "customer_erased_at": "…" } ],
+  "has_more": false }
+```
+
+- `retain_until` and `retention_basis` are null when the document kept none when the decision was recorded; `customer_erased_at` is set when the customer was erased and the retention kept this evidence.
+- Evidence already erased is not listed. Without the server's tombstone key the request is 503 `tombstone_key_missing`.
+- A request that returns evidence kept for an erased customer is in the audit log as `evidence.read`, with the event ids (never the customer id you sent).
+
+`POST /v1/evidence/extend` makes holds longer, never shorter, for a dispute or a court order:
+
+```json
+{ "event_ids": ["…", "…"], "retain_until": "2040-01-01T00:00:00Z" }
+```
+
+- 1–100 events of the key's workspace and mode. `retain_until` must be in the future and at most 100 years away. An event whose hold already ends later keeps it; one without a hold gets one, with the basis "Hold extended through the API".
+- 404 `evidence_not_found` (with `details.missing`) when an event has no evidence here; 409 `evidence_erased` (with `details.erased`) when its evidence is already erased; 409 `evidence_hold_ended` (with `details.ended`) when its customer was erased and its hold has already ended, so it is due for erasure. Then nothing changes.
+- The answer is `{ "evidence": [ { "event_id", "retain_until" } ] }`, each event's hold after the request. Each extension is in the audit log as `evidence.extended`.
 
 ## Public links
 
