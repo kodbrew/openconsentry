@@ -6,6 +6,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"time"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/kodbrew/openconsentry/internal/apperr"
 )
@@ -340,6 +342,13 @@ type EvidenceRetentionFailure struct {
 	Err     error
 }
 
+// refused reports whether err is the database refusing a change (the evidence
+// trigger or a check), not a failure to reach it.
+func refused(err error) bool {
+	var pg *pgconn.PgError
+	return errors.As(err, &pg) && (pg.Code == "42501" || pg.Code == "23514")
+}
+
 // ApplyEvidenceRetention is the hourly end of holds: the evidence kept for
 // erased customers whose retain_until has passed (by the database clock) is
 // cleared, as an erasure without a hold would have cleared it. It works in
@@ -368,8 +377,8 @@ func (s *Store) ApplyEvidenceRetention(ctx context.Context, q Q) (EvidenceRetent
 		if err == nil {
 			run.Erased += tag.RowsAffected()
 		} else {
-			if ctx.Err() != nil {
-				return run, err
+			if ctx.Err() != nil || !refused(err) {
+				return run, err // the database is unavailable, say: try the whole run again next hour
 			}
 			for _, id := range ids {
 				tag, err := q.Exec(ctx, clear, []uuid.UUID{id})

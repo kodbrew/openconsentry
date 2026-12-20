@@ -224,6 +224,16 @@ func TestEvidenceHeldOnErasure(t *testing.T) {
 		WHERE p.event_id = $1`, salesID).Scan(&personal, &ext); err != nil || personal != "" || !strings.HasPrefix(ext, "erased:") {
 		t.Fatalf("personal data: %q %q %v", personal, ext, err)
 	}
+	// The erased customer's internal id is not an address: the kept evidence
+	// is reached only through the evidence lookup.
+	for _, c := range []struct{ method, path string }{{"GET", ""}, {"GET", "/events"}, {"GET", "/export"}, {"DELETE", ""}} {
+		if st, g := s.api(c.method, "/v1/customers/"+ext+c.path, nil); st != 404 {
+			t.Fatalf("%s %s%s: %d %v", c.method, ext, c.path, st, g)
+		}
+	}
+	if st, g := s.api("PUT", "/v1/customers/"+ext, map[string]any{"display_name": "x"}); st != 400 {
+		t.Fatalf("PUT %s: %d %v", ext, st, g)
+	}
 	var details string
 	if err := s.e.st.Pool.QueryRow(ctx, `SELECT details::text FROM audit_log WHERE action = 'customer.erased'`).Scan(&details); err != nil ||
 		!strings.Contains(details, `"evidence_held": 1`) {

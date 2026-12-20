@@ -2299,10 +2299,10 @@ components:
           enum: [none]
         - type: object
           additionalProperties: false
-          required: [years]
+          required: [years, basis]
           properties:
             years: {type: integer, minimum: 1, maximum: 100}
-            basis: {type: string, maxLength: 200}
+            basis: {type: string, minLength: 1, maxLength: 200, description: 'Why the evidence is kept. New documents default to "Evidence of the decision".'}
 
     DocumentSummary:
       allOf:

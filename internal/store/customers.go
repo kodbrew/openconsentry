@@ -76,13 +76,24 @@ func (s *Store) EnsureCustomer(ctx context.Context, q Q, workspaceID uuid.UUID, 
 
 // CustomerByExternalID loads a customer.
 func (s *Store) CustomerByExternalID(ctx context.Context, q Q, workspaceID uuid.UUID, mode Mode, externalID string) (Customer, error) {
+	if reservedID(externalID) {
+		return Customer{}, notFound(pgx.ErrNoRows, "customer")
+	}
 	c, err := scanCustomer(q.QueryRow(ctx, `SELECT `+custCols+` FROM customers WHERE workspace_id = $1 AND mode = $2 AND external_id = $3`,
 		workspaceID, mode, externalID))
 	return c, notFound(err, "customer")
 }
 
+// reservedID reports whether externalID is an erased customer's internal id
+// ("erased:<random>"). Apps never sent it, so a lookup by it is not found: an
+// erased customer's kept evidence is reached only through the evidence lookup.
+func reservedID(externalID string) bool { return strings.HasPrefix(externalID, "erased:") }
+
 // LockCustomerByExternalID loads and row-locks a customer until the transaction ends.
 func (s *Store) LockCustomerByExternalID(ctx context.Context, q Q, workspaceID uuid.UUID, mode Mode, externalID string) (Customer, error) {
+	if reservedID(externalID) {
+		return Customer{}, notFound(pgx.ErrNoRows, "customer")
+	}
 	c, err := scanCustomer(q.QueryRow(ctx, `SELECT `+custCols+` FROM customers WHERE workspace_id = $1 AND mode = $2 AND external_id = $3 FOR UPDATE`,
 		workspaceID, mode, externalID))
 	return c, notFound(err, "customer")
