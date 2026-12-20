@@ -50,6 +50,10 @@ type Document struct {
 	// only from a render a server key made for the customer: a client token
 	// cannot render it. Unless set, it is on for contracts and off otherwise.
 	ValuesFromServerOnly bool `json:"values_from_server_only"`
+	// EvidenceRetention is how long the evidence of a decision on a version
+	// with placeholders is kept after its customer is erased. Each decision
+	// freezes it when it is recorded; a change applies to later decisions.
+	EvidenceRetention EvidenceRetention `json:"evidence_retention"`
 	// PublicURL is the absolute address of the public page, or null when it
 	// is off. The store leaves it empty: whoever answers a request fills it
 	// with SetPublicURL, since the address depends on where the server is.
@@ -99,11 +103,12 @@ func ValidCategory(c string) bool {
 }
 
 const docCols = `id, workspace_id, key, name, kind, description, category, category_confirmed_at, created_at, archived_at, public_slug, public_enabled,
-	coalesce(values_from_server_only, category = 'contract')`
+	coalesce(values_from_server_only, category = 'contract'), evidence_retention_years, evidence_retention_basis`
 
 func docDest(d *Document) []any {
 	return []any{&d.ID, &d.WorkspaceID, &d.Key, &d.Name, &d.Kind, &d.Description, &d.Category, &d.CategoryConfirmedAt,
-		&d.CreatedAt, &d.ArchivedAt, &d.PublicSlug, &d.PublicEnabled, &d.ValuesFromServerOnly}
+		&d.CreatedAt, &d.ArchivedAt, &d.PublicSlug, &d.PublicEnabled, &d.ValuesFromServerOnly,
+		&d.EvidenceRetention.Years, &d.EvidenceRetention.Basis}
 }
 
 func scanDoc(r pgx.Row) (Document, error) {
@@ -205,6 +210,10 @@ type DocumentInput struct {
 	// only from server renders. Absent keeps the setting (for a new
 	// document: the category's default).
 	ValuesFromServerOnly *bool `json:"values_from_server_only,omitempty"`
+	// EvidenceRetention, when given, sets how long the evidence of later
+	// decisions is kept after an erasure. Absent keeps the setting (for a
+	// new document: 10 years).
+	EvidenceRetention *EvidenceRetention `json:"evidence_retention,omitempty"`
 }
 
 func (in *DocumentInput) normalize() error {
@@ -224,7 +233,18 @@ func (in *DocumentInput) normalize() error {
 	if in.Category != nil && !ValidCategory(*in.Category) {
 		return apperr.Invalid("category must be consent, contract or notice")
 	}
+	if in.EvidenceRetention != nil {
+		return in.EvidenceRetention.normalize()
+	}
 	return nil
+}
+
+// retention is the evidence retention to store, or nils to keep it.
+func (in *DocumentInput) retention() (*int, *string) {
+	if in.EvidenceRetention == nil {
+		return nil, nil
+	}
+	return &in.EvidenceRetention.Years, &in.EvidenceRetention.Basis
 }
 
 // CreateDocument creates a document and an empty first draft in the default language.
@@ -232,10 +252,12 @@ func (s *Store) CreateDocument(ctx context.Context, q Q, ws Workspace, in Docume
 	if err := in.normalize(); err != nil {
 		return Document{}, err
 	}
+	years, basis := in.retention()
 	d, err := scanDoc(q.QueryRow(ctx, `INSERT INTO documents (workspace_id, key, name, kind, description, category, category_confirmed_at,
-		values_from_server_only)
-		VALUES ($1, $2, $3, $4, $5, coalesce($6::text, 'consent'), CASE WHEN $6::text IS NULL THEN NULL ELSE now() END, $7) RETURNING `+docCols,
-		ws.ID, in.Key, in.Name, in.Kind, in.Description, in.Category, in.ValuesFromServerOnly))
+		values_from_server_only, evidence_retention_years, evidence_retention_basis)
+		VALUES ($1, $2, $3, $4, $5, coalesce($6::text, 'consent'), CASE WHEN $6::text IS NULL THEN NULL ELSE now() END, $7,
+			coalesce($8::integer, $10), coalesce($9::text, '')) RETURNING `+docCols,
+		ws.ID, in.Key, in.Name, in.Kind, in.Description, in.Category, in.ValuesFromServerOnly, years, basis, DefaultEvidenceRetentionYears))
 	if isUnique(err) {
 		return d, apperr.Conflict("key_taken", "a document with this key already exists")
 	}
@@ -264,12 +286,15 @@ func (s *Store) UpdateDocument(ctx context.Context, q Q, workspaceID, id uuid.UU
 	if err := in.normalize(); err != nil {
 		return cur, err
 	}
+	years, basis := in.retention()
 	d, err := scanDoc(q.QueryRow(ctx, `UPDATE documents SET name = $3, kind = $4, description = $5,
 		category = coalesce($6::text, category),
 		category_confirmed_at = CASE WHEN $6::text IS NULL THEN category_confirmed_at ELSE now() END,
-		values_from_server_only = coalesce($7::boolean, values_from_server_only)
+		values_from_server_only = coalesce($7::boolean, values_from_server_only),
+		evidence_retention_years = coalesce($8::integer, evidence_retention_years),
+		evidence_retention_basis = coalesce($9::text, evidence_retention_basis)
 		WHERE workspace_id = $1 AND id = $2 RETURNING `+docCols, workspaceID, id, in.Name, in.Kind, in.Description, in.Category,
-		in.ValuesFromServerOnly))
+		in.ValuesFromServerOnly, years, basis))
 	return d, notFound(err, "document")
 }
 

@@ -43,6 +43,8 @@ import { PublishDialog } from '@/components/doc/publish-dialog'
 import { CustomerPreview } from '@/components/doc/preview'
 import { Compare } from '@/components/doc/compare'
 import { CategoryBadge, CategorySelect } from '@/components/doc/category'
+import { RetentionFields, fromRetentionForm, sameRetention, toRetentionForm } from '@/components/doc/retention'
+import type { MessageKey } from '@/i18n/en'
 import { PublicLinkCard } from '@/components/doc/public-link'
 import { phText, VariablesCard, VariablesSheet } from '@/components/doc/variables'
 import { isPlaceholderError, labelTokens, mapServerError, toForm, type Declaration } from '@/lib/placeholders'
@@ -1050,12 +1052,30 @@ function EditDetails({
   const [kind, setKind] = useState(doc.kind)
   const [description, setDescription] = useState(doc.description)
   const [category, setCategory] = useState<Category>(doc.category)
+  const [retention, setRetention] = useState(() => toRetentionForm(doc.evidence_retention))
+  const [retentionErr, setRetentionErr] = useState<MessageKey | undefined>()
   const [err, setErr] = useState<unknown>(null)
   // The category decides whether the document may be accepted with clickwrap, so only a publisher sets it.
   const canCategorise = can(role, 'publisher')
+  // How long evidence outlives an erasure is a legal choice of the workspace: admins only.
+  const canRetain = can(role, 'admin')
   const save = async () => {
+    const r = fromRetentionForm(retention)
+    if ('error' in r && canRetain) {
+      setRetentionErr(r.error)
+      return
+    }
+    setRetentionErr(undefined)
+    const retentionChange = canRetain && 'value' in r && !sameRetention(r.value, doc.evidence_retention) ? { evidence_retention: r.value } : {}
     try {
-      await patch(api.path(`/documents/${doc.id}`), { key: doc.key, name, kind, description, ...(canCategorise ? { category } : {}) })
+      await patch(api.path(`/documents/${doc.id}`), {
+        key: doc.key,
+        name,
+        kind,
+        description,
+        ...(canCategorise ? { category } : {}),
+        ...retentionChange,
+      })
       onSaved()
       onOpenChange(false)
     } catch (e) {
@@ -1092,6 +1112,7 @@ function EditDetails({
         <Field label={t('documents.descriptionLabel')}>
           {(id) => <Textarea id={id} value={description} onChange={(e) => setDescription(e.target.value)} />}
         </Field>
+        <RetentionFields value={retention} onChange={setRetention} disabled={!canRetain} error={retentionErr} />
       </div>
     </Dialog>
   )

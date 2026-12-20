@@ -619,10 +619,12 @@ func TestRenderPurge(t *testing.T) {
 }
 
 // Erasing a customer deletes their renders at once and clears the text,
-// values and key of their evidence; the chain still verifies.
+// values and key of their evidence when the document keeps none (see
+// TestEvidenceHeldOnErasure for a retention); the chain still verifies.
 func TestRenderErasure(t *testing.T) {
 	s := renderShop(t)
 	ctx := context.Background()
+	s.setRetention("sales", "none")
 	used := s.mustRender("sales", map[string]any{"values": salesValues, "customer": "c1"})
 	s.mustRender("sales", map[string]any{"values": salesValues, "customer": "c1"})
 	keep := s.mustRender("sales", map[string]any{"values": salesValues, "customer": "c2"})

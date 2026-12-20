@@ -2264,7 +2264,7 @@ components:
     Document:
       type: object
       required: [id, workspace_id, key, name, kind, description, category, category_confirmed_at, created_at,
-        archived_at, public_slug, public_enabled, public_url, values_from_server_only]
+        archived_at, public_slug, public_enabled, public_url, values_from_server_only, evidence_retention]
       properties:
         id: {type: string, format: uuid}
         workspace_id: {type: string, format: uuid}
@@ -2285,6 +2285,24 @@ components:
             Whether placeholder values come only from renders a server key
             makes for the customer; a client token cannot render the
             document then. On by default for contracts, off otherwise.
+        evidence_retention: {$ref: '#/components/schemas/EvidenceRetention'}
+
+    EvidenceRetention:
+      description: |
+        How long the evidence of a decision on the document (the filled-in
+        text, its values and the render key) is kept after the customer is
+        erased, counted from the decision: "none", or a number of years with
+        the basis for keeping it. 10 years by default. Each decision freezes
+        it when it is recorded.
+      oneOf:
+        - type: string
+          enum: [none]
+        - type: object
+          additionalProperties: false
+          required: [years]
+          properties:
+            years: {type: integer, minimum: 1, maximum: 100}
+            basis: {type: string, maxLength: 200}
 
     DocumentSummary:
       allOf:
@@ -2317,6 +2335,14 @@ components:
             needs the publisher role or documents:publish when it changes the
             value in effect. Absent keeps the setting (for a new document,
             the category's default).
+        evidence_retention:
+          allOf:
+            - $ref: '#/components/schemas/EvidenceRetention'
+          description: |
+            Sets the evidence retention of decisions recorded afterwards;
+            needs the admin role or settings:write when it changes the value
+            in effect. Absent keeps the setting (for a new document, 10
+            years).
 
     Version:
       type: object

@@ -300,47 +300,62 @@ func (s *Store) ClientTokenByHash(ctx context.Context, q Q, hash []byte) (Client
 // their renders, and the text, values and key of their decisions' evidence.
 // Decisions and the chain remain, unlinkable.
 //
+// Evidence whose legal hold (retain_until, frozen from the document's
+// evidence retention when the decision was recorded) has not ended is kept
+// instead: it is marked held and gets a keyed lookup of the customer's id
+// (see EvidenceLookup), so the application can still find it. The hourly
+// ApplyEvidenceRetention clears it when the hold ends. It returns the number
+// of evidence rows kept.
+//
 // Each imported source id leaves a tombstone (see ImportTombstone), so that
 // importing the same decision again cannot bring the person back. Erasing a
-// customer with imported decisions fails without a tombstone key.
-func (s *Store) EraseCustomer(ctx context.Context, q Q, workspaceID, customerID uuid.UUID) error {
+// customer with imported decisions, or with evidence on hold, fails without
+// a tombstone key.
+func (s *Store) EraseCustomer(ctx context.Context, q Q, workspaceID, customerID uuid.UUID) (int64, error) {
 	var mode Mode
-	err := q.QueryRow(ctx, `UPDATE customers SET external_id = 'erased:' || id::text, display_name = '', email = '',
-		salt = NULL, erased_at = now() WHERE workspace_id = $1 AND id = $2 AND erased_at IS NULL RETURNING mode`,
-		workspaceID, customerID).Scan(&mode)
+	var externalID string
+	err := q.QueryRow(ctx, `UPDATE customers c SET external_id = 'erased:' || c.id::text, display_name = '', email = '',
+		salt = NULL, erased_at = now()
+		FROM (SELECT id, external_id FROM customers WHERE workspace_id = $1 AND id = $2 AND erased_at IS NULL FOR UPDATE) old
+		WHERE c.id = old.id RETURNING c.mode, old.external_id`,
+		workspaceID, customerID).Scan(&mode, &externalID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return apperr.NotFound("customer")
+		return 0, apperr.NotFound("customer")
 	}
 	if err != nil {
-		return err
+		return 0, err
 	}
 	if err := s.tombstoneImports(ctx, q, workspaceID, mode, customerID); err != nil {
-		return err
+		return 0, err
 	}
 	if _, err := q.Exec(ctx, `UPDATE event_personal SET external_id = NULL, ip = NULL, user_agent = NULL, network_key = NULL, metadata = NULL,
 		erased_at = now(), network_erased_at = coalesce(network_erased_at, now()) WHERE customer_id = $1`, customerID); err != nil {
-		return err
+		return 0, err
 	}
-	// The text and values of the customer's filled-in decisions, and their
-	// render keys: without the key, rendered_hash and values_hash in the
-	// chain cannot be tested against guessed values. (A legal retention lock
-	// that keeps them for a set time is not part of this version.)
+	held, err := s.holdEvidence(ctx, q, workspaceID, mode, customerID, externalID)
+	if err != nil {
+		return 0, err
+	}
+	// The text and values of the customer's other filled-in decisions, and
+	// their render keys: without the key, rendered_hash and values_hash in
+	// the chain cannot be tested against guessed values.
 	if _, err := q.Exec(ctx, `UPDATE event_evidence v SET render_key = NULL, rendered_html = NULL, placeholder_values = NULL,
-		erased_at = now() FROM consent_events e WHERE e.id = v.event_id AND e.customer_id = $1 AND v.erased_at IS NULL`, customerID); err != nil {
-		return err
+		erased_at = now() FROM consent_events e WHERE e.id = v.event_id AND e.customer_id = $1 AND v.erased_at IS NULL
+		AND v.customer_erased_at IS NULL`, customerID); err != nil {
+		return 0, err
 	}
 	// Renders made for the customer, and those their decisions used.
 	if _, err := q.Exec(ctx, `DELETE FROM document_renders WHERE customer_id = $1
 		OR used_by_event_id IN (SELECT id FROM consent_events WHERE customer_id = $1)`, customerID); err != nil {
-		return err
+		return 0, err
 	}
 	// Source ids of imported decisions may be personal too; the chain keeps
 	// only their HMAC, which links to nothing once the salt is gone.
 	if _, err := q.Exec(ctx, `DELETE FROM import_refs WHERE customer_id = $1`, customerID); err != nil {
-		return err
+		return 0, err
 	}
 	_, err = q.Exec(ctx, `DELETE FROM client_tokens WHERE customer_id = $1`, customerID)
-	return err
+	return held, err
 }
 
 // ApplyNetworkRetention clears raw IP and User-Agent values older than each

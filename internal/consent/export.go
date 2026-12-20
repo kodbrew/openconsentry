@@ -29,6 +29,11 @@ type ExportVersion struct {
 	// before it was published: a text an earlier system showed.
 	Backdated bool            `json:"backdated"`
 	Contents  []store.Content `json:"contents"`
+	// Placeholders is the version's declaration (with its format_version),
+	// for a version with placeholders: with it, the template and an
+	// evidence entry's values, the text can be filled in again
+	// independently, as a check. The evidence does not depend on it.
+	Placeholders *placeholder.Declaration `json:"placeholders,omitempty"`
 }
 
 // Export is a self-contained evidence package for one customer.
@@ -55,7 +60,8 @@ type Export struct {
 // ExportEvidence is the stored evidence of one decision recorded with a
 // render: the text the customer was shown, byte for byte, the values it was
 // filled in with, and the event's render key. RenderedHTML, PlaceholderValues
-// and RenderKey are empty once the customer is erased.
+// and RenderKey are empty once erased: with the customer, or when the legal
+// hold that kept them after the customer's erasure ended.
 type ExportEvidence struct {
 	EventID           uuid.UUID       `json:"event_id"`
 	VersionID         uuid.UUID       `json:"version_id"`
@@ -64,6 +70,12 @@ type ExportEvidence struct {
 	PlaceholderValues json.RawMessage `json:"placeholder_values"`
 	RenderKey         string          `json:"render_key"`
 	ErasedAt          *time.Time      `json:"erased_at"`
+	// RetainUntil and RetentionBasis are the legal hold frozen when the
+	// decision was recorded (null for none); CustomerErasedAt is set when
+	// the customer was erased and the hold kept this evidence.
+	RetainUntil      *time.Time `json:"retain_until"`
+	RetentionBasis   *string    `json:"retention_basis"`
+	CustomerErasedAt *time.Time `json:"customer_erased_at"`
 }
 
 // VersionTimes is one published version of a document involved in an export.
@@ -93,7 +105,7 @@ var verificationSteps = []string{
 	"For an imported event, HMAC-SHA256 keyed with customer_salt over the UTF-8 bytes of import_system, one zero byte and import_id equals import_ref (lowercase hex). The import_id is erased with the customer.",
 	"Events of this customer are a subset of the workspace chain. chain.links has one entry per event: prev_event_hash is the hash of the chain event at seq-1 (64 zeros for seq 1) and must equal the event's prev_hash; next_prev_hash is the prev_hash of the chain event at seq+1 and must equal the event's hash (absent only for the chain head). chain.neighbours lists the other chain events next to this customer's events (and the chain head) by seq and hash only: this export does not describe other customers' decisions. The server read those neighbours in full and checked that SHA-256 of each one's canonical text equals its hash and that the links above come from that text. An independent check of the neighbours needs a full-chain verification by the operator (openconsentry verify). Within this export, prev_event_hash equals the hash of the event at seq-1 when that event is this customer's own or listed in chain.neighbours. chain.head_seq and chain.head_hash are the latest event of the whole chain at generation time. chain.scope is \"customer\": the server checked this customer's events, their neighbours and the head, not the whole chain.",
 	"An event recorded with a presentation (how the application presented the decision) has presentation_method (explicit or clickwrap), action_label (the button the customer pressed), surface (where it was) and document_opened (whether the customer opened this event's document). They are in its canonical JSON after the other fields, document_opened always as true or false; events recorded without a presentation have none of them, so their hashes are as they always were. When the application reported scrolling, the canonical JSON also has document_scrolled_to_end (whether the customer reached the end of this event's document in the reader) and scroll_required (whether the screen asked for that), each only when it was reported. presentation_text says the same in plain words and is not part of the evidence. A clickwrap decision is always an acceptance of a contract or a notice, never of consent.",
-	"An event recorded with a filled-in text (a version with placeholders) has rendered_hash and values_hash, and an entry in evidence with the same event_id. Its rendered_html is the text the customer was shown, byte for byte, as the server returned it when it was filled in; it is the stored copy and is never filled in again. With render_key hex-decoded as the HMAC key: HMAC-SHA256 over the 32 bytes of SHA-256 of the UTF-8 bytes of rendered_html equals rendered_hash, and HMAC-SHA256 over the canonical JSON of placeholder_values (object keys sorted at every level, no spaces, no HTML escaping, numbers as they appear in placeholder_values) equals values_hash. The event's sha256 is the hash of the version text before it was filled in, as for any event. Once the customer is erased, rendered_html, placeholder_values and render_key are gone, erased_at is set, and the two hashes cannot be checked.",
+	"An event recorded with a filled-in text (a version with placeholders) has rendered_hash and values_hash, and an entry in evidence with the same event_id. Its rendered_html is the text the customer was shown, byte for byte, as the server returned it when it was filled in; it is the stored copy and is never filled in again. With render_key hex-decoded as the HMAC key: HMAC-SHA256 over the 32 bytes of SHA-256 of the UTF-8 bytes of rendered_html equals rendered_hash, and HMAC-SHA256 over the canonical JSON of placeholder_values (object keys sorted at every level, no spaces, no HTML escaping, numbers as they appear in placeholder_values) equals values_hash. The event's sha256 is the hash of the version text before it was filled in, as for any event. The version's placeholders declaration and its format_version let the text be filled in again from the template and placeholder_values, as an independent check. retain_until is the legal hold of the evidence, fixed when the decision was recorded (null for none), and retention_basis the reason given for it. Once the customer is erased, rendered_html, placeholder_values and render_key are gone, erased_at is set, and the two hashes cannot be checked; while a hold runs they stay, customer_erased_at says when the customer was erased, and they are erased when retain_until has passed.",
 	"Each version shows effective_at (from when the text applied, as the publisher stated it) and published_at (when it was published, by the server clock, which nobody can set). backdated is true when effective_at is more than one minute before published_at: the text of an earlier system, published so that imported decisions point at the text in force when they were made. version_history lists every published version of the documents involved. A decision recorded in OpenConsentry (source api or client, action accepted or declined) names the version in effect at its recorded_at: the highest-numbered version in version_history whose effective_at is at or before recorded_at, allowing one minute for clock differences. A withdrawal names the version that was accepted, which must have taken effect by its recorded_at.",
 }
 
@@ -145,7 +157,7 @@ func (s *Service) exportCustomer(ctx context.Context, q pgx.Tx, sc Scope, custom
 		}
 		versions = append(versions, ExportVersion{
 			VersionID: v.ID, Document: doc.Key, DocumentID: doc.ID, Name: doc.Name, Version: v.Number,
-			EffectiveAt: v.EffectiveAt, PublishedAt: v.PublishedAt, Backdated: v.Backdated, Contents: cs,
+			EffectiveAt: v.EffectiveAt, PublishedAt: v.PublishedAt, Backdated: v.Backdated, Contents: cs, Placeholders: v.Placeholders,
 		})
 	}
 	history := []VersionTimes{}
@@ -225,7 +237,8 @@ func (s *Service) exportEvidence(ctx context.Context, q pgx.Tx, evs []store.Even
 			continue
 		}
 		x := ExportEvidence{EventID: ev.EventID, VersionID: ev.VersionID, Language: ev.Language, RenderedHTML: ev.HTML,
-			RenderKey: hex.EncodeToString(ev.RenderKey), ErasedAt: ev.ErasedAt}
+			RenderKey: hex.EncodeToString(ev.RenderKey), ErasedAt: ev.ErasedAt,
+			RetainUntil: ev.RetainUntil, RetentionBasis: ev.HoldBasis, CustomerErasedAt: ev.CustomerErasedAt}
 		if ev.Values != nil {
 			x.PlaceholderValues = json.RawMessage(ev.Values)
 		} else {

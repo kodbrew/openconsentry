@@ -32,12 +32,13 @@ Other fields depend on the event. Request lines carry `http.method`, `http.route
 | `auth.oidc_error` | error | SSO could not start (discovery failed) | `err` |
 | `consent.accepted`, `consent.declined`, `consent.withdrawn` | info | A decision was recorded (not for replays) | `workspace`, `mode`, `document`, `version`, `source` |
 | `customer.erased` | info | A customer was erased through the API | `workspace`, `mode` |
+| `evidence.extended` | info | Evidence holds were extended through the API | `workspace`, `mode`, `count` |
 | `document.published` | info | A version was published | `workspace`, `version` |
 | `document.rendered` | info | A text with placeholders was filled in (not for replays); values and text are never logged | `workspace`, `mode`, `document`, `version`, `language`, `source` |
 | `chain.anchor` | info | Hourly, once per chain | `workspace_id`, `mode`, `seq`, `head_hash` |
 | `evidence.chain_broken` | error | A verification failed | `workspace`, `mode`, `first_bad_seq` |
-| `job.finished` | info | An hourly job changed something: `retention` erased network data, `render_purge` cleared expired renders, deleted old ones, or erased what remained of erased customers | `job`, `count`, `duration_ms` |
-| `job.retention_failed`, `job.anchor_failed`, `job.purge_failed`, `job.render_purge_failed` | warn | An hourly job failed | `err` |
+| `job.finished` | info | An hourly job changed something: `retention` erased network data, `render_purge` cleared expired renders, deleted old ones, or erased what remained of erased customers, `evidence_retention` erased evidence whose retention ended | `job`, `count`, `duration_ms` |
+| `job.retention_failed`, `job.anchor_failed`, `job.purge_failed`, `job.render_purge_failed`, `job.evidence_retention_failed` | warn | An hourly job failed | `err` |
 
 ### No personal data in logs
 
@@ -93,5 +94,6 @@ OpenConsentry has no Prometheus endpoint and exports no metrics of its own. Use 
 | Latency: p95 of `duration_ms` on `POST /v1/gates/{key}/check` | The check is on your users' path. Your applications wait up to 5 s per attempt. |
 | Many `auth.login_failed` or `auth.oidc_failed` | Someone is guessing passwords, or SSO is misconfigured. |
 | `job.retention_failed` | Raw IP addresses and user agents are not being deleted on schedule. |
+| `job.evidence_retention_failed` | Evidence of erased customers is not being deleted when its retention ends. |
 | Only one instance ready | You lost redundancy. |
 | Database: connections, disk, replication lag, backup age | The database is the single point of failure. |

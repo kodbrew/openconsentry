@@ -1,0 +1,308 @@
+package store
+
+import (
+	"bytes"
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/json"
+	"net/http"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/kodbrew/openconsentry/internal/apperr"
+)
+
+// DefaultEvidenceRetentionYears is the retention of a new document.
+const DefaultEvidenceRetentionYears = 10
+
+// MaxEvidenceRetentionYears bounds a document's retention and how far an
+// extension may reach.
+const MaxEvidenceRetentionYears = 100
+
+// EvidenceRetention is how long the evidence of a decision on a document
+// (the filled-in text, the values and the render key) is kept after its
+// customer is erased, counted from the decision. Years 0 is none: an erasure
+// clears the evidence at once. In JSON it is "none" or {"years", "basis"}.
+type EvidenceRetention struct {
+	Years int
+	Basis string
+}
+
+// MarshalJSON writes "none" or {"years", "basis"}.
+func (r EvidenceRetention) MarshalJSON() ([]byte, error) {
+	if r.Years == 0 {
+		return []byte(`"none"`), nil
+	}
+	return json.Marshal(struct {
+		Years int    `json:"years"`
+		Basis string `json:"basis"`
+	}{r.Years, r.Basis})
+}
+
+// UnmarshalJSON reads "none" or {"years", "basis"}; Validate checks it.
+func (r *EvidenceRetention) UnmarshalJSON(b []byte) error {
+	if string(bytes.TrimSpace(b)) == `"none"` {
+		*r = EvidenceRetention{}
+		return nil
+	}
+	var o struct {
+		Years *int   `json:"years"`
+		Basis string `json:"basis"`
+	}
+	d := json.NewDecoder(bytes.NewReader(b))
+	d.DisallowUnknownFields()
+	if err := d.Decode(&o); err != nil || o.Years == nil {
+		return apperr.Invalid(`evidence_retention must be "none" or {"years": 1-100, "basis": "..."}`)
+	}
+	if *o.Years < 1 {
+		return apperr.Invalid(`evidence_retention years must be 1-100; use "none" for no retention`)
+	}
+	*r = EvidenceRetention{Years: *o.Years, Basis: o.Basis}
+	return nil
+}
+
+// normalize trims the basis and checks the setting.
+func (r *EvidenceRetention) normalize() error {
+	r.Basis = strings.TrimSpace(r.Basis)
+	if r.Years < 0 || r.Years > MaxEvidenceRetentionYears {
+		return apperr.Invalid("evidence_retention years must be 1-100")
+	}
+	if r.Years == 0 {
+		r.Basis = ""
+	}
+	if utf8.RuneCountInString(r.Basis) > 200 || !utf8.ValidString(r.Basis) {
+		return apperr.Invalid("evidence_retention basis must be valid text of at most 200 characters")
+	}
+	for _, c := range r.Basis {
+		if c < 0x20 || c == 0x7f {
+			return apperr.Invalid("evidence_retention basis contains control characters")
+		}
+	}
+	return nil
+}
+
+// evidenceLookupKey derives the key of erased customers' evidence lookups
+// for one workspace and mode from the server's tombstone key, under its own
+// label, so a lookup and a tombstone of the same id are unrelated.
+func (s *Store) evidenceLookupKey(workspaceID uuid.UUID, mode Mode) ([]byte, error) {
+	if len(s.TombstoneKey) < MinTombstoneKeyLength {
+		return nil, ErrNoTombstoneKey
+	}
+	m := hmac.New(sha256.New, s.TombstoneKey)
+	m.Write([]byte("openconsentry.evidence-lookup.v1\x00" + workspaceID.String() + "\x00" + string(mode)))
+	return m.Sum(nil), nil
+}
+
+// EvidenceLookup is the subject_lookup of a customer id: HMAC-SHA256 of the
+// id under the workspace's derived lookup key. It is stored on the evidence
+// a hold keeps after the customer is erased, and holds nothing else about
+// the customer.
+func (s *Store) EvidenceLookup(workspaceID uuid.UUID, mode Mode, externalID string) ([]byte, error) {
+	k, err := s.evidenceLookupKey(workspaceID, mode)
+	if err != nil {
+		return nil, err
+	}
+	return PersonalHash(k, externalID), nil
+}
+
+// holdEvidence keeps the evidence of a customer's decisions whose hold has
+// not ended, as the customer is erased (inside EraseCustomer, after the
+// customer row is marked erased): customer_erased_at and subject_lookup are
+// set, the text, values and key stay. It returns the number of rows kept.
+// Without a tombstone key no lookup can be made, and the erasure fails.
+func (s *Store) holdEvidence(ctx context.Context, q Q, workspaceID uuid.UUID, mode Mode, customerID uuid.UUID, externalID string) (int64, error) {
+	var held int64
+	if err := q.QueryRow(ctx, `SELECT count(*) FROM event_evidence v JOIN consent_events e ON e.id = v.event_id
+		WHERE e.customer_id = $1 AND v.erased_at IS NULL AND v.retain_until > now()`, customerID).Scan(&held); err != nil || held == 0 {
+		return 0, err
+	}
+	lookup, err := s.EvidenceLookup(workspaceID, mode, externalID)
+	if err != nil {
+		return 0, err
+	}
+	tag, err := q.Exec(ctx, `UPDATE event_evidence v SET customer_erased_at = now(), subject_lookup = $2
+		FROM consent_events e WHERE e.id = v.event_id AND e.customer_id = $1 AND v.erased_at IS NULL AND v.retain_until > now()`,
+		customerID, lookup)
+	if err != nil {
+		return 0, err
+	}
+	return tag.RowsAffected(), nil
+}
+
+// CustomerEvidence is one decision's stored evidence, as GET /v1/evidence
+// returns it. Everything comes from event_evidence and the event; the text
+// is never filled in again.
+type CustomerEvidence struct {
+	EventID       uuid.UUID `json:"event_id"`
+	Seq           int64     `json:"seq"`
+	Document      string    `json:"document"`
+	VersionID     uuid.UUID `json:"version_id"`
+	VersionNumber int       `json:"version"`
+	Language      string    `json:"language"`
+	Action        string    `json:"action"`
+	RecordedAt    time.Time `json:"recorded_at"`
+	RenderedHTML  string    `json:"rendered_html"`
+	// RenderedSHA256 is the lowercase hex SHA-256 of RenderedHTML, as a
+	// render's rendered_sha256.
+	RenderedSHA256    string          `json:"rendered_sha256"`
+	PlaceholderValues json.RawMessage `json:"placeholder_values"`
+	RetainUntil       *time.Time      `json:"retain_until"`
+	RetentionBasis    *string         `json:"retention_basis"`
+	// CustomerErasedAt is set when the customer was erased and the evidence
+	// is kept by its hold.
+	CustomerErasedAt *time.Time `json:"customer_erased_at"`
+}
+
+// MaxEvidencePage bounds a page of CustomerEvidenceOf.
+const MaxEvidencePage = 100
+
+// CustomerEvidenceOf finds the evidence of a customer id in a workspace and
+// mode, newest first: that of the customer with this id now, and that kept
+// by a hold of customers with this id who were erased (by subject_lookup).
+// Erased evidence has no text left and is not returned. before, when not 0,
+// returns only events with a lower seq (the seq of the last entry of the
+// previous page).
+func (s *Store) CustomerEvidenceOf(ctx context.Context, q Q, workspaceID uuid.UUID, mode Mode, externalID string, before int64, limit int) ([]CustomerEvidence, bool, error) {
+	if err := ValidExternalID(externalID); err != nil {
+		return nil, false, err
+	}
+	if limit <= 0 || limit > MaxEvidencePage {
+		limit = 50
+	}
+	lookup, err := s.EvidenceLookup(workspaceID, mode, externalID)
+	if err != nil {
+		return nil, false, err
+	}
+	if before <= 0 {
+		before = 1<<63 - 1
+	}
+	const cols = `e.id, e.seq, e.document_key, v.version_id, e.version_number, v.language, e.action, e.recorded_at,
+		v.rendered_html, encode(sha256(convert_to(v.rendered_html, 'UTF8')), 'hex'), v.placeholder_values::text,
+		v.retain_until, v.hold_basis, v.customer_erased_at`
+	rows, err := q.Query(ctx, `SELECT * FROM (
+		SELECT `+cols+` FROM customers c JOIN consent_events e ON e.customer_id = c.id JOIN event_evidence v ON v.event_id = e.id
+		WHERE c.workspace_id = $1 AND c.mode = $2 AND c.external_id = $3 AND e.seq < $5 AND v.erased_at IS NULL
+		UNION ALL
+		SELECT `+cols+` FROM event_evidence v JOIN consent_events e ON e.id = v.event_id
+		WHERE v.subject_lookup = $4 AND e.workspace_id = $1 AND e.mode = $2 AND e.seq < $5 AND v.erased_at IS NULL
+	) x ORDER BY seq DESC LIMIT $6`, workspaceID, mode, externalID, lookup, before, limit+1)
+	if err != nil {
+		return nil, false, err
+	}
+	out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (CustomerEvidence, error) {
+		var x CustomerEvidence
+		var vals string
+		err := r.Scan(&x.EventID, &x.Seq, &x.Document, &x.VersionID, &x.VersionNumber, &x.Language, &x.Action, &x.RecordedAt,
+			&x.RenderedHTML, &x.RenderedSHA256, &vals, &x.RetainUntil, &x.RetentionBasis, &x.CustomerErasedAt)
+		x.PlaceholderValues = json.RawMessage(vals)
+		return x, err
+	})
+	if err != nil {
+		return nil, false, err
+	}
+	more := len(out) > limit
+	if more {
+		out = out[:limit]
+	}
+	return out, more, nil
+}
+
+// MaxEvidenceExtend bounds the events of one extension.
+const MaxEvidenceExtend = 100
+
+// EvidenceHold is an event's retain_until after an extension.
+type EvidenceHold struct {
+	EventID     uuid.UUID `json:"event_id"`
+	RetainUntil time.Time `json:"retain_until"`
+}
+
+// ExtendEvidence moves the hold of the evidence of the given events of a
+// workspace and mode to until, when that is later than it is: a hold is
+// never shortened. Every event must have evidence that is not erased, or
+// nothing changes: 404 evidence_not_found (with details.missing) or 409
+// evidence_erased (with details.erased). It returns each event's hold.
+func (s *Store) ExtendEvidence(ctx context.Context, tx pgx.Tx, workspaceID uuid.UUID, mode Mode, ids []uuid.UUID, until time.Time) ([]EvidenceHold, error) {
+	now := s.Now()
+	if len(ids) == 0 || len(ids) > MaxEvidenceExtend {
+		return nil, apperr.Invalid("event_ids must have 1-%d events", MaxEvidenceExtend)
+	}
+	if !until.After(now) {
+		return nil, apperr.Invalid("retain_until must be in the future")
+	}
+	if until.After(now.AddDate(MaxEvidenceRetentionYears, 0, 0)) {
+		return nil, apperr.Invalid("retain_until must be at most %d years from now", MaxEvidenceRetentionYears)
+	}
+	seen := map[uuid.UUID]bool{}
+	for _, id := range ids {
+		if seen[id] {
+			return nil, apperr.Invalid("event_ids lists %s twice", id)
+		}
+		seen[id] = true
+	}
+	// Lock in id order, so concurrent extensions of overlapping sets do not
+	// deadlock.
+	rows, err := tx.Query(ctx, `SELECT v.event_id, v.erased_at IS NOT NULL FROM event_evidence v JOIN consent_events e ON e.id = v.event_id
+		WHERE v.event_id = ANY($1) AND e.workspace_id = $2 AND e.mode = $3 ORDER BY v.event_id FOR UPDATE OF v`, ids, workspaceID, mode)
+	if err != nil {
+		return nil, err
+	}
+	found := map[uuid.UUID]bool{}
+	var erased []string
+	for rows.Next() {
+		var id uuid.UUID
+		var gone bool
+		if err := rows.Scan(&id, &gone); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		found[id] = true
+		if gone {
+			erased = append(erased, id.String())
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	var missing []string
+	for _, id := range ids {
+		if !found[id] {
+			missing = append(missing, id.String())
+		}
+	}
+	if len(missing) > 0 {
+		return nil, apperr.New(http.StatusNotFound, "evidence_not_found", "no evidence for %d of the events in this workspace and mode", len(missing)).
+			With("missing", missing)
+	}
+	if len(erased) > 0 {
+		return nil, apperr.Conflict("evidence_erased", "the evidence of some events is already erased").With("erased", erased)
+	}
+	if _, err := tx.Exec(ctx, `UPDATE event_evidence SET retain_until = $2
+		WHERE event_id = ANY($1) AND (retain_until IS NULL OR retain_until < $2)`, ids, until); err != nil {
+		return nil, err
+	}
+	rows, err = tx.Query(ctx, `SELECT event_id, retain_until FROM event_evidence WHERE event_id = ANY($1) ORDER BY event_id`, ids)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[EvidenceHold])
+}
+
+// ApplyEvidenceRetention is the hourly end of holds: the evidence kept for
+// erased customers whose retain_until has passed (by the database clock) is
+// cleared, as an erasure without a hold would have cleared it. It returns
+// the number of rows erased.
+func (s *Store) ApplyEvidenceRetention(ctx context.Context, q Q) (int64, error) {
+	tag, err := q.Exec(ctx, `UPDATE event_evidence SET render_key = NULL, rendered_html = NULL, placeholder_values = NULL,
+		subject_lookup = NULL, erased_at = now()
+		WHERE customer_erased_at IS NOT NULL AND erased_at IS NULL AND retain_until <= now()`)
+	if err != nil {
+		return 0, err
+	}
+	return tag.RowsAffected(), nil
+}

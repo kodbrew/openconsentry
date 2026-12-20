@@ -219,9 +219,16 @@ func serve() error {
 				start = time.Now()
 				if p, err := st.PurgeRenders(ctx, pool); err != nil && ctx.Err() == nil {
 					log.Warn("purge of old renders failed", "event", "job.render_purge_failed", "job", "render_purge", obs.Err(err))
-				} else if p.Cleared+p.Deleted+p.Erased > 0 {
+				} else if p.Cleared+p.Deleted+p.Erased+p.Held > 0 {
 					log.Info("old renders cleared and deleted", "event", "job.finished", "job", "render_purge",
-						"count", p.Cleared+p.Deleted+p.Erased, "duration_ms", time.Since(start).Milliseconds())
+						"count", p.Cleared+p.Deleted+p.Erased+p.Held, "duration_ms", time.Since(start).Milliseconds())
+				}
+				start = time.Now()
+				if n, err := st.ApplyEvidenceRetention(ctx, pool); err != nil && ctx.Err() == nil {
+					log.Warn("evidence retention failed", "event", "job.evidence_retention_failed", "job", "evidence_retention", obs.Err(err))
+				} else if n > 0 {
+					log.Info("held evidence erased after its retention", "event", "job.finished", "job", "evidence_retention",
+						"count", n, "duration_ms", time.Since(start).Milliseconds())
 				}
 				// Anchor: chain heads in the log stream let a later audit detect a
 				// chain rewritten by someone with database write access.
