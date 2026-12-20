@@ -200,7 +200,7 @@ type Document struct {
 	// AcceptedVersion is the version the customer last accepted, if any.
 	AcceptedVersion *int `json:"accepted_version,omitempty"`
 	// PublicURL is the document's public page, or nil while its public link
-	// is off or the server has no OC_PUBLIC_URL.
+	// is off or the server has neither OC_PUBLIC_URL nor OC_PUBLIC_DOCS_URL.
 	PublicURL *string `json:"public_url"`
 }
 

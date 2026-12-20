@@ -77,7 +77,7 @@ The response:
 - A gate with no documents, or whose required document has no version in effect, returns 409 `gate_misconfigured`. It never returns allow.
 - `body_html` is sanitized when it is saved.
 - `category` is `consent`, `contract` or `notice` (see [documents](../system/documents.md#categories)). Only `contract` and `notice` documents may be accepted through [clickwrap](../integrate/clickwrap.md).
-- `public_url` is the document's [public page](../system/documents.md#public-links), or `null` while its public link is off or `OC_PUBLIC_URL` is not set.
+- `public_url` is the document's [public page](../system/documents.md#public-links), or `null` while its public link is off or neither `OC_PUBLIC_URL` nor `OC_PUBLIC_DOCS_URL` is set.
 - `theme` is the workspace's [appearance](#theme) for the SDKs' consent screens.
 - `require_scroll_to_end` is the gate's setting: the reader unlocks a document's checkbox only once the customer reached the end of its text. An app may override it per screen.
 
@@ -302,7 +302,7 @@ A document whose public link is on can be read by anyone at `public_url`, `<base
 - A changed slug breaks the old address at once; there are no redirects.
 - Headers: a strict `Content-Security-Policy` (only the page's own stylesheet and fonts), `X-Robots-Tag: noindex`, `Referrer-Policy: no-referrer`, and a strong `ETag`. The current version is cached for 5 minutes (`public, max-age=300`); a page pinned with `v` for a day (`public, max-age=86400, immutable`).
 
-The base of `public_url` is [`OC_PUBLIC_URL`](configuration.md), and only that: without it `public_url` is `null`, even while the link is on. The address an app uses to call the API is often an internal one that customers cannot open, so it is never used.
+The base of `public_url` is [`OC_PUBLIC_URL`](configuration.md), or `OC_PUBLIC_DOCS_URL` when set, and only that: without it `public_url` is `null`, even while the link is on. The address an app uses to call the API is often an internal one that customers cannot open, so it is never used.
 
 ## Client tokens
 

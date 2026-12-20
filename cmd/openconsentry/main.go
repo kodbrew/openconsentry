@@ -240,7 +240,7 @@ func serve() error {
 	errc := make(chan error, 1)
 	go func() { errc <- srv.ListenAndServe() }()
 	log.Info("server started", "event", "server.started", "version", version, "addr", cfg.ListenAddr,
-		"public_url", cfg.PublicURL, "local_auth", cfg.LocalAuth, "oidc", cfg.OIDCEnabled(),
+		"public_url", cfg.PublicURL, "public_docs_url", cfg.PublicDocsURL, "local_auth", cfg.LocalAuth, "oidc", cfg.OIDCEnabled(),
 		"translation_providers", strings.Join(cfg.TranslationProviders(), ","))
 	select {
 	case err := <-errc:

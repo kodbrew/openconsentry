@@ -22,7 +22,11 @@ type Config struct {
 	// PublicURL is the panel's public origin, e.g. https://consent.example.com (OC_PUBLIC_URL). Optional: required
 	// only with single sign-on (the exact redirect URI); when set, setup links and documents' public_url use it,
 	// which keeps public links stable however the server is reached.
-	PublicURL      string
+	PublicURL string
+	// PublicDocsURL is a separate origin for the public document pages, e.g. https://legal.example.com
+	// (OC_PUBLIC_DOCS_URL). Optional: when set, public document links use it and that host answers only /doc/
+	// (and the health checks); the panel and the APIs stay on PublicURL.
+	PublicDocsURL  string
 	LogLevel       string
 	TrustedProxies []netip.Prefix
 	ClientIPHeader string
@@ -130,6 +134,14 @@ func weakKey(k string) bool {
 	return false
 }
 
+// DocsURL is the base of public document links: OC_PUBLIC_DOCS_URL when set, else OC_PUBLIC_URL ("" for none).
+func (c Config) DocsURL() string {
+	if c.PublicDocsURL != "" {
+		return c.PublicDocsURL
+	}
+	return c.PublicURL
+}
+
 // OIDCEnabled reports whether OIDC login is configured.
 func (c Config) OIDCEnabled() bool { return c.OIDCIssuer != "" }
 
@@ -188,6 +200,7 @@ func Load() (Config, error) {
 		DatabaseURL:      str("OC_DATABASE_URL", ""),
 		ListenAddr:       str("OC_LISTEN_ADDR", ":8080"),
 		PublicURL:        strings.ToLower(strings.TrimRight(str("OC_PUBLIC_URL", ""), "/")),
+		PublicDocsURL:    strings.ToLower(strings.TrimRight(str("OC_PUBLIC_DOCS_URL", ""), "/")),
 		LogLevel:         strings.ToLower(str("OC_LOG_LEVEL", "info")),
 		SessionTTL:       dur("OC_SESSION_TTL", 12*time.Hour),
 		LocalAuth:        boolean("OC_AUTH_LOCAL", true),
@@ -250,6 +263,11 @@ func Load() (Config, error) {
 			errs = append(errs, "OC_PUBLIC_URL must be an origin like https://consent.example.com")
 		}
 	}
+	if c.PublicDocsURL != "" {
+		if err := checkDocsURL(c.PublicDocsURL, c.PublicURL); err != "" {
+			errs = append(errs, err)
+		}
+	}
 	if c.OIDCIssuer != "" && c.PublicURL == "" {
 		errs = append(errs, "OC_PUBLIC_URL is required with OC_OIDC_ISSUER: the identity provider needs the exact "+
 			"redirect URI <OC_PUBLIC_URL>/auth/oidc/callback")
@@ -286,4 +304,34 @@ func Load() (Config, error) {
 		return c, fmt.Errorf("configuration: %s", strings.Join(errs, "; "))
 	}
 	return c, nil
+}
+
+// checkDocsURL validates OC_PUBLIC_DOCS_URL: an https origin (http only for a
+// loopback host) whose host differs from OC_PUBLIC_URL's, since that host
+// answers nothing but the public document pages. It returns "" when valid.
+func checkDocsURL(docs, public string) string {
+	u, err := url.Parse(docs)
+	var host string
+	ok := err == nil && u.User == nil && u.Path == "" && u.RawPath == "" && u.RawQuery == "" && !u.ForceQuery &&
+		u.Fragment == "" && !strings.Contains(docs, "#")
+	if ok {
+		host, ok = httpx.NormalizeHost(u.Host)
+	}
+	if !ok || (u.Scheme != "https" && (u.Scheme != "http" || !loopback(host))) {
+		return "OC_PUBLIC_DOCS_URL must be an https origin like https://legal.example.com (http only for localhost)"
+	}
+	if p, err := url.Parse(public); err == nil && public != "" {
+		if ph, _ := httpx.NormalizeHost(p.Host); ph == host {
+			return "OC_PUBLIC_DOCS_URL must use a different host from OC_PUBLIC_URL: that host serves only public documents"
+		}
+	}
+	return ""
+}
+
+func loopback(host string) bool {
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
+		return true
+	}
+	a, err := netip.ParseAddr(host)
+	return err == nil && a.IsLoopback()
 }

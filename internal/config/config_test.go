@@ -138,3 +138,30 @@ func TestPublicURL(t *testing.T) {
 		t.Fatalf("single sign-on without a public URL: %v", err)
 	}
 }
+
+func TestPublicDocsURL(t *testing.T) {
+	baseEnv(t)
+	c, err := Load()
+	if err != nil || c.PublicDocsURL != "" || c.DocsURL() != "" {
+		t.Fatalf("optional docs URL: %q %v", c.PublicDocsURL, err)
+	}
+	t.Setenv("OC_PUBLIC_URL", "https://consent.example.com")
+	if c, _ = Load(); c.DocsURL() != "https://consent.example.com" {
+		t.Fatalf("docs base without OC_PUBLIC_DOCS_URL: %q", c.DocsURL())
+	}
+	for _, ok := range []string{"https://Legal.Example.com/", "https://legal.example.com:8443", "http://localhost:8080", "http://127.0.0.1"} {
+		t.Setenv("OC_PUBLIC_DOCS_URL", ok)
+		if c, err = Load(); err != nil || c.DocsURL() != strings.ToLower(strings.TrimRight(ok, "/")) {
+			t.Fatalf("%s: %q %v", ok, c.DocsURL(), err)
+		}
+	}
+	for _, bad := range []string{"http://legal.example.com", "legal.example.com", "https://legal.example.com/doc",
+		"https://legal.example.com?x=1", "https://legal.example.com#x", "https://legal.example.com/#", "ftp://legal.example.com",
+		"https://user@legal.example.com", "https://consent.example.com", "https://CONSENT.example.com:8443",
+		"https://consent.example.com.", "https://legal.example.com..", "https://legal.example.com:443:1", "https://legal_example%2ecom"} {
+		t.Setenv("OC_PUBLIC_DOCS_URL", bad)
+		if _, err = Load(); err == nil || !strings.Contains(err.Error(), "OC_PUBLIC_DOCS_URL") {
+			t.Fatalf("%s must be refused: %v", bad, err)
+		}
+	}
+}

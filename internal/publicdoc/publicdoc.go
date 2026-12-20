@@ -34,7 +34,8 @@ import (
 type Handler struct {
 	Store *store.Store
 	Log   *slog.Logger
-	// PublicURL is OC_PUBLIC_URL; when empty, links on the page use the
+	// PublicURL is the documents' link base, OC_PUBLIC_DOCS_URL or else
+	// OC_PUBLIC_URL (config.DocsURL); when empty, links on the page use the
 	// request's origin.
 	PublicURL string
 	Trusted   []netip.Prefix

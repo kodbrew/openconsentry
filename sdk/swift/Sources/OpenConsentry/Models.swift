@@ -77,7 +77,7 @@ public struct ConsentDocument: Codable, Hashable, Sendable {
     public var bodyHtml: String?
     public var sha256: String
     public var acceptedVersion: Int?
-    /// The document's public web page, or nil when its public link is off or the server has no OC_PUBLIC_URL.
+    /// The document's public web page, or nil when its public link is off or the server has neither OC_PUBLIC_URL nor OC_PUBLIC_DOCS_URL.
     public var publicUrl: String?
     /// The versions in effect, newest first; present only on ``ConsentClient/getDocument(_:version:language:)``.
     public var versions: [DocumentVersion]?

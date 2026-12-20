@@ -29,8 +29,9 @@ type Server struct {
 	Log            *slog.Logger
 	ClientIP       httpx.ClientIPConfig
 	ClientTokenTTL time.Duration
-	// PublicURL is OC_PUBLIC_URL, the only base of public_url. Without it
-	// public_url is null: the origin an application called the API at is
+	// PublicURL is the documents' link base, OC_PUBLIC_DOCS_URL or else
+	// OC_PUBLIC_URL (config.DocsURL), the only base of public_url. Without
+	// either public_url is null: the origin an application called the API at is
 	// often an internal address that end users cannot open.
 	PublicURL string
 

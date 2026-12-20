@@ -169,6 +169,52 @@ Caddy gets and renews a certificate for `consent.example.com` by itself once DNS
 On a fresh database, create the first administrator over 127.0.0.1 or an SSH tunnel before you let the proxy route to the panel port: until it exists, anyone who reaches the panel can create it. See [First administrator](#first-administrator).
 :::
 
+## A separate host for legal pages
+
+To give the documents' public pages their own address, for example `https://legal.example.com`, while the panel and the APIs stay on `consent.example.com`, set `OC_PUBLIC_DOCS_URL` and point a second site of the proxy at the same server:
+
+```yaml
+    environment:
+      OC_PUBLIC_URL: https://consent.example.com
+      OC_PUBLIC_DOCS_URL: https://legal.example.com
+```
+
+```
+# Caddyfile, next to the consent.example.com site above
+legal.example.com {
+	handle /doc/* {
+		reverse_proxy openconsentry:8080
+	}
+	handle {
+		respond 404
+	}
+}
+```
+
+Every public link OpenConsentry gives out (`public_url` in the APIs, the panel's link) then starts with `https://legal.example.com/doc/…`. The pages still answer on `consent.example.com`, so links handed out before keep working.
+
+The server tells the hosts apart by the request's `Host`, or by `X-Forwarded-Host` when the request comes from an address in `OC_TRUSTED_PROXIES`. On the documents host it answers only `/doc/…`, `/healthz` and `/readyz`; the panel, `/api/…` and `/v1/…` are 404 there, and a request whose host does not parse cleanly gets 400. This check backs up the proxy's routing; it does not replace it:
+
+- **Route only `/doc/` to the documents host,** as above, and keep the panel's site (`consent.example.com`) a separate site of its own that works without the documents host.
+- **Make sure the proxy sets `X-Forwarded-Host` itself.** Because the proxy is trusted, the server believes that header over `Host`. Caddy sets it to the original host and ignores a value sent by the client unless you configure Caddy's own `trusted_proxies`; if you do, put only the proxies in front of Caddy there. With nginx, set both headers yourself, otherwise a client's `X-Forwarded-Host` passes straight through:
+
+```nginx
+server {
+    server_name legal.example.com;
+    # listen and TLS settings as for your other sites
+    location /doc/ {
+        proxy_pass http://openconsentry:8080;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    }
+    location / {
+        return 404;
+    }
+}
+```
+
 ## Client IP: `OC_TRUSTED_PROXIES`
 
 The server records each decision's client IP and limits sign-in attempts per IP. Forwarded headers are read **only** from addresses in `OC_TRUSTED_PROXIES`; otherwise the connection's address is used, which behind a proxy is always the proxy. Set it to the network your proxy is on (here `172.28.0.0/24`). Do not put `0.0.0.0/0` there: a client could then fake its IP. Without it, every request seems to come from Caddy, so all decisions record Caddy's address and one person's wrong passwords count against everyone. The sign-in and translation limits are kept in memory by each instance; with more than one replica each counts separately ([Deployment](../reference/deployment#it-sits-in-the-critical-path)). If your proxy sets another header (for example `cf-connecting-ip` behind Cloudflare), set `OC_CLIENT_IP_HEADER`. See [Configuration](../reference/configuration#client-ip-and-proxies).
