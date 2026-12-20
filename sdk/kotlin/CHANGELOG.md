@@ -2,7 +2,7 @@
 
 Both libraries share one version: `com.kodbrew:openconsentry` (Kotlin/JVM, this directory) and `com.kodbrew:openconsentry-android` (Jetpack Compose, `android/`).
 
-## Unreleased
+## 0.2.0
 
 Breaking:
 - `OpenConsentryException` is now `ConsentException`, and every call throws only it. A network failure or a timeout no longer throws `IOException` / `SocketTimeoutException`: it is a `ConsentException` with `status` 0 and `code` `network` or `timeout` (the original as `cause`). An answer that does not decode (before: `SerializationException`) or is larger than 16 MiB is `bad_response`, and a 3xx is `redirect` with the 3xx status. The blocking methods declare only `ConsentException`.

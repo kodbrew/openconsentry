@@ -2,7 +2,7 @@
 
 `@openconsentry/react`. Released together with `@openconsentry/node` and `@openconsentry/react-native` (tags `sdk-js-vX.Y.Z`).
 
-## Unreleased
+## 0.3.0
 
 ### Breaking
 

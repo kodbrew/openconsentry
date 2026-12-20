@@ -2,7 +2,7 @@
 
 Changes to the server. The SDKs keep their own changelogs under `sdk/`.
 
-## Unreleased
+## 0.3.0 (2026-12-20)
 
 ### Added
 

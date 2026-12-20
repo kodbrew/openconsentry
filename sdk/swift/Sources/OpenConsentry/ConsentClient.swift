@@ -478,7 +478,7 @@ private func encodeComponent(_ s: String) -> String {
 
 /// Sent as the User-Agent: `openconsentry-swift/<version>`. A test keeps it equal to the newest
 /// version in CHANGELOG.md, which the release adds.
-let sdkVersion = "0.1.0"
+let sdkVersion = "0.2.0"
 private let userAgent = "openconsentry-swift/\(sdkVersion)"
 
 /// A random idempotency key. It only needs to be unique, not secret.
