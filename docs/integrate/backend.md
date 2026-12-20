@@ -170,6 +170,26 @@ try {
 }
 ```
 
+### Documents with placeholders
+
+A document whose text has placeholders, such as a sales contract with a price, is never shown as its template. Render it on the server for the customer, show the returned `html` byte for byte, and record the decision with the render instead of `version_id` and `sha256`:
+
+```ts
+import { acceptingRender } from '@openconsentry/node'
+
+const sales = await oc.render('sales', {
+  values: { price: { minor: 149000, currency: 'TRY' }, period: 'month_3' },
+  language: 'tr',
+  customer: user.id,
+  idempotencyKey: `${checkoutId}:sales`,
+})
+// show sales.html as it is
+
+await oc.record({ customer: user.id, gate: 'checkout', decisions: [acceptingRender(sales)], idempotency_key: checkoutId })
+```
+
+A render is good for one decision for 24 hours: after `render_expired`, `render_used` or `version_mismatch`, render again. Values that do not fit throw `PlaceholderError` with `missing`, `unknown` and `invalid`. See [Rendering placeholders](../reference/api#rendering-placeholders) and the [Node.js SDK](../sdk/node#documents-with-placeholders).
+
 ### How the decision was asked for
 
 `record` takes an optional `presentation`, stored with each event as evidence. Send it when your own screen recorded a purchase-button acceptance ([clickwrap](./clickwrap)), or to note which documents an explicit form had opened:

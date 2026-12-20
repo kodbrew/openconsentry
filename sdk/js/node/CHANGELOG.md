@@ -2,6 +2,16 @@
 
 `@openconsentry/node`. Released together with `@openconsentry/react` and `@openconsentry/react-native` (tags `sdk-js-vX.Y.Z`).
 
+## Unreleased
+
+### Added
+
+- `render(key, { values, language?, version?, customer?, idempotencyKey? })` fills a document's placeholders in on the server (`POST /v1/documents/{key}/render`) and returns a `Render` (`render_id`, `html`, `rendered_sha256`, `document`, `version_id`, `version`, `language`, `expires_at`). `idempotencyKey` is sent as the `Idempotency-Key` header; one is generated when omitted, and the SDK's own retry reuses it. Values are typed as `PlaceholderValues`: a string (text, a `YYYY-MM-DD` date, an enum key), a number (integer) or `Money` (`{ minor, currency }`).
+- `acceptingRender(render)` and `decliningRender(render)`: a decision that names the render with `render_id`. `DecisionInput` is now `VersionDecisionInput | RenderDecisionInput`; `accepting` and `declining` return `VersionDecisionInput`, so their `version_id` and `sha256` stay `string`.
+- `PlaceholderError` for `400 placeholder_missing`, `placeholder_unknown` and `placeholder_invalid`, with `missing`, `unknown` and `invalid` (`{ name, reason }`) read from `details`.
+- `OpenConsentryError.retryAfter`: the seconds of the `Retry-After` header when an error answer has one, such as `429 rate_limited`.
+- Documents carry `placeholders` (`PlaceholderDeclaration`) when their version has placeholders.
+
 ## 0.3.0
 
 ### Breaking
