@@ -2,7 +2,11 @@
 
 `@openconsentry/node`. Released together with `@openconsentry/react` and `@openconsentry/react-native` (tags `sdk-js-vX.Y.Z`).
 
-## Unreleased
+## 0.4.0
+
+### Breaking
+
+- `DecisionInput` is now `VersionDecisionInput | RenderDecisionInput`. Migration: type hand-built decisions as `VersionDecisionInput` (or use `accepting`/`declining`), and narrow before reading `version_id` or `sha256`.
 
 ### Added
 
