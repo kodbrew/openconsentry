@@ -32,7 +32,7 @@ internal val json: Json = Json {
 internal const val DEFAULT_TIMEOUT_MILLIS: Long = 5_000
 
 /** This library's version, sent in the User-Agent. The build checks that it matches the published version. */
-internal const val SDK_VERSION: String = "0.1.0"
+internal const val SDK_VERSION: String = "0.2.0"
 
 internal const val USER_AGENT: String = "openconsentry-kotlin/$SDK_VERSION"
 

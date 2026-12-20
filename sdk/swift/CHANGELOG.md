@@ -2,7 +2,7 @@
 
 The Swift package is published from `https://github.com/kodbrew/openconsentry-swift`, a copy of this directory; its tags are plain versions (`0.1.0`).
 
-## Unreleased
+## 0.2.0
 
 Breaking:
 - Swift 5.10 or later (Xcode 15.3): the package said 5.9, but did not build with it.

@@ -472,7 +472,7 @@ String encodeBody(Object body) {
 }
 
 /// The version sent in the User-Agent; a test keeps it equal to pubspec's.
-const sdkVersion = '0.1.0';
+const sdkVersion = '0.2.0';
 
 /// The body of a recording without its idempotency key, as [ConsentClient.record]
 /// sends it. The gate compares it to decide whether a retry may reuse a key.

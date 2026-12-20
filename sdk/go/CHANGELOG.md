@@ -2,7 +2,7 @@
 
 The Go SDK, `github.com/kodbrew/openconsentry/sdk/go`. Its tags are `sdk/go/vX.Y.Z`.
 
-## Unreleased
+## 0.2.0
 
 ### Breaking
 

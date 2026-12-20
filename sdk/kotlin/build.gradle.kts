@@ -12,7 +12,7 @@ plugins {
 }
 
 group = "com.kodbrew"
-version = "0.1.0"
+version = "0.2.0"
 
 dependencies {
     // 1.9 is built for Kotlin 2.2 (1.13 for 2.4), so apps on Kotlin 2.1 can use the SDK.

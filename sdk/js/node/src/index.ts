@@ -13,7 +13,7 @@
  */
 
 /** This SDK's version, sent in the User-Agent header. */
-export const VERSION = '0.2.0'
+export const VERSION = '0.3.0'
 
 export type Decision = 'allow' | 'consent_required'
 export type DocumentStatus = 'missing' | 'outdated' | 'accepted' | 'declined' | 'withdrawn'
