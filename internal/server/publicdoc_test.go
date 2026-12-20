@@ -1,7 +1,9 @@
 package server_test
 
 import (
+	"bufio"
 	"io"
+	"net"
 	"net/http"
 	"net/netip"
 	"regexp"
@@ -333,6 +335,25 @@ func TestPublicURLBase(t *testing.T) {
 }
 
 // fetchAt is fetch with the request's Host set to host.
+// http10NoHost sends GET path as HTTP/1.0 with no Host header and returns the status.
+func http10NoHost(t *testing.T, base, path string) int {
+	t.Helper()
+	c, err := net.Dial("tcp", strings.TrimPrefix(base, "http://"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if _, err := io.WriteString(c, "GET "+path+" HTTP/1.0\r\n\r\n"); err != nil {
+		t.Fatal(err)
+	}
+	res, err := http.ReadResponse(bufio.NewReader(c), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	return res.StatusCode
+}
+
 func fetchAt(t *testing.T, base, host, method, path string, headers map[string]string) page {
 	t.Helper()
 	req, _ := http.NewRequest(method, base+path, nil)
@@ -411,6 +432,10 @@ func TestPublicDocsHost(t *testing.T) {
 		if p := fetchAt(t, base, host, "GET", "/v1/health", nil); p.status != 400 {
 			t.Fatalf("Host %q: %d", host, p.status)
 		}
+	}
+	// HTTP/1.0 without a Host header is served as the main host, as it is with the setting off.
+	if st := http10NoHost(t, base, "/healthz"); st != 200 {
+		t.Fatalf("HTTP/1.0 without Host: %d", st)
 	}
 	// The main host keeps serving everything, /doc/ included.
 	if p := fetchAt(t, base, "consent.example.com", "GET", "/doc/shop/terms", nil); p.status != 200 {

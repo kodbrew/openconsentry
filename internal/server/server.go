@@ -97,8 +97,13 @@ func byHost(docsURL string, trusted []netip.Prefix, docs, main http.Handler) htt
 	u, _ := url.Parse(docsURL) // validated by config.Load
 	docsHost, _ := httpx.NormalizeHost(u.Host)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		host, ok := httpx.NormalizeHost(httpx.RequestHost(r, trusted))
+		raw := httpx.RequestHost(r, trusted)
+		host, ok := httpx.NormalizeHost(raw)
 		switch {
+		case raw == "":
+			// HTTP/1.0 without a Host header (old probes): not the documents host, so served as with the
+			// setting off.
+			main.ServeHTTP(w, r)
 		case !ok:
 			http.Error(w, "bad host", http.StatusBadRequest)
 		case host == docsHost:
