@@ -80,9 +80,14 @@ export function VariablesCard({
   error?: { name: string; error: PhError } | null
   onOpen: (add?: boolean) => void
 }) {
-  const { t } = useI18n()
+  const { t, locale } = useI18n()
   const items = declaration?.items ?? []
   const errName = error?.name
+  // The label readers see is the main line; the key is shown under it in
+  // mono. Without a label in the panel's language any other label is used,
+  // and without labels the key alone is the main line.
+  const labelOf = (it: (typeof items)[number]) =>
+    it.labels?.[locale as keyof NonNullable<typeof it.labels>] || Object.values(it.labels ?? {}).find((l) => !!l) || ''
   return (
     <Panel>
       <PanelHeader
@@ -117,9 +122,14 @@ export function VariablesCard({
             <li key={it.name} className="px-4 py-2">
               <button type="button" className="block w-full text-left" onClick={() => onOpen()}>
                 <span className="flex items-center gap-1.5">
-                  <span className="truncate font-mono text-[12.5px] text-ink">{it.name}</span>
+                  {labelOf(it) ? (
+                    <span className="truncate text-[13px] font-medium text-ink">{labelOf(it)}</span>
+                  ) : (
+                    <span className="truncate font-mono text-[12.5px] text-ink">{it.name}</span>
+                  )}
                   {errName === it.name && <AlertTriangle className="size-3.5 shrink-0 text-rose" aria-label={t('ph.hasError')} />}
                 </span>
+                {labelOf(it) && <span className="mt-0.5 block truncate font-mono text-[11.5px] text-muted">{it.name}</span>}
                 <span className="mt-1 block">
                   <TypeBadges item={it} />
                 </span>
