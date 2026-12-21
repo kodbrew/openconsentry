@@ -31,6 +31,7 @@ Other fields depend on the event. Request lines carry `http.method`, `http.route
 | `auth.oidc_failed` | warn | SSO sign-in failed | `reason`, `err` |
 | `auth.oidc_error` | error | SSO could not start (discovery failed) | `err` |
 | `consent.accepted`, `consent.declined`, `consent.withdrawn` | info | A decision was recorded (not for replays) | `workspace`, `mode`, `document`, `version`, `source` |
+| `api.rate_limited` | info | A `/v1` request was refused with 429 by the [limit](../reference/configuration.md#api-rate-limits) per address or per credential (not for render limits) | `limit` (`ip` or `key`), `route_group` (`server` or `client`) |
 | `customer.erased` | info | A customer was erased through the API | `workspace`, `mode` |
 | `evidence.extended` | info | Evidence holds were extended through the API | `workspace`, `mode`, `count` |
 | `document.published` | info | A version was published | `workspace`, `version` |
@@ -81,7 +82,7 @@ Never restart instances because of `/readyz` failures: a database outage would r
 
 ## Metrics
 
-OpenConsentry has no Prometheus endpoint and exports no metrics of its own. Use the access log lines (`http.request`, with `http.status` and `duration_ms`), traces, and probes of `/v1/health`. Container and PostgreSQL metrics come from their usual exporters.
+OpenConsentry has no Prometheus endpoint and exports no metrics of its own. Use the access log lines (`http.request`, with `http.status` and `duration_ms`), traces, and probes of `/v1/health`. Count `api.rate_limited` lines by `limit` and `route_group` for the API's rate limit refusals. Container and PostgreSQL metrics come from their usual exporters.
 
 ## What to alert on
 
@@ -92,6 +93,7 @@ OpenConsentry has no Prometheus endpoint and exports no metrics of its own. Use 
 | No `chain.anchor` lines for more than about 2 hours from a running cluster | The anchor job is failing or logs are not arriving; you lose tamper detection. Also alert on `job.anchor_failed`. |
 | Rate of `http.request` with `http.status` 5xx, or `event=http.error` | Server errors. |
 | Latency: p95 of `duration_ms` on `POST /v1/gates/{key}/check` | The check is on your users' path. Your applications wait up to 5 s per attempt. |
+| Many `api.rate_limited` | A client is flooding the API or guessing keys (`limit=ip`), or a backend is looping (`limit=key`). If your own backends hit it in normal use, raise `OC_RATE_*`, or check `OC_TRUSTED_PROXIES`: without it everyone shares the proxy's address. |
 | Many `auth.login_failed` or `auth.oidc_failed` | Someone is guessing passwords, or SSO is misconfigured. |
 | `job.retention_failed` | Raw IP addresses and user agents are not being deleted on schedule. |
 | `job.evidence_retention_failed` | Evidence of erased customers is not being deleted when its retention ends. |

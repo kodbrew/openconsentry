@@ -35,6 +35,12 @@ type Server struct {
 	// often an internal address that end users cannot open.
 	PublicURL string
 
+	// KeyRate limits each credential (a server key, or a client token's
+	// customer) and IPRate each client address; see limit.go. Off when zero.
+	KeyRate, IPRate Rate
+
+	// General budgets per credential and per client address.
+	credentials, ips *buckets
 	// Render budgets per server key and per client token's customer.
 	renderKeys, renderClients *buckets
 }
@@ -71,8 +77,9 @@ func scopeFrom(ctx context.Context) consent.Scope { return ctx.Value(scopeKey).(
 func (s *Server) Routes(mux *http.ServeMux) {
 	s.renderKeys = newBuckets(renderKeyRate, renderKeyBurst, limiterMaxKeys)
 	s.renderClients = newBuckets(renderClientRate, renderClientBurst, limiterMaxKeys)
+	s.credentials, s.ips = newLimit(s.KeyRate), newLimit(s.IPRate)
 	key := func(h handler) http.Handler { return s.withKey(store.KeyApp, h) }
-	mux.HandleFunc("GET /v1/health", s.health)
+	mux.Handle("GET /v1/health", s.perIP(http.HandlerFunc(s.health)))
 	mux.Handle("POST /v1/import/events", s.withKey(store.KeyImport, s.importEvents))
 	mux.Handle("GET /v1/documents", key(s.listDocuments))
 	mux.Handle("GET /v1/documents/{key}", key(s.getDocument))
@@ -93,7 +100,7 @@ func (s *Server) Routes(mux *http.ServeMux) {
 	mux.Handle("POST /v1/client-tokens", key(s.createClientToken))
 
 	cl := s.withClientToken
-	mux.Handle("OPTIONS /v1/client/", http.HandlerFunc(s.preflight))
+	mux.Handle("OPTIONS /v1/client/", s.perIP(http.HandlerFunc(s.preflight)))
 	mux.Handle("POST /v1/client/gates/{key}/check", cl(s.clientCheck))
 	mux.Handle("POST /v1/client/consents", cl(s.clientRecord))
 	mux.Handle("POST /v1/client/consents/withdraw", cl(s.clientWithdraw))
@@ -101,9 +108,9 @@ func (s *Server) Routes(mux *http.ServeMux) {
 	mux.Handle("GET /v1/client/documents/{key}", cl(s.clientDocument))
 	mux.Handle("POST /v1/client/documents/{key}/render", cl(s.clientRender))
 
-	mux.Handle("/v1/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	mux.Handle("/v1/", s.perIP(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, r, s.Log, apperr.NotFound("route"))
-	}))
+	})))
 }
 
 // health answers 200 when this instance can serve consent checks (its
@@ -156,9 +163,14 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, h handler) {
 }
 
 // withKey authenticates a secret key of the given purpose. An import key
-// can do nothing but import, and an application key cannot import.
+// can do nothing but import, and an application key cannot import. The
+// client address's limit is checked first and the key's right after the
+// key is found.
 func (s *Server) withKey(purpose string, h handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !s.admitIP(w, r) {
+			return
+		}
 		tok := bearer(r)
 		if !strings.HasPrefix(tok, "oc_live_") && !strings.HasPrefix(tok, "oc_test_") {
 			httpx.Error(w, r, s.Log, apperr.Unauthorized("a secret API key is required (Authorization: Bearer oc_live_…)"))
@@ -167,6 +179,9 @@ func (s *Server) withKey(purpose string, h handler) http.Handler {
 		k, err := s.Store.APIKeyByHash(r.Context(), s.Store.Pool, auth.HashToken(tok))
 		if err != nil {
 			httpx.Error(w, r, s.Log, apperr.Unauthorized("invalid API key"))
+			return
+		}
+		if !s.admitCredential(w, r, "key:"+k.ID.String(), "too many requests with this API key") {
 			return
 		}
 		if k.Purpose != purpose {
@@ -214,8 +229,13 @@ func (s *Server) preflight(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// withClientToken authenticates a client token. The client address's limit
+// is checked first and the token's customer's right after the token is found.
 func (s *Server) withClientToken(h handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !s.admitIP(w, r) {
+			return
+		}
 		tok := bearer(r)
 		if !strings.HasPrefix(tok, "oc_ct_") {
 			httpx.Error(w, r, s.Log, apperr.Unauthorized("a client token is required"))
@@ -224,6 +244,9 @@ func (s *Server) withClientToken(h handler) http.Handler {
 		ct, err := s.Store.ClientTokenByHash(r.Context(), s.Store.Pool, auth.HashToken(tok))
 		if err != nil {
 			httpx.Error(w, r, s.Log, apperr.Unauthorized("client token is invalid or expired"))
+			return
+		}
+		if !s.admitCredential(w, r, "customer:"+ct.CustomerID.String(), "too many requests for this customer") {
 			return
 		}
 		ws, err := s.Store.WorkspaceByID(r.Context(), s.Store.Pool, ct.WorkspaceID)
@@ -686,7 +709,7 @@ func idempotencyKey(r *http.Request, body string) (string, error) {
 // POST /v1/documents/{key}/render.
 func (s *Server) render(w http.ResponseWriter, r *http.Request) error {
 	sc := scopeFrom(r.Context())
-	if err := limit(w, s.renderKeys, sc.APIKeyID.String()); err != nil {
+	if err := limit(w, s.renderKeys, sc.APIKeyID.String(), "too many renders"); err != nil {
 		return err
 	}
 	var in consent.RenderInput
@@ -706,7 +729,7 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request) error {
 // from the server are refused.
 func (s *Server) clientRender(w http.ResponseWriter, r *http.Request) error {
 	sc, cust := scopeFrom(r.Context()), customerFrom(r.Context())
-	if err := limit(w, s.renderClients, cust.ID.String()); err != nil {
+	if err := limit(w, s.renderClients, cust.ID.String(), "too many renders"); err != nil {
 		return err
 	}
 	var b struct {

@@ -45,7 +45,7 @@ func TestBuckets(t *testing.T) {
 	}
 
 	w := httptest.NewRecorder()
-	err := limit(w, b, "k")
+	err := limit(w, b, "k", "too many renders")
 	if code(err) != "rate_limited" || w.Header().Get("Retry-After") != "1" {
 		t.Fatalf("limit: %v %q", err, w.Header().Get("Retry-After"))
 	}
@@ -56,4 +56,49 @@ func code(err error) string {
 		return e.Code
 	}
 	return ""
+}
+
+func TestRate(t *testing.T) {
+	for _, c := range []struct {
+		r  Rate
+		on bool
+	}{
+		{Rate{PerSec: 200, Burst: 2000}, true},
+		{Rate{PerSec: 0.5, Burst: 1}, true},
+		{Rate{PerSec: 0, Burst: 2000}, false},
+		{Rate{PerSec: 200, Burst: 0}, false},
+		{Rate{}, false},
+	} {
+		if got := newLimit(c.r) != nil; got != c.on {
+			t.Errorf("%+v: on %v", c.r, got)
+		}
+	}
+	// No buckets: no limit.
+	var b *buckets
+	if ok, _ := b.take("k"); !ok {
+		t.Fatal("nil buckets refused")
+	}
+	if err := limit(httptest.NewRecorder(), nil, "k", "x"); err != nil {
+		t.Fatal(err)
+	}
+	// A very slow rate still gives a sane Retry-After.
+	slow := newLimit(Rate{PerSec: 1e-300, Burst: 1})
+	slow.take("k")
+	w := httptest.NewRecorder()
+	if err := limit(w, slow, "k", "x"); code(err) != "rate_limited" || w.Header().Get("Retry-After") != "86400" {
+		t.Fatalf("slow: %v %q", err, w.Header().Get("Retry-After"))
+	}
+}
+
+func TestAddrKey(t *testing.T) {
+	if addrKey("203.0.113.5") != "ip:203.0.113.5" {
+		t.Fatal(addrKey("203.0.113.5"))
+	}
+	// One IPv6 host's /64 is one budget.
+	if a, b := addrKey("2001:db8:1:2::1"), addrKey("2001:db8:1:2:ffff::9"); a != b || a != "ip:2001:db8:1:2::/64" {
+		t.Fatalf("%s %s", a, b)
+	}
+	if addrKey("2001:db8:1:2::1") == addrKey("2001:db8:1:3::1") {
+		t.Fatal("different /64s share a budget")
+	}
 }

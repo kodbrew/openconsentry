@@ -68,10 +68,10 @@ To use OIDC only, set `OC_AUTH_LOCAL=false`. The panel's first-run setup screen 
 
 ## Client IP and proxies
 
-The server records the client's IP with each decision and limits sign-in attempts per IP. Behind a proxy it must know which forwarded header to trust.
+The server records the client's IP with each decision and limits sign-in attempts and [API requests](#api-rate-limits) per IP. Behind a proxy it must know which forwarded header to trust.
 
 ::: warning Set this behind every proxy
-Without `OC_TRUSTED_PROXIES`, every request seems to come from the proxy: all decisions record the proxy's address, and the sign-in limit per IP counts everyone together, so a few wrong passwords lock all users out for a while. Never set it to `0.0.0.0/0` or `::/0`: then any client can choose the IP that is recorded.
+Without `OC_TRUSTED_PROXIES`, every request seems to come from the proxy: all decisions record the proxy's address, and the sign-in limit per IP counts everyone together, so a few wrong passwords lock all users out for a while. The API's limit per address then also counts all API traffic together. Never set it to `0.0.0.0/0` or `::/0`: then any client can choose the IP that is recorded.
 :::
 
 | Variable | Default | |
@@ -86,6 +86,32 @@ For `x-forwarded-for`, the client is the right-most address that is not a truste
 | Variable | Default | |
 |---|---|---|
 | `OC_CLIENT_TOKEN_TTL` | `15m` | Lifetime of browser client tokens (`oc_ct_…`). |
+
+### API rate limits
+
+Every request to the public API (`/v1/…`) is limited twice, per server instance:
+
+1. **Per client address**, before the credential is looked at: requests that fail authentication count too, so floods and key guessing are throttled before any database work. The address is the connection's, or the forwarded one from an address in [`OC_TRUSTED_PROXIES`](#client-ip-and-proxies); forwarded headers are never trusted otherwise. An IPv6 address counts by its /64.
+2. **Per credential**, right after it is found: a server key (application or import), or a client token's customer (all of that customer's tokens together).
+
+Each is a token bucket: `PER_SEC` requests a second on average, with bursts of up to `BURST`.
+
+| Variable | Default | |
+|---|---|---|
+| `OC_RATE_KEY_PER_SEC` | `200` | Requests a second per credential. A number, `0` or more; decimals are allowed. |
+| `OC_RATE_KEY_BURST` | `2000` | Burst per credential. A whole number, `0` or more. |
+| `OC_RATE_IP_PER_SEC` | `400` | Requests a second per client address. |
+| `OC_RATE_IP_BURST` | `4000` | Burst per client address. |
+
+`0` in either value of a pair turns that limit off. Any other value that is not a number, negative, or (for a burst) not whole stops the server at startup.
+
+The defaults are far above what a backend sends. A checkout or sign-in typically makes 2 to 4 calls (gate check, record, client token, status), so one key at 200 a second sustains 50 or more checkouts a second, and a burst of 2,000 absorbs a spike of 500 at once. An address gets twice that, because one backend's outgoing address, or a NAT shared by many browsers, can carry several keys and customers. Exceeding them takes a loop or a flood.
+
+Over a limit the answer is 429 `rate_limited` with `Retry-After` (see [the API reference](api.md#rate-limits)), and the server logs one `api.rate_limited` line naming the limit (`ip` or `key`) and the route group (`server` or `client`), never the address or the key. [Renders](api.md#rendering-placeholders) have their own, tighter limits on top.
+
+Not covered: `/healthz`, `/readyz`, the panel and its management API (`/api/…`, which have their own limits) and the public document pages (`/doc/…`).
+
+The buckets live in each instance's memory. With N replicas a client whose requests are spread across them gets up to N times these limits; if you need exact limits across replicas, limit at your edge proxy as well.
 
 Per-workspace settings live in the panel, not in the environment: languages, allowed browser origins, and how long raw IP addresses and user agents are kept (`network_retention_days`).
 
