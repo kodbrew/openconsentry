@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"github.com/kodbrew/openconsentry/internal/httpx"
 	"github.com/kodbrew/openconsentry/internal/netguard"
+	"math"
 	"net/netip"
 	"net/url"
 	"os"
@@ -62,7 +63,30 @@ type Config struct {
 	ShutdownDelay  time.Duration // how long /readyz reports draining before the listener closes
 	AutoMigrate    bool
 	Version        string
+
+	// RateKey limits /v1 requests per credential (a server key, or a client
+	// token's customer) and RateIP per client address (OC_RATE_KEY_* and
+	// OC_RATE_IP_*). A rate with either value 0 is off.
+	RateKey, RateIP Rate
 }
+
+// Rate is a token bucket: PerSec requests a second on average, bursts of Burst.
+type Rate struct {
+	PerSec float64
+	Burst  int
+}
+
+// Default /v1 limits. They are far above what a backend sends: a checkout or
+// sign-in typically makes 2 to 4 calls (gate check, record, client token,
+// status), so one server key at 200 a second sustains 50 or more checkouts a
+// second, and a burst of 2,000 absorbs a spike of 500 at once. An address
+// gets twice that, since one backend's egress address (or a NAT shared by
+// many browsers) may carry several keys and customers. Exceeding them takes a
+// loop or a flood.
+var (
+	DefaultRateKey = Rate{PerSec: 200, Burst: 2000}
+	DefaultRateIP  = Rate{PerSec: 400, Burst: 4000}
+)
 
 // MinTombstoneKeyLength is the shortest accepted OC_TOMBSTONE_KEY.
 const MinTombstoneKeyLength = 32
@@ -196,6 +220,30 @@ func Load() (Config, error) {
 		}
 		return d
 	}
+	// rate reads a non-negative number of requests a second.
+	rate := func(name string, def float64) float64 {
+		v := str(name, "")
+		if v == "" {
+			return def
+		}
+		f, err := strconv.ParseFloat(v, 64)
+		if err != nil || f < 0 || math.IsInf(f, 0) || math.IsNaN(f) {
+			errs = append(errs, fmt.Sprintf("%s: not a number of requests a second, 0 or more", name))
+		}
+		return f
+	}
+	// burst reads a non-negative whole number of requests.
+	burst := func(name string, def int) int {
+		v := str(name, "")
+		if v == "" {
+			return def
+		}
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 {
+			errs = append(errs, fmt.Sprintf("%s: not a whole number of requests, 0 or more", name))
+		}
+		return n
+	}
 	c := Config{
 		DatabaseURL:      str("OC_DATABASE_URL", ""),
 		ListenAddr:       str("OC_LISTEN_ADDR", ":8080"),
@@ -223,6 +271,8 @@ func Load() (Config, error) {
 		TranslateOpenAIURL:   strings.TrimRight(str("OC_TRANSLATE_OPENAI_URL", "https://api.openai.com/v1"), "/"),
 		TranslateOpenAIModel: str("OC_TRANSLATE_OPENAI_MODEL", DefaultOpenAIModel),
 	}
+	c.RateKey = Rate{PerSec: rate("OC_RATE_KEY_PER_SEC", DefaultRateKey.PerSec), Burst: burst("OC_RATE_KEY_BURST", DefaultRateKey.Burst)}
+	c.RateIP = Rate{PerSec: rate("OC_RATE_IP_PER_SEC", DefaultRateIP.PerSec), Burst: burst("OC_RATE_IP_BURST", DefaultRateIP.Burst)}
 	// DeepL Free keys end in ":fx" and are served from a separate host.
 	deeplURL := "https://api.deepl.com"
 	if strings.HasSuffix(c.TranslateDeepLKey, ":fx") {

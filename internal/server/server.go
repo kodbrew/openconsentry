@@ -39,7 +39,7 @@ func New(cfg config.Config, pool *pgxpool.Pool, log *slog.Logger, st *store.Stor
 	}
 	mux := http.NewServeMux()
 	(&api.Server{Store: st, Consent: svc, Log: log, ClientIP: cfg.ClientIP(), ClientTokenTTL: cfg.ClientTokenTTL,
-		PublicURL: cfg.DocsURL()}).Routes(mux)
+		PublicURL: cfg.DocsURL(), KeyRate: api.Rate(cfg.RateKey), IPRate: api.Rate(cfg.RateIP)}).Routes(mux)
 	ps := &panel.Server{Store: st, Consent: svc, Log: log, Cfg: cfg, OIDC: oidcClient, Translator: translate.New(cfg)}
 	ps.Routes(mux)
 	docs := &publicdoc.Handler{Store: st, Log: log, PublicURL: cfg.DocsURL(), Trusted: cfg.TrustedProxies}

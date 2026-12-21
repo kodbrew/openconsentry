@@ -31,16 +31,28 @@ Live and test data are fully separate: customers, decisions and the evidence cha
 | 409 | `version_mismatch` (the shown version is no longer in effect), `idempotency_mismatch`, `render_used`, `render_customer_mismatch`, `gate_misconfigured`, `document_unpublished`, `document_archived`, `nothing_to_withdraw`, `import_conflict`, `import_in_progress`, `import_erased`, `evidence_erased`, `evidence_hold_ended` |
 | 410 | `render_expired` |
 | 422 | `consent_requires_explicit` (clickwrap with a consent document; see [Presentation](#presentation)) |
-| 429 | `rate_limited` (renders; with `Retry-After`) |
+| 429 | `rate_limited` ([rate limits](#rate-limits) and renders; with `Retry-After`) |
 | 5xx | server error |
 
 **Fail closed.** Treat any error, timeout or answer other than `allow` as "not allowed". The SDKs provide `isAllowed(res)` / `res.Allowed(err)` for this.
 
 **Timeouts and retries.** Use a short timeout (the SDKs use 5 s per attempt). Retry once after a dropped connection, a timeout or a 502/503/504, then give up and keep the gate closed. Never retry a 4xx. Writes carry an idempotency key, so the retry cannot record twice.
 
+## Rate limits
+
+Every `/v1` request counts against two limits of the server instance: one per client address, checked first (requests with a missing or wrong key count too), and one per credential, checked once the key or client token is known: per server key, and per client token's customer (all of that customer's tokens together). By default an address may send 400 requests a second with bursts of 4,000, and a credential 200 a second with bursts of 2,000; the operator sets them with [`OC_RATE_*`](./configuration.md#api-rate-limits). Renders have [their own limits](#rendering-placeholders) on top.
+
+Over a limit the answer is 429 with `Retry-After` in whole seconds (at least 1), and the usual error body:
+
+```json
+{ "error": { "code": "rate_limited", "message": "too many requests with this API key; try again in 3 s", "details": { "retry_after": 3 } } }
+```
+
+A gate check answered 429 fails closed like any other error. A backend that meets this limit is usually looping; wait `Retry-After` seconds before sending again.
+
 ## Health
 
-`GET /v1/health` needs no key. It answers 200 `{"status":"ok"}` when the service can serve checks and 503 `{"status":"unavailable"}` when it cannot reach its database. Use it in your application's readiness checks or dashboards.
+`GET /v1/health` needs no key (it counts against the [address limit](#rate-limits)). It answers 200 `{"status":"ok"}` when the service can serve checks and 503 `{"status":"unavailable"}` when it cannot reach its database. Use it in your application's readiness checks or dashboards.
 
 ## Gates
 

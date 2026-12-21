@@ -165,3 +165,51 @@ func TestPublicDocsURL(t *testing.T) {
 		}
 	}
 }
+
+func TestRateLimits(t *testing.T) {
+	baseEnv(t)
+	c, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.RateKey != DefaultRateKey || c.RateIP != DefaultRateIP || DefaultRateKey.PerSec <= 0 || DefaultRateIP.Burst <= 0 {
+		t.Fatalf("defaults: %+v %+v", c.RateKey, c.RateIP)
+	}
+	t.Setenv("OC_RATE_KEY_PER_SEC", "12.5")
+	t.Setenv("OC_RATE_KEY_BURST", "30")
+	t.Setenv("OC_RATE_IP_PER_SEC", "0")
+	t.Setenv("OC_RATE_IP_BURST", " 0 ")
+	if c, err = Load(); err != nil {
+		t.Fatal(err)
+	}
+	if c.RateKey != (Rate{PerSec: 12.5, Burst: 30}) || c.RateIP != (Rate{}) {
+		t.Fatalf("set: %+v %+v", c.RateKey, c.RateIP)
+	}
+	// From a file, like every other variable.
+	f := filepath.Join(t.TempDir(), "burst")
+	if err := os.WriteFile(f, []byte("7\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("OC_RATE_IP_BURST_FILE", f)
+	if c, err = Load(); err != nil || c.RateIP.Burst != 7 {
+		t.Fatalf("file: %+v %v", c.RateIP, err)
+	}
+	t.Setenv("OC_RATE_IP_BURST_FILE", "")
+
+	for name, bad := range map[string][]string{
+		"OC_RATE_KEY_PER_SEC": {"-1", "fast", "NaN", "Inf", "1e400", "10/s"},
+		"OC_RATE_IP_PER_SEC":  {"-0.5"},
+		"OC_RATE_KEY_BURST":   {"-1", "1.5", "many", "1e3"},
+		"OC_RATE_IP_BURST":    {"-2"},
+	} {
+		for _, v := range bad {
+			t.Run(name+"="+v, func(t *testing.T) {
+				t.Setenv(name, v)
+				_, err := Load()
+				if err == nil || !strings.Contains(err.Error(), name+": not a") {
+					t.Fatalf("%v", err)
+				}
+			})
+		}
+	}
+}
