@@ -220,6 +220,17 @@ describe('published versions', () => {
     expect(out).toContain('Personal data')
   })
 
+  it('shows a variable by its label, with the key under it', () => {
+    const en = html(<VariablesCard declaration={contract} readOnly onOpen={() => {}} />)
+    expect(en.indexOf('>Buyer name<')).toBeGreaterThan(-1)
+    expect(en.indexOf('>Buyer name<')).toBeLessThan(en.indexOf('>buyer<'))
+    const tr = html(<VariablesCard declaration={contract} readOnly onOpen={() => {}} />, 'tr')
+    expect(tr).toContain('>Alıcı adı<')
+    expect(tr).not.toContain('>Buyer name<')
+    // Without labels the key alone is the main line.
+    expect(en.match(/>product</g)?.length).toBe(1)
+  })
+
   it('opens every field read-only', () => {
     const f = toForm(contract.items[4])
     const out = html(<ItemCard form={f} open onToggle={() => {}} errors={{}} readOnly locked used={[]} onChange={() => {}} onRemove={() => {}} />)
