@@ -2,6 +2,12 @@
 
 The Go SDK, `github.com/kodbrew/openconsentry/sdk/go`. Its tags are `sdk/go/vX.Y.Z`.
 
+## Unreleased
+
+### Added
+
+- `Document.Placeholders`, the declaration of the version's placeholders (`PlaceholderDeclaration`, `PlaceholderItem`, `PlaceholderOption`, `PlaceholderType` and its constants), as `Documents`, `Document`, `DocumentVersion` and gate checks return it. It is nil when the version has none.
+
 ## 0.2.0
 
 ### Breaking
