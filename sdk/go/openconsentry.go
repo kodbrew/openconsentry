@@ -202,6 +202,64 @@ type Document struct {
 	// PublicURL is the document's public page, or nil while its public link
 	// is off or the server has neither OC_PUBLIC_URL nor OC_PUBLIC_DOCS_URL.
 	PublicURL *string `json:"public_url"`
+	// Placeholders is the declaration of the version's placeholders, or nil
+	// when it has none. BodyHTML is then the template, not a text to show:
+	// fill it in with Render.
+	Placeholders *PlaceholderDeclaration `json:"placeholders,omitempty"`
+}
+
+// PlaceholderType is the type of a placeholder, which decides the value it
+// takes in Render.
+type PlaceholderType string
+
+// Placeholder types and the values they take.
+const (
+	PlaceholderText    PlaceholderType = "text"    // a string
+	PlaceholderInteger PlaceholderType = "integer" // a whole number
+	PlaceholderMoney   PlaceholderType = "money"   // a Money
+	PlaceholderDate    PlaceholderType = "date"    // a YYYY-MM-DD string
+	PlaceholderEnum    PlaceholderType = "enum"    // an option's Key
+)
+
+// PlaceholderDeclaration lists a version's placeholders, as Documents,
+// Document, DocumentVersion and gate checks return them.
+type PlaceholderDeclaration struct {
+	FormatVersion int               `json:"format_version"`
+	Items         []PlaceholderItem `json:"items"`
+}
+
+// PlaceholderItem is one placeholder of a version's declaration.
+type PlaceholderItem struct {
+	// Name is the key of its value in Render's values.
+	Name string          `json:"name"`
+	Type PlaceholderType `json:"type"`
+	// Required values must be sent; an optional value left out is filled in
+	// as an empty string.
+	Required bool `json:"required"`
+	// Personal marks a value that is personal data, such as a buyer's name.
+	Personal bool `json:"personal"`
+	// Labels is what readers are shown in place of the placeholder, per
+	// language.
+	Labels map[string]string `json:"labels,omitempty"`
+	// Example is a valid value of the placeholder's type, for previews, as
+	// JSON: a string, a number or a Money object.
+	Example json.RawMessage `json:"example,omitempty"`
+	// MaxLength is the longest value, in characters (text only).
+	MaxLength int `json:"max_length,omitempty"`
+	// Currencies lists the ISO 4217 codes a value may use (money only).
+	Currencies []string `json:"currencies,omitempty"`
+	// Display is "standard" for money and "long" or "iso" for dates.
+	Display string `json:"display,omitempty"`
+	// Options are the values an enum takes.
+	Options []PlaceholderOption `json:"options,omitempty"`
+}
+
+// PlaceholderOption is one value of an enum placeholder.
+type PlaceholderOption struct {
+	// Key is the value to send.
+	Key string `json:"key"`
+	// Labels is the text written in its place, per language.
+	Labels map[string]string `json:"labels"`
 }
 
 // GateResult is the server's answer for a gate.

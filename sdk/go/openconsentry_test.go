@@ -82,6 +82,64 @@ func TestDocumentDecodesPublicationTimes(t *testing.T) {
 	}
 }
 
+// Document decodes the version's placeholder declaration, every field of
+// every type, from the server's answer.
+func TestDocumentDecodesPlaceholders(t *testing.T) {
+	c, rec := stub(t, 200, `{"document":"sales","version":3,"category":"contract","body_html":"<p>{{price}}</p>",
+"placeholders":{"format_version":1,"items":[
+{"name":"buyer_name","type":"text","required":true,"personal":true,"labels":{"en":"Buyer name","tr":"Alıcı adı"},"example":"Ada","max_length":120},
+{"name":"price","type":"money","required":true,"personal":false,"example":{"minor":149000,"currency":"TRY"},"currencies":["TRY","EUR"],"display":"standard"},
+{"name":"start","type":"date","required":false,"personal":false,"display":"iso"},
+{"name":"seats","type":"integer","required":false,"personal":false,"example":5},
+{"name":"period","type":"enum","required":true,"personal":false,"options":[
+{"key":"month_1","labels":{"en":"1 month","tr":"1 ay"}},{"key":"month_3","labels":{"en":"3 months","tr":"3 ay"}}]}]}}`)
+	d, err := c.Document(context.Background(), "sales", "en")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.method != http.MethodGet || rec.path != "/v1/documents/sales" {
+		t.Fatalf("request: %s %s", rec.method, rec.path)
+	}
+	p := d.Placeholders
+	if p == nil || p.FormatVersion != 1 || len(p.Items) != 5 {
+		t.Fatalf("declaration: %+v", p)
+	}
+	name, price, start, seats, period := p.Items[0], p.Items[1], p.Items[2], p.Items[3], p.Items[4]
+	if name.Name != "buyer_name" || name.Type != PlaceholderText || !name.Required || !name.Personal ||
+		name.Labels["en"] != "Buyer name" || name.Labels["tr"] != "Alıcı adı" || string(name.Example) != `"Ada"` || name.MaxLength != 120 {
+		t.Errorf("text item: %+v", name)
+	}
+	var m Money
+	if err := json.Unmarshal(price.Example, &m); err != nil || m != (Money{Minor: 149000, Currency: "TRY"}) {
+		t.Errorf("money example: %s %v", price.Example, err)
+	}
+	if price.Type != PlaceholderMoney || price.Personal || len(price.Currencies) != 2 || price.Currencies[1] != "EUR" || price.Display != "standard" {
+		t.Errorf("money item: %+v", price)
+	}
+	if start.Type != PlaceholderDate || start.Required || start.Display != "iso" || start.Example != nil || start.Labels != nil {
+		t.Errorf("date item: %+v", start)
+	}
+	if seats.Type != PlaceholderInteger || string(seats.Example) != "5" {
+		t.Errorf("integer item: %+v", seats)
+	}
+	if period.Type != PlaceholderEnum || len(period.Options) != 2 || period.Options[1].Key != "month_3" ||
+		period.Options[1].Labels["tr"] != "3 ay" || period.Options[0].Labels["en"] != "1 month" {
+		t.Errorf("enum item: %+v", period)
+	}
+}
+
+// A document without placeholders leaves Placeholders nil.
+func TestDocumentWithoutPlaceholders(t *testing.T) {
+	c, _ := stub(t, 200, `{"document":"terms","version":1,"body_html":"<p>Terms</p>"}`)
+	d, err := c.Document(context.Background(), "terms", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Placeholders != nil {
+		t.Fatalf("want nil, got %+v", d.Placeholders)
+	}
+}
+
 // Render sends the values, the options and an Idempotency-Key that a retry
 // reuses; AcceptingRender names the render.
 func TestRender(t *testing.T) {
