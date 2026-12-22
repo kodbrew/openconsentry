@@ -42,7 +42,7 @@
     "prepublishOnly": "npm run build"
   },
   "devDependencies": {
-    "@babel/eslint-parser": "7.29.13",
+    "@babel/eslint-parser": "8.1.8",
     "eslint": "9.39.4",
     "eslint-plugin-react-hooks": "7.1.1",
     "typescript": "7.0.2"
