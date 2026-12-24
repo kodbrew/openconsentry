@@ -21,6 +21,7 @@ Changes to the server. The SDKs keep their own changelogs under `sdk/`.
 ### Fixed
 
 - Panel: in test mode, the header, the editor's toolbar and the document's bar no longer slide under the test mode band when the page scrolls.
+- Panel: the list that adds a document to a gate shows what it is for instead of an empty box, and a form that was refused scrolls to its error.
 
 ## 0.3.0 (2026-12-20)
 
