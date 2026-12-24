@@ -25,6 +25,7 @@ Other fields depend on the event. Request lines carry `http.method`, `http.route
 | `server.stopping` | info | SIGTERM received | `delay_ms` |
 | `db.migrated` | info | Migrations applied at startup (`OC_AUTO_MIGRATE`) | `count` |
 | `http.request` | info (error for 5xx) | One per request, except health probes | `http.method`, `http.route`, `http.status`, `duration_ms` |
+| `proxy.untrusted` | warn | Once per process: a request carried a forwarded client address, but `OC_TRUSTED_PROXIES` is not set. Behind a proxy, [set it](../reference/configuration.md#client-ip-and-proxies); on a server that clients reach directly, any client can cause the line, and there is nothing to do | `header` |
 | `http.error` | error | A request failed with a server error | `http_method`, `http_route`, `err` |
 | `auth.login` | info | Panel sign-in | `user_id` (`u_…`) |
 | `auth.login_failed` | warn | Failed password sign-in | |

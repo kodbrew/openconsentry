@@ -115,7 +115,7 @@ jobs:
       # with the audience https://pub.dev, exports it as PUB_TOKEN and runs "dart pub token add https://pub.dev
       # --env-var PUB_TOKEN". It also installs a Dart SDK (pinned here to the one in Flutter 3.47.5) and puts it
       # first on PATH, so the publish step below calls Flutter's dart by its path.
-      - uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
+      - uses: dart-lang/setup-dart@cee4e449d4fea02e63936d7de06aebedcd436e91 # v1.9.0
         with:
           sdk: '3.13.4'
       - name: Publish

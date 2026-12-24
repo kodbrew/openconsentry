@@ -217,7 +217,31 @@ server {
 
 ## Client IP: `OC_TRUSTED_PROXIES`
 
-The server records each decision's client IP and limits sign-in attempts per IP. Forwarded headers are read **only** from addresses in `OC_TRUSTED_PROXIES`; otherwise the connection's address is used, which behind a proxy is always the proxy. Set it to the network your proxy is on (here `172.28.0.0/24`). Do not put `0.0.0.0/0` there: a client could then fake its IP. Without it, every request seems to come from Caddy, so all decisions record Caddy's address and one person's wrong passwords count against everyone. The sign-in and translation limits are kept in memory by each instance; with more than one replica each counts separately ([Deployment](../reference/deployment#it-sits-in-the-critical-path)). If your proxy sets another header (for example `cf-connecting-ip` behind Cloudflare), set `OC_CLIENT_IP_HEADER`. See [Configuration](../reference/configuration#client-ip-and-proxies).
+The server records each decision's client IP and limits sign-in attempts per IP. Forwarded headers are read **only** from addresses in `OC_TRUSTED_PROXIES`; otherwise the connection's address is used, which behind a proxy is always the proxy. Set it to the network your proxy is on (here `172.28.0.0/24`). Do not put `0.0.0.0/0` there: a client could then fake its IP. Without it, every request seems to come from Caddy, so all decisions record Caddy's address, one person's wrong passwords count against everyone, and all visitors share one [API limit](../reference/configuration#api-rate-limits). The sign-in and translation limits are kept in memory by each instance; with more than one replica each counts separately ([Deployment](../reference/deployment#it-sits-in-the-critical-path)). If your proxy sets another header (for example `cf-connecting-ip` behind Cloudflare), set `OC_CLIENT_IP_HEADER`. See [Configuration](../reference/configuration#client-ip-and-proxies).
+
+### Check the client address
+
+Do this once the server is reachable from outside, before an application depends on it, and again after a change of proxy or CDN. `GET /v1/health` needs no key, stores nothing and counts against the limit per address.
+
+1. Set a small limit for the test: `OC_RATE_IP_PER_SEC=1` and `OC_RATE_IP_BURST=20`.
+2. From one machine outside your network, send 40 requests in quick succession (40 more for each further replica), each with a different made-up address:
+
+   ```sh
+   for i in $(seq 1 40); do
+     curl -s -o /dev/null -w '%{http_code}\n' https://consent.example.com/v1/health \
+       -H "X-Forwarded-For: 203.0.113.$i" -H "CF-Connecting-IP: 203.0.113.$i"
+   done | sort | uniq -c
+   ```
+
+   Expect `200` first and then `429`. Cloudflare may refuse a request that carries `CF-Connecting-IP`; then leave that header out.
+3. While the first machine gets `429`, send one request from a second machine with another public address. Expect `200`.
+4. Remove the two test values.
+
+| Result | Meaning | What to do |
+|---|---|---|
+| `429` on the first machine, `200` on the second | Each visitor counts on their own, and a made-up header changes nothing. | Nothing. |
+| Never `429` | The server believes the client's header. | Narrow `OC_TRUSTED_PROXIES` to your own proxy, make sure the proxy overwrites the header, and that nobody can reach the server around it. |
+| `429` on both machines | Everyone counts as one client: the server sees the proxy. | Set `OC_TRUSTED_PROXIES`, and `OC_CLIENT_IP_HEADER` if your proxy uses another header. |
 
 ## First start
 
