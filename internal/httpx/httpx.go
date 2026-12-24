@@ -12,6 +12,7 @@ import (
 	"net/netip"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/kodbrew/openconsentry/internal/apperr"
 	"github.com/kodbrew/openconsentry/internal/obs"
@@ -160,6 +161,28 @@ func fromTrusted(r *http.Request, trusted []netip.Prefix) bool {
 		}
 	}
 	return false
+}
+
+// WarnUntrustedProxy logs one proxy.untrusted warning, on the first request with
+// a forwarded client address, when no trusted proxy is configured: then every
+// visitor behind the proxy counts as one client. It names no address.
+func WarnUntrustedProxy(next http.Handler, trusted []netip.Prefix, log *slog.Logger) http.Handler {
+	if len(trusted) > 0 {
+		return next
+	}
+	var once sync.Once
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		for _, h := range []string{"X-Forwarded-For", "CF-Connecting-IP", "X-Real-IP", "True-Client-IP"} {
+			if r.Header.Get(h) != "" {
+				once.Do(func() {
+					log.WarnContext(r.Context(), "a request carries a forwarded client address, but OC_TRUSTED_PROXIES is not set: if the server is behind a proxy, all its visitors count as one client",
+						"event", "proxy.untrusted", "header", strings.ToLower(h))
+				})
+				break
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func firstValue(h string) string {
