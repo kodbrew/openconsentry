@@ -55,6 +55,12 @@ updates:
     groups:
       npm-signup-native:
         update-types: [minor, patch]
+    # Expo decides these versions; "npx expo install --check" names the right ones after an Expo update.
+    ignore:
+      - dependency-name: react
+      - dependency-name: react-native
+      - dependency-name: react-native-webview
+      - dependency-name: expo-status-bar
 
   - package-ecosystem: npm
     directory: /brand/scripts
