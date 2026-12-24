@@ -161,7 +161,7 @@ export function EvidencePage() {
                     </Td>
                     <Td cell="title">
                       {e.customer ? (
-                        <Link to="/w/$ws/customers/$id" params={{ ws: ws.slug, id: e.customer_id }} className="tap hover:underline" onClick={(ev) => ev.stopPropagation()}>
+                        <Link to="/w/$ws/customers/$id" params={{ ws: ws.slug, id: e.customer_id }} className="touch:inline-block tap hover:underline" onClick={(ev) => ev.stopPropagation()}>
                           <Mono>{e.customer}</Mono>
                         </Link>
                       ) : (
@@ -300,7 +300,7 @@ function Presentation({ event: e }: { event: ConsentEvent }) {
 export function EventDetail({ event: e }: { event: ConsentEvent }) {
   const { t, dateTime, locale } = useI18n()
   const row = (label: string, value: React.ReactNode, hint?: string) => (
-    <div className="grid gap-x-3 gap-y-0.5 border-b border-rule py-2 last:border-b-0 sm:grid-cols-[10rem_minmax(0,1fr)]">
+    <div className="grid grid-cols-1 gap-x-3 gap-y-0.5 border-b border-rule py-2 last:border-b-0 sm:grid-cols-[10rem_minmax(0,1fr)]">
       <dt className="text-[13px] text-muted">{label}</dt>
       <dd className="min-w-0 text-[13.5px] break-words">
         {value}

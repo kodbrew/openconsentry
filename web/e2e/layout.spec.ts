@@ -16,8 +16,15 @@ async function check(page: Page) {
     await page.setViewportSize(size)
     for (const colorScheme of size.width === 360 ? (['dark', 'light'] as const) : (['light'] as const)) {
       await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' })
-      // Two frames: popovers place themselves after the page has its new size.
-      await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
+      // Open menus and lists place themselves again after the page has its new size: wait until they stand still.
+      await page.evaluate(async () => {
+        const where = () => [...document.querySelectorAll('[data-radix-popper-content-wrapper]')].map((el) => JSON.stringify(el.getBoundingClientRect())).join()
+        for (let still = 0, last = ''; still < 5; ) {
+          await new Promise(requestAnimationFrame)
+          still = where() === last ? still + 1 : 0
+          last = where()
+        }
+      })
       const problems = await page.evaluate(inspect, size.width < 640)
       expect.soft(problems, `${size.width}px, ${colorScheme}`).toEqual([])
     }

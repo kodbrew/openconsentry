@@ -16,8 +16,8 @@ const variants: Record<Variant, string> = {
   seal: 'bg-seal text-white border border-seal hover:bg-seal/90',
 }
 const sizes: Record<Size, string> = {
-  sm: 'h-8 px-2.5 text-[13px] gap-1.5 touch:h-auto touch:min-h-10',
-  md: 'h-9 px-3.5 text-sm gap-2 touch:h-auto touch:min-h-10',
+  sm: 'h-8 px-2.5 text-[13px] gap-1.5 touch:h-auto touch:min-h-10 touch:py-1.5',
+  md: 'h-9 px-3.5 text-sm gap-2 touch:h-auto touch:min-h-10 touch:py-1.5',
   icon: 'h-8 w-8 justify-center touch:size-10',
 }
 

@@ -392,7 +392,7 @@ export function ItemCard({
       )}
       {open && (
         <div className="space-y-4 border-t border-rule px-3.5 py-3.5">
-          <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_10rem]">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-[minmax(0,1fr)_10rem]">
             <Field label={t('ph.name')} error={errors.name && <FieldError error={errors.name} />} hint={locked && !readOnly ? t('ph.nameLocked') : t('ph.nameHint')}>
               {(id) => (
                 <Input
@@ -421,7 +421,7 @@ export function ItemCard({
             </Field>
           </div>
 
-          <div className="grid gap-2.5 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
             <SwitchRow label={t('ph.required')} hint={t('ph.requiredHint')} checked={f.required} disabled={readOnly} onChange={(required) => set({ required })} />
             <SwitchRow label={t('ph.personal')} hint={t('ph.personalHint')} checked={f.personal} disabled={readOnly} onChange={(personal) => set({ personal })} />
           </div>
@@ -429,7 +429,7 @@ export function ItemCard({
           {labelLangs.length > 0 && (
             <div className="space-y-1.5">
               <p className="text-[13px] font-medium">{t('ph.labels')}</p>
-              <div className="grid gap-3 sm:grid-cols-2">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 {labelLangs.map((l) => {
                   const err = errors[`labels.${l}`]
                   return (

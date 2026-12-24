@@ -24,7 +24,7 @@ export function MenuContent({
         sideOffset={6}
         collisionPadding={collisionPadding}
         className={cn(
-          'z-50 max-h-(--radix-dropdown-menu-content-available-height) min-w-48 max-w-[calc(100vw-1rem)] overflow-y-auto rounded-md border border-rule bg-sheet p-1 shadow-lg shadow-ink/10',
+          'z-50 max-h-(--radix-dropdown-menu-content-available-height) min-w-48 max-w-(--radix-dropdown-menu-content-available-width) overflow-y-auto rounded-md border border-rule bg-sheet p-1 shadow-lg shadow-ink/10',
           className,
         )}
       >

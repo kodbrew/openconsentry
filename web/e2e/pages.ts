@@ -330,8 +330,8 @@ export const pages: Record<string, Entry> = {
         name: 'variables, errors',
         act: async (page) => {
           await opens('Edit', /Variables/)(page)
-          await button(page, 'Add a variable').click()
-          await button(page, 'Save variables').click()
+          await page.getByRole('dialog').getByRole('button', { name: 'Add variable' }).click()
+          await button(page, 'Apply').click()
           await expect(page.getByRole('dialog').locator('[aria-invalid=true]').first()).toBeVisible()
         },
       },

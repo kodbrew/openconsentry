@@ -270,7 +270,7 @@ export function GatePage() {
         }
       />
       <ErrorNote error={err} />
-      <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_24rem]">
+      <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1fr)_24rem]">
         <div className="space-y-6">
           <Panel>
             <PanelHeader title={t('gates.documents')} description={t('gates.documentsHint')} />
@@ -433,7 +433,7 @@ function GateSkeleton({ editable }: { editable: boolean }) {
           )
         }
       />
-      <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_24rem]">
+      <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1fr)_24rem]">
         <div className="space-y-6">
           <Panel>
             <PanelHeader title={t('gates.documents')} description={t('gates.documentsHint')} />
@@ -506,7 +506,7 @@ function GatePreview({ gate }: { gate: Gate }) {
           <Input
             aria-label={t('gates.previewCustomer')}
             placeholder={t('gates.previewCustomer')}
-            className="min-w-40 flex-1 font-mono"
+            className="flex-1 font-mono max-sm:basis-full"
             value={customer}
             onChange={(e) => setCustomer(e.target.value)}
           />

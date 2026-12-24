@@ -198,7 +198,7 @@ describe('token list', () => {
     // Active and expired tokens can be revoked; a revoked one cannot.
     expect(v.match(/>Revoke</g)).toHaveLength(2)
     // Dates do not wrap.
-    expect(v).toMatch(/whitespace-nowrap[^"]*">10 Dec 2026</)
+    expect(v).toMatch(/whitespace-nowrap[^>]*><span[^>]*>Expires<\/span><div[^>]*>10 Dec 2026</)
   })
 
   it('tells the status', () => {

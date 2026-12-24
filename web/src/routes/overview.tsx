@@ -44,7 +44,7 @@ export function OverviewPage() {
         </div>
       )}
 
-      <div className="grid gap-px overflow-hidden rounded-lg border border-rule bg-rule sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid grid-cols-1 gap-px overflow-hidden rounded-lg border border-rule bg-rule sm:grid-cols-2 lg:grid-cols-4">
         <Figure
           label={t('overview.documents')}
           value={s && number(s.published_documents)}
@@ -133,7 +133,7 @@ export function OverviewPage() {
                 <Tr key={e.id}>
                   <Td cell="title">
                     {e.customer ? (
-                      <Link to="/w/$ws/customers/$id" params={{ ws: ws.slug, id: e.customer_id }} className="tap hover:underline">
+                      <Link to="/w/$ws/customers/$id" params={{ ws: ws.slug, id: e.customer_id }} className="touch:inline-block tap hover:underline">
                         <Mono>{e.customer}</Mono>
                       </Link>
                     ) : (

@@ -377,7 +377,7 @@ function RoleGuide() {
   return (
     <Panel>
       <PanelHeader title={t('team.roles')} />
-      <dl className="grid gap-px bg-rule sm:grid-cols-2 lg:grid-cols-4">
+      <dl className="grid grid-cols-1 gap-px bg-rule sm:grid-cols-2 lg:grid-cols-4">
         {roles.map((r) => (
           <div key={r} className="bg-sheet px-4 py-3">
             <dt className="text-[13.5px] font-medium">{t(`role.${r}`)}</dt>

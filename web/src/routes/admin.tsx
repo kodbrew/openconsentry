@@ -146,7 +146,7 @@ export function WorkspaceTable({
               {w.archived_at ? (
                 <span className="font-medium">{w.name}</span>
               ) : (
-                <Link to="/w/$ws" params={{ ws: w.slug }} className="tap font-medium hover:underline">
+                <Link to="/w/$ws" params={{ ws: w.slug }} className="touch:inline-block tap font-medium hover:underline">
                   {w.name}
                 </Link>
               )}

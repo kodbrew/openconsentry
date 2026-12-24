@@ -130,6 +130,7 @@
 /* A phone cuts no text: what is truncated on a wider screen wraps. Only the page header keeps its one line. */
 @media (width < 40rem) {
   .truncate:not(header *) {
+    min-width: 0;
     overflow: visible;
     white-space: normal;
   }
@@ -275,6 +276,15 @@
 /* The columns share the width while editing, so a long word breaks inside its cell. */
 .ProseMirror :is(th, td) {
   overflow-wrap: anywhere;
+}
+/* On a phone a column stays wide enough to read, and the text scrolls sideways when they do not fit. */
+@media (width < 40rem) {
+  .ProseMirror table {
+    table-layout: auto;
+  }
+  .ProseMirror :is(th, td) {
+    min-width: 6rem;
+  }
 }
 
 /* A variable while editing: one atomic chip, stored as {{name}}. */

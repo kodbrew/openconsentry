@@ -126,7 +126,7 @@ export function DocumentsPage() {
               {rows.map((d) => (
                 <Tr key={d.id} onClick={() => navigate({ to: `${base}/documents/${d.id}` })}>
                   <Td cell="title">
-                    <Link to="/w/$ws/documents/$id" params={{ ws: ws.slug, id: d.id }} className="tap font-medium hover:underline" onClick={(e) => e.stopPropagation()}>
+                    <Link to="/w/$ws/documents/$id" params={{ ws: ws.slug, id: d.id }} className="touch:inline-block tap font-medium hover:underline" onClick={(e) => e.stopPropagation()}>
                       {d.name}
                     </Link>
                     <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[12.5px] text-muted">

@@ -22,7 +22,7 @@ export function inspect(phone: boolean): string[] {
   const scrolls = (el: Element) => /auto|scroll/.test(style(el).overflowX)
   const clips = (el: Element) => /hidden|clip/.test(style(el).overflowX)
   /** Hidden for the eye but not for a screen reader. */
-  const srOnly = (el: Element) => !!el.closest('.sr-only') || [...document.querySelectorAll('thead')].some((h) => h.contains(el) && h.clientWidth <= 1)
+  const srOnly = (el: Element | null): boolean => !!el && (style(el).clipPath === 'inset(50%)' || srOnly(el.parentElement))
 
   const root = document.documentElement
   if (root.scrollWidth > root.clientWidth) out.add(`the page scrolls sideways: ${root.scrollWidth}px in ${root.clientWidth}px`)
@@ -42,7 +42,9 @@ export function inspect(phone: boolean): string[] {
     if (phone && clips(el) && el.scrollWidth > el.clientWidth + 1 && el.textContent?.trim() && !el.matches(cuttable)) {
       out.add(`text is cut (${el.scrollWidth}px in ${el.clientWidth}px): ${name(el)}`)
     }
-    if (r.left < -0.5 || r.right > width + 0.5) {
+    // The outermost element is enough.
+    const around = el.parentElement!.getBoundingClientRect()
+    if ((r.left < -0.5 && around.left >= -0.5) || (r.right > width + 0.5 && around.right <= width + 0.5)) {
       let up = el.parentElement
       while (up && up !== document.body && !scrolls(up) && !clips(up)) up = up.parentElement
       // Inside a scroller or a clipping box the checks above decide.
@@ -50,13 +52,13 @@ export function inspect(phone: boolean): string[] {
     }
     if (!phone) continue
     // Content wider or taller than the box around it, inside the screen: it covers its neighbour.
-    if (el.matches('section, li, td, article, button, [role=dialog], [data-badge]') && !scrolls(el) && !clips(el)) {
+    if (el.matches('section, li, td, article, button, [role=dialog], .test-band') && !scrolls(el) && !clips(el)) {
       for (const kid of el.querySelectorAll('*')) {
         const k = kid.getBoundingClientRect()
         if (k.width === 0 || srOnly(kid) || kid.closest('svg') || style(kid).position === 'absolute') continue
         let up = kid.parentElement
         while (up && up !== el && !scrolls(up) && !clips(up)) up = up.parentElement
-        if (up === el && (k.right > r.right + 1.5 || k.left < r.left - 1.5)) out.add(`sticks out of its box: ${name(kid)} in ${name(el)}`)
+        if (up === el && (k.right > r.right + 1.5 || k.left < r.left - 1.5 || k.bottom > r.bottom + 1.5 || k.top < r.top - 1.5)) out.add(`sticks out of its box: ${name(kid)} in ${name(el)}`)
       }
     }
   }
@@ -64,6 +66,8 @@ export function inspect(phone: boolean): string[] {
   // Dialogs, menus and lists fit the screen's height, and what does not fit scrolls inside.
   for (const box of document.querySelectorAll('[role=dialog], [role=menu], [role=listbox]')) {
     const r = box.getBoundingClientRect()
+    // On a wide screen the test's own scrolling can leave an open menu's button outside the screen.
+    if (!phone && !box.matches('[role=dialog]')) continue
     if (r.height > 0 && (r.top < -0.5 || r.bottom > height + 0.5) && !box.parentElement?.closest('[role=dialog]')) {
       out.add(`does not fit the height (${Math.round(r.top)} to ${Math.round(r.bottom)} of ${height}): ${name(box)}`)
     }
@@ -74,7 +78,7 @@ export function inspect(phone: boolean): string[] {
   const modal = [...document.querySelectorAll('[role=dialog], [role=menu], [role=listbox]')].pop()
   const targets = 'a[href], button, summary, select, input, textarea, [role=menuitem], [role=option], [role=switch], [role=radio], [role=tab]'
   for (const el of all) {
-    if (!el.matches(targets) || el.closest('.legal, .ocp, [data-sonner-toaster]') || (modal && !modal.contains(el))) continue
+    if (!el.matches(targets) || el.closest('.legal, .ocp, [data-sonner-toaster], [aria-hidden=true]') || (modal && !modal.contains(el))) continue
     const input = el as HTMLInputElement
     if (el.matches('p a')) continue
     // iOS zooms in on a field with smaller text.

@@ -294,10 +294,10 @@ export function AppShell({ me }: { me: Me }) {
 
   return (
     // What sticks to the top of the page starts below the band.
-    <div className={cn('min-h-dvh', ctx && mode === 'test' ? '[--band:1.5rem]' : '[--band:0px]')}>
+    <div className={cn('min-h-dvh', ctx && mode === 'test' ? '[--band:2.5rem] sm:[--band:1.5rem]' : '[--band:0px]')}>
       {ctx && mode === 'test' && (
-        <div className="test-band sticky top-0 z-30 flex h-6 items-center justify-center text-[12px] font-semibold text-white">
-          <span className="rounded bg-black/25 px-2">{t('mode.testBanner')}</span>
+        <div className="test-band sticky top-0 z-30 flex h-(--band) items-center justify-center px-4 text-center text-[12px] leading-tight font-semibold text-white">
+          <span className="rounded bg-black/25 px-2 max-sm:py-0.5">{t('mode.testBanner')}</span>
         </div>
       )}
       <aside className="fixed top-(--band) bottom-0 left-0 z-20 hidden w-[248px] border-r border-rule bg-sidebar lg:block">

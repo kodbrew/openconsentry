@@ -295,7 +295,7 @@ export function CustomerPage() {
             {documents.map((d) => (
               <Tr key={d.document_id}>
                 <Td cell="title">
-                  <Link to="/w/$ws/documents/$id" params={{ ws: ws.slug, id: d.document_id }} className="tap hover:underline">
+                  <Link to="/w/$ws/documents/$id" params={{ ws: ws.slug, id: d.document_id }} className="touch:inline-block tap hover:underline">
                     {d.document_name}
                   </Link>
                 </Td>
@@ -336,7 +336,7 @@ export function CustomerPage() {
                 <button onClick={() => setOpen(e)} className="flex w-full flex-wrap items-center gap-3 px-4 py-2.5 text-left hover:bg-wash/60">
                   <span className="font-mono sm:w-14 text-[12px] text-muted">#{e.seq}</span>
                   <ActionBadge action={e.action} />
-                  <span className="min-w-0 flex-1 basis-40 text-[13.5px] sm:basis-0 sm:truncate">
+                  <span className="min-w-0 flex-1 text-[13.5px] max-sm:basis-full sm:truncate">
                     {e.document_name || e.document} <span className="text-muted">v{e.version}</span>
                     {e.gate && <span className="text-muted"> · {t('customers.atGate', { gate: e.gate_name || e.gate })}</span>}
                   </span>
@@ -423,7 +423,7 @@ function CustomerSkeleton() {
                 <Bar className="w-8" />
               </span>
               <BadgeBar />
-              <span className="min-w-0 flex-1">
+              <span className="min-w-0 flex-1 max-sm:basis-full">
                 <Bar className="w-48" />
               </span>
               <span className="w-full text-[12.5px] sm:w-auto">

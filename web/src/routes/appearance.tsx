@@ -107,7 +107,7 @@ export function AppearancePage() {
       />
       <SettingsTabs current="appearance" />
       <ErrorNote error={err} />
-      <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_25rem]">
+      <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1fr)_25rem]">
         <div className="min-w-0 space-y-6">
           {(['light', 'dark'] as const).map((m) => (
             <ModePanel
@@ -251,7 +251,7 @@ function ModePanel({
   return (
     <Panel>
       <PanelHeader title={mode === 'light' ? t('appearance.lightColors') : t('appearance.darkColors')} description={t('appearance.colorsHint')} />
-      <div className="grid gap-x-6 gap-y-4 p-4 sm:grid-cols-2">
+      <div className="grid grid-cols-1 gap-x-6 gap-y-4 p-4 sm:grid-cols-2">
         {tokenNames.map((k) => {
           const set = colors[k] ?? ''
           const bad = errors.has(`${mode}.${k}`)

@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Tooltip as T } from 'radix-ui'
 import { cn } from '@/lib/utils'
 
@@ -68,13 +68,13 @@ export function Skeleton({ className }: { className?: string }) {
  * cell or paragraph keeps the height it will have once the text arrives.
  */
 export function Bar({ className }: { className?: string }) {
-  return <span aria-hidden className={cn('skeleton inline-block h-[0.85em] w-20 rounded-sm align-[-0.08em]', className)} />
+  return <span aria-hidden className={cn('skeleton inline-block h-[0.85em] w-20 max-w-full rounded-sm align-[-0.08em]', className)} />
 }
 
 /** A placeholder shaped and aligned exactly like a Badge, so rows of badges keep their height. */
 export function BadgeBar({ className }: { className?: string }) {
   return (
-    <span aria-hidden className={cn('skeleton inline-flex h-5 w-16 items-center rounded border border-transparent text-xs', className)}>
+    <span aria-hidden className={cn('skeleton inline-flex h-5 w-16 max-w-full items-center rounded border border-transparent text-xs', className)}>
       {'\u00a0'}
     </span>
   )
@@ -124,9 +124,12 @@ export function Empty({
 }
 
 export function ErrorNote({ error }: { error: unknown }) {
+  const ref = useRef<HTMLParagraphElement>(null)
+  // The button that failed can be a screen below the note.
+  useEffect(() => ref.current?.scrollIntoView({ block: 'nearest' }), [error])
   if (!error) return null
   const msg = error instanceof Error ? error.message : String(error)
-  return <p className="rounded-md border border-rose/30 bg-rose-wash px-3 py-2 text-[13px] text-rose">{msg}</p>
+  return <p ref={ref} className="scroll-my-24 rounded-md border border-rose/30 bg-rose-wash px-3 py-2 text-[13px] text-rose">{msg}</p>
 }
 
 export function Segmented<T extends string>({

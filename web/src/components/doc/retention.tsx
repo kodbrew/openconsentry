@@ -55,7 +55,7 @@ export function RetentionFields({
         {t('retention.keep')}
       </label>
       {value.keep && (
-        <div className="grid gap-3 sm:grid-cols-[8rem_1fr]">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-[8rem_1fr]">
           <label className="space-y-1.5 text-[13px] text-ink">
             <span className="block">{t('retention.years')}</span>
             <Input

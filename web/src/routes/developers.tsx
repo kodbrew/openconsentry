@@ -106,7 +106,7 @@ function Keys() {
                 <Td label={t('dev.lastUsed')} className="text-muted">
                   {k.last_used_at ? relative(k.last_used_at) : t('dev.never')}
                 </Td>
-                <Td cell="actions" className="text-right">
+                <Td cell={k.revoked_at ? 'status' : 'actions'} className="text-right">
                   {k.revoked_at ? (
                     <Badge>{t('dev.revoked')}</Badge>
                   ) : (

@@ -177,7 +177,7 @@ function DocumentWorkspace({ detail: d }: { detail: DocumentDetail }) {
         actions={<DocumentActions doc={d.document} role={role} />}
       />
 
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_16rem]">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_16rem]">
         <div className="min-w-0">
           {!selected ? (
             <Panel className="px-6 py-10 text-center text-muted">{t('doc.noVersions')}</Panel>

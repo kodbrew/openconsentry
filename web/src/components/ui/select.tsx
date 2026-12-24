@@ -42,7 +42,8 @@ export function Select<T extends string>({
   'aria-label'?: string
 }) {
   return (
-    <S.Root value={value === '' ? EMPTY : value} onValueChange={(v) => onChange((v === EMPTY ? '' : v) as T)} disabled={disabled}>
+    // "" without an option of its own means nothing is chosen: the placeholder shows.
+    <S.Root value={value === '' && options.some((o) => o.value === '') ? EMPTY : value} onValueChange={(v) => onChange((v === EMPTY ? '' : v) as T)} disabled={disabled}>
       <S.Trigger
         id={id}
         aria-label={ariaLabel}
