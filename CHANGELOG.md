@@ -4,6 +4,10 @@ Changes to the server. The SDKs keep their own changelogs under `sdk/`.
 
 ## Unreleased
 
+### Before you upgrade
+
+- Behind a reverse proxy, load balancer or CDN, set `OC_TRUSTED_PROXIES` (and `OC_CLIENT_IP_HEADER` if it sends the address in another header). Without it the server sees only the proxy, so **all visitors count as one client**: they share the new limit per address (400 requests a second, bursts of 4,000), a few wrong passwords lock everyone out of the sign-in for a while, and decisions record the proxy's address. See [Client IP and proxies](docs/reference/configuration.md#client-ip-and-proxies) and [Check the client address](docs/self-hosting/production.md#check-the-client-address).
+
 ### Added
 
 - A general rate limit on the public API (`/v1`), per server instance. Every request first counts against its client address (an IPv6 address by its /64; forwarded only from `OC_TRUSTED_PROXIES`), before its credential is looked up, so requests that fail authentication count too; then against its credential, a server key or a client token's customer. Defaults: 400 requests a second with bursts of 4,000 per address, 200 a second with bursts of 2,000 per credential; set with `OC_RATE_IP_PER_SEC`, `OC_RATE_IP_BURST`, `OC_RATE_KEY_PER_SEC` and `OC_RATE_KEY_BURST` (`0` turns a limit off; the server refuses to start with an invalid value). Over a limit the answer is `429 rate_limited` with `Retry-After`, and the server logs `api.rate_limited` with `limit` and `route_group`. `/healthz`, `/readyz`, the panel and its management API, and the public document pages are not covered. The render limits stay as they are, on top. See [API rate limits](docs/reference/configuration.md#api-rate-limits).

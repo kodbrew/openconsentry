@@ -25,6 +25,9 @@ func TestClientIP(t *testing.T) {
 		{"trusted proxy: hop appended as a second line", "10.0.0.2:5000", "6.6.6.6", "", "x-forwarded-for", "203.0.113.5", "", proxy, "203.0.113.5"},
 		{"trusted proxy: spoofed first line, untrusted hop in second", "10.0.0.2:5000", "203.0.113.9", "", "x-forwarded-for", "198.51.100.3, 10.0.0.7", "", proxy, "198.51.100.3"},
 		{"trusted proxy: CF header sent twice is ignored", "10.0.0.2:5000", "", "1.2.3.4", "cf-connecting-ip", "", "203.0.113.8", proxy, "10.0.0.2"},
+		{"trusted proxy: malformed CF header", "10.0.0.2:5000", "", "203.0.113.8, 6.6.6.6", "cf-connecting-ip", "", "", proxy, "10.0.0.2"},
+		{"trusted proxy: IPv6 client", "10.0.0.2:5000", "2001:db8::1, 2001:db8::5", "", "x-forwarded-for", "", "", proxy, "2001:db8::5"},
+		{"trusted proxy: hop with a port stops the walk", "10.0.0.2:5000", "203.0.113.5:443", "", "x-forwarded-for", "", "", proxy, "10.0.0.2"},
 		{"ipv4-mapped peer", "[::ffff:198.51.100.9]:1", "", "", "", "", "", nil, "198.51.100.9"},
 	}
 	for _, c := range cases {
