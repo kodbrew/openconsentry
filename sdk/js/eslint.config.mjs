@@ -1,6 +1,7 @@
 // The JS SDKs' lint: the rules of hooks and their dependency lists. Type
 // checking is tsc's (each package's build). Babel parses the TypeScript, so
 // the linter does not need the typescript package, which the SDKs keep at 7.
+// The lint tools are in the workspace's root package.json, one copy for all SDKs.
 import babelParser from '@babel/eslint-parser'
 import reactHooks from 'eslint-plugin-react-hooks'
 

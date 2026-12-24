@@ -6,5 +6,11 @@
     "docs",
     "sdk/js/*",
     "examples/signup"
-  ]
+  ],
+  "devDependencies": {
+    "@babel/core": "8.1.9",
+    "@babel/eslint-parser": "8.1.8",
+    "eslint": "10.17.0",
+    "eslint-plugin-react-hooks": "7.1.1"
+  }
 }
