@@ -334,7 +334,7 @@ export function CustomerPage() {
             {events.map((e) => (
               <li key={e.id}>
                 <button onClick={() => setOpen(e)} className="flex w-full flex-wrap items-center gap-3 px-4 py-2.5 text-left hover:bg-wash/60">
-                  <span className="font-mono sm:w-14 text-[12px] text-muted">#{e.seq}</span>
+                  <span className="font-mono text-[12px] whitespace-nowrap sm:w-14 text-muted">#{e.seq}</span>
                   <ActionBadge action={e.action} />
                   <span className="min-w-0 flex-1 text-[13.5px] max-sm:basis-full sm:truncate">
                     {e.document_name || e.document} <span className="text-muted">v{e.version}</span>

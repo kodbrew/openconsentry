@@ -939,7 +939,7 @@ function VersionList({ detail: d, selected, onSelect }: { detail: DocumentDetail
                   selected?.id === v.id && 'bg-wash shadow-[inset_2px_0_0_var(--ink)]',
                 )}
               >
-                <span className="w-7 pt-0.5 font-mono text-[13px] text-ink-2 tabular-nums">v{v.number}</span>
+                <span className="w-7 pt-0.5 font-mono whitespace-nowrap text-[13px] text-ink-2 tabular-nums">v{v.number}</span>
                 <span className="min-w-0 flex-1">
                   <span className="flex flex-wrap items-center gap-1.5">
                     <VersionBadge state={state} />
