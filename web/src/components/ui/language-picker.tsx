@@ -89,7 +89,7 @@ export function LanguagePicker({
             id={id}
             aria-label={ariaLabel}
             className={cn(
-              'inline-flex h-9 w-full items-center justify-between gap-2 rounded-md border border-rule-strong bg-sheet px-3 text-left text-sm text-ink',
+              'inline-flex h-9 w-full items-center justify-between gap-2 touch:h-10 rounded-md border border-rule-strong bg-sheet px-3 text-left text-sm text-ink',
               'focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-focus disabled:opacity-60',
               className,
             )}
@@ -112,7 +112,7 @@ export function LanguagePicker({
           className="z-50 flex max-h-[min(22rem,var(--radix-popover-content-available-height))] w-[max(15rem,var(--radix-popover-trigger-width))] flex-col overflow-hidden rounded-md border border-rule bg-sheet shadow-lg shadow-ink/10"
         >
           <div className="relative border-b border-rule">
-            <Search className="pointer-events-none absolute top-2.5 left-2.5 size-4 text-muted" />
+            <Search className="pointer-events-none absolute top-2.5 left-2.5 size-4 text-muted touch:top-3" />
             <input
               role="combobox"
               aria-expanded
@@ -120,7 +120,7 @@ export function LanguagePicker({
               aria-activedescendant={items[active] ? `${listId}-${items[active].code}` : undefined}
               aria-label={t('lang.search')}
               placeholder={t('lang.search')}
-              className="h-9 w-full bg-transparent pr-3 pl-8 text-[13px] text-ink outline-none placeholder:text-muted"
+              className="h-9 w-full bg-transparent pr-3 pl-8 text-[13px] text-ink outline-none placeholder:text-muted touch:h-10 touch:text-base"
               value={query}
               onChange={(e) => {
                 setQuery(e.target.value)
@@ -142,11 +142,11 @@ export function LanguagePicker({
                   onMouseMove={() => i !== active && setActive(i)}
                   onClick={() => choose(l.code)}
                   className={cn(
-                    'relative flex cursor-default items-baseline justify-between gap-3 rounded py-1.5 pr-2 pl-7 text-[13px] select-none',
+                    'relative flex cursor-default items-baseline justify-between gap-3 rounded py-1.5 pr-2 pl-7 text-[13px] select-none touch:py-2.5',
                     i === active && 'bg-wash',
                   )}
                 >
-                  {l.code === value && <Check className="absolute top-2 left-2 size-3.5" />}
+                  {l.code === value && <Check className="absolute top-2 left-2 size-3.5 touch:top-3" />}
                   <span className="truncate">{l[locale]}</span>
                   <span className="font-mono text-[11px] text-muted uppercase">{l.code}</span>
                 </li>

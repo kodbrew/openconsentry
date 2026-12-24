@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { Tooltip as T } from 'radix-ui'
 import { cn } from '@/lib/utils'
 
@@ -15,7 +15,8 @@ export function Badge({ tone = 'neutral', children, className }: { tone?: Tone; 
   return (
     <span
       className={cn(
-        'inline-flex h-5 items-center gap-1 rounded border px-1.5 text-xs font-medium whitespace-nowrap [&_svg]:size-3',
+        'inline-flex h-5 max-w-full shrink-0 items-center gap-1 rounded border px-1.5 text-xs font-medium whitespace-nowrap [&_svg]:size-3 [&_svg]:shrink-0',
+        'max-sm:h-auto max-sm:min-h-5 max-sm:whitespace-normal',
         tones[tone],
         className,
       )}
@@ -29,12 +30,27 @@ export function Mono({ children, className }: { children: ReactNode; className?:
   return <code className={cn('font-mono text-[12.5px] text-ink-2', className)}>{children}</code>
 }
 
-export function Tip({ content, children }: { content: ReactNode; children: ReactNode }) {
+/** `tap` also opens it with a finger, which cannot hover. For text the page has nowhere else, on something without an action. */
+export function Tip({ content, tap, children }: { content: ReactNode; tap?: boolean; children: ReactNode }) {
+  const [open, setOpen] = useState(false)
   return (
-    <T.Root delayDuration={250}>
-      <T.Trigger asChild>{children}</T.Trigger>
+    <T.Root delayDuration={250} open={open} onOpenChange={setOpen}>
+      <T.Trigger
+        asChild
+        // Without preventDefault the tooltip closes on every click.
+        onClick={
+          tap
+            ? (e) => {
+                e.preventDefault()
+                setOpen(true)
+              }
+            : undefined
+        }
+      >
+        {children}
+      </T.Trigger>
       <T.Portal>
-        <T.Content sideOffset={6} className="z-50 max-w-xs rounded bg-ink px-2 py-1 text-xs text-paper shadow">
+        <T.Content sideOffset={6} collisionPadding={8} className="z-50 max-w-xs rounded bg-ink px-2 py-1 text-xs text-paper shadow">
           {content}
         </T.Content>
       </T.Portal>
@@ -75,7 +91,7 @@ export function PanelHeader({ title, description, actions }: { title: ReactNode;
         <h2 className="text-[14px] font-semibold">{title}</h2>
         {description && <p className="mt-0.5 text-[13px] text-muted">{description}</p>}
       </div>
-      {actions && <div className="flex items-center gap-2">{actions}</div>}
+      {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
     </div>
   )
 }
@@ -125,7 +141,7 @@ export function Segmented<T extends string>({
   className?: string
 }) {
   return (
-    <div role="radiogroup" className={cn('inline-flex rounded-md border border-rule-strong bg-sheet p-0.5', className)}>
+    <div role="radiogroup" className={cn('inline-flex max-w-full flex-wrap rounded-md border border-rule-strong bg-sheet p-0.5', className)}>
       {options.map((o) => (
         <button
           key={o.value}
@@ -133,7 +149,7 @@ export function Segmented<T extends string>({
           aria-checked={value === o.value}
           onClick={() => onChange(o.value)}
           className={cn(
-            'h-7 rounded px-2.5 text-[13px] font-medium text-muted transition-colors',
+            'h-7 rounded px-2.5 text-[13px] font-medium text-muted transition-colors touch:h-10',
             value === o.value && 'bg-ink text-paper',
           )}
         >

@@ -126,6 +126,32 @@ jobs:
       - name: SDK declarations compile on TypeScript 5 and 6
         run: scripts/check-sdk-types.sh 5.9.3 6.0.3
 
+  panel-layout:
+    name: Panel layout (phone to desktop)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          cache: npm
+      # The browser belongs to the pinned @playwright/test version in web/package.json.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('web/package.json') }}
+      - run: npm ci --workspace web --include-workspace-root=false
+        working-directory: .
+      - run: npx playwright install --with-deps --only-shell chromium
+      - run: npm run build
+      - run: npm run test:layout
+
   swift:
     runs-on: macos-latest
     # Bounds the run itself; a job that never gets a runner is rerun by rerun-on-runner-capacity.yml.

@@ -101,13 +101,13 @@ export function TokensPanel({ kind, slug, role }: { kind: TokenKind; slug?: stri
         <TableSkeleton
           rows={2}
           columns={[
-            { label: t('tokens.name'), bar: 'w-28', sub: 'w-24' },
+            { label: t('tokens.name'), cell: 'title', bar: 'w-28', sub: 'w-24' },
             { label: t('tokens.scopes'), shape: 'badge', bar: 'w-24' },
             { label: t('tokens.createdBy'), bar: 'w-28', sub: 'w-20' },
             { label: t('dev.lastUsed'), bar: 'w-20' },
             { label: t('tokens.expires'), bar: 'w-20' },
-            { label: t('tokens.status'), shape: 'badge', bar: 'w-14' },
-            { className: 'text-right', shape: 'control', bar: 'w-20' },
+            { label: t('tokens.status'), cell: 'status', shape: 'badge', bar: 'w-14' },
+            { cell: 'actions', className: 'text-right', shape: 'control', bar: 'w-20' },
           ]}
         />
       ) : tokens.length === 0 ? (
@@ -190,10 +190,7 @@ export function creatorLabel(tok: Pick<MgmtToken, 'created_via' | 'created_by_em
   return t('tokens.unknownCreator')
 }
 
-/**
- * The token list. It never holds a secret: the server keeps only hashes.
- * A table from the md breakpoint up; below it, one card per token.
- */
+/** The token list. It never holds a secret: the server keeps only hashes. */
 export function TokenTable({
   tokens,
   notAdmin,
@@ -210,110 +207,80 @@ export function TokenTable({
   now?: number
 }) {
   const { t, date, dateTime, relative } = useI18n()
-  const rows = tokens.map((tok) => {
-    const status = tokenStatus(tok, now)
-    const stale = status === 'active' && tok.created_via !== 'cli' && !!tok.created_by_user && !!notAdmin?.(tok.created_by_user)
-    return {
-      tok,
-      status,
-      name: (
-        <>
-          <span className="font-medium">{tok.name}</span>
-          <div>
-            <Mono className="text-muted">{tok.prefix}…</Mono>
-          </div>
-          {tok.rotated_to && (
-            <div className="mt-1 text-[12.5px] break-words text-amber" data-rotated-to>
-              {status === 'rotating'
-                ? t('tokens.rotatedToUntil', { name: tok.rotated_to_name ?? '', date: dateTime(tok.expires_at) })
-                : t('tokens.rotatedTo', { name: tok.rotated_to_name ?? '' })}
-            </div>
-          )}
-        </>
-      ),
-      staleBadge: stale && (
-        <Badge tone="amber" className="mt-1">
-          <TriangleAlert />
-          {t('tokens.creatorNotAdmin')}
-        </Badge>
-      ),
-      lastUsed: tok.last_used_at ? relative(tok.last_used_at) : t('dev.never'),
-      expires: tok.expires_at ? date(tok.expires_at) : t('tokens.expiry.never'),
-      statusBadge: <Badge tone={statusTone[status]}>{t(`tokens.status.${status}`)}</Badge>,
-      revoke: status !== 'revoked' && (
-        <span className="inline-flex gap-1">
-          {status === 'active' && onRotate && (
-            <Button size="sm" variant="ghost" onClick={() => onRotate(tok)}>
-              <RefreshCw />
-              {t('tokens.rotate')}
-            </Button>
-          )}
-          <Button size="sm" variant="ghost" onClick={() => onRevoke(tok)}>
-            {t('dev.revoke')}
-          </Button>
-        </span>
-      ),
-    }
-  })
   return (
-    <>
-      <ul className="divide-y divide-rule text-[13.5px] md:hidden">
-        {rows.map((r) => (
-          <li key={r.tok.id} className={cn('space-y-2.5 px-4 py-3', r.status === 'revoked' && 'opacity-55')}>
-            <div className="min-w-0 break-words">{r.name}</div>
-            <ScopeBadges scopes={r.tok.scopes} />
-            <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-[12.5px]">
-              <dt className="text-muted">{t('tokens.createdBy')}</dt>
-              <dd className="min-w-0">
-                <span className="break-all">{creatorLabel(r.tok, t)}</span>
-                <span className="whitespace-nowrap text-muted"> · {date(r.tok.created_at)}</span>
-                {r.staleBadge && <div>{r.staleBadge}</div>}
-              </dd>
-              <dt className="text-muted">{t('dev.lastUsed')}</dt>
-              <dd>{r.lastUsed}</dd>
-              <dt className="text-muted">{t('tokens.expires')}</dt>
-              <dd>{r.expires}</dd>
-            </dl>
-            <div className="flex min-h-8 items-center justify-between gap-2">
-              {r.statusBadge}
-              {r.revoke}
-            </div>
-          </li>
-        ))}
-      </ul>
-      <Table className="hidden md:block">
-        <thead>
-          <tr>
-            <Th>{t('tokens.name')}</Th>
-            <Th>{t('tokens.scopes')}</Th>
-            <Th>{t('tokens.createdBy')}</Th>
-            <Th>{t('dev.lastUsed')}</Th>
-            <Th>{t('tokens.expires')}</Th>
-            <Th>{t('tokens.status')}</Th>
-            <Th className="text-right" />
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((r) => (
-            <Tr key={r.tok.id} className={r.status === 'revoked' ? 'opacity-55' : undefined}>
-              <Td>{r.name}</Td>
-              <Td>
-                <ScopeBadges scopes={r.tok.scopes} className="max-w-72" />
+    <Table>
+      <thead>
+        <tr role="row">
+          <Th>{t('tokens.name')}</Th>
+          <Th>{t('tokens.scopes')}</Th>
+          <Th>{t('tokens.createdBy')}</Th>
+          <Th>{t('dev.lastUsed')}</Th>
+          <Th>{t('tokens.expires')}</Th>
+          <Th>{t('tokens.status')}</Th>
+          <Th className="text-right" />
+        </tr>
+      </thead>
+      <tbody>
+        {tokens.map((tok) => {
+          const status = tokenStatus(tok, now)
+          const stale = status === 'active' && tok.created_via !== 'cli' && !!tok.created_by_user && !!notAdmin?.(tok.created_by_user)
+          return (
+            <Tr key={tok.id} className={status === 'revoked' ? 'opacity-55' : undefined}>
+              <Td cell="title">
+                <span className="font-medium">{tok.name}</span>
+                <div>
+                  <Mono className="text-muted">{tok.prefix}…</Mono>
+                </div>
+                {tok.rotated_to && (
+                  <div className="mt-1 text-[12.5px] break-words text-amber" data-rotated-to>
+                    {status === 'rotating'
+                      ? t('tokens.rotatedToUntil', { name: tok.rotated_to_name ?? '', date: dateTime(tok.expires_at) })
+                      : t('tokens.rotatedTo', { name: tok.rotated_to_name ?? '' })}
+                  </div>
+                )}
               </Td>
-              <Td>
-                <span>{creatorLabel(r.tok, t)}</span>
-                <div className="text-[12.5px] whitespace-nowrap text-muted">{date(r.tok.created_at)}</div>
-                {r.staleBadge}
+              <Td label={t('tokens.scopes')}>
+                <ScopeBadges scopes={tok.scopes} className="max-w-72" />
               </Td>
-              <Td className="whitespace-nowrap text-muted">{r.lastUsed}</Td>
-              <Td className="whitespace-nowrap text-muted">{r.expires}</Td>
-              <Td>{r.statusBadge}</Td>
-              <Td className="text-right whitespace-nowrap">{r.revoke}</Td>
+              <Td label={t('tokens.createdBy')}>
+                <span>{creatorLabel(tok, t)}</span>
+                <div className="text-[12.5px] whitespace-nowrap text-muted">{date(tok.created_at)}</div>
+                {stale && (
+                  <Badge tone="amber" className="mt-1">
+                    <TriangleAlert />
+                    {t('tokens.creatorNotAdmin')}
+                  </Badge>
+                )}
+              </Td>
+              <Td label={t('dev.lastUsed')} className="whitespace-nowrap text-muted">
+                {tok.last_used_at ? relative(tok.last_used_at) : t('dev.never')}
+              </Td>
+              <Td label={t('tokens.expires')} className="whitespace-nowrap text-muted">
+                {tok.expires_at ? date(tok.expires_at) : t('tokens.expiry.never')}
+              </Td>
+              <Td cell="status">
+                <Badge tone={statusTone[status]}>{t(`tokens.status.${status}`)}</Badge>
+              </Td>
+              <Td cell="actions" className="text-right whitespace-nowrap">
+                {status !== 'revoked' && (
+                  <span className="inline-flex gap-1">
+                    {status === 'active' && onRotate && (
+                      <Button size="sm" variant="ghost" onClick={() => onRotate(tok)}>
+                        <RefreshCw />
+                        {t('tokens.rotate')}
+                      </Button>
+                    )}
+                    <Button size="sm" variant="ghost" onClick={() => onRevoke(tok)}>
+                      {t('dev.revoke')}
+                    </Button>
+                  </span>
+                )}
+              </Td>
             </Tr>
-          ))}
-        </tbody>
-      </Table>
-    </>
+          )
+        })}
+      </tbody>
+    </Table>
   )
 }
 
@@ -465,7 +432,7 @@ export function TokenFields({
               aria-checked={preset === p}
               onClick={() => set({ scopes: presetScopes(p) })}
               className={
-                'h-7 rounded-md border px-2.5 text-[13px] font-medium transition-colors ' +
+                'h-7 rounded-md border px-2.5 text-[13px] font-medium transition-colors touch:h-10 ' +
                 (preset === p ? 'border-ink bg-ink text-paper' : 'border-rule-strong bg-sheet text-ink-2 hover:bg-wash')
               }
             >

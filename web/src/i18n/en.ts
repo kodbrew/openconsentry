@@ -186,6 +186,7 @@ export const en = {
   'documents.draftV': 'Draft v{v}',
 
   'doc.versions': 'Versions',
+  'doc.details': 'Details',
   'doc.currentV': 'v{v} in effect',
   'doc.untitledDraft': 'Draft in progress',
   'doc.noSummary': 'No change note',

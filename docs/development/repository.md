@@ -59,7 +59,7 @@ Each publishing workflow is switched off until its repository variable is `true`
 
 | Check | Workflow | What it does |
 |---|---|---|
-| `go`, `js`, `image`, `kotlin`, `android`, `flutter`, `swift` | `ci.yml` | Go and SDK tests, the panel build, the Docker build, the Kotlin, Android, Flutter and Swift builds and tests |
+| `go`, `js`, `panel-layout`, `image`, `kotlin`, `android`, `flutter`, `swift` | `ci.yml` | Go and SDK tests, the panel build and its layout test, the Docker build, the Kotlin, Android, Flutter and Swift builds and tests |
 | Go lint (staticcheck) | `ci.yml` | `make lint` |
 | Go vulnerabilities (govulncheck) | `ci.yml` | `make vulncheck`; fails only on a vulnerability the code calls |
 | Secret scan (gitleaks) | `ci.yml` | Scans the commits of a pull request or push |

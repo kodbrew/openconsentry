@@ -264,7 +264,7 @@ export function VariablesSheet({
               </D.Title>
               <p className="mt-1 text-[13px] text-muted">{frozen ? t('ph.frozenHint') : t('ph.sheetHint')}</p>
             </div>
-            <D.Close className="rounded p-1 text-muted hover:bg-wash hover:text-ink" aria-label={t('common.close')}>
+            <D.Close className="rounded p-1 text-muted hover:bg-wash hover:text-ink touch:-m-2 touch:p-3" aria-label={t('common.close')}>
               <X className="size-4" />
             </D.Close>
           </div>
@@ -377,9 +377,9 @@ export function ItemCard({
   const usedNote = used.length > 0 ? t('ph.usedIn', { langs: used.map((l) => languageName(l, locale)).join(', ') }) : t('ph.unused')
   return (
     <div className={cn('rounded-lg border bg-sheet', bad ? 'border-rose/50' : 'border-rule')} data-variable={f.name}>
-      <button type="button" onClick={onToggle} aria-expanded={open} className="flex w-full items-center gap-2 px-3.5 py-2.5 text-left">
+      <button type="button" onClick={onToggle} aria-expanded={open} className="flex w-full items-center gap-2 px-3.5 py-2.5 text-left max-sm:flex-wrap">
         <ChevronDown className={cn('size-4 shrink-0 text-muted transition-transform', !open && '-rotate-90')} />
-        <span className={cn('min-w-0 truncate font-mono text-[13px]', !f.name && 'text-muted')}>{f.name || t('ph.unnamed')}</span>
+        <span className={cn('min-w-0 truncate font-mono text-[13px] max-sm:flex-1 max-sm:basis-40', !f.name && 'text-muted')}>{f.name || t('ph.unnamed')}</span>
         {bad && <AlertTriangle className="size-3.5 shrink-0 text-rose" aria-label={t('ph.hasError')} />}
         <span className="ml-auto shrink-0">
           <TypeBadges item={{ name: f.name, type: f.type, required: f.required, personal: f.personal }} />
@@ -491,7 +491,7 @@ export function ItemCard({
                         set({ currencies, exampleCurrency: currencies.includes(f.exampleCurrency) ? f.exampleCurrency : (currencies[0] ?? '') })
                       }}
                       className={cn(
-                        'h-7 rounded border px-2 font-mono text-[12px] disabled:opacity-60',
+                        'h-7 rounded border px-2 font-mono text-[12px] disabled:opacity-60 touch:h-10',
                         on ? 'border-ink bg-ink text-paper' : 'border-rule-strong text-ink-2 hover:bg-wash',
                       )}
                     >
@@ -530,7 +530,7 @@ export function ItemCard({
             <span>{usedNote}</span>
             {!readOnly &&
               (locked ? (
-                <Tip content={t('ph.removeLocked')}>
+                <Tip tap content={t('ph.removeLocked')}>
                   <span>
                     <Button size="sm" variant="ghost" disabled>
                       <Trash2 />
@@ -590,7 +590,7 @@ function OptionsEditor({
           const labelErr = errors[`options.${j}.labels`]
           return (
             <div key={o.id} className="rounded-md bg-wash/60 p-1.5 sm:bg-transparent sm:p-0">
-              <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_2rem] gap-2 sm:grid-cols-[8rem_minmax(0,1fr)_minmax(0,1fr)_2rem]">
+              <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_2.5rem] gap-2 sm:grid-cols-[8rem_minmax(0,1fr)_minmax(0,1fr)_2rem]">
                 <Input
                   aria-label={t('ph.optionKey')}
                   value={o.key}
@@ -627,7 +627,7 @@ function OptionsEditor({
                     aria-label={t('ph.removeOption')}
                     disabled={f.options.length === 1}
                     onClick={() => onChange(f.options.filter((_, i) => i !== j))}
-                    className="order-2 grid h-8 place-items-center rounded text-muted hover:bg-wash hover:text-rose disabled:opacity-40 sm:order-none"
+                    className="order-2 grid h-8 touch:h-10 place-items-center rounded text-muted hover:bg-wash hover:text-rose disabled:opacity-40 sm:order-none"
                   >
                     <Trash2 className="size-3.5" />
                   </button>

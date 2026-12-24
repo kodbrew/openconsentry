@@ -3,6 +3,8 @@ import { cn } from '@/lib/utils'
 
 const control =
   'w-full rounded-md border border-rule-strong bg-sheet px-3 text-sm text-ink placeholder:text-muted ' +
+  // iOS zooms in on a field with text under 16px.
+  'touch:text-base ' +
   'focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-0 disabled:opacity-60 ' +
   'aria-invalid:border-rose'
 
@@ -10,7 +12,7 @@ export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputE
   { className, ...props },
   ref,
 ) {
-  return <input ref={ref} className={cn(control, 'h-9', className)} {...props} />
+  return <input ref={ref} className={cn(control, 'h-9 touch:h-10', className)} {...props} />
 })
 
 export const Textarea = forwardRef<HTMLTextAreaElement, TextareaHTMLAttributes<HTMLTextAreaElement>>(function Textarea(

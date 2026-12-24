@@ -245,7 +245,7 @@ export function PublishDialog({
                         setDay(dateValue(d))
                         setTime('00:00')
                       }}
-                      className="h-9 rounded-md border border-rule-strong bg-sheet px-2.5 text-[12.5px] text-ink-2 hover:bg-wash"
+                      className="h-9 rounded-md border border-rule-strong bg-sheet px-2.5 text-[12.5px] text-ink-2 hover:bg-wash touch:h-10"
                     >
                       {o.label}
                     </button>

@@ -23,7 +23,7 @@ export function Switch({
       onCheckedChange={onCheckedChange}
       disabled={disabled}
       className={cn(
-        'relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border border-transparent transition-colors',
+        'tap relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border border-transparent transition-colors',
         'bg-rule-strong data-[state=checked]:bg-seal',
         // Disabled: muted like a disabled field, on or off, in both themes (the tokens follow the theme).
         'disabled:cursor-not-allowed disabled:opacity-60 disabled:data-[state=checked]:bg-muted',

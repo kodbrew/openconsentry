@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import {
   AlertTriangle,
+  ArrowDown,
   Archive,
   ArrowLeft,
   Check,
@@ -153,14 +154,14 @@ function DocumentWorkspace({ detail: d }: { detail: DocumentDetail }) {
     <div>
       <PageHeader
         back={
-          <Link to="/w/$ws/documents" params={{ ws: ws.slug }} className="inline-flex items-center gap-1 text-[13px] text-muted hover:text-ink">
+          <Link to="/w/$ws/documents" params={{ ws: ws.slug }} className="tap inline-flex items-center gap-1 text-[13px] text-muted hover:text-ink">
             <ArrowLeft className="size-3.5" />
             {t('nav.documents')}
           </Link>
         }
         title={
-          <span className="flex flex-wrap items-center gap-2.5">
-            {d.document.name}
+          <span className="flex flex-wrap items-center gap-2.5 *:min-w-0">
+            <span>{d.document.name}</span>
             {d.document.archived_at && <Badge tone="amber">{t('common.archived')}</Badge>}
           </span>
         }
@@ -183,7 +184,7 @@ function DocumentWorkspace({ detail: d }: { detail: DocumentDetail }) {
           ) : (
             <>
               {/* Which version, which view, and the one next step. */}
-              <div className="mb-3 flex flex-wrap items-center gap-2 lg:sticky lg:top-14 lg:z-20 lg:-mx-2 lg:mb-1 lg:min-h-[52px] lg:bg-paper/95 lg:px-2 lg:py-2 lg:backdrop-blur">
+              <div className="mb-3 flex flex-wrap items-center gap-2 lg:sticky lg:top-[calc(var(--band)+3.5rem)] lg:z-20 lg:-mx-2 lg:mb-1 lg:min-h-[52px] lg:bg-paper/95 lg:px-2 lg:py-2 lg:backdrop-blur">
                 <div className="lg:hidden">
                   <Select
                     size="sm"
@@ -211,9 +212,19 @@ function DocumentWorkspace({ detail: d }: { detail: DocumentDetail }) {
                     ...(d.versions.length > 1 ? [{ value: 'compare' as Tab, label: t('doc.compare') }] : []),
                   ]}
                 />
-                <span className="flex-1" />
+                {/* On a narrow screen the cards beside the text are below it, however long it is. */}
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="lg:hidden"
+                  onClick={() => document.getElementById('doc-details')?.scrollIntoView()}
+                >
+                  <ArrowDown />
+                  {t('doc.details')}
+                </Button>
+                <span className="flex-1 max-sm:hidden" />
                 {isDraft ? (
-                  <div className="flex items-center gap-3">
+                  <div className="flex flex-wrap items-center gap-3">
                     {canEdit && <SaveIndicator model={model} />}
                     {can(role, 'publisher') ? (
                       <Button
@@ -230,7 +241,7 @@ function DocumentWorkspace({ detail: d }: { detail: DocumentDetail }) {
                       </Button>
                     ) : (
                       canEdit && (
-                        <Tip content={t('doc.publishNeedsRole')}>
+                        <Tip tap content={t('doc.publishNeedsRole')}>
                           <span>
                             <Button variant="seal" size="sm" disabled>
                               <Send />
@@ -310,7 +321,7 @@ function DocumentWorkspace({ detail: d }: { detail: DocumentDetail }) {
           )}
         </div>
 
-        <aside className="space-y-4 lg:pt-[60px]">
+        <aside id="doc-details" className="scroll-mt-24 space-y-4 lg:pt-[60px]">
           {selected && isDraft && draft && (
             <DraftCard
               draft={draft}
@@ -388,7 +399,7 @@ function compareFrom(versions: Version[], selected: Version, current: Version | 
 function SaveIndicator({ model }: { model: DraftModel }) {
   const { t, locale, dateTime } = useI18n()
   const s = model.state
-  const base = 'inline-flex items-center gap-1.5 text-[12.5px] whitespace-nowrap'
+  const base = 'inline-flex items-center gap-1.5 text-[12.5px] sm:whitespace-nowrap'
   switch (s.kind) {
     case 'saving':
       return (
@@ -421,13 +432,13 @@ function SaveIndicator({ model }: { model: DraftModel }) {
     case 'error':
       return (
         <span className={cn(base, 'text-rose')} role="status">
-          <Tip content={s.message}>
-            <span className="inline-flex items-center gap-1.5">
+          <Tip tap content={s.message}>
+            <span className="tap inline-flex items-center gap-1.5">
               <AlertTriangle className="size-3.5" />
               {t('doc.saveFailed')}
             </span>
           </Tip>
-          <button type="button" className="underline underline-offset-2 hover:text-ink" onClick={() => void model.flush()}>
+          <button type="button" className="tap underline underline-offset-2 hover:text-ink" onClick={() => void model.flush()}>
             {t('doc.retry')}
           </button>
         </span>
@@ -444,7 +455,7 @@ function SaveIndicator({ model }: { model: DraftModel }) {
         <span className={cn(base, 'text-muted')} role="status">
           <Check className="size-3.5 text-seal" />
           {s.at ? (
-            <Tip content={dateTime(s.at)}>
+            <Tip tap content={dateTime(s.at)}>
               <span>{t('doc.saved')}</span>
             </Tip>
           ) : (
@@ -500,7 +511,7 @@ function DraftView({
         <div className="flex items-center gap-3 text-[12.5px] text-muted">
           {c && <span className="tabular-nums">{t('doc.words', { n: number(words) })}</span>}
           {c && lang !== def && !readOnly && (
-            <button type="button" className="inline-flex items-center gap-1 hover:text-rose" onClick={() => model.removeLanguage(lang)}>
+            <button type="button" className="tap inline-flex items-center gap-1 text-left hover:text-rose" onClick={() => model.removeLanguage(lang)}>
               <X className="size-3.5" />
               {t('doc.removeLanguage', { lang: name(lang) })}
             </button>
@@ -540,7 +551,7 @@ function DraftView({
             onWords={setWords}
             variables={{ items: model.placeholders?.items ?? [], language: lang, onNew: readOnly ? undefined : (insert) => onVariables(true, insert) }}
             placeholder={t('doc.bodyPlaceholder')}
-            stickyClassName="top-14 lg:top-[108px] rounded-t-lg"
+            stickyClassName="top-[calc(var(--band)+3.5rem)] lg:top-[calc(var(--band)+108px)] rounded-t-lg"
             bodyClassName="px-5 pb-16 sm:px-12"
             toolbarEnd={canTranslate ? <TranslateMenu providers={mt.providers} def={def} lang={lang} flow={flow} /> : undefined}
             header={
@@ -712,8 +723,8 @@ function ReadView({
           </div>
           {c.sha256 && (
             <footer className="flex flex-wrap items-center gap-2 border-t border-rule px-5 py-3 text-[12px] text-muted sm:px-12">
-              <Tip content={t('doc.fingerprintHint')}>
-                <span tabIndex={0} className="cursor-help underline decoration-dotted underline-offset-2">
+              <Tip tap content={t('doc.fingerprintHint')}>
+                <span tabIndex={0} className="tap cursor-help underline decoration-dotted underline-offset-2">
                   {t('doc.fingerprint')}
                 </span>
               </Tip>
@@ -840,7 +851,7 @@ function DraftCard({
         </div>
         <p className="text-[12px] text-muted">{t('doc.draftEditedShort', { when: relative(draft.updated_at), who: draft.updated_by || '—' })}</p>
         {canDiscard && !readOnly && (
-          <button type="button" className="inline-flex items-center gap-1.5 text-[12.5px] text-muted hover:text-rose" onClick={() => setDiscarding(true)}>
+          <button type="button" className="tap inline-flex items-center gap-1.5 text-[12.5px] text-muted hover:text-rose" onClick={() => setDiscarding(true)}>
             <Trash2 className="size-3.5" />
             {t('doc.discard')}
           </button>
@@ -968,7 +979,7 @@ function GatesCard({ detail: d }: { detail: DocumentDetail }) {
           {d.gates.map((g) => (
             <li key={g.id} className="px-4 py-2.5">
               <div className="flex items-center justify-between gap-2">
-                <Link to="/w/$ws/gates/$id" params={{ ws: ws.slug, id: g.id }} className="truncate text-[13.5px] hover:underline">
+                <Link to="/w/$ws/gates/$id" params={{ ws: ws.slug, id: g.id }} className="tap min-w-0 truncate text-[13.5px] hover:underline">
                   {g.name}
                 </Link>
                 <Badge tone={g.required ? 'ink' : 'neutral'}>{g.required ? t('gates.required') : t('gates.optional')}</Badge>

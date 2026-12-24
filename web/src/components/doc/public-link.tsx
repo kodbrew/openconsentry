@@ -85,7 +85,7 @@ export function PublicLinkCard({ detail: d, role }: { detail: DocumentDetail; ro
                 href={url}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center rounded px-1.5 py-1 text-muted hover:bg-wash hover:text-ink"
+                className="tap inline-flex items-center rounded px-1.5 py-1 text-muted hover:bg-wash hover:text-ink touch:px-3"
                 aria-label={t('publicLink.open')}
               >
                 <ExternalLink className="size-3.5" />

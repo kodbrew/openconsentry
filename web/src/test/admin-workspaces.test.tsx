@@ -40,18 +40,10 @@ describe('WorkspaceTable', () => {
     </I18nProvider>,
   )
 
-  it('renders a card list below md and a table from md up', () => {
-    expect(html).toContain('data-workspace-cards')
-    expect(html).toContain('md:hidden')
-    expect(html).toContain('<table')
-    expect(html).toContain('hidden md:block')
-    expect(html.match(/<li /g)).toHaveLength(2)
+  it('renders each workspace once, at every width, with its action', () => {
     expect(html.match(/<tr/g)).toHaveLength(3)
-  })
-
-  it('keeps the row actions in both views', () => {
-    expect(html.match(/Archive<\/button>/g)).toHaveLength(2)
-    expect(html.match(/Restore<\/button>/g)).toHaveLength(2)
+    expect(html.match(/Archive<\/button>/g)).toHaveLength(1)
+    expect(html.match(/Restore<\/button>/g)).toHaveLength(1)
   })
 })
 

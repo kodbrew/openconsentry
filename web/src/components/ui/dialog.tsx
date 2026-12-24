@@ -31,7 +31,7 @@ export function Dialog({
         <D.Overlay className="fixed inset-0 z-40 bg-ink/30 backdrop-blur-[1px] data-[state=open]:animate-in" />
         <D.Content
           className={cn(
-            'fixed top-1/2 left-1/2 z-50 flex max-h-[88vh] w-[calc(100vw-2rem)] -translate-x-1/2 -translate-y-1/2 flex-col',
+            'fixed top-1/2 left-1/2 z-50 flex max-h-[88dvh] w-[calc(100vw-2rem)] -translate-x-1/2 -translate-y-1/2 flex-col',
             'rounded-lg border border-rule bg-sheet shadow-[0_24px_60px_-20px_rgb(14_18_34/0.35)]',
             wide ? 'max-w-3xl' : 'max-w-lg',
           )}
@@ -45,16 +45,16 @@ export function Dialog({
           }
         >
           <div className="flex items-start justify-between gap-4 border-b border-rule px-5 py-4">
-            <div>
+            <div className="min-w-0">
               <D.Title className="text-[15px] font-semibold">{title}</D.Title>
               {description && <D.Description className="mt-1 text-[13px] text-muted">{description}</D.Description>}
             </div>
-            <D.Close className="rounded p-1 text-muted hover:bg-wash hover:text-ink" aria-label="Close">
+            <D.Close className="rounded p-1 text-muted hover:bg-wash hover:text-ink touch:-m-2 touch:p-3" aria-label="Close">
               <X className="size-4" />
             </D.Close>
           </div>
           {hasBody && <div className="overflow-y-auto px-5 py-4">{children}</div>}
-          {footer && <div className={cn('flex justify-end gap-2 px-5 py-3', hasBody && 'border-t border-rule')}>{footer}</div>}
+          {footer && <div className={cn('flex flex-wrap justify-end gap-2 px-5 py-3', hasBody && 'border-t border-rule')}>{footer}</div>}
         </D.Content>
       </D.Portal>
     </D.Root>

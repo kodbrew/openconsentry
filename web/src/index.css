@@ -6,6 +6,28 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 
+/* Controls sized for a finger: every touch screen, and windows as narrow as a phone. A desktop never matches. */
+@custom-variant touch {
+  @media (pointer: coarse), (width < 40rem) {
+    @slot;
+  }
+}
+
+/* Gives a small control 40px to touch without changing how it looks, by an invisible area over it. */
+@utility tap {
+  @variant touch {
+    position: relative;
+    &::after {
+      content: '';
+      position: absolute;
+      inset-inline: 0;
+      top: 50%;
+      height: 2.5rem;
+      translate: 0 -50%;
+    }
+  }
+}
+
 /*
  * OpenConsentry tokens
  * Ink: navy-black for text and primary actions.
@@ -85,6 +107,8 @@
     font-size: 14px;
     line-height: 1.5;
     font-feature-settings: 'ss02';
+    /* An address or id longer than its line wraps instead of running out of its box. */
+    overflow-wrap: break-word;
   }
   :focus-visible {
     outline: 2px solid var(--focus);
@@ -103,6 +127,14 @@
   }
 }
 
+/* A phone cuts no text: what is truncated on a wider screen wraps. Only the page header keeps its one line. */
+@media (width < 40rem) {
+  .truncate:not(header *) {
+    overflow: visible;
+    white-space: normal;
+  }
+}
+
 /* Typeset legal text: the document as the reader will see it. */
 .legal {
   font-family: var(--font-serif);
@@ -114,10 +146,6 @@
 }
 .legal > * + * {
   margin-top: 0.85em;
-}
-/* A long word wraps instead of running past the text's edge on a phone. */
-.legal :is(h1, h2, h3, h4, p, li) {
-  overflow-wrap: break-word;
 }
 .legal h1 {
   font-size: 1.6em;
@@ -137,6 +165,14 @@
   }
   .legal h2 {
     font-size: 1.2em;
+  }
+  /* A table with more columns than fit scrolls inside the text, as in the SDKs' reader. */
+  .legal:has(table) {
+    overflow-x: auto;
+  }
+  .oc-chip,
+  .oc-ph {
+    white-space: normal;
   }
 }
 .legal h3,
@@ -235,6 +271,10 @@
 }
 .ProseMirror table {
   table-layout: fixed;
+}
+/* The columns share the width while editing, so a long word breaks inside its cell. */
+.ProseMirror :is(th, td) {
+  overflow-wrap: anywhere;
 }
 
 /* A variable while editing: one atomic chip, stored as {{name}}. */

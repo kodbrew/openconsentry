@@ -61,9 +61,9 @@ export function GatesPage() {
           <TableSkeleton
             rows={3}
             columns={[
-              { label: t('gates.name'), bar: 'w-32', sub: 'w-16' },
+              { label: t('gates.name'), cell: 'title', bar: 'w-32', sub: 'w-16' },
               { label: t('gates.documents'), bar: 'w-56', shape: 'badge' },
-              { label: t('gates.state'), className: 'text-right', shape: 'badge' },
+              { label: t('gates.state'), cell: 'status', className: 'text-right', shape: 'badge' },
             ]}
           />
         ) : q.data.gates.length === 0 ? (
@@ -84,7 +84,7 @@ export function GatesPage() {
         ) : (
           <Table>
             <thead>
-              <tr>
+              <tr role="row">
                 <Th>{t('gates.name')}</Th>
                 <Th>{t('gates.documents')}</Th>
                 <Th className="text-right">{t('gates.state')}</Th>
@@ -96,13 +96,13 @@ export function GatesPage() {
                 const broken = g.documents.length === 0 || g.documents.some((d) => d.required && unpublished.has(d.document_id))
                 return (
                   <Tr key={g.id} onClick={() => navigate({ to: `${base}/gates/${g.id}` })}>
-                    <Td>
+                    <Td cell="title">
                       <span className="font-medium">{g.name}</span>
                       <div className="mt-0.5">
                         <Mono className="text-muted">{g.key}</Mono>
                       </div>
                     </Td>
-                    <Td>
+                    <Td label={t('gates.documents')}>
                       <span className="flex flex-wrap gap-1.5">
                         {g.documents.map((d) => (
                           <Badge key={d.document_id} tone={d.required ? 'ink' : 'neutral'}>
@@ -112,7 +112,7 @@ export function GatesPage() {
                         {g.documents.length === 0 && <span className="text-muted">—</span>}
                       </span>
                     </Td>
-                    <Td className="text-right">
+                    <Td cell="status" className="text-right">
                       {broken ? <Badge tone="rose">{t('gates.misconfigured')}</Badge> : <Badge tone="seal">{t('gates.ready')}</Badge>}
                     </Td>
                   </Tr>
@@ -248,7 +248,7 @@ export function GatePage() {
     <div className="space-y-6">
       <PageHeader
         back={
-          <Link to="/w/$ws/gates" params={{ ws: ws.slug }} className="inline-flex items-center gap-1 text-[13px] text-muted hover:text-ink">
+          <Link to="/w/$ws/gates" params={{ ws: ws.slug }} className="tap inline-flex items-center gap-1 text-[13px] text-muted hover:text-ink">
             <ArrowLeft className="size-3.5" />
             {t('nav.gates')}
           </Link>
@@ -286,7 +286,8 @@ export function GatePage() {
                   return (
                     <li key={r.document_id} className="flex flex-wrap items-center gap-3 px-4 py-2.5">
                       <span className="w-5 text-right font-mono text-[12.5px] text-muted">{i + 1}</span>
-                      <span className="min-w-0 flex-1">
+                      {/* On a phone the controls go under the name. */}
+                      <span className="min-w-0 flex-1 max-sm:basis-[calc(100%-2rem)]">
                         <span className="font-medium">{d?.name ?? r.document_id}</span>
                         {d && !d.current && (
                           <Badge tone="rose" className="ml-2">
@@ -295,7 +296,7 @@ export function GatePage() {
                         )}
                         {d?.current && <span className="ml-2 text-[12.5px] text-muted">v{d.current.number}</span>}
                       </span>
-                      <label className="flex items-center gap-2 text-[13px]">
+                      <label className="flex items-center gap-2 text-[13px] max-sm:ml-8 touch:min-h-10">
                         <input
                           type="checkbox"
                           className="size-4 accent-[var(--ink)]"
@@ -306,7 +307,7 @@ export function GatePage() {
                         {t('gates.required')}
                       </label>
                       {editable && (
-                        <span className="flex">
+                        <span className="flex max-sm:ml-auto">
                           <Button size="icon" variant="ghost" aria-label={t('gates.up')} disabled={i === 0} onClick={() => move(i, -1)}>
                             <ArrowUp />
                           </Button>
@@ -411,7 +412,7 @@ function GateSkeleton({ editable }: { editable: boolean }) {
     <div className="space-y-6" aria-busy="true">
       <PageHeader
         back={
-          <Link to="/w/$ws/gates" params={{ ws: ws.slug }} className="inline-flex items-center gap-1 text-[13px] text-muted hover:text-ink">
+          <Link to="/w/$ws/gates" params={{ ws: ws.slug }} className="tap inline-flex items-center gap-1 text-[13px] text-muted hover:text-ink">
             <ArrowLeft className="size-3.5" />
             {t('nav.gates')}
           </Link>
@@ -501,18 +502,18 @@ function GatePreview({ gate }: { gate: Gate }) {
     <Panel className="self-start">
       <PanelHeader title={t('gates.preview')} description={t('gates.previewHint')} />
       <form onSubmit={run} className="space-y-3 p-4">
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <Input
             aria-label={t('gates.previewCustomer')}
             placeholder={t('gates.previewCustomer')}
-            className="font-mono"
+            className="min-w-40 flex-1 font-mono"
             value={customer}
             onChange={(e) => setCustomer(e.target.value)}
           />
           {langs.length > 1 && (
             <Select
               aria-label={t('settings.language')}
-              className="w-36 shrink-0"
+              className="w-36 max-sm:grow"
               align="end"
               value={lang}
               onChange={setLang}

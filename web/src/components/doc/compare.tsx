@@ -183,7 +183,7 @@ export function Compare({
             </>
           ))}
         <span className="flex-1" />
-        <label className="inline-flex cursor-pointer items-center gap-2 text-ink-2">
+        <label className="inline-flex cursor-pointer items-center gap-2 text-ink-2 touch:min-h-10">
           <input type="checkbox" checked={onlyChanges} onChange={(e) => setOnlyChanges(e.target.checked)} className="accent-[var(--ink)]" />
           {t('doc.onlyChanges')}
         </label>

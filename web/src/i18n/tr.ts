@@ -183,6 +183,7 @@ export const tr: Record<MessageKey, string> = {
   'documents.draftV': 'Taslak v{v}',
 
   'doc.versions': 'Sürümler',
+  'doc.details': 'Ayrıntılar',
   'doc.currentV': 'v{v} yürürlükte',
   'doc.untitledDraft': 'Hazırlanan taslak',
   'doc.noSummary': 'Değişiklik notu yok',

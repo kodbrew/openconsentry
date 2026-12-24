@@ -30,17 +30,12 @@ describe('PeopleTable', () => {
     </I18nProvider>,
   )
 
-  it('renders a card list below md and a table from md up', () => {
-    expect(html).toContain('data-people-cards')
-    expect(html).toContain('md:hidden')
-    expect(html).toContain('<table')
-    expect(html).toContain('hidden md:block')
-    expect(html.match(/<li /g)).toHaveLength(2)
+  it('renders each person once, at every width', () => {
     expect(html.match(/<tr/g)).toHaveLength(3)
+    expect(html.match(/sam@example\.com/g)).toHaveLength(1)
   })
 
-  it('keeps the actions in both views, but not on your own row', () => {
-    // Sam's row has a menu in the card and in the table; the signed-in row has none.
-    expect(html.match(/aria-label="More actions"/g) ?? []).toHaveLength(2)
+  it('has the actions, but not on your own row', () => {
+    expect(html.match(/aria-label="More actions"/g) ?? []).toHaveLength(1)
   })
 })

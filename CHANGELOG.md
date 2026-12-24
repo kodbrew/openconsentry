@@ -10,7 +10,12 @@ Changes to the server. The SDKs keep their own changelogs under `sdk/`.
 
 ### Changed
 
+- Panel: every page works on a phone. Table rows become labelled cards on a narrow screen, with every column; long names, addresses and hashes wrap instead of being cut; buttons, links and menu items are at least 40 px high on touch screens; fields no longer make iOS zoom in; dialogs and menus fit the screen. A document has a **Details** button that leads to its versions, variables and gates below the text.
 - `Retry-After` of a rate limited render is the wait rounded up to whole seconds; before, a wait of exactly N seconds was announced as N + 1.
+
+### Fixed
+
+- Panel: in test mode, the header, the editor's toolbar and the document's bar no longer slide under the test mode band when the page scrolls.
 
 ## 0.3.0 (2026-12-20)
 

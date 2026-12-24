@@ -113,7 +113,7 @@ export function CustomersPage() {
           <TableSkeleton
             rows={8}
             columns={[
-              { label: t('customers.customer'), bar: 'w-24', sub: 'w-40' },
+              { label: t('customers.customer'), cell: 'title', bar: 'w-24', sub: 'w-40' },
               { label: t('customers.accepted'), className: 'text-right', bar: 'w-5' },
               { label: t('customers.outdated'), className: 'text-right', bar: 'w-5' },
               { label: t('customers.declined'), className: 'text-right', bar: 'w-5' },
@@ -153,7 +153,7 @@ export function CustomersPage() {
           <>
             <Table>
               <thead>
-                <tr>
+                <tr role="row">
                   <Th>{t('customers.customer')}</Th>
                   <Th className="text-right">{t('customers.accepted')}</Th>
                   <Th className="text-right">{t('customers.outdated')}</Th>
@@ -164,16 +164,24 @@ export function CustomersPage() {
               <tbody>
                 {rows.map((c) => (
                   <Tr key={c.id} onClick={() => navigate({ to: `${base}/customers/${c.id}` })}>
-                    <Td>
+                    <Td cell="title">
                       <Mono className="text-ink">{c.external_id}</Mono>
                       {(c.display_name || c.email) && (
                         <div className="mt-0.5 text-[12.5px] text-muted">{[c.display_name, c.email].filter(Boolean).join(' · ')}</div>
                       )}
                     </Td>
-                    <Td className="text-right tabular-nums">{number(c.accepted)}</Td>
-                    <Td className={`text-right tabular-nums ${c.outdated > 0 ? 'text-amber' : 'text-muted'}`}>{number(c.outdated)}</Td>
-                    <Td className={`text-right tabular-nums ${c.declined > 0 ? 'text-rose' : 'text-muted'}`}>{number(c.declined)}</Td>
-                    <Td className="text-right text-muted">{relative(c.last_seen_at)}</Td>
+                    <Td label={t('customers.accepted')} className="text-right tabular-nums">
+                      {number(c.accepted)}
+                    </Td>
+                    <Td label={t('customers.outdated')} className={`text-right tabular-nums ${c.outdated > 0 ? 'text-amber' : 'text-muted'}`}>
+                      {number(c.outdated)}
+                    </Td>
+                    <Td label={t('customers.declined')} className={`text-right tabular-nums ${c.declined > 0 ? 'text-rose' : 'text-muted'}`}>
+                      {number(c.declined)}
+                    </Td>
+                    <Td label={t('customers.lastSeen')} className="text-right text-muted">
+                      {relative(c.last_seen_at)}
+                    </Td>
                   </Tr>
                 ))}
               </tbody>
@@ -237,14 +245,14 @@ export function CustomerPage() {
     <div className="space-y-6">
       <PageHeader
         back={
-          <Link to="/w/$ws/customers" params={{ ws: ws.slug }} className="inline-flex items-center gap-1 text-[13px] text-muted hover:text-ink">
+          <Link to="/w/$ws/customers" params={{ ws: ws.slug }} className="tap inline-flex items-center gap-1 text-[13px] text-muted hover:text-ink">
             <ArrowLeft className="size-3.5" />
             {t('nav.customers')}
           </Link>
         }
         title={
           <span className="flex flex-wrap items-center gap-2.5">
-            {erased ? t('customers.erasedTitle') : <span className="font-mono text-[20px]">{c.external_id}</span>}
+            {erased ? t('customers.erasedTitle') : <span className="min-w-0 font-mono text-[20px]">{c.external_id}</span>}
             {c.mode === 'test' && <Badge tone="amber">{t('mode.test')}</Badge>}
             {erased && <Badge tone="rose">{t('customers.erased')}</Badge>}
           </span>
@@ -274,31 +282,9 @@ export function CustomerPage() {
 
       <Panel>
         <PanelHeader title={t('customers.standing')} description={t('customers.standingHint')} />
-        {/* Phones: one stacked row per document instead of a wrapping table. */}
-        <ul className="divide-y divide-rule sm:hidden">
-          {documents.map((d) => (
-            <li key={d.document_id} className="space-y-1.5 px-4 py-3">
-              <Link to="/w/$ws/documents/$id" params={{ ws: ws.slug, id: d.document_id }} className="block text-[14px] font-medium hover:underline">
-                {d.document_name}
-              </Link>
-              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[13px]">
-                <DocStatusBadge status={stateOf(d)} />
-                {d.version_number ? (
-                  <span className="tabular-nums">
-                    v{d.version_number}
-                    {d.current_version && d.current_version !== d.version_number && (
-                      <span className="text-muted"> {t('customers.currentIs', { v: d.current_version })}</span>
-                    )}
-                  </span>
-                ) : null}
-                {d.decided_at && <span className="text-muted">· {relative(d.decided_at)}</span>}
-              </div>
-            </li>
-          ))}
-        </ul>
-        <Table className="hidden sm:block">
+        <Table>
           <thead>
-            <tr>
+            <tr role="row">
               <Th>{t('evidence.document')}</Th>
               <Th>{t('customers.state')}</Th>
               <Th>{t('customers.version')}</Th>
@@ -308,15 +294,15 @@ export function CustomerPage() {
           <tbody>
             {documents.map((d) => (
               <Tr key={d.document_id}>
-                <Td>
-                  <Link to="/w/$ws/documents/$id" params={{ ws: ws.slug, id: d.document_id }} className="hover:underline">
+                <Td cell="title">
+                  <Link to="/w/$ws/documents/$id" params={{ ws: ws.slug, id: d.document_id }} className="tap hover:underline">
                     {d.document_name}
                   </Link>
                 </Td>
-                <Td>
+                <Td cell="status">
                   <DocStatusBadge status={stateOf(d)} />
                 </Td>
-                <Td className="tabular-nums">
+                <Td label={t('customers.version')} className="tabular-nums">
                   {d.version_number ? (
                     <span>
                       v{d.version_number}
@@ -328,7 +314,9 @@ export function CustomerPage() {
                     <span className="text-muted">—</span>
                   )}
                 </Td>
-                <Td className="text-right text-muted">{d.decided_at ? relative(d.decided_at) : '—'}</Td>
+                <Td label={t('customers.decided')} className="text-right text-muted">
+                  {d.decided_at ? relative(d.decided_at) : '—'}
+                </Td>
               </Tr>
             ))}
           </tbody>
@@ -348,7 +336,7 @@ export function CustomerPage() {
                 <button onClick={() => setOpen(e)} className="flex w-full flex-wrap items-center gap-3 px-4 py-2.5 text-left hover:bg-wash/60">
                   <span className="font-mono sm:w-14 text-[12px] text-muted">#{e.seq}</span>
                   <ActionBadge action={e.action} />
-                  <span className="min-w-0 flex-1 text-[13.5px] sm:truncate">
+                  <span className="min-w-0 flex-1 basis-40 text-[13.5px] sm:basis-0 sm:truncate">
                     {e.document_name || e.document} <span className="text-muted">v{e.version}</span>
                     {e.gate && <span className="text-muted"> · {t('customers.atGate', { gate: e.gate_name || e.gate })}</span>}
                   </span>
@@ -386,7 +374,7 @@ function CustomerSkeleton() {
     <div className="space-y-6" aria-busy="true">
       <PageHeader
         back={
-          <Link to="/w/$ws/customers" params={{ ws: ws.slug }} className="inline-flex items-center gap-1 text-[13px] text-muted hover:text-ink">
+          <Link to="/w/$ws/customers" params={{ ws: ws.slug }} className="tap inline-flex items-center gap-1 text-[13px] text-muted hover:text-ink">
             <ArrowLeft className="size-3.5" />
             {t('nav.customers')}
           </Link>
@@ -416,25 +404,11 @@ function CustomerSkeleton() {
       />
       <Panel>
         <PanelHeader title={t('customers.standing')} description={t('customers.standingHint')} />
-        <ul className="divide-y divide-rule sm:hidden">
-          {[0, 1, 2].map((i) => (
-            <li key={i} className="space-y-1.5 px-4 py-3">
-              <p className="text-[14px]">
-                <Bar className="w-44" />
-              </p>
-              <p className="flex items-center gap-2.5 text-[13px]">
-                <BadgeBar />
-                <Bar className="w-8" />
-              </p>
-            </li>
-          ))}
-        </ul>
         <TableSkeleton
-          className="hidden sm:block"
           rows={3}
           columns={[
-            { label: t('evidence.document'), bar: 'w-44' },
-            { label: t('customers.state'), shape: 'badge' },
+            { label: t('evidence.document'), cell: 'title', bar: 'w-44' },
+            { label: t('customers.state'), cell: 'status', shape: 'badge' },
             { label: t('customers.version'), bar: 'w-8' },
             { label: t('customers.decided'), className: 'text-right', bar: 'w-20' },
           ]}

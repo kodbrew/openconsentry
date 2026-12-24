@@ -63,7 +63,7 @@ export function DocumentsPage() {
             {t('category.filterUnconfirmed')}
             <button
               type="button"
-              className="rounded p-0.5 hover:bg-amber/10"
+              className="tap rounded p-0.5 hover:bg-amber/10 touch:px-3"
               aria-label={t('common.clearFilters')}
               onClick={() => navigate({ to: `${base}/documents`, search: {}, replace: true })}
             >
@@ -81,7 +81,7 @@ export function DocumentsPage() {
           <TableSkeleton
             rows={3}
             columns={[
-              { label: t('documents.name'), bar: 'w-44', sub: 'w-24' },
+              { label: t('documents.name'), cell: 'title', bar: 'w-44', sub: 'w-24' },
               { label: t('documents.inEffect'), bar: 'w-36' },
               { label: t('documents.pending'), bar: 'w-24' },
               { label: t('documents.gates'), className: 'text-right', bar: 'w-4' },
@@ -115,7 +115,7 @@ export function DocumentsPage() {
         ) : (
           <Table>
             <thead>
-              <tr>
+              <tr role="row">
                 <Th>{t('documents.name')}</Th>
                 <Th>{t('documents.inEffect')}</Th>
                 <Th>{t('documents.pending')}</Th>
@@ -125,8 +125,8 @@ export function DocumentsPage() {
             <tbody>
               {rows.map((d) => (
                 <Tr key={d.id} onClick={() => navigate({ to: `${base}/documents/${d.id}` })}>
-                  <Td>
-                    <Link to="/w/$ws/documents/$id" params={{ ws: ws.slug, id: d.id }} className="font-medium hover:underline" onClick={(e) => e.stopPropagation()}>
+                  <Td cell="title">
+                    <Link to="/w/$ws/documents/$id" params={{ ws: ws.slug, id: d.id }} className="tap font-medium hover:underline" onClick={(e) => e.stopPropagation()}>
                       {d.name}
                     </Link>
                     <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[12.5px] text-muted">
@@ -135,9 +135,9 @@ export function DocumentsPage() {
                       <CategoryBadge category={d.category} confirmed={!!d.category_confirmed_at} />
                     </div>
                   </Td>
-                  <Td>
+                  <Td label={t('documents.inEffect')}>
                     {d.current ? (
-                      <span className="flex items-center gap-2">
+                      <span className="flex items-center gap-2 max-sm:flex-wrap">
                         <VersionBadge state="current" />
                         <span className="tabular-nums">v{d.current.number}</span>
                         <span className="text-[12.5px] text-muted">{t('documents.since', { date: date(d.current.effective_at) })}</span>
@@ -146,7 +146,7 @@ export function DocumentsPage() {
                       <Badge tone="amber">{t('documents.notPublished')}</Badge>
                     )}
                   </Td>
-                  <Td>
+                  <Td label={t('documents.pending')}>
                     <span className="flex flex-wrap gap-1.5">
                       {d.scheduled && (
                         <Badge tone="amber">{t('documents.scheduledFor', { v: d.scheduled.number, date: date(d.scheduled.effective_at) })}</Badge>
@@ -155,7 +155,9 @@ export function DocumentsPage() {
                       {!d.scheduled && !d.draft && <span className="text-muted">—</span>}
                     </span>
                   </Td>
-                  <Td className="text-right tabular-nums">{d.gate_count}</Td>
+                  <Td label={t('documents.gates')} className="text-right tabular-nums">
+                    {d.gate_count}
+                  </Td>
                 </Tr>
               ))}
             </tbody>

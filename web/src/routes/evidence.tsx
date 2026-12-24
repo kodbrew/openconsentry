@@ -104,9 +104,9 @@ export function EvidencePage() {
             rows={8}
             columns={[
               { label: '#', className: 'w-16', bar: 'w-6' },
-              { label: t('evidence.customer'), bar: 'w-20' },
+              { label: t('evidence.customer'), cell: 'title', bar: 'w-20' },
               { label: t('evidence.document'), bar: 'w-44' },
-              { label: t('evidence.action'), shape: 'badge' },
+              { label: t('evidence.action'), cell: 'status', shape: 'badge' },
               { label: t('evidence.source'), bar: 'w-24' },
               { label: t('evidence.when'), className: 'text-right', bar: 'w-28' },
             ]}
@@ -144,7 +144,7 @@ export function EvidencePage() {
           <>
             <Table>
               <thead>
-                <tr>
+                <tr role="row">
                   <Th className="w-16">#</Th>
                   <Th>{t('evidence.customer')}</Th>
                   <Th>{t('evidence.document')}</Th>
@@ -156,27 +156,33 @@ export function EvidencePage() {
               <tbody>
                 {rows.map((e) => (
                   <Tr key={e.id} onClick={() => setOpen(e)}>
-                    <Td className="font-mono text-[12.5px] text-muted">{e.seq}</Td>
-                    <Td>
+                    <Td label="#" className="font-mono text-[12.5px] text-muted">
+                      {e.seq}
+                    </Td>
+                    <Td cell="title">
                       {e.customer ? (
-                        <Link to="/w/$ws/customers/$id" params={{ ws: ws.slug, id: e.customer_id }} className="hover:underline" onClick={(ev) => ev.stopPropagation()}>
+                        <Link to="/w/$ws/customers/$id" params={{ ws: ws.slug, id: e.customer_id }} className="tap hover:underline" onClick={(ev) => ev.stopPropagation()}>
                           <Mono>{e.customer}</Mono>
                         </Link>
                       ) : (
                         <span className="text-muted">{t('evidence.erased')}</span>
                       )}
                     </Td>
-                    <Td>
+                    <Td label={t('evidence.document')}>
                       {e.document_name || e.document} <span className="text-muted">v{e.version}</span>
                     </Td>
-                    <Td>
-                      <span className="inline-flex items-center gap-1.5">
+                    <Td cell="status">
+                      <span className="inline-flex items-center gap-1.5 max-sm:flex-col max-sm:items-end">
                         <ActionBadge action={e.action} />
                         {e.presentation_method === 'clickwrap' && <Badge tone="neutral">{t('evidence.clickwrap')}</Badge>}
                       </span>
                     </Td>
-                    <Td className="text-muted">{t(`evidence.source.${e.source}`)}</Td>
-                    <Td className="text-right whitespace-nowrap text-muted">{dateTime(e.occurred_at)}</Td>
+                    <Td label={t('evidence.source')} className="text-muted">
+                      {t(`evidence.source.${e.source}`)}
+                    </Td>
+                    <Td label={t('evidence.when')} className="text-right whitespace-nowrap text-muted">
+                      {dateTime(e.occurred_at)}
+                    </Td>
                   </Tr>
                 ))}
               </tbody>
@@ -221,7 +227,7 @@ function ChainCheck() {
         <div className={`grid size-9 place-items-center rounded-full ${!rep ? 'bg-wash text-muted' : rep.ok ? 'bg-seal-wash text-seal' : 'bg-rose-wash text-rose'}`}>
           {rep && !rep.ok ? <ShieldAlert className="size-5" /> : <ShieldCheck className="size-5" />}
         </div>
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 flex-1 basis-52">
           <p className="text-[14px] font-medium">
             {!rep ? t('evidence.chainTitle') : rep.ok ? t('evidence.chainOk', { n: number(rep.events) }) : t('evidence.chainBroken', { seq: rep.first_bad_seq ?? '?' })}
           </p>
@@ -238,7 +244,7 @@ function ChainCheck() {
             </p>
           )}
           {rep && (
-            <p className="mt-1 flex items-center gap-1 text-[12px] text-muted">
+            <p className="mt-1 flex flex-wrap items-center gap-1 text-[12px] text-muted">
               {t('evidence.head')} <Mono className="truncate text-[11.5px] text-muted">{rep.head_hash.slice(0, 24)}…</Mono>
               <CopyButton value={rep.head_hash} />
             </p>
@@ -294,7 +300,7 @@ function Presentation({ event: e }: { event: ConsentEvent }) {
 export function EventDetail({ event: e }: { event: ConsentEvent }) {
   const { t, dateTime, locale } = useI18n()
   const row = (label: string, value: React.ReactNode, hint?: string) => (
-    <div className="grid grid-cols-[10rem_minmax(0,1fr)] gap-3 border-b border-rule py-2 last:border-b-0">
+    <div className="grid gap-x-3 gap-y-0.5 border-b border-rule py-2 last:border-b-0 sm:grid-cols-[10rem_minmax(0,1fr)]">
       <dt className="text-[13px] text-muted">{label}</dt>
       <dd className="min-w-0 text-[13.5px] break-words">
         {value}
@@ -368,7 +374,7 @@ export function EventDetail({ event: e }: { event: ConsentEvent }) {
         <p className="mt-2 text-[12px] text-muted">{t('evidence.chainExplain')}</p>
       </div>
       <details>
-        <summary className="cursor-pointer text-[13px] text-muted">{t('evidence.canonical')}</summary>
+        <summary className="cursor-pointer text-[13px] text-muted touch:py-2.5">{t('evidence.canonical')}</summary>
         <p className="mt-2 text-[12px] leading-snug text-muted">{t('evidence.canonicalHint')}</p>
         <pre className="mt-2 overflow-x-auto rounded bg-wash p-3 font-mono text-[11.5px] leading-relaxed">{e.canonical}</pre>
       </details>

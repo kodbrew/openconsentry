@@ -81,7 +81,7 @@ export function LegalEditor({
   placeholder,
   header,
   toolbarEnd,
-  stickyClassName = 'top-14',
+  stickyClassName = 'top-[calc(var(--band)+3.5rem)]',
   bodyClassName,
   onWords,
   variables,
@@ -285,6 +285,7 @@ function LinkTool({ editor, active }: { editor: Editor; active: boolean }) {
       <P.Portal>
         <P.Content
           sideOffset={6}
+          collisionPadding={8}
           align="start"
           className="z-50 w-[min(22rem,calc(100vw-2rem))] rounded-md border border-rule bg-sheet p-3 shadow-lg shadow-ink/10"
           onCloseAutoFocus={(e) => {
@@ -392,7 +393,7 @@ function VariableTool({ editor, variables }: { editor: Editor; variables: Editor
           <button
             type="button"
             aria-label={t('ph.insert')}
-            className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded px-2 text-[13px] font-medium whitespace-nowrap text-ink-2 hover:bg-wash hover:text-ink [&_svg]:size-4"
+            className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded px-2 touch:h-10 touch:min-w-10 touch:justify-center text-[13px] font-medium whitespace-nowrap text-ink-2 hover:bg-wash hover:text-ink [&_svg]:size-4"
           >
             <Braces />
             <span className="hidden sm:inline">{t('ph.insert')}</span>
@@ -403,7 +404,7 @@ function VariableTool({ editor, variables }: { editor: Editor; variables: Editor
         {variables.items.length === 0 && <p className="max-w-60 px-2 py-1.5 text-[12.5px] text-muted">{t('ph.insertNone')}</p>}
         {variables.items.map((it) => (
           <MenuItem key={it.name} onSelect={() => insertVariable(editor, it.name)}>
-            <span className="font-mono text-[12.5px]">{it.name}</span>
+            <span className="min-w-0 font-mono text-[12.5px]">{it.name}</span>
             <span className="ml-auto pl-4 text-[12px] text-muted">{t(`ph.type.${it.type}`)}</span>
           </MenuItem>
         ))}
@@ -427,7 +428,7 @@ function Sep({ className }: { className?: string }) {
 
 const toolClass = (active?: boolean) =>
   cn(
-    'grid size-8 shrink-0 place-items-center rounded text-ink-2 hover:bg-wash hover:text-ink disabled:opacity-35 disabled:hover:bg-transparent [&_svg]:size-4',
+    'grid size-8 shrink-0 place-items-center rounded text-ink-2 touch:size-10 hover:bg-wash hover:text-ink disabled:opacity-35 disabled:hover:bg-transparent [&_svg]:size-4',
     active && 'bg-wash text-ink shadow-[inset_0_0_0_1px_var(--rule-strong)]',
   )
 

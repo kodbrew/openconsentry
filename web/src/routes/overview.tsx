@@ -37,7 +37,7 @@ export function OverviewPage() {
           <div>
             <p className="font-medium">{t('overview.misconfigured', { n: s.misconfigured_gates })}</p>
             <p className="mt-0.5 text-rose/90">{t('overview.misconfiguredHint')}</p>
-            <Link to="/w/$ws/gates" params={{ ws: ws.slug }} className="mt-1 inline-block font-medium underline underline-offset-2">
+            <Link to="/w/$ws/gates" params={{ ws: ws.slug }} className="tap mt-1 inline-block font-medium underline underline-offset-2">
               {t('overview.reviewGates')}
             </Link>
           </div>
@@ -87,7 +87,7 @@ export function OverviewPage() {
         <PanelHeader
           title={t('overview.recent')}
           actions={
-            <Link to="/w/$ws/evidence" params={{ ws: ws.slug }} className="inline-flex items-center gap-1 text-[13px] font-medium text-ink-2 hover:text-ink">
+            <Link to="/w/$ws/evidence" params={{ ws: ws.slug }} className="tap inline-flex items-center gap-1 text-[13px] font-medium text-ink-2 hover:text-ink">
               {t('overview.allEvidence')}
               <ArrowUpRight className="size-3.5" />
             </Link>
@@ -97,9 +97,9 @@ export function OverviewPage() {
           <TableSkeleton
             rows={8}
             columns={[
-              { label: t('evidence.customer'), bar: 'w-20' },
+              { label: t('evidence.customer'), cell: 'title', bar: 'w-20' },
               { label: t('evidence.document'), bar: 'w-48' },
-              { label: t('evidence.action'), shape: 'badge' },
+              { label: t('evidence.action'), cell: 'status', shape: 'badge' },
               { label: t('evidence.when'), className: 'text-right', bar: 'w-16' },
             ]}
           />
@@ -121,7 +121,7 @@ export function OverviewPage() {
         ) : (
           <Table>
             <thead>
-              <tr>
+              <tr role="row">
                 <Th>{t('evidence.customer')}</Th>
                 <Th>{t('evidence.document')}</Th>
                 <Th>{t('evidence.action')}</Th>
@@ -131,22 +131,22 @@ export function OverviewPage() {
             <tbody>
               {q.data.recent_events.map((e) => (
                 <Tr key={e.id}>
-                  <Td>
+                  <Td cell="title">
                     {e.customer ? (
-                      <Link to="/w/$ws/customers/$id" params={{ ws: ws.slug, id: e.customer_id }} className="hover:underline">
+                      <Link to="/w/$ws/customers/$id" params={{ ws: ws.slug, id: e.customer_id }} className="tap hover:underline">
                         <Mono>{e.customer}</Mono>
                       </Link>
                     ) : (
                       <span className="text-muted">{t('evidence.erased')}</span>
                     )}
                   </Td>
-                  <Td>
+                  <Td label={t('evidence.document')}>
                     {e.document_name || e.document} <span className="text-muted">v{e.version}</span>
                   </Td>
-                  <Td>
+                  <Td cell="status">
                     <ActionBadge action={e.action} />
                   </Td>
-                  <Td className="text-right text-muted tabular-nums">
+                  <Td label={t('evidence.when')} className="text-right text-muted tabular-nums">
                     <RelTime iso={e.recorded_at} />
                   </Td>
                 </Tr>
@@ -189,9 +189,9 @@ function ActivitySkeleton() {
         <div className="w-4" />
         <Skeleton className="h-32 flex-1" />
       </div>
-      <div className="mt-2 flex justify-between pl-6 text-[12px] text-muted">
+      <div className="mt-2 flex justify-between gap-2 pl-6 text-[12px] text-muted">
         <Bar className="w-16" />
-        <span className="flex gap-3">
+        <span className="flex flex-wrap justify-center gap-x-3">
           <span className="flex items-center gap-1.5">
             <i className="size-2 rounded-sm bg-seal" />
             {t('status.accepted')}
@@ -256,9 +256,9 @@ function Activity({ days }: { days: Stats['daily'] }) {
           </div>
         </div>
       </div>
-      <div className="mt-2 flex justify-between pl-6 text-[12px] text-muted">
+      <div className="mt-2 flex justify-between gap-2 pl-6 text-[12px] text-muted">
         <span>{date(days[0].day)}</span>
-        <span className="flex gap-3">
+        <span className="flex flex-wrap justify-center gap-x-3">
           <span className="flex items-center gap-1.5">
             <i className="size-2 rounded-sm bg-seal" />
             {t('status.accepted')}

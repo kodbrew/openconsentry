@@ -92,16 +92,16 @@ export function TeamPage() {
           <TableSkeleton
             rows={3}
             columns={[
-              { label: t('team.member'), bar: 'w-32', sub: 'w-44' },
+              { label: t('team.member'), cell: 'title', bar: 'w-32', sub: 'w-44' },
               { label: t('team.role'), shape: isAdmin ? 'control' : 'badge' },
               { label: t('team.lastSignIn'), bar: 'w-20' },
-              { bar: 'none' },
+              { cell: 'actions', bar: 'none' },
             ]}
           />
         ) : (
           <Table>
             <thead>
-              <tr>
+              <tr role="row">
                 <Th>{t('team.member')}</Th>
                 <Th>{t('team.role')}</Th>
                 <Th>{t('team.lastSignIn')}</Th>
@@ -114,17 +114,17 @@ export function TeamPage() {
                 const pending = !m.user.last_login_at && !m.user.has_password && !m.user.sso
                 return (
                   <Tr key={m.user.id}>
-                    <Td>
+                    <Td cell="title">
                       <span className="font-medium">{m.user.name || m.user.email}</span>
                       {self && <span className="ml-1.5 text-[12.5px] text-muted">({t('team.you')})</span>}
                       <div className="flex flex-wrap items-center gap-1.5 text-[12.5px] text-muted">
-                        {m.user.name && <span>{m.user.email}</span>}
+                        {m.user.name && <span className="min-w-0">{m.user.email}</span>}
                         {m.user.sso && <Badge>{t('account.sso')}</Badge>}
                         {pending && <Badge tone="amber">{t('team.pending')}</Badge>}
                         {m.user.disabled_at && <Badge tone="rose">{t('team.disabled')}</Badge>}
                       </div>
                     </Td>
-                    <Td>
+                    <Td label={t('team.role')}>
                       {isAdmin && !self ? (
                         <Select
                           aria-label={t('team.role')}
@@ -138,8 +138,10 @@ export function TeamPage() {
                         <Badge tone={m.role === 'admin' ? 'ink' : 'neutral'}>{t(`role.${m.role}`)}</Badge>
                       )}
                     </Td>
-                    <Td className="text-muted">{m.user.last_login_at ? relative(m.user.last_login_at) : t('team.neverSignedIn')}</Td>
-                    <Td className="text-right">
+                    <Td label={t('team.lastSignIn')} className="text-muted">
+                      {m.user.last_login_at ? relative(m.user.last_login_at) : t('team.neverSignedIn')}
+                    </Td>
+                    <Td cell="actions" className="text-right">
                       {isAdmin && !self && (
                         <Menu>
                           <MenuTrigger asChild>
@@ -241,7 +243,7 @@ function RemoveMember({ member, onClose, onRemoved }: { member: Member; onClose:
               <ul className="divide-y divide-rule rounded-md border border-rule">
                 {keys.map((k) => (
                   <li key={k.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
-                    <span>
+                    <span className="min-w-0">
                       {k.name} <Mono className="text-muted">{k.prefix}…</Mono> <span className="text-[12.5px] text-muted">{t(`mode.${k.mode}` as MessageKey)}</span>
                     </span>
                     <Button
@@ -306,7 +308,7 @@ function RemoveMember({ member, onClose, onRemoved }: { member: Member; onClose:
               <ul className="divide-y divide-rule rounded-md border border-rule">
                 {accounts.map((a) => (
                   <li key={a.id} className="flex flex-wrap justify-between gap-2 px-3 py-2">
-                    <Mono>{a.email}</Mono>
+                    <Mono className="min-w-0">{a.email}</Mono>
                     <span className="text-[12.5px] text-muted">
                       {t('team.createdOn', { when: date(a.created_at) })} · {a.last_login_at ? t('team.lastSignInAgo', { when: relative(a.last_login_at) }) : t('team.neverSignedIn')}
                     </span>
@@ -418,7 +420,7 @@ function AuditLog() {
         <>
           <ol className="divide-y divide-rule">
             {rows.map((a) => (
-              <li key={a.id} className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 px-4 py-2 text-[13px]">
+              <li key={a.id} className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 px-4 py-2 text-[13px] *:min-w-0">
                 <span className="w-36 shrink-0 text-[12.5px] text-muted">{dateTime(a.created_at)}</span>
                 <span className="text-ink-2">{auditActor(a, t)}</span>
                 {a.via && <ViaLabel via={a.via} />}
