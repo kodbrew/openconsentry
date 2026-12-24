@@ -79,7 +79,8 @@ func New(cfg config.Config, pool *pgxpool.Pool, log *slog.Logger, st *store.Stor
 		docsMux.HandleFunc("GET /readyz", readyz)
 		h = byHost(cfg.PublicDocsURL, cfg.TrustedProxies, docsMux, mux)
 	}
-	return obs.HTTP(httpx.SecurityHeaders(h), log, "/healthz", "/readyz", "/v1/health")
+	h = httpx.WarnUntrustedProxy(httpx.SecurityHeaders(h), cfg.TrustedProxies, log)
+	return obs.HTTP(h, log, "/healthz", "/readyz", "/v1/health")
 }
 
 var draining atomic.Bool
