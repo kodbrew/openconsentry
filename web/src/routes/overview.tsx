@@ -98,8 +98,8 @@ export function OverviewPage() {
             rows={8}
             columns={[
               { label: t('evidence.customer'), cell: 'title', bar: 'w-20' },
-              { label: t('evidence.document'), bar: 'w-48' },
               { label: t('evidence.action'), cell: 'status', shape: 'badge' },
+              { label: t('evidence.document'), bar: 'w-48' },
               { label: t('evidence.when'), className: 'text-right', bar: 'w-16' },
             ]}
           />
@@ -123,8 +123,8 @@ export function OverviewPage() {
             <thead>
               <tr role="row">
                 <Th>{t('evidence.customer')}</Th>
-                <Th>{t('evidence.document')}</Th>
                 <Th>{t('evidence.action')}</Th>
+                <Th>{t('evidence.document')}</Th>
                 <Th className="text-right">{t('evidence.when')}</Th>
               </tr>
             </thead>
@@ -140,11 +140,11 @@ export function OverviewPage() {
                       <span className="text-muted">{t('evidence.erased')}</span>
                     )}
                   </Td>
-                  <Td label={t('evidence.document')}>
-                    {e.document_name || e.document} <span className="text-muted">v{e.version}</span>
-                  </Td>
                   <Td cell="status">
                     <ActionBadge action={e.action} />
+                  </Td>
+                  <Td label={t('evidence.document')} className="min-w-40 wrap-anywhere">
+                    {e.document_name || e.document} <span className="text-muted">v{e.version}</span>
                   </Td>
                   <Td label={t('evidence.when')} className="text-right text-muted tabular-nums">
                     <RelTime iso={e.recorded_at} />

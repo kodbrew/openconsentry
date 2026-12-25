@@ -105,8 +105,8 @@ export function EvidencePage() {
             columns={[
               { label: '#', className: 'w-16', bar: 'w-6' },
               { label: t('evidence.customer'), cell: 'title', bar: 'w-20' },
-              { label: t('evidence.document'), bar: 'w-44' },
               { label: t('evidence.action'), cell: 'status', shape: 'badge' },
+              { label: t('evidence.document'), bar: 'w-44' },
               { label: t('evidence.source'), bar: 'w-24' },
               { label: t('evidence.when'), className: 'text-right', bar: 'w-28' },
             ]}
@@ -147,8 +147,8 @@ export function EvidencePage() {
                 <tr role="row">
                   <Th className="w-16">#</Th>
                   <Th>{t('evidence.customer')}</Th>
-                  <Th>{t('evidence.document')}</Th>
                   <Th>{t('evidence.action')}</Th>
+                  <Th>{t('evidence.document')}</Th>
                   <Th>{t('evidence.source')}</Th>
                   <Th className="text-right">{t('evidence.when')}</Th>
                 </tr>
@@ -168,19 +168,19 @@ export function EvidencePage() {
                         <span className="text-muted">{t('evidence.erased')}</span>
                       )}
                     </Td>
-                    <Td label={t('evidence.document')}>
-                      {e.document_name || e.document} <span className="text-muted">v{e.version}</span>
-                    </Td>
                     <Td cell="status">
-                      <span className="inline-flex items-center gap-1.5 max-sm:flex-col max-sm:items-end">
+                      <span className="inline-flex flex-wrap items-center gap-1.5 max-sm:flex-col max-sm:items-end">
                         <ActionBadge action={e.action} />
                         {e.presentation_method === 'clickwrap' && <Badge tone="neutral">{t('evidence.clickwrap')}</Badge>}
                       </span>
                     </Td>
+                    <Td label={t('evidence.document')} className="min-w-40 wrap-anywhere">
+                      {e.document_name || e.document} <span className="text-muted">v{e.version}</span>
+                    </Td>
                     <Td label={t('evidence.source')} className="text-muted">
                       {t(`evidence.source.${e.source}`)}
                     </Td>
-                    <Td label={t('evidence.when')} className="text-right whitespace-nowrap text-muted">
+                    <Td label={t('evidence.when')} className="text-right text-muted @4xl/table:whitespace-nowrap">
                       {dateTime(e.occurred_at)}
                     </Td>
                   </Tr>

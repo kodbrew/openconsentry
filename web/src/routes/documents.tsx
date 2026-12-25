@@ -137,7 +137,7 @@ export function DocumentsPage() {
                   </Td>
                   <Td label={t('documents.inEffect')}>
                     {d.current ? (
-                      <span className="flex items-center gap-2 max-sm:flex-wrap">
+                      <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
                         <VersionBadge state="current" />
                         <span className="tabular-nums">v{d.current.number}</span>
                         <span className="text-[12.5px] text-muted">{t('documents.since', { date: date(d.current.effective_at) })}</span>

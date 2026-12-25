@@ -62,8 +62,8 @@ export function GatesPage() {
             rows={3}
             columns={[
               { label: t('gates.name'), cell: 'title', bar: 'w-32', sub: 'w-16' },
+              { label: t('gates.state'), cell: 'status', shape: 'badge' },
               { label: t('gates.documents'), bar: 'w-56', shape: 'badge' },
-              { label: t('gates.state'), cell: 'status', className: 'text-right', shape: 'badge' },
             ]}
           />
         ) : q.data.gates.length === 0 ? (
@@ -86,8 +86,8 @@ export function GatesPage() {
             <thead>
               <tr role="row">
                 <Th>{t('gates.name')}</Th>
+                <Th>{t('gates.state')}</Th>
                 <Th>{t('gates.documents')}</Th>
-                <Th className="text-right">{t('gates.state')}</Th>
               </tr>
             </thead>
             <tbody>
@@ -102,18 +102,18 @@ export function GatesPage() {
                         <Mono className="text-muted">{g.key}</Mono>
                       </div>
                     </Td>
-                    <Td label={t('gates.documents')}>
+                    <Td cell="status">
+                      {broken ? <Badge tone="rose">{t('gates.misconfigured')}</Badge> : <Badge tone="seal">{t('gates.ready')}</Badge>}
+                    </Td>
+                    <Td label={t('gates.documents')} className="min-w-44 wrap-anywhere">
                       <span className="flex flex-wrap gap-1.5">
                         {g.documents.map((d) => (
-                          <Badge key={d.document_id} tone={d.required ? 'ink' : 'neutral'}>
+                          <Badge key={d.document_id} tone={d.required ? 'ink' : 'neutral'} className="h-auto min-h-5 whitespace-normal">
                             {d.name}
                           </Badge>
                         ))}
                         {g.documents.length === 0 && <span className="text-muted">—</span>}
                       </span>
-                    </Td>
-                    <Td cell="status" className="text-right">
-                      {broken ? <Badge tone="rose">{t('gates.misconfigured')}</Badge> : <Badge tone="seal">{t('gates.ready')}</Badge>}
                     </Td>
                   </Tr>
                 )

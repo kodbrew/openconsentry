@@ -102,11 +102,11 @@ export function TokensPanel({ kind, slug, role }: { kind: TokenKind; slug?: stri
           rows={2}
           columns={[
             { label: t('tokens.name'), cell: 'title', bar: 'w-28', sub: 'w-24' },
+            { label: t('tokens.status'), cell: 'status', shape: 'badge', bar: 'w-14' },
             { label: t('tokens.scopes'), shape: 'badge', bar: 'w-24' },
             { label: t('tokens.createdBy'), bar: 'w-28', sub: 'w-20' },
             { label: t('dev.lastUsed'), bar: 'w-20' },
             { label: t('tokens.expires'), bar: 'w-20' },
-            { label: t('tokens.status'), cell: 'status', shape: 'badge', bar: 'w-14' },
             { cell: 'actions', className: 'text-right', shape: 'control', bar: 'w-20' },
           ]}
         />
@@ -212,11 +212,11 @@ export function TokenTable({
       <thead>
         <tr role="row">
           <Th>{t('tokens.name')}</Th>
+          <Th>{t('tokens.status')}</Th>
           <Th>{t('tokens.scopes')}</Th>
           <Th>{t('tokens.createdBy')}</Th>
           <Th>{t('dev.lastUsed')}</Th>
           <Th>{t('tokens.expires')}</Th>
-          <Th>{t('tokens.status')}</Th>
           <Th className="text-right" />
         </tr>
       </thead>
@@ -239,14 +239,17 @@ export function TokenTable({
                   </div>
                 )}
               </Td>
-              <Td label={t('tokens.scopes')}>
+              <Td cell="status">
+                <Badge tone={statusTone[status]}>{t(`tokens.status.${status}`)}</Badge>
+              </Td>
+              <Td label={t('tokens.scopes')} className="min-w-48">
                 <ScopeBadges scopes={tok.scopes} className="max-w-72" />
               </Td>
-              <Td label={t('tokens.createdBy')}>
+              <Td label={t('tokens.createdBy')} className="min-w-36 wrap-anywhere">
                 <span>{creatorLabel(tok, t)}</span>
                 <div className="text-[12.5px] whitespace-nowrap text-muted">{date(tok.created_at)}</div>
                 {stale && (
-                  <Badge tone="amber" className="mt-1">
+                  <Badge tone="amber" className="mt-1 h-auto min-h-5 whitespace-normal">
                     <TriangleAlert />
                     {t('tokens.creatorNotAdmin')}
                   </Badge>
@@ -258,12 +261,9 @@ export function TokenTable({
               <Td label={t('tokens.expires')} className="whitespace-nowrap text-muted">
                 {tok.expires_at ? date(tok.expires_at) : t('tokens.expiry.never')}
               </Td>
-              <Td cell="status">
-                <Badge tone={statusTone[status]}>{t(`tokens.status.${status}`)}</Badge>
-              </Td>
               <Td cell="actions" className="text-right whitespace-nowrap">
                 {status !== 'revoked' && (
-                  <span className="inline-flex gap-1">
+                  <span className="inline-flex gap-1 @2xl/table:@max-5xl/table:flex-col @2xl/table:@max-5xl/table:items-end">
                     {status === 'active' && onRotate && (
                       <Button size="sm" variant="ghost" onClick={() => onRotate(tok)}>
                         <RefreshCw />

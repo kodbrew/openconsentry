@@ -287,6 +287,7 @@ function Users({ onLink }: { onLink: (email: string, url: string) => void }) {
             { label: t('team.member'), cell: 'title', bar: 'w-32', sub: 'w-44' },
             { label: t('admin.access'), shape: 'badge' },
             { label: t('team.lastSignIn'), bar: 'w-20' },
+            { label: t('admin.created'), bar: 'w-20' },
             { cell: 'actions', shape: 'control', bar: 'w-8' },
           ]}
         />
@@ -311,7 +312,7 @@ export function PeopleTable({
   onUpdate: (u: User, body: Record<string, boolean>) => void
   onReset: (u: User) => void
 }) {
-  const { t, relative } = useI18n()
+  const { t, date, relative } = useI18n()
   const actions = (u: User) =>
     u.id !== meId && (
       <Menu>
@@ -359,6 +360,7 @@ export function PeopleTable({
           <Th>{t('team.member')}</Th>
           <Th>{t('admin.access')}</Th>
           <Th>{t('team.lastSignIn')}</Th>
+          <Th>{t('admin.created')}</Th>
           <Th />
         </tr>
       </thead>
@@ -379,6 +381,9 @@ export function PeopleTable({
             </Td>
             <Td label={t('team.lastSignIn')} className="whitespace-nowrap text-muted">
               {u.last_login_at ? relative(u.last_login_at) : t('dev.never')}
+            </Td>
+            <Td label={t('admin.created')} className="whitespace-nowrap text-muted">
+              {date(u.created_at)}
             </Td>
             <Td cell="actions" className="text-right">
               {actions(u)}
