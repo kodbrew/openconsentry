@@ -15,12 +15,17 @@ Changes to the server. The SDKs keep their own changelogs under `sdk/`.
 
 ### Changed
 
-- Panel: every page works on a phone. Table rows become labelled cards on a narrow screen, with every column; long names, addresses and hashes wrap instead of being cut; buttons, links and menu items are at least 40 px high on touch screens; fields no longer make iOS zoom in; dialogs and menus fit the screen. A document has a **Details** button that leads to its versions, variables and gates below the text.
+- Panel: every page works on a phone. Table rows become labelled cards on a narrow screen, with every column; long names, addresses and hashes wrap instead of being cut; buttons, links and menu items are at least 40 px high on touch screens; fields no longer make iOS zoom in; dialogs and menus fit the screen, and on a very low one, such as a phone on its side with its keyboard open, the whole dialog scrolls. A document has a **Details** button that leads to its versions, variables and gates below the text.
+- Panel: on a laptop, long names and addresses wrap, so a table shows the state of each row without scrolling sideways. The state is now the column after the name in the lists of evidence, gates and tokens.
+- Panel: the list of people shows when each account was created at every width; before, only a phone did.
 - `Retry-After` of a rate limited render is the wait rounded up to whole seconds; before, a wait of exactly N seconds was announced as N + 1.
 
 ### Fixed
 
-- Panel: in test mode, the header, the editor's toolbar and the document's bar no longer slide under the test mode band when the page scrolls.
+- Panel: in test mode, the header, the editor's toolbar and the document's bar no longer slide under the test mode band when the page scrolls, and the toolbar stays below the document's bar at every width, also when the bar takes two lines.
+- Panel: a sign-in through single sign-on that fails says so instead of showing `auth.ssoFailed`.
+- Panel: a list on the admin page, the team's audit log and the appearance settings show the error when they cannot be loaded; before, they looked as if they were still loading.
+- Panel: numbers are grouped the same way everywhere (`1,800,000`, in Turkish `1.800.000`), and the overview says "1 draft" instead of "1 draft(s)".
 - Panel: the list that adds a document to a gate shows what it is for instead of an empty box, and a form that was refused scrolls to its error.
 
 ## 0.3.0 (2026-12-20)
