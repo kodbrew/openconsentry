@@ -123,13 +123,15 @@ export function Empty({
   )
 }
 
-export function ErrorNote({ error }: { error: unknown }) {
+/** `reveal` is for a refused submit: it scrolls to the note, because the button can be a screen below it. */
+export function ErrorNote({ error, reveal }: { error: unknown; reveal?: boolean }) {
   const ref = useRef<HTMLParagraphElement>(null)
-  // The button that failed can be a screen below the note.
-  useEffect(() => ref.current?.scrollIntoView({ block: 'nearest' }), [error])
+  useEffect(() => {
+    if (reveal) ref.current?.scrollIntoView({ block: 'nearest' })
+  }, [error, reveal])
   if (!error) return null
   const msg = error instanceof Error ? error.message : String(error)
-  return <p ref={ref} className="scroll-my-24 rounded-md border border-rose/30 bg-rose-wash px-3 py-2 text-[13px] text-rose">{msg}</p>
+  return <p ref={ref} role="alert" className="scroll-my-24 rounded-md border border-rose/30 bg-rose-wash px-3 py-2 text-[13px] text-rose">{msg}</p>
 }
 
 export function Segmented<T extends string>({

@@ -61,6 +61,7 @@ export const tr: Record<MessageKey, string> = {
   'auth.ssoConflict': 'Bu e-posta başka bir tek oturum açma hesabına bağlı. Kontrol etmesi için bir yöneticiye başvurun.',
   'auth.ssoLinkRefused': 'Bu hesap parolayla giriş yapıyor. Tek oturum açmaya geçirmesi için bir yöneticiye başvurun.',
   'auth.ssoExpired': 'Giriş çok uzun sürdü. Baştan başlayın.',
+  'auth.ssoFailed': 'Tek oturum açma başarısız oldu. Yeniden deneyin ya da bir yöneticiye başvurun.',
   'auth.ssoUnavailable': 'Tek oturum açma şu anda kullanılamıyor. Birkaç dakika sonra yeniden deneyin ya da bir yöneticiye başvurun.',
   'auth.specimenTitle': 'Kullanım Koşulları',
   'auth.specimenMeta': 'Sürüm 3 · 1 Mart’tan beri yürürlükte',

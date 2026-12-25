@@ -166,7 +166,7 @@ export function PublishDialog({
       }
     >
       <div className="space-y-6 text-[13.5px]">
-        <ErrorNote error={err} />
+        <ErrorNote reveal error={err} />
 
         <Section n={1} title={t('doc.pubWhatChanged')}>
           <Textarea

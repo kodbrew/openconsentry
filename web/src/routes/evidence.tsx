@@ -249,7 +249,7 @@ function ChainCheck() {
               <CopyButton value={rep.head_hash} />
             </p>
           )}
-          <ErrorNote error={err} />
+          <ErrorNote reveal error={err} />
         </div>
         <Button onClick={run} loading={busy}>
           {t('evidence.verify')}

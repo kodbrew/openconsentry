@@ -106,7 +106,8 @@ export function AppearancePage() {
         }
       />
       <SettingsTabs current="appearance" />
-      <ErrorNote error={err} />
+      <ErrorNote error={q.error} />
+      <ErrorNote reveal error={err} />
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1fr)_25rem]">
         <div className="min-w-0 space-y-6">
           {(['light', 'dark'] as const).map((m) => (

@@ -205,7 +205,7 @@ function CreateKey({ open, onOpenChange }: { open: boolean; onOpenChange: (o: bo
         <SecretBox value={secret} note={t('dev.secretOnce')} />
       ) : (
         <form id="new-key" onSubmit={submit} className="space-y-4">
-          <ErrorNote error={err} />
+          <ErrorNote reveal error={err} />
           <Field label={t('dev.keyName')} hint={t('dev.keyNameHint')}>
             {(id) => <Input id={id} required autoFocus value={name} onChange={(e) => setName(e.target.value)} />}
           </Field>

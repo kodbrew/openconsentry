@@ -1108,7 +1108,7 @@ function EditDetails({
       }
     >
       <div className="space-y-4">
-        <ErrorNote error={err} />
+        <ErrorNote reveal error={err} />
         <Field label={t('documents.name')}>{(id) => <Input id={id} value={name} onChange={(e) => setName(e.target.value)} />}</Field>
         <Field label={t('documents.key')} hint={t('doc.keyFixed')}>
           {(id) => <Input id={id} value={doc.key} disabled className="font-mono" />}

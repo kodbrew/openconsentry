@@ -61,6 +61,7 @@ export const en = {
   'auth.ssoConflict': 'This email is already linked to a different single sign-on account. Ask an administrator to check it.',
   'auth.ssoLinkRefused': 'This account already signs in with a password. Ask an administrator to switch it to single sign-on.',
   'auth.ssoExpired': 'The sign-in took too long. Start again.',
+  'auth.ssoFailed': 'Single sign-on failed. Try again, or ask an administrator.',
   'auth.ssoUnavailable': 'Single sign-on is not available right now. Try again in a few minutes, or ask an administrator.',
   'auth.specimenTitle': 'Terms of Service',
   'auth.specimenMeta': 'Version 3 · in effect since 1 March',

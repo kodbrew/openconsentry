@@ -89,7 +89,11 @@ function Workspaces() {
           </Button>
         }
       />
-      {!q.data ? (
+      {q.isError ? (
+        <div className="p-4">
+          <ErrorNote error={q.error} />
+        </div>
+      ) : !q.data ? (
         <TableSkeleton
           rows={2}
           columns={[
@@ -225,7 +229,7 @@ function CreateWorkspace({ open, onOpenChange }: { open: boolean; onOpenChange: 
       }
     >
       <form id="new-ws" onSubmit={submit} className="space-y-4">
-        <ErrorNote error={err} />
+        <ErrorNote reveal error={err} />
         <Field label={t('settings.name')}>{(id) => <Input id={id} required autoFocus value={name} placeholder={t('admin.workspaceNamePlaceholder')} onChange={(e) => setName(e.target.value)} />}</Field>
         <Field label={t('admin.slug')} hint={t('admin.slugHint')}>
           {(id) => <Input id={id} required className="font-mono" pattern="[a-z0-9]([a-z0-9\-]{0,38}[a-z0-9])?" value={slug} onChange={(e) => setSlug(e.target.value)} />}
@@ -272,7 +276,11 @@ function Users({ onLink }: { onLink: (email: string, url: string) => void }) {
           </Button>
         }
       />
-      {!q.data ? (
+      {q.isError ? (
+        <div className="p-4">
+          <ErrorNote error={q.error} />
+        </div>
+      ) : !q.data ? (
         <TableSkeleton
           rows={3}
           columns={[
@@ -419,7 +427,7 @@ function CreateUser({ open, onOpenChange, onCreated }: { open: boolean; onOpenCh
       }
     >
       <form id="new-user" onSubmit={submit} className="space-y-4">
-        <ErrorNote error={err} />
+        <ErrorNote reveal error={err} />
         <Field label={t('auth.email')}>{(id) => <Input id={id} type="email" required autoFocus value={email} onChange={(e) => setEmail(e.target.value)} />}</Field>
         <Field label={t('account.name')}>{(id) => <Input id={id} value={name} onChange={(e) => setName(e.target.value)} />}</Field>
         <label className="flex items-center gap-2 text-[13.5px] touch:min-h-10">

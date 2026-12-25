@@ -228,7 +228,7 @@ function CreateDocumentDialog({ open, onOpenChange }: { open: boolean; onOpenCha
       }
     >
       <form id="new-doc" onSubmit={submit} className="space-y-4">
-        <ErrorNote error={err} />
+        <ErrorNote reveal error={err} />
         <Field label={t('documents.name')}>
           {(id) => (
             <Input

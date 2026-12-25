@@ -112,7 +112,7 @@ export function FirstRunView({ screen, closesAt, form, errors, error, busy, onCh
                 {t('firstRun.openUntil', { time: until })}
               </Note>
             )}
-            <ErrorNote error={error} />
+            <ErrorNote reveal error={error} />
             <Field label={t('firstRun.email')} error={fieldError('email')}>
               {(id) => (
                 <Input

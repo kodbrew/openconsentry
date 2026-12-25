@@ -82,7 +82,7 @@ export function SettingsPage() {
         }
       />
       <SettingsTabs current="general" />
-      <ErrorNote error={err} />
+      <ErrorNote reveal error={err} />
       <Panel>
         <PanelHeader title={t('settings.general')} />
         <div className="space-y-4 p-4">

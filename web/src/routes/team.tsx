@@ -359,7 +359,7 @@ function AddMember({ open, onOpenChange, localAuth, onAdded }: { open: boolean; 
       }
     >
       <form id="add-member" onSubmit={submit} className="space-y-4">
-        <ErrorNote error={err} />
+        <ErrorNote reveal error={err} />
         <Field label={t('auth.email')}>{(id) => <Input id={id} type="email" required autoFocus value={email} onChange={(e) => setEmail(e.target.value)} />}</Field>
         <Field label={t('account.name')}>{(id) => <Input id={id} value={name} onChange={(e) => setName(e.target.value)} />}</Field>
         <Field label={t('team.role')} hint={t(`role.${role}.hint`)}>
@@ -402,7 +402,11 @@ function AuditLog() {
   return (
     <Panel>
       <PanelHeader title={t('team.audit')} description={t('team.auditHint')} />
-      {!q.data ? (
+      {q.isError ? (
+        <div className="p-4">
+          <ErrorNote error={q.error} />
+        </div>
+      ) : !q.data ? (
         <ol className="divide-y divide-rule" aria-busy="true">
           {[0, 1, 2, 3, 4].map((i) => (
             <li key={i} className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 px-4 py-2 text-[13px]">

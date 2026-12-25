@@ -417,7 +417,7 @@ export function TokenFields({
   const badDate = form.expiry === 'date' && form.date !== '' && expiresAt('date', form.date) === undefined
   return (
     <form id={id} onSubmit={onSubmit} className="space-y-5">
-      <ErrorNote error={error} />
+      <ErrorNote reveal error={error} />
       <Field label={t('tokens.name')} hint={t('tokens.nameHint')}>
         {(fid) => <Input id={fid} required autoFocus maxLength={80} value={form.name} onChange={(e) => set({ name: e.target.value })} />}
       </Field>
@@ -538,7 +538,7 @@ export function RotateFields({
   const bad = form.overlap === 'custom' && form.amount !== '' && value === undefined
   return (
     <form id={id} onSubmit={onSubmit} className="space-y-5">
-      <ErrorNote error={error} />
+      <ErrorNote reveal error={error} />
       <p className="text-[13px] text-ink-2">{t(kind === 'instance' ? 'tokens.rotateHintInstance' : 'tokens.rotateHint')}</p>
       <div className="space-y-1.5">
         <p className="text-[13px] font-medium">{t('tokens.rotate.overlap')}</p>

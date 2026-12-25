@@ -489,7 +489,7 @@ function EraseDialog({
       }
     >
       <div className="space-y-4 text-[13.5px]">
-        <ErrorNote error={err} />
+        <ErrorNote reveal error={err} />
         <ul className="list-disc space-y-1 pl-5 text-ink-2">
           <li>{t('customers.eraseRemoves')}</li>
           <li>{t('customers.eraseKeeps')}</li>

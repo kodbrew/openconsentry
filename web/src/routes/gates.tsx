@@ -163,7 +163,7 @@ function CreateGateDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
       }
     >
       <form id="new-gate" onSubmit={submit} className="space-y-4">
-        <ErrorNote error={err} />
+        <ErrorNote reveal error={err} />
         <Field label={t('gates.name')}>
           {(id) => <Input id={id} required autoFocus value={name} placeholder={t('gates.namePlaceholder')} onChange={(e) => setName(e.target.value)} />}
         </Field>
@@ -269,7 +269,7 @@ export function GatePage() {
           )
         }
       />
-      <ErrorNote error={err} />
+      <ErrorNote reveal error={err} />
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1fr)_24rem]">
         <div className="space-y-6">
           <Panel>
@@ -526,7 +526,7 @@ function GatePreview({ gate }: { gate: Gate }) {
         </Button>
         <p className="text-[12px] text-muted">{t('gates.previewEmpty')}</p>
       </form>
-      <ErrorNote error={err} />
+      <ErrorNote reveal error={err} />
       {res && (
         <div className="border-t border-rule">
           <div className={`px-4 py-3 text-[15px] font-semibold ${res.decision === 'allow' ? 'text-seal' : 'text-amber'}`}>
