@@ -77,7 +77,7 @@ export function PublicLinkCard({ detail: d, role }: { detail: DocumentDetail; ro
         {url ? (
           <>
             <div className="flex items-center gap-1 rounded-md border border-rule bg-wash/60 py-1 pr-1 pl-2.5">
-              <a href={url} target="_blank" rel="noopener noreferrer" className="min-w-0 flex-1 truncate font-mono text-[12px] text-ink-2 hover:underline" title={url}>
+              <a href={url} target="_blank" rel="noopener noreferrer" className="tap min-w-0 flex-1 truncate font-mono text-[12px] text-ink-2 hover:underline" title={url}>
                 {url.replace(/^https?:\/\//, '')}
               </a>
               <CopyButton value={url} />

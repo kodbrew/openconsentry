@@ -25,6 +25,11 @@
       height: 2.5rem;
       translate: 0 -50%;
     }
+    /* What cuts the text would cut the area too, and a finger cannot hover to read the rest. */
+    &.truncate {
+      overflow: visible;
+      white-space: normal;
+    }
   }
 }
 
@@ -309,6 +314,8 @@
   color: var(--seal);
   font-size: 0.9em;
   letter-spacing: -0.08em;
+  flex: none;
+  white-space: nowrap;
 }
 .oc-chip.oc-chip-undeclared {
   border-style: dashed;

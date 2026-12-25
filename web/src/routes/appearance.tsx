@@ -176,7 +176,7 @@ export function AppearancePage() {
           </Panel>
           <p className="text-[12.5px] text-muted">{t('appearance.precedence')}</p>
         </div>
-        <Panel className="self-start xl:sticky xl:top-6">
+        <Panel className="self-start xl:sticky xl:top-[calc(var(--band)+5rem)]">
           <PanelHeader title={t('appearance.preview')} description={t('appearance.previewHint')} />
           <div className="space-y-3 p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">

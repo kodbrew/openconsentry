@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { Link, useBlocker, useNavigate, useParams, useSearch } from '@tanstack/react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
@@ -95,6 +95,16 @@ function DocumentWorkspace({ detail: d }: { detail: DocumentDetail }) {
   const [lang, setLang] = useState(langs[0])
   const model = useDraft(docId, draft)
   const [publishing, setPublishing] = useState(false)
+  // On a wide screen the bar above the text sticks, and so does the editor's toolbar right below it. The bar's height
+  // depends on the width: its controls wrap when they do not fit beside each other.
+  const [barHeight, setBarHeight] = useState(52)
+  const bar = useCallback((el: HTMLDivElement | null) => {
+    if (!el) return
+    const watch = new ResizeObserver(() => setBarHeight(el.getBoundingClientRect().height))
+    watch.observe(el)
+    return () => watch.disconnect()
+  }, [])
+  const details = useRef<HTMLElement>(null)
   // The variables sheet: add opens it with a new variable (a string fills in
   // its name); insert puts that variable at the editor's cursor once declared.
   const [sheet, setSheet] = useState<{ open: boolean; add?: string | boolean; insert?: (name: string) => void }>({ open: false })
@@ -177,14 +187,14 @@ function DocumentWorkspace({ detail: d }: { detail: DocumentDetail }) {
         actions={<DocumentActions doc={d.document} role={role} />}
       />
 
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_16rem]">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_16rem]" style={{ '--doc-bar': `${barHeight}px` } as CSSProperties}>
         <div className="min-w-0">
           {!selected ? (
             <Panel className="px-6 py-10 text-center text-muted">{t('doc.noVersions')}</Panel>
           ) : (
             <>
               {/* Which version, which view, and the one next step. */}
-              <div className="mb-3 flex flex-wrap items-center gap-2 lg:sticky lg:top-[calc(var(--band)+3.5rem)] lg:z-20 lg:-mx-2 lg:mb-1 lg:min-h-[52px] lg:bg-paper/95 lg:px-2 lg:py-2 lg:backdrop-blur">
+              <div ref={bar} className="mb-3 flex flex-wrap items-center gap-2 lg:sticky lg:top-[calc(var(--band)+3.5rem)] lg:z-20 lg:-mx-2 lg:mb-1 lg:min-h-[52px] lg:bg-paper/95 lg:px-2 lg:py-2 lg:backdrop-blur">
                 <div className="lg:hidden">
                   <Select
                     size="sm"
@@ -217,7 +227,10 @@ function DocumentWorkspace({ detail: d }: { detail: DocumentDetail }) {
                   size="sm"
                   variant="ghost"
                   className="lg:hidden"
-                  onClick={() => document.getElementById('doc-details')?.scrollIntoView()}
+                  onClick={() => {
+                    details.current?.focus({ preventScroll: true })
+                    details.current?.scrollIntoView()
+                  }}
                 >
                   <ArrowDown />
                   {t('doc.details')}
@@ -321,7 +334,7 @@ function DocumentWorkspace({ detail: d }: { detail: DocumentDetail }) {
           )}
         </div>
 
-        <aside id="doc-details" className="scroll-mt-24 space-y-4 lg:pt-[60px]">
+        <aside ref={details} tabIndex={-1} aria-label={t('doc.details')} className="scroll-mt-24 space-y-4 lg:pt-[calc(var(--doc-bar)+0.5rem)]">
           {selected && isDraft && draft && (
             <DraftCard
               draft={draft}
@@ -551,7 +564,7 @@ function DraftView({
             onWords={setWords}
             variables={{ items: model.placeholders?.items ?? [], language: lang, onNew: readOnly ? undefined : (insert) => onVariables(true, insert) }}
             placeholder={t('doc.bodyPlaceholder')}
-            stickyClassName="top-[calc(var(--band)+3.5rem)] lg:top-[calc(var(--band)+108px)] rounded-t-lg"
+            stickyClassName="top-[calc(var(--band)+3.5rem)] lg:top-[calc(var(--band)+3.5rem+var(--doc-bar))] rounded-t-lg"
             bodyClassName="px-5 pb-16 sm:px-12"
             toolbarEnd={canTranslate ? <TranslateMenu providers={mt.providers} def={def} lang={lang} flow={flow} /> : undefined}
             header={
