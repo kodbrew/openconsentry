@@ -69,8 +69,8 @@ export function DocumentPage() {
     queryKey: ['document', api.slug, id, api.mode],
     queryFn: () => get<DocumentDetail>(api.withMode(`/documents/${id}`)),
   })
-  if (detail.isError) return <ErrorNote error={detail.error} />
-  if (!detail.data) return <Skeleton className="h-96" />
+  // Each save reads the document again. When that fails, the editor stays: it can hold text that is not saved yet.
+  if (!detail.data) return detail.isError ? <ErrorNote error={detail.error} /> : <Skeleton className="h-96" />
   return <DocumentWorkspace key={id} detail={detail.data} />
 }
 
@@ -503,7 +503,7 @@ function DraftView({
   /** Opens the variables sheet, with a new variable when add is set. */
   onVariables: (add?: string | boolean, insert?: (name: string) => void) => void
 }) {
-  const { t, locale, number } = useI18n()
+  const { t, tn, locale } = useI18n()
   const [words, setWords] = useState(0)
   const prev = useVersion(docId, previous ?? undefined)
   const def = langs[0]
@@ -522,7 +522,7 @@ function DraftView({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <LanguageTabs langs={langs} value={lang} onChange={setLang} filled={(l) => hasContent(model.contents[l])} />
         <div className="flex items-center gap-3 text-[12.5px] text-muted">
-          {c && <span className="tabular-nums">{t('doc.words', { n: number(words) })}</span>}
+          {c && <span className="tabular-nums">{tn('doc.words', words)}</span>}
           {c && lang !== def && !readOnly && (
             <button type="button" className="tap inline-flex items-center gap-1 text-left hover:text-rose" onClick={() => model.removeLanguage(lang)}>
               <X className="size-3.5" />
@@ -825,7 +825,7 @@ function DraftCard({
   canDiscard: boolean
   onDiscarded: () => void
 }) {
-  const { t, locale, relative, number } = useI18n()
+  const { t, tn, locale, relative } = useI18n()
   const api = useWsApi()
   const qc = useQueryClient()
   const [discarding, setDiscarding] = useState(false)
@@ -856,7 +856,7 @@ function DraftCard({
                   {ok ? <Check className="size-3.5 text-seal" /> : <span className="mx-[3px] size-2 rounded-full border border-muted" />}
                   <span className={cn(!ok && 'text-muted')}>{languageName(l, locale)}</span>
                   <span className="ml-auto text-[12px] text-muted tabular-nums">
-                    {ok ? t('doc.words', { n: number(countWords(textOf(c!.body_html))) }) : i === 0 ? t('doc.required') : t('doc.notWritten')}
+                    {ok ? tn('doc.words', countWords(textOf(c!.body_html))) : i === 0 ? t('doc.required') : t('doc.notWritten')}
                   </span>
                 </li>
               )
@@ -934,7 +934,7 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
 }
 
 function VersionList({ detail: d, selected, onSelect }: { detail: DocumentDetail; selected: Version | undefined; onSelect: (v: Version) => void }) {
-  const { t, date, number } = useI18n()
+  const { t, tn, date } = useI18n()
   return (
     <Panel>
       <PanelHeader title={t('doc.versions')} />
@@ -969,7 +969,7 @@ function VersionList({ detail: d, selected, onSelect }: { detail: DocumentDetail
                   <span className="mt-1 block truncate text-[12.5px] text-muted">
                     {v.change_summary || (v.status === 'draft' ? t('doc.untitledDraft') : t('doc.noSummary'))}
                   </span>
-                  {st && st.standing > 0 && <span className="mt-0.5 block text-[12px] text-muted tabular-nums">{t('doc.standingShort', { n: number(st.standing) })}</span>}
+                  {st && st.standing > 0 && <span className="mt-0.5 block text-[12px] text-muted tabular-nums">{tn('doc.standingShort', st.standing)}</span>}
                 </span>
               </button>
             </li>

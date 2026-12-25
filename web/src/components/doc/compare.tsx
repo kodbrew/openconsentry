@@ -121,7 +121,7 @@ export function Compare({
   initialTo: number
   liveDraft?: { number: number; contents: Record<string, Content> }
 }) {
-  const { t, number } = useI18n()
+  const { t, tn } = useI18n()
   const sorted = [...versions].sort((a, b) => b.number - a.number)
   const [fromN, setFromN] = useState(initialFrom)
   const [toN, setToN] = useState(initialTo)
@@ -174,11 +174,11 @@ export function Compare({
             <>
               <span className="inline-flex items-center gap-1.5">
                 <span className="inline-block size-2.5 rounded-sm bg-seal/70" />
-                {t('doc.wordsAdded', { n: number(added) })}
+                {tn('doc.wordsAdded', added)}
               </span>
               <span className="inline-flex items-center gap-1.5">
                 <span className="inline-block size-2.5 rounded-sm bg-rose/70" />
-                {t('doc.wordsRemoved', { n: number(removed) })}
+                {tn('doc.wordsRemoved', removed)}
               </span>
             </>
           ))}

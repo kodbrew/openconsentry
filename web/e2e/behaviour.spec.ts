@@ -53,3 +53,40 @@ for (const [locale, outdated, split, drafts, close] of [
     await expect(page.getByRole('dialog').getByRole('button', { name: close, exact: true })).toBeVisible()
   })
 }
+
+const refuse = (page: Page, path: RegExp) =>
+  page.route(path, (r) => (r.request().method() === 'GET' ? r.fulfill({ status: 403, json: { error: { code: 'forbidden', message: 'no' } } }) : r.fallback()))
+
+test('a next page that fails leaves the rows and the button', async ({ page }) => {
+  const entries = Array.from({ length: 50 }, (_, i) => ({ ...f.entries[0], id: 100 - i }))
+  await open(page, `/w/${f.long.slug}/team`, { 'GET {ws}/audit': { entries } })
+  const log = page.locator('ol > li').filter({ hasText: 'published a version' })
+  await expect(log).toHaveCount(50)
+  await refuse(page, /\/audit\?before=/)
+  await page.getByRole('button', { name: 'Load more' }).click()
+  await expect(page.getByRole('main').getByRole('alert')).toBeVisible()
+  await expect(log).toHaveCount(50)
+  await expect(page.getByRole('button', { name: 'Load more' })).toBeEnabled()
+})
+
+test('a list that cannot be read again keeps its rows', async ({ page }) => {
+  await open(page, '/admin', { [`PATCH /api/v1/users/${f.users[1].id}`]: {} })
+  const people = page.getByRole('table').filter({ hasText: 'Last sign-in' })
+  const rows = await people.getByRole('row').count()
+  await refuse(page, /\/api\/v1\/users$/)
+  await people.getByRole('button', { name: 'More actions' }).first().click()
+  await page.getByRole('menuitem', { name: 'Make instance admin' }).click()
+  await expect(page.getByRole('main').getByRole('alert')).toBeVisible()
+  await expect(people.getByRole('row')).toHaveCount(rows)
+})
+
+test('the editor stays when the document cannot be read again after a save', async ({ page }) => {
+  await open(page, doc, { [draft]: { version: { ...f.versions[0], revision: 99 }, contents: f.contents(3) } })
+  await refuse(page, new RegExp(`/documents/${f.ids.document}(\\?.*)?$`))
+  const failed = page.waitForResponse((r) => r.status() === 403)
+  await page.getByLabel('What changed').fill('Something else')
+  await failed
+  await page.getByLabel('What changed').fill('Something else, and more')
+  await expect(page.getByLabel('What changed')).toHaveValue('Something else, and more')
+  await expect(page.getByRole('button', { name: 'Publish version…' })).toBeVisible()
+})

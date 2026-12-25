@@ -105,7 +105,7 @@ export function CustomersPage() {
         )}
       </div>
       <Panel className={cn('transition-opacity', q.isPlaceholderData && 'opacity-60')}>
-        {q.isError ? (
+        {q.isError && !q.data ? (
           <div className="p-4">
             <ErrorNote error={q.error} />
           </div>
@@ -186,6 +186,11 @@ export function CustomersPage() {
                 ))}
               </tbody>
             </Table>
+            {q.isError && (
+              <div className="border-t border-rule p-4">
+                <ErrorNote error={q.error} />
+              </div>
+            )}
             {q.hasNextPage && (
               <div className="border-t border-rule p-3 text-center">
                 <Button size="sm" loading={q.isFetchingNextPage} onClick={() => q.fetchNextPage()}>

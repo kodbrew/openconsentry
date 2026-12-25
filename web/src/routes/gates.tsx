@@ -53,11 +53,12 @@ export function GatesPage() {
         }
       />
       <Panel>
-        {q.isError ? (
+        {q.isError && (
           <div className="p-4">
             <ErrorNote error={q.error} />
           </div>
-        ) : !q.data ? (
+        )}
+        {q.isError && !q.data ? null : !q.data ? (
           <TableSkeleton
             rows={3}
             columns={[

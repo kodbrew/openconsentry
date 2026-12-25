@@ -73,11 +73,12 @@ export function DocumentsPage() {
         )}
       </div>
       <Panel className={cn('transition-opacity', q.isPlaceholderData && 'opacity-60')}>
-        {q.isError ? (
+        {q.isError && (
           <div className="p-4">
             <ErrorNote error={q.error} />
           </div>
-        ) : !q.data ? (
+        )}
+        {q.isError && !q.data ? null : !q.data ? (
           <TableSkeleton
             rows={3}
             columns={[

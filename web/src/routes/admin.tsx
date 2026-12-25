@@ -89,11 +89,12 @@ function Workspaces() {
           </Button>
         }
       />
-      {q.isError ? (
+      {q.isError && (
         <div className="p-4">
           <ErrorNote error={q.error} />
         </div>
-      ) : !q.data ? (
+      )}
+      {q.isError && !q.data ? null : !q.data ? (
         <TableSkeleton
           rows={2}
           columns={[
@@ -276,11 +277,12 @@ function Users({ onLink }: { onLink: (email: string, url: string) => void }) {
           </Button>
         }
       />
-      {q.isError ? (
+      {q.isError && (
         <div className="p-4">
           <ErrorNote error={q.error} />
         </div>
-      ) : !q.data ? (
+      )}
+      {q.isError && !q.data ? null : !q.data ? (
         <TableSkeleton
           rows={3}
           columns={[

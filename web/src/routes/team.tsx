@@ -84,11 +84,12 @@ export function TeamPage() {
         }
       />
       <Panel>
-        {q.isError ? (
+        {q.isError && (
           <div className="p-4">
             <ErrorNote error={q.error} />
           </div>
-        ) : !q.data ? (
+        )}
+        {q.isError && !q.data ? null : !q.data ? (
           <TableSkeleton
             rows={3}
             columns={[
@@ -402,7 +403,7 @@ function AuditLog() {
   return (
     <Panel>
       <PanelHeader title={t('team.audit')} description={t('team.auditHint')} />
-      {q.isError ? (
+      {q.isError && !q.data ? (
         <div className="p-4">
           <ErrorNote error={q.error} />
         </div>
@@ -438,6 +439,11 @@ function AuditLog() {
               </li>
             ))}
           </ol>
+          {q.isError && (
+            <div className="border-t border-rule p-4">
+              <ErrorNote error={q.error} />
+            </div>
+          )}
           {q.hasNextPage && (
             <div className="border-t border-rule p-3 text-center">
               <Button size="sm" loading={q.isFetchingNextPage} onClick={() => q.fetchNextPage()}>

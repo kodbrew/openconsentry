@@ -55,7 +55,7 @@ export function PublishDialog({
   langs: string[]
   onPublished: (n: number) => void
 }) {
-  const { t, locale, dateTime, relative, number } = useI18n()
+  const { t, tn, locale, dateTime, relative, number } = useI18n()
   const api = useWsApi()
   const qc = useQueryClient()
   const [when, setWhen] = useState<When>('now')
@@ -197,7 +197,7 @@ export function PublishDialog({
                     {r.bodyMissing
                       ? t('doc.pubBodyMissing')
                       : r.written
-                        ? t('doc.words', { n: number(r.words) })
+                        ? tn('doc.words', r.words)
                         : r.lang === def
                           ? t('doc.pubDefaultMissing')
                           : t('doc.pubLangFallback', { lang: name(def) })}
@@ -283,8 +283,8 @@ export function PublishDialog({
                   <span>
                     {current ? (
                       <>
-                        {t('doc.pubOnCurrent', { n: number(onCurrent), cur: current.number })}
-                        {onOlder > 0 && ' ' + t('doc.pubOnOlder', { n: number(onOlder) })}
+                        {tn('doc.pubOnCurrent', onCurrent, { cur: current.number })}
+                        {onOlder > 0 && ' ' + tn('doc.pubOnOlder', onOlder)}
                         {api.mode === 'test' && ' ' + t('doc.pubTestCounts')}
                       </>
                     ) : (
