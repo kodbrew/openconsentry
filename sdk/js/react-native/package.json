@@ -40,7 +40,7 @@
     "@types/react": "19.3.4",
     "react": "19.3.1",
     "react-native": "0.89.1",
-    "react-native-webview": "14.0.1",
+    "react-native-webview": "17.1.0",
     "react-test-renderer": "19.3.1",
     "typescript": "7.0.2"
   },
