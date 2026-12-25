@@ -9,7 +9,7 @@
     "build": "tsc -b && vite build",
     "typecheck": "tsc -b",
     "test": "vitest run",
-    "test:layout": "playwright test"
+    "test:layout": "playwright test --project=chromium"
   },
   "dependencies": {
     "@fontsource-variable/ibm-plex-sans": "5.3.1",

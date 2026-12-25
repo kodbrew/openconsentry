@@ -2,6 +2,7 @@
 // A route without an entry here fails the test, so a new page cannot be forgotten.
 import { expect, type Page } from '@playwright/test'
 import * as f from './fixtures'
+import type { MessageKey } from '../src/i18n/en'
 import { Refusal, type Overrides, type State } from './mock'
 
 export interface Case {
@@ -22,6 +23,8 @@ export interface Entry {
   leadsTo?: string
   /** A heading of the page with full data. */
   heading: string | RegExp
+  /** Each table of the page with full data: the columns that tell a row's state, by their header or, without one, their place. */
+  tables?: (MessageKey | number)[][]
   cases?: Case[]
 }
 
@@ -44,7 +47,7 @@ const list = async (page: Page, label: string) => {
   await expect(page.getByRole('listbox')).toBeVisible()
 }
 const refused = new Refusal(422, 'invalid')
-const alertText = (page: Page) => expect(page.getByText('The server refused this request').first()).toBeVisible()
+const alertText = (page: Page) => expect(page.getByText('The server refused this request').first()).toBeInViewport()
 
 /** The token list is on two pages. */
 const tokenCases = (root: string, title: string): Case[] => [
@@ -91,6 +94,7 @@ export const pages: Record<string, Entry> = {
     heading: 'Sign in to OpenConsentry',
     cases: [
       { name: 'single sign-on error', at: '?error=sso_email_unverified' },
+      { name: 'single sign-on failed', at: '?error=sso_failed', act: (page) => expect(page.getByText('Single sign-on failed.')).toBeVisible() },
       {
         name: 'refused',
         overrides: { 'POST /api/auth/login': refused },
@@ -144,9 +148,10 @@ export const pages: Record<string, Entry> = {
     url: '/',
     leadsTo: `/w/${f.long.slug}`,
     heading: f.long.workspace,
+    tables: [['evidence.action']],
     cases: [{ name: 'no workspace', overrides: { 'GET /api/me': { ...f.me(), workspaces: [] } }, act: (page) => expect(page.getByText('No workspace yet')).toBeVisible() }],
   },
-  '/$': { url: '/nothing/here', leadsTo: `/w/${f.long.slug}`, heading: f.long.workspace },
+  '/$': { url: '/nothing/here', leadsTo: `/w/${f.long.slug}`, heading: f.long.workspace, tables: [['evidence.action']] },
   '/account': {
     url: '/account',
     heading: 'Your account',
@@ -166,7 +171,16 @@ export const pages: Record<string, Entry> = {
   '/admin': {
     url: '/admin',
     heading: 'Instance administration',
+    tables: [['admin.aiTranslation'], ['admin.access'], ['tokens.status']],
     cases: [
+      {
+        name: 'one list refused',
+        overrides: { 'GET /api/v1/tokens': new Refusal(403, 'forbidden') },
+        act: async (page) => {
+          await expect(page.getByText('The server refused this request')).toHaveCount(1)
+          expect(await page.evaluate(() => scrollY), 'only a refused submit scrolls to its error').toBe(0)
+        },
+      },
       { name: 'new workspace', act: opens('New workspace', 'New workspace') },
       {
         name: 'new workspace, language list',
@@ -201,6 +215,7 @@ export const pages: Record<string, Entry> = {
   '/w/$ws': {
     url: `/w/${f.long.slug}`,
     heading: f.long.workspace,
+    tables: [['evidence.action']],
     cases: [
       {
         name: 'test mode',
@@ -238,6 +253,7 @@ export const pages: Record<string, Entry> = {
   '/w/$ws/documents': {
     url: `/w/${f.long.slug}/documents`,
     heading: 'Documents',
+    tables: [['documents.inEffect', 'documents.pending']],
     cases: [
       { name: 'without a category', at: '?category=unconfirmed' },
       { name: 'archived, none', state: 'empty', act: (page) => page.getByRole('radio', { name: 'Archived' }).click() },
@@ -400,7 +416,7 @@ export const pages: Record<string, Entry> = {
       },
     ],
   },
-  '/w/$ws/gates': { url: `/w/${f.long.slug}/gates`, heading: 'Gates', cases: [{ name: 'new gate', act: opens('New gate', 'New gate') }] },
+  '/w/$ws/gates': { url: `/w/${f.long.slug}/gates`, heading: 'Gates', tables: [['gates.state']], cases: [{ name: 'new gate', act: opens('New gate', 'New gate') }] },
   '/w/$ws/gates/$id': {
     url: `/w/${f.long.slug}/gates/${f.ids.gate}`,
     heading: f.long.gate,
@@ -428,6 +444,7 @@ export const pages: Record<string, Entry> = {
   '/w/$ws/customers': {
     url: `/w/${f.long.slug}/customers`,
     heading: 'Customers',
+    tables: [['customers.accepted', 'customers.outdated', 'customers.declined']],
     cases: [
       { name: 'filtered', at: `?q=${f.long.customer}&status=outdated&document=${f.ids.document}&doc_status=accepted` },
       { name: 'filtered, none', state: 'empty', at: `?q=${f.long.customer}` },
@@ -437,6 +454,7 @@ export const pages: Record<string, Entry> = {
   '/w/$ws/customers/$id': {
     url: `/w/${f.long.slug}/customers/${f.ids.customer}`,
     heading: f.long.customer,
+    tables: [['customers.state']],
     cases: [
       { name: 'decision', act: opens(/#1820400/, /^Decision #/) },
       { name: 'erase', act: opens('Erase personal data', /^Erase this customer/) },
@@ -445,6 +463,7 @@ export const pages: Record<string, Entry> = {
   '/w/$ws/evidence': {
     url: `/w/${f.long.slug}/evidence`,
     heading: 'Evidence',
+    tables: [['evidence.action']],
     cases: [
       { name: 'filtered', at: `?action=accepted&document=${f.ids.document}&days=30` },
       {
@@ -475,6 +494,8 @@ export const pages: Record<string, Entry> = {
   '/w/$ws/developers': {
     url: `/w/${f.long.slug}/developers`,
     heading: 'Developers',
+    // The last column of a revoked key says so.
+    tables: [['dev.mode', 4]],
     cases: [
       { name: 'new key', act: opens('New key', 'New key') },
       {
@@ -490,10 +511,11 @@ export const pages: Record<string, Entry> = {
       { name: 'curl', act: (page) => page.getByRole('radio', { name: 'curl' }).click() },
     ],
   },
-  '/w/$ws/tokens': { url: `/w/${f.long.slug}/tokens`, heading: 'Tokens', cases: tokenCases('{ws}', 'New token') },
+  '/w/$ws/tokens': { url: `/w/${f.long.slug}/tokens`, heading: 'Tokens', tables: [['tokens.status']], cases: tokenCases('{ws}', 'New token') },
   '/w/$ws/team': {
     url: `/w/${f.long.slug}/team`,
     heading: 'Team',
+    tables: [['team.role']],
     cases: [
       { name: 'role list', act: (page) => list(page, 'Role') },
       { name: 'member menu', act: rowMenu },

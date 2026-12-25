@@ -81,7 +81,7 @@ The React and React Native packages each have `npm test --workspace @openconsent
 
 `npm test --workspace openconsentry-panel` runs the panel's unit tests (vitest). CI runs them, `make` does not.
 
-The layout test opens every page of the built panel in Chromium at 360, 390, 768 and 1440 px, with the API answered in the browser (`web/e2e/mock.ts`), so it needs no server and no database:
+The layout test opens every page of the built panel in Chromium at 360, 390, 768, 1024, 1280 and 1440 px and on a phone on its side (844x390), with the API answered in the browser (`web/e2e/mock.ts`), so it needs no server and no database:
 
 ```sh
 npx playwright install chromium          # once
@@ -89,9 +89,27 @@ npm run build --workspace web            # the test opens the built panel, so bu
 npm run test:layout --workspace web
 ```
 
-Every page is opened with long data, in English and Turkish, with empty lists, with load errors, while loading and as a viewer, and then with its dialogs, menus and tabs open. It fails when a page or a table scrolls sideways, an element sticks out of the screen or of its box, a text is cut on a phone, a dialog or menu does not fit the height, a control is under 40 px high to touch or a field's text is under 16 px on a phone, or the page made a request the mock has no answer for. The checks are in `web/e2e/inspect.ts`.
+Every page is opened with long data, in English and Turkish, with empty lists, with load errors, while loading and as a viewer, and then with its dialogs, menus and tabs open; with a touch screen at every size, and with a mouse from 1024 px. The checks are in `web/e2e/inspect.ts`. The test fails when:
 
-The list of pages comes from the panel's router: a new route fails the test until `web/e2e/pages.ts` has an entry for it. Add a case there for a new dialog or menu too. In the panel's code, the `touch:` variant and the `tap` class (`web/src/index.css`) size a control for a finger, and every table uses `web/src/components/table.tsx`, which turns its rows into cards when it is narrow.
+- the page scrolls sideways, an element sticks out of the screen or of its box, or a bar that sticks to the top covers another one;
+- on a phone, a text is cut or a table scrolls sideways;
+- a dialog or menu does not fit the height, or a control of a dialog cannot be reached at 844x170, a phone on its side with its keyboard open;
+- on a touch screen, a control is under 40 px high or a field's text is under 16 px;
+- a page that should have data shows an error or a table without rows;
+- a row of a table shows other texts, links or buttons at one width than at another, a cell of a card is hidden or does not have its column's label, or a row is taller than its content;
+- from 1024 px, the column that tells a row's state is only visible after scrolling sideways, or at 1280 and 1440 px a table with values of ordinary length scrolls sideways;
+- the page made a request the mock has no answer for.
+
+`web/e2e/behaviour.spec.ts` runs with it and checks what a layout check cannot see, such as that a refused save sends no publish request.
+
+CI runs Chromium only. Run the same test in WebKit, the engine of Safari, after a larger change to the layout:
+
+```sh
+npx playwright install webkit            # once
+npx playwright test --project=webkit     # in web/
+```
+
+The list of pages comes from the panel's router: a new route fails the test until `web/e2e/pages.ts` has an entry for it. Its `tables` names the columns that tell a row's state, one list per table. Add a case there for a new dialog or menu too. In the panel's code, the `touch:` variant and the `tap` class (`web/src/index.css`) size a control for a finger, and every table uses `web/src/components/table.tsx`, which turns its rows into cards when it is narrow.
 
 ## The Playwright example
 

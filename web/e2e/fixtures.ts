@@ -40,6 +40,22 @@ export const long = {
   name: 'nightly-provisioning-of-the-documentation-environment-and-its-gates',
 }
 
+/** The same texts at the length they usually have. */
+export const ordinary: typeof long = {
+  email: 'margaret.hamilton@example.com',
+  person: 'Margaret Hamilton',
+  customer: 'customer_7f3a9c1e5b8d2f4a',
+  word: 'Privacy notice',
+  document: 'Distance sales agreement',
+  key: 'distance-sales-agreement',
+  gate: 'Sign-up',
+  workspace: 'Example Books',
+  slug: 'example-books',
+  url: 'https://legal.example.com/doc/example-books/distance-sales-agreement',
+  summary: 'Adds the right of withdrawal for digital content',
+  name: 'nightly-provisioning',
+}
+
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
 const sha = '9f2c41e0b7d35a8846f1c2b9e07d4a63518c9fbe20d7a6413e5f8b0c92d4e7a1'
 const day = '2026-12-01T09:00:00Z'
@@ -96,6 +112,15 @@ export const placeholders: Declaration = {
     { name: 'months', type: 'integer', required: false, personal: false, example: 12 },
     { name: 'plan', type: 'enum', required: true, personal: false, example: 'month_3', options: [{ key: 'month_3', labels: { en: 'Three months of the printed and digital edition', tr: 'Üç ay' } }, { key: 'year', labels: { en: 'One year', tr: 'Bir yıl' } }] },
   ],
+}
+
+/** The example values as the server's renderer writes them. */
+export const previewValues: Record<string, string> = {
+  full_name_of_the_customer_on_the_invoice: long.person,
+  price: '₺149.90',
+  starts: '10 December 2026',
+  months: '12',
+  plan: 'Three months of the printed and digital edition',
 }
 
 const row = (cell: string, n: number) => `<tr>${Array.from({ length: n }, (_, i) => `<${cell}><p>Column ${i + 1} subscription</p></${cell}>`).join('')}</tr>`

@@ -48,8 +48,8 @@ function answers(state: State): Record<string, unknown> {
     [`GET {ws}/documents/${f.ids.document}/versions/2`]: version(2),
     [`GET {ws}/documents/${f.ids.document}/versions/3`]: version(3),
     'POST /api/panel/workspaces/{slug}/placeholder-preview': {
-      body_html: f.contents(3)[0].body_html.replace(/\{\{\w+\}\}/g, f.long.person),
-      values: { full_name_of_the_customer_on_the_invoice: f.long.person, price: '₺149.90', starts: '10 December 2026', months: '12', plan: 'Three months of the printed and digital edition' },
+      body_html: f.contents(3)[0].body_html.replace(/\{\{(\w+)\}\}/g, (_, name: string) => f.previewValues[name]),
+      values: f.previewValues,
     },
     'GET {ws}/gates': { gates: list(f.gates) },
     [`GET {ws}/gates/${f.ids.gate}`]: none ? { ...f.gates[0], documents: [] } : f.gates[0],
@@ -75,8 +75,14 @@ function answers(state: State): Record<string, unknown> {
   }
 }
 
+/** The answer with texts of ordinary length: the longest first, because an address holds the workspace's name. */
+const shorten = (answer: unknown) => {
+  const pairs = (Object.keys(f.long) as (keyof typeof f.long)[]).map((k) => [f.long[k], f.ordinary[k]]).sort((a, b) => b[0].length - a[0].length)
+  return JSON.parse(pairs.reduce((s, [from, to]) => s.replaceAll(from, to), JSON.stringify(answer)))
+}
+
 /** Answers every API request of the page, and returns the ones it had no answer for. */
-export async function mockAPI(page: Page, state: State, overrides: Overrides = {}): Promise<string[]> {
+export async function mockAPI(page: Page, state: State, overrides: Overrides = {}, ordinary = false): Promise<string[]> {
   const missed: string[] = []
   const known = Object.fromEntries(
     Object.entries({ ...answers(state), ...overrides }).map(([k, v]) => [k.replace('{ws}', ws).replace('{slug}', f.long.slug), v]),
@@ -84,7 +90,7 @@ export async function mockAPI(page: Page, state: State, overrides: Overrides = {
   const refuse = (route: Route, r: Refusal) =>
     route.fulfill({ status: r.status, json: { error: { code: r.code, message: `The server refused this request: ${f.long.word}`, details: r.details } } })
   await page.route(/^https?:\/\/[^/]+\/(api|auth)\//, async (route) => {
-    const path = new URL(route.request().url()).pathname
+    const path = new URL(route.request().url()).pathname.replace(f.ordinary.slug, f.long.slug)
     const key = `${route.request().method()} ${path}`
     const overridden = Object.keys(overrides).some((k) => k.replace('{ws}', ws) === key)
     if (!overridden && !always.test(path) && state === 'loading') return // never answered
@@ -95,7 +101,7 @@ export async function mockAPI(page: Page, state: State, overrides: Overrides = {
       return refuse(route, new Refusal(400, 'not_mocked'))
     }
     if (answer instanceof Refusal) return refuse(route, answer)
-    return route.fulfill({ json: answer })
+    return route.fulfill({ json: ordinary ? shorten(answer) : answer })
   })
   return missed
 }
