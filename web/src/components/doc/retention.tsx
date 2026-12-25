@@ -50,12 +50,12 @@ export function RetentionFields({
   return (
     <fieldset className="space-y-3" disabled={disabled}>
       <legend className="block text-[13px] font-medium text-ink">{t('retention.label')}</legend>
-      <label className="flex items-center gap-3 text-sm text-ink">
+      <label className="flex items-center gap-3 text-sm text-ink touch:min-h-10">
         <Switch checked={value.keep} disabled={disabled} onCheckedChange={(keep) => onChange({ ...value, keep })} />
         {t('retention.keep')}
       </label>
       {value.keep && (
-        <div className="grid gap-3 sm:grid-cols-[8rem_1fr]">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-[8rem_1fr]">
           <label className="space-y-1.5 text-[13px] text-ink">
             <span className="block">{t('retention.years')}</span>
             <Input

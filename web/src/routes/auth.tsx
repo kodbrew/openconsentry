@@ -59,7 +59,7 @@ function Specimen() {
   )
 }
 
-const ssoErrors: Record<string, MessageKey> = {
+const ssoErrors: Partial<Record<string, MessageKey>> = {
   sso_not_invited: 'auth.ssoNotInvited',
   sso_email_unverified: 'auth.ssoUnverified',
   sso_conflict: 'auth.ssoConflict',
@@ -110,14 +110,14 @@ export function LoginPage() {
   }
 
   return (
-    <div className="grid min-h-dvh lg:grid-cols-[minmax(420px,1fr)_1.1fr]">
+    <div className="grid grid-cols-1 min-h-dvh lg:grid-cols-[minmax(420px,1fr)_1.1fr]">
       <div className="flex flex-col px-6 py-8 sm:px-12">
         <Logo />
         <div className="my-auto w-full max-w-sm py-12">
           <h1 className="text-[26px] leading-tight font-semibold tracking-[-0.015em]">{t('auth.title')}</h1>
           <p className="mt-2 text-[14px] text-muted">{t('auth.subtitle')}</p>
           <div className="mt-8 space-y-4">
-            {error && <ErrorNote error={error} />}
+            {error && <ErrorNote reveal error={error} />}
             {cfg.data?.oidc && (
               <Button asChild variant={cfg.data.local ? 'secondary' : 'primary'} className="w-full justify-center">
                 <a href={`/auth/oidc/start?return=${encodeURIComponent(safeReturn(search.return))}`}>
@@ -208,7 +208,7 @@ export function SetupPage() {
   }
 
   return (
-    <div className="grid min-h-dvh place-items-center px-6 py-10">
+    <div className="grid grid-cols-1 min-h-dvh place-items-center px-6 py-10">
       <div className="w-full max-w-sm">
         <Logo />
         {info.isError || token === "" ? (
@@ -224,7 +224,7 @@ export function SetupPage() {
               </h1>
               <p className="mt-1.5 text-[14px] text-muted">{t('setup.for', { email: info.data?.email ?? '…' })}</p>
             </div>
-            {error && <ErrorNote error={error} />}
+            {error && <ErrorNote reveal error={error} />}
             {info.data?.purpose !== 'reset' && (
               <Field label={t('setup.name')}>
                 {(id) => <Input id={id} value={name} placeholder={info.data?.name} onChange={(e) => setName(e.target.value)} />}

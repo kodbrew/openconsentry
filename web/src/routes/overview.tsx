@@ -20,7 +20,7 @@ interface Overview {
 }
 
 export function OverviewPage() {
-  const { t, number } = useI18n()
+  const { t, tn, number } = useI18n()
   const { ws } = useWorkspace()
   const api = useWsApi()
   const q = useQuery({ queryKey: ['overview', api.slug, api.mode], queryFn: () => get<Overview>(api.withMode('/overview')) })
@@ -35,26 +35,26 @@ export function OverviewPage() {
         <div className="flex items-start gap-3 rounded-lg border border-rose/30 bg-rose-wash px-4 py-3 text-[13.5px] text-rose">
           <AlertTriangle className="mt-0.5 size-4 shrink-0" />
           <div>
-            <p className="font-medium">{t('overview.misconfigured', { n: s.misconfigured_gates })}</p>
+            <p className="font-medium">{tn('overview.misconfigured', s.misconfigured_gates)}</p>
             <p className="mt-0.5 text-rose/90">{t('overview.misconfiguredHint')}</p>
-            <Link to="/w/$ws/gates" params={{ ws: ws.slug }} className="mt-1 inline-block font-medium underline underline-offset-2">
+            <Link to="/w/$ws/gates" params={{ ws: ws.slug }} className="tap mt-1 inline-block font-medium underline underline-offset-2">
               {t('overview.reviewGates')}
             </Link>
           </div>
         </div>
       )}
 
-      <div className="grid gap-px overflow-hidden rounded-lg border border-rule bg-rule sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid grid-cols-1 gap-px overflow-hidden rounded-lg border border-rule bg-rule sm:grid-cols-2 lg:grid-cols-4">
         <Figure
           label={t('overview.documents')}
           value={s && number(s.published_documents)}
-          note={s && t('overview.drafts', { n: s.drafts })}
+          note={s && tn('overview.drafts', s.drafts)}
           link={<Link to="/w/$ws/documents" params={{ ws: ws.slug }} />}
         />
         <Figure
           label={t('overview.customers')}
           value={s && number(s.customers)}
-          note={s && t('overview.outdated', { n: s.customers_outdated })}
+          note={s && t('overview.outdated', { n: number(s.customers_outdated) })}
           warn={!!s && s.customers_outdated > 0}
           link={
             s && s.customers_outdated > 0 ? (
@@ -67,13 +67,13 @@ export function OverviewPage() {
         <Figure
           label={t('overview.decisions30')}
           value={s && number(s.events_30d)}
-          note={s && t('overview.split', { a: s.accepted_30d, d: s.declined_30d })}
+          note={s && t('overview.split', { a: number(s.accepted_30d), d: number(s.declined_30d) })}
           link={<Link to="/w/$ws/evidence" params={{ ws: ws.slug }} search={{ days: 30 }} />}
         />
         <Figure
           label={t('overview.withdrawn30')}
           value={s && number(s.withdrawn_30d)}
-          note={s && t('overview.gates', { n: s.gates })}
+          note={s && tn('overview.gates', s.gates)}
           link={<Link to="/w/$ws/evidence" params={{ ws: ws.slug }} search={{ action: 'withdrawn', days: 30 }} />}
         />
       </div>
@@ -87,7 +87,7 @@ export function OverviewPage() {
         <PanelHeader
           title={t('overview.recent')}
           actions={
-            <Link to="/w/$ws/evidence" params={{ ws: ws.slug }} className="inline-flex items-center gap-1 text-[13px] font-medium text-ink-2 hover:text-ink">
+            <Link to="/w/$ws/evidence" params={{ ws: ws.slug }} className="tap inline-flex items-center gap-1 text-[13px] font-medium text-ink-2 hover:text-ink">
               {t('overview.allEvidence')}
               <ArrowUpRight className="size-3.5" />
             </Link>
@@ -97,9 +97,9 @@ export function OverviewPage() {
           <TableSkeleton
             rows={8}
             columns={[
-              { label: t('evidence.customer'), bar: 'w-20' },
+              { label: t('evidence.customer'), cell: 'title', bar: 'w-20' },
+              { label: t('evidence.action'), cell: 'status', shape: 'badge' },
               { label: t('evidence.document'), bar: 'w-48' },
-              { label: t('evidence.action'), shape: 'badge' },
               { label: t('evidence.when'), className: 'text-right', bar: 'w-16' },
             ]}
           />
@@ -121,32 +121,32 @@ export function OverviewPage() {
         ) : (
           <Table>
             <thead>
-              <tr>
+              <tr role="row">
                 <Th>{t('evidence.customer')}</Th>
-                <Th>{t('evidence.document')}</Th>
                 <Th>{t('evidence.action')}</Th>
+                <Th>{t('evidence.document')}</Th>
                 <Th className="text-right">{t('evidence.when')}</Th>
               </tr>
             </thead>
             <tbody>
               {q.data.recent_events.map((e) => (
                 <Tr key={e.id}>
-                  <Td>
+                  <Td cell="title">
                     {e.customer ? (
-                      <Link to="/w/$ws/customers/$id" params={{ ws: ws.slug, id: e.customer_id }} className="hover:underline">
+                      <Link to="/w/$ws/customers/$id" params={{ ws: ws.slug, id: e.customer_id }} className="touch:inline-block tap hover:underline">
                         <Mono>{e.customer}</Mono>
                       </Link>
                     ) : (
                       <span className="text-muted">{t('evidence.erased')}</span>
                     )}
                   </Td>
-                  <Td>
-                    {e.document_name || e.document} <span className="text-muted">v{e.version}</span>
-                  </Td>
-                  <Td>
+                  <Td cell="status">
                     <ActionBadge action={e.action} />
                   </Td>
-                  <Td className="text-right text-muted tabular-nums">
+                  <Td label={t('evidence.document')} className="min-w-40 wrap-anywhere">
+                    {e.document_name || e.document} <span className="text-muted">v{e.version}</span>
+                  </Td>
+                  <Td label={t('evidence.when')} className="text-right text-muted tabular-nums">
                     <RelTime iso={e.recorded_at} />
                   </Td>
                 </Tr>
@@ -189,9 +189,9 @@ function ActivitySkeleton() {
         <div className="w-4" />
         <Skeleton className="h-32 flex-1" />
       </div>
-      <div className="mt-2 flex justify-between pl-6 text-[12px] text-muted">
+      <div className="mt-2 flex justify-between gap-2 pl-6 text-[12px] text-muted">
         <Bar className="w-16" />
-        <span className="flex gap-3">
+        <span className="flex flex-wrap justify-center gap-x-3">
           <span className="flex items-center gap-1.5">
             <i className="size-2 rounded-sm bg-seal" />
             {t('status.accepted')}
@@ -243,7 +243,7 @@ function Activity({ days }: { days: Stats['daily'] }) {
                   key={d.day}
                   className={`flex h-full min-w-0 flex-1 flex-col justify-end rounded-t-[2px] ${hover === i ? 'bg-wash' : ''}`}
                   onMouseEnter={() => setHover(i)}
-                  title={`${date(d.day)} · ${t('overview.chartSplit', { a: d.accepted, d: d.declined })}`}
+                  title={`${date(d.day)} · ${t('overview.chartSplit', { a: number(d.accepted), d: number(d.declined) })}`}
                 >
                   {d.declined > 0 && <div className="rounded-t-[2px] bg-rose/70" style={{ height: `${(d.declined / max) * 100}%` }} />}
                   <div
@@ -256,9 +256,9 @@ function Activity({ days }: { days: Stats['daily'] }) {
           </div>
         </div>
       </div>
-      <div className="mt-2 flex justify-between pl-6 text-[12px] text-muted">
+      <div className="mt-2 flex justify-between gap-2 pl-6 text-[12px] text-muted">
         <span>{date(days[0].day)}</span>
-        <span className="flex gap-3">
+        <span className="flex flex-wrap justify-center gap-x-3">
           <span className="flex items-center gap-1.5">
             <i className="size-2 rounded-sm bg-seal" />
             {t('status.accepted')}

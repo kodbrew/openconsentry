@@ -48,19 +48,20 @@ function Keys() {
           </Button>
         }
       />
-      {q.isError ? (
+      {q.isError && (
         <div className="p-4">
           <ErrorNote error={q.error} />
         </div>
-      ) : !q.data ? (
+      )}
+      {q.isError && !q.data ? null : !q.data ? (
         <TableSkeleton
           rows={3}
           columns={[
-            { label: t('dev.keyName'), bar: 'w-28', sub: 'w-32' },
+            { label: t('dev.keyName'), cell: 'title', bar: 'w-28', sub: 'w-32' },
             { label: t('dev.mode'), shape: 'badge', bar: 'w-12' },
             { label: t('dev.prefix'), bar: 'w-24' },
             { label: t('dev.lastUsed'), bar: 'w-20' },
-            { className: 'text-right', shape: 'control', bar: 'w-20' },
+            { cell: 'actions', className: 'text-right', shape: 'control', bar: 'w-20' },
           ]}
         />
       ) : keys.length === 0 ? (
@@ -79,7 +80,7 @@ function Keys() {
       ) : (
         <Table>
           <thead>
-            <tr>
+            <tr role="row">
               <Th>{t('dev.keyName')}</Th>
               <Th>{t('dev.mode')}</Th>
               <Th>{t('dev.prefix')}</Th>
@@ -90,21 +91,23 @@ function Keys() {
           <tbody>
             {keys.map((k) => (
               <Tr key={k.id} className={k.revoked_at ? 'opacity-55' : undefined}>
-                <Td>
+                <Td cell="title">
                   <span className="font-medium">{k.name}</span>
                   {k.purpose === 'import' && (
                     <Badge className="ml-2">{t('dev.purpose.import')}</Badge>
                   )}
                   <div className="text-[12.5px] text-muted">{t('dev.created', { when: date(k.created_at) })}</div>
                 </Td>
-                <Td>
+                <Td label={t('dev.mode')}>
                   <Badge tone={k.mode === 'live' ? 'seal' : 'amber'}>{t(`mode.${k.mode}`)}</Badge>
                 </Td>
-                <Td>
+                <Td label={t('dev.prefix')}>
                   <Mono>{k.prefix}…</Mono>
                 </Td>
-                <Td className="text-muted">{k.last_used_at ? relative(k.last_used_at) : t('dev.never')}</Td>
-                <Td className="text-right">
+                <Td label={t('dev.lastUsed')} className="text-muted">
+                  {k.last_used_at ? relative(k.last_used_at) : t('dev.never')}
+                </Td>
+                <Td cell={k.revoked_at ? 'status' : 'actions'} className="text-right">
                   {k.revoked_at ? (
                     <Badge>{t('dev.revoked')}</Badge>
                   ) : (
@@ -203,7 +206,7 @@ function CreateKey({ open, onOpenChange }: { open: boolean; onOpenChange: (o: bo
         <SecretBox value={secret} note={t('dev.secretOnce')} />
       ) : (
         <form id="new-key" onSubmit={submit} className="space-y-4">
-          <ErrorNote error={err} />
+          <ErrorNote reveal error={err} />
           <Field label={t('dev.keyName')} hint={t('dev.keyNameHint')}>
             {(id) => <Input id={id} required autoFocus value={name} onChange={(e) => setName(e.target.value)} />}
           </Field>

@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { Link, useBlocker, useNavigate, useParams, useSearch } from '@tanstack/react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import {
   AlertTriangle,
+  ArrowDown,
   Archive,
   ArrowLeft,
   Check,
@@ -68,8 +69,8 @@ export function DocumentPage() {
     queryKey: ['document', api.slug, id, api.mode],
     queryFn: () => get<DocumentDetail>(api.withMode(`/documents/${id}`)),
   })
-  if (detail.isError) return <ErrorNote error={detail.error} />
-  if (!detail.data) return <Skeleton className="h-96" />
+  // Each save reads the document again. When that fails, the editor stays: it can hold text that is not saved yet.
+  if (!detail.data) return detail.isError ? <ErrorNote error={detail.error} /> : <Skeleton className="h-96" />
   return <DocumentWorkspace key={id} detail={detail.data} />
 }
 
@@ -94,6 +95,16 @@ function DocumentWorkspace({ detail: d }: { detail: DocumentDetail }) {
   const [lang, setLang] = useState(langs[0])
   const model = useDraft(docId, draft)
   const [publishing, setPublishing] = useState(false)
+  // On a wide screen the bar above the text sticks, and so does the editor's toolbar right below it. The bar's height
+  // depends on the width: its controls wrap when they do not fit beside each other.
+  const [barHeight, setBarHeight] = useState(52)
+  const bar = useCallback((el: HTMLDivElement | null) => {
+    if (!el) return
+    const watch = new ResizeObserver(() => setBarHeight(el.getBoundingClientRect().height))
+    watch.observe(el)
+    return () => watch.disconnect()
+  }, [])
+  const details = useRef<HTMLElement>(null)
   // The variables sheet: add opens it with a new variable (a string fills in
   // its name); insert puts that variable at the editor's cursor once declared.
   const [sheet, setSheet] = useState<{ open: boolean; add?: string | boolean; insert?: (name: string) => void }>({ open: false })
@@ -153,14 +164,14 @@ function DocumentWorkspace({ detail: d }: { detail: DocumentDetail }) {
     <div>
       <PageHeader
         back={
-          <Link to="/w/$ws/documents" params={{ ws: ws.slug }} className="inline-flex items-center gap-1 text-[13px] text-muted hover:text-ink">
+          <Link to="/w/$ws/documents" params={{ ws: ws.slug }} className="tap inline-flex items-center gap-1 text-[13px] text-muted hover:text-ink">
             <ArrowLeft className="size-3.5" />
             {t('nav.documents')}
           </Link>
         }
         title={
-          <span className="flex flex-wrap items-center gap-2.5">
-            {d.document.name}
+          <span className="flex flex-wrap items-center gap-2.5 *:min-w-0">
+            <span>{d.document.name}</span>
             {d.document.archived_at && <Badge tone="amber">{t('common.archived')}</Badge>}
           </span>
         }
@@ -176,14 +187,14 @@ function DocumentWorkspace({ detail: d }: { detail: DocumentDetail }) {
         actions={<DocumentActions doc={d.document} role={role} />}
       />
 
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_16rem]">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_16rem]" style={{ '--doc-bar': `${barHeight}px` } as CSSProperties}>
         <div className="min-w-0">
           {!selected ? (
             <Panel className="px-6 py-10 text-center text-muted">{t('doc.noVersions')}</Panel>
           ) : (
             <>
               {/* Which version, which view, and the one next step. */}
-              <div className="mb-3 flex flex-wrap items-center gap-2 lg:sticky lg:top-14 lg:z-20 lg:-mx-2 lg:mb-1 lg:min-h-[52px] lg:bg-paper/95 lg:px-2 lg:py-2 lg:backdrop-blur">
+              <div ref={bar} className="mb-3 flex flex-wrap items-center gap-2 lg:sticky lg:top-[calc(var(--band)+3.5rem)] lg:z-20 lg:-mx-2 lg:mb-1 lg:min-h-[52px] lg:bg-paper/95 lg:px-2 lg:py-2 lg:backdrop-blur">
                 <div className="lg:hidden">
                   <Select
                     size="sm"
@@ -211,9 +222,22 @@ function DocumentWorkspace({ detail: d }: { detail: DocumentDetail }) {
                     ...(d.versions.length > 1 ? [{ value: 'compare' as Tab, label: t('doc.compare') }] : []),
                   ]}
                 />
-                <span className="flex-1" />
+                {/* On a narrow screen the cards beside the text are below it, however long it is. */}
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="lg:hidden"
+                  onClick={() => {
+                    details.current?.focus({ preventScroll: true })
+                    details.current?.scrollIntoView()
+                  }}
+                >
+                  <ArrowDown />
+                  {t('doc.details')}
+                </Button>
+                <span className="flex-1 max-sm:hidden" />
                 {isDraft ? (
-                  <div className="flex items-center gap-3">
+                  <div className="flex flex-wrap items-center gap-3">
                     {canEdit && <SaveIndicator model={model} />}
                     {can(role, 'publisher') ? (
                       <Button
@@ -230,7 +254,7 @@ function DocumentWorkspace({ detail: d }: { detail: DocumentDetail }) {
                       </Button>
                     ) : (
                       canEdit && (
-                        <Tip content={t('doc.publishNeedsRole')}>
+                        <Tip tap content={t('doc.publishNeedsRole')}>
                           <span>
                             <Button variant="seal" size="sm" disabled>
                               <Send />
@@ -310,7 +334,7 @@ function DocumentWorkspace({ detail: d }: { detail: DocumentDetail }) {
           )}
         </div>
 
-        <aside className="space-y-4 lg:pt-[60px]">
+        <aside ref={details} tabIndex={-1} aria-label={t('doc.details')} className="scroll-mt-24 space-y-4 lg:pt-[calc(var(--doc-bar)+0.5rem)]">
           {selected && isDraft && draft && (
             <DraftCard
               draft={draft}
@@ -388,7 +412,7 @@ function compareFrom(versions: Version[], selected: Version, current: Version | 
 function SaveIndicator({ model }: { model: DraftModel }) {
   const { t, locale, dateTime } = useI18n()
   const s = model.state
-  const base = 'inline-flex items-center gap-1.5 text-[12.5px] whitespace-nowrap'
+  const base = 'inline-flex items-center gap-1.5 text-[12.5px] sm:whitespace-nowrap'
   switch (s.kind) {
     case 'saving':
       return (
@@ -421,13 +445,13 @@ function SaveIndicator({ model }: { model: DraftModel }) {
     case 'error':
       return (
         <span className={cn(base, 'text-rose')} role="status">
-          <Tip content={s.message}>
-            <span className="inline-flex items-center gap-1.5">
+          <Tip tap content={s.message}>
+            <span className="tap inline-flex items-center gap-1.5">
               <AlertTriangle className="size-3.5" />
               {t('doc.saveFailed')}
             </span>
           </Tip>
-          <button type="button" className="underline underline-offset-2 hover:text-ink" onClick={() => void model.flush()}>
+          <button type="button" className="tap underline underline-offset-2 hover:text-ink" onClick={() => void model.flush()}>
             {t('doc.retry')}
           </button>
         </span>
@@ -444,7 +468,7 @@ function SaveIndicator({ model }: { model: DraftModel }) {
         <span className={cn(base, 'text-muted')} role="status">
           <Check className="size-3.5 text-seal" />
           {s.at ? (
-            <Tip content={dateTime(s.at)}>
+            <Tip tap content={dateTime(s.at)}>
               <span>{t('doc.saved')}</span>
             </Tip>
           ) : (
@@ -479,7 +503,7 @@ function DraftView({
   /** Opens the variables sheet, with a new variable when add is set. */
   onVariables: (add?: string | boolean, insert?: (name: string) => void) => void
 }) {
-  const { t, locale, number } = useI18n()
+  const { t, tn, locale } = useI18n()
   const [words, setWords] = useState(0)
   const prev = useVersion(docId, previous ?? undefined)
   const def = langs[0]
@@ -498,9 +522,9 @@ function DraftView({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <LanguageTabs langs={langs} value={lang} onChange={setLang} filled={(l) => hasContent(model.contents[l])} />
         <div className="flex items-center gap-3 text-[12.5px] text-muted">
-          {c && <span className="tabular-nums">{t('doc.words', { n: number(words) })}</span>}
+          {c && <span className="tabular-nums">{tn('doc.words', words)}</span>}
           {c && lang !== def && !readOnly && (
-            <button type="button" className="inline-flex items-center gap-1 hover:text-rose" onClick={() => model.removeLanguage(lang)}>
+            <button type="button" className="tap inline-flex items-center gap-1 text-left hover:text-rose" onClick={() => model.removeLanguage(lang)}>
               <X className="size-3.5" />
               {t('doc.removeLanguage', { lang: name(lang) })}
             </button>
@@ -540,7 +564,7 @@ function DraftView({
             onWords={setWords}
             variables={{ items: model.placeholders?.items ?? [], language: lang, onNew: readOnly ? undefined : (insert) => onVariables(true, insert) }}
             placeholder={t('doc.bodyPlaceholder')}
-            stickyClassName="top-14 lg:top-[108px] rounded-t-lg"
+            stickyClassName="top-[calc(var(--band)+3.5rem)] lg:top-[calc(var(--band)+3.5rem+var(--doc-bar))] rounded-t-lg"
             bodyClassName="px-5 pb-16 sm:px-12"
             toolbarEnd={canTranslate ? <TranslateMenu providers={mt.providers} def={def} lang={lang} flow={flow} /> : undefined}
             header={
@@ -583,7 +607,8 @@ function TextProblem({
   readOnly: boolean
   onVariables: (add?: string | boolean) => void
 }) {
-  const { t, locale } = useI18n()
+  const i18n = useI18n()
+  const { t } = i18n
   const forms = useMemo(() => (declaration?.items ?? []).map(toForm), [declaration])
   const m = mapServerError(error, forms)
   if (!m) return null
@@ -593,7 +618,7 @@ function TextProblem({
       <span className="flex min-w-0 items-start gap-2">
         <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
         <span>
-          <span className="font-medium">{t('ph.notSaved')}</span> {phText(m.error, t, locale)}
+          <span className="font-medium">{t('ph.notSaved')}</span> {phText(m.error, i18n)}
         </span>
       </span>
       {!readOnly && (
@@ -712,8 +737,8 @@ function ReadView({
           </div>
           {c.sha256 && (
             <footer className="flex flex-wrap items-center gap-2 border-t border-rule px-5 py-3 text-[12px] text-muted sm:px-12">
-              <Tip content={t('doc.fingerprintHint')}>
-                <span tabIndex={0} className="cursor-help underline decoration-dotted underline-offset-2">
+              <Tip tap content={t('doc.fingerprintHint')}>
+                <span tabIndex={0} className="tap cursor-help underline decoration-dotted underline-offset-2">
                   {t('doc.fingerprint')}
                 </span>
               </Tip>
@@ -800,7 +825,7 @@ function DraftCard({
   canDiscard: boolean
   onDiscarded: () => void
 }) {
-  const { t, locale, relative, number } = useI18n()
+  const { t, tn, locale, relative } = useI18n()
   const api = useWsApi()
   const qc = useQueryClient()
   const [discarding, setDiscarding] = useState(false)
@@ -831,7 +856,7 @@ function DraftCard({
                   {ok ? <Check className="size-3.5 text-seal" /> : <span className="mx-[3px] size-2 rounded-full border border-muted" />}
                   <span className={cn(!ok && 'text-muted')}>{languageName(l, locale)}</span>
                   <span className="ml-auto text-[12px] text-muted tabular-nums">
-                    {ok ? t('doc.words', { n: number(countWords(textOf(c!.body_html))) }) : i === 0 ? t('doc.required') : t('doc.notWritten')}
+                    {ok ? tn('doc.words', countWords(textOf(c!.body_html))) : i === 0 ? t('doc.required') : t('doc.notWritten')}
                   </span>
                 </li>
               )
@@ -840,7 +865,7 @@ function DraftCard({
         </div>
         <p className="text-[12px] text-muted">{t('doc.draftEditedShort', { when: relative(draft.updated_at), who: draft.updated_by || '—' })}</p>
         {canDiscard && !readOnly && (
-          <button type="button" className="inline-flex items-center gap-1.5 text-[12.5px] text-muted hover:text-rose" onClick={() => setDiscarding(true)}>
+          <button type="button" className="tap inline-flex items-center gap-1.5 text-[12.5px] text-muted hover:text-rose" onClick={() => setDiscarding(true)}>
             <Trash2 className="size-3.5" />
             {t('doc.discard')}
           </button>
@@ -909,7 +934,7 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
 }
 
 function VersionList({ detail: d, selected, onSelect }: { detail: DocumentDetail; selected: Version | undefined; onSelect: (v: Version) => void }) {
-  const { t, date, number } = useI18n()
+  const { t, tn, date } = useI18n()
   return (
     <Panel>
       <PanelHeader title={t('doc.versions')} />
@@ -928,7 +953,7 @@ function VersionList({ detail: d, selected, onSelect }: { detail: DocumentDetail
                   selected?.id === v.id && 'bg-wash shadow-[inset_2px_0_0_var(--ink)]',
                 )}
               >
-                <span className="w-7 pt-0.5 font-mono text-[13px] text-ink-2 tabular-nums">v{v.number}</span>
+                <span className="w-7 pt-0.5 font-mono whitespace-nowrap text-[13px] text-ink-2 tabular-nums">v{v.number}</span>
                 <span className="min-w-0 flex-1">
                   <span className="flex flex-wrap items-center gap-1.5">
                     <VersionBadge state={state} />
@@ -944,7 +969,7 @@ function VersionList({ detail: d, selected, onSelect }: { detail: DocumentDetail
                   <span className="mt-1 block truncate text-[12.5px] text-muted">
                     {v.change_summary || (v.status === 'draft' ? t('doc.untitledDraft') : t('doc.noSummary'))}
                   </span>
-                  {st && st.standing > 0 && <span className="mt-0.5 block text-[12px] text-muted tabular-nums">{t('doc.standingShort', { n: number(st.standing) })}</span>}
+                  {st && st.standing > 0 && <span className="mt-0.5 block text-[12px] text-muted tabular-nums">{tn('doc.standingShort', st.standing)}</span>}
                 </span>
               </button>
             </li>
@@ -968,7 +993,7 @@ function GatesCard({ detail: d }: { detail: DocumentDetail }) {
           {d.gates.map((g) => (
             <li key={g.id} className="px-4 py-2.5">
               <div className="flex items-center justify-between gap-2">
-                <Link to="/w/$ws/gates/$id" params={{ ws: ws.slug, id: g.id }} className="truncate text-[13.5px] hover:underline">
+                <Link to="/w/$ws/gates/$id" params={{ ws: ws.slug, id: g.id }} className="tap min-w-0 truncate text-[13.5px] hover:underline">
                   {g.name}
                 </Link>
                 <Badge tone={g.required ? 'ink' : 'neutral'}>{g.required ? t('gates.required') : t('gates.optional')}</Badge>
@@ -1097,7 +1122,7 @@ function EditDetails({
       }
     >
       <div className="space-y-4">
-        <ErrorNote error={err} />
+        <ErrorNote reveal error={err} />
         <Field label={t('documents.name')}>{(id) => <Input id={id} value={name} onChange={(e) => setName(e.target.value)} />}</Field>
         <Field label={t('documents.key')} hint={t('doc.keyFixed')}>
           {(id) => <Input id={id} value={doc.key} disabled className="font-mono" />}

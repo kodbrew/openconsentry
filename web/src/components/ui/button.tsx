@@ -16,9 +16,9 @@ const variants: Record<Variant, string> = {
   seal: 'bg-seal text-white border border-seal hover:bg-seal/90',
 }
 const sizes: Record<Size, string> = {
-  sm: 'h-8 px-2.5 text-[13px] gap-1.5',
-  md: 'h-9 px-3.5 text-sm gap-2',
-  icon: 'h-8 w-8 justify-center',
+  sm: 'h-8 px-2.5 text-[13px] gap-1.5 touch:h-auto touch:min-h-10 touch:py-1.5',
+  md: 'h-9 px-3.5 text-sm gap-2 touch:h-auto touch:min-h-10 touch:py-1.5',
+  icon: 'h-8 w-8 justify-center touch:size-10',
 }
 
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
@@ -37,7 +37,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
     <Comp
       ref={ref}
       className={cn(
-        'inline-flex shrink-0 items-center rounded-md font-medium whitespace-nowrap transition-colors',
+        'inline-flex max-w-full shrink-0 items-center rounded-md font-medium whitespace-nowrap transition-colors max-sm:whitespace-normal',
         'disabled:pointer-events-none disabled:opacity-50 [&_svg]:size-4 [&_svg]:shrink-0',
         variants[variant],
         sizes[size],

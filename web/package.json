@@ -8,7 +8,8 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "typecheck": "tsc -b",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:layout": "playwright test --project=chromium"
   },
   "dependencies": {
     "@fontsource-variable/ibm-plex-sans": "5.3.1",
@@ -30,6 +31,7 @@
     "tailwind-merge": "3.7.3"
   },
   "devDependencies": {
+    "@playwright/test": "1.66.0",
     "@tailwindcss/vite": "4.3.5",
     "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",

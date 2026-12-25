@@ -9,7 +9,7 @@ export function CopyButton({ value, className, label }: { value: string; classNa
   return (
     <button
       type="button"
-      className={cn('inline-flex items-center gap-1 rounded px-1.5 py-1 text-xs text-muted hover:bg-wash hover:text-ink', className)}
+      className={cn('tap inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-1 text-xs text-muted hover:bg-wash hover:text-ink touch:min-w-10 touch:justify-center', className)}
       onClick={async () => {
         await navigator.clipboard.writeText(value)
         setDone(true)

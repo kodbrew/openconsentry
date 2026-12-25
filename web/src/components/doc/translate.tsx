@@ -265,7 +265,7 @@ export function MachineNotice({ onDismiss }: { onDismiss: () => void }) {
     <div role="status" className="flex items-start gap-2.5 rounded-lg border border-amber/30 bg-amber-wash px-4 py-2.5 text-[13px] text-amber">
       <Languages className="mt-0.5 size-4 shrink-0" />
       <span className="flex-1">{t('translate.machineNotice')}</span>
-      <button type="button" aria-label={t('translate.dismiss')} className="rounded p-0.5 hover:bg-amber/10" onClick={onDismiss}>
+      <button type="button" aria-label={t('translate.dismiss')} className="tap rounded p-0.5 hover:bg-amber/10 touch:px-3" onClick={onDismiss}>
         <X className="size-3.5" />
       </button>
     </div>

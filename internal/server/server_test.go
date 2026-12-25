@@ -369,6 +369,40 @@ func TestRoles(t *testing.T) {
 	}
 }
 
+// Publishing names the revision that was reviewed: an older one is refused and
+// nothing is published, so nobody publishes a text that someone else changed.
+func TestPublishRefusesAnOlderRevision(t *testing.T) {
+	s := newShop(t, nil)
+	d := s.doc("terms", "Terms", "contract")
+	base := "/api/v1/workspaces/shop/documents/" + d.ID.String()
+	var draft store.Version
+	s.admin.must("POST", base+"/draft", nil, &draft)
+	save := func(rev int, body string) (int, map[string]any) {
+		return s.admin.do("PUT", base+"/draft", map[string]any{"revision": rev,
+			"contents": []map[string]any{{"language": "tr", "title": "Terms", "body_html": body}}}, nil)
+	}
+	reviewed := draft.Revision
+	if st, g := save(reviewed, "<p>First.</p>"); st != 200 {
+		t.Fatalf("save: %d %v", st, g)
+	}
+	if st, g := save(reviewed, "<p>Second.</p>"); st != 409 || errCode(g) != "stale_revision" {
+		t.Fatalf("save over someone else's change: %d %v", st, g)
+	}
+	st, g := s.admin.do("POST", base+"/draft/publish", map[string]any{"revision": reviewed}, nil)
+	if st != 409 || errCode(g) != "stale_revision" {
+		t.Fatalf("publish an older revision: %d %v", st, g)
+	}
+	var detail struct {
+		Versions         []store.Version `json:"versions"`
+		CurrentVersionID *string         `json:"current_version_id"`
+	}
+	s.admin.must("GET", base, nil, &detail)
+	if len(detail.Versions) != 1 || detail.Versions[0].Status != "draft" || detail.CurrentVersionID != nil {
+		t.Fatalf("something was published: %+v", detail)
+	}
+	s.admin.must("POST", base+"/draft/publish", map[string]any{"revision": detail.Versions[0].Revision}, nil)
+}
+
 func linkToken(link string) string { return link[strings.LastIndex(link, "#")+1:] }
 
 // A workspace admin's setup links die once the account is set up, and the

@@ -6,6 +6,36 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 
+/* Controls sized for a finger: every touch screen, and windows as narrow as a phone. A desktop never matches. */
+@custom-variant touch {
+  @media (pointer: coarse), (width < 40rem) {
+    @slot;
+  }
+}
+
+/* A screen too low for a dialog with a scrolling middle: a phone on its side, or with its keyboard open. */
+@custom-variant short (@media (height < 30rem));
+
+/* Gives a small control 40px to touch without changing how it looks, by an invisible area over it. */
+@utility tap {
+  @variant touch {
+    position: relative;
+    &::after {
+      content: '';
+      position: absolute;
+      inset-inline: 0;
+      top: 50%;
+      height: 2.5rem;
+      translate: 0 -50%;
+    }
+    /* What cuts the text would cut the area too, and a finger cannot hover to read the rest. */
+    &.truncate {
+      overflow: visible;
+      white-space: normal;
+    }
+  }
+}
+
 /*
  * OpenConsentry tokens
  * Ink: navy-black for text and primary actions.
@@ -85,6 +115,8 @@
     font-size: 14px;
     line-height: 1.5;
     font-feature-settings: 'ss02';
+    /* An address or id longer than its line wraps instead of running out of its box. */
+    overflow-wrap: break-word;
   }
   :focus-visible {
     outline: 2px solid var(--focus);
@@ -103,6 +135,15 @@
   }
 }
 
+/* A phone cuts no text: what is truncated on a wider screen wraps. Only the page header keeps its one line. */
+@media (width < 40rem) {
+  .truncate:not(header *) {
+    min-width: 0;
+    overflow: visible;
+    white-space: normal;
+  }
+}
+
 /* Typeset legal text: the document as the reader will see it. */
 .legal {
   font-family: var(--font-serif);
@@ -114,10 +155,6 @@
 }
 .legal > * + * {
   margin-top: 0.85em;
-}
-/* A long word wraps instead of running past the text's edge on a phone. */
-.legal :is(h1, h2, h3, h4, p, li) {
-  overflow-wrap: break-word;
 }
 .legal h1 {
   font-size: 1.6em;
@@ -137,6 +174,14 @@
   }
   .legal h2 {
     font-size: 1.2em;
+  }
+  /* A table with more columns than fit scrolls inside the text, as in the SDKs' reader. */
+  .legal:has(table) {
+    overflow-x: auto;
+  }
+  .oc-chip,
+  .oc-ph {
+    white-space: normal;
   }
 }
 .legal h3,
@@ -236,6 +281,19 @@
 .ProseMirror table {
   table-layout: fixed;
 }
+/* The columns share the width while editing, so a long word breaks inside its cell. */
+.ProseMirror :is(th, td) {
+  overflow-wrap: anywhere;
+}
+/* On a phone a column stays wide enough to read, and the text scrolls sideways when they do not fit. */
+@media (width < 40rem) {
+  .ProseMirror table {
+    table-layout: auto;
+  }
+  .ProseMirror :is(th, td) {
+    min-width: 8rem;
+  }
+}
 
 /* A variable while editing: one atomic chip, stored as {{name}}. */
 .oc-chip {
@@ -259,6 +317,8 @@
   color: var(--seal);
   font-size: 0.9em;
   letter-spacing: -0.08em;
+  flex: none;
+  white-space: nowrap;
 }
 .oc-chip.oc-chip-undeclared {
   border-style: dashed;

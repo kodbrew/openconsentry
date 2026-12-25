@@ -18,7 +18,6 @@ import { LanguagePicker } from '@/components/ui/language-picker'
 import { languageName } from '@/lib/languages'
 import { Menu, MenuContent, MenuItem, MenuTrigger } from '@/components/ui/menu'
 import { Badge, ErrorNote, Mono, Panel, PanelHeader } from '@/components/ui/misc'
-import { cn } from '@/lib/utils'
 import { Switch } from '@/components/ui/switch'
 
 export function AdminPage() {
@@ -90,15 +89,20 @@ function Workspaces() {
           </Button>
         }
       />
-      {!q.data ? (
+      {q.isError && (
+        <div className="p-4">
+          <ErrorNote error={q.error} />
+        </div>
+      )}
+      {q.isError && !q.data ? null : !q.data ? (
         <TableSkeleton
           rows={2}
           columns={[
-            { label: t('settings.name'), bar: 'w-32', sub: 'w-20' },
+            { label: t('settings.name'), cell: 'title', bar: 'w-32', sub: 'w-20' },
             { label: t('settings.languages'), bar: 'w-28' },
             { label: t('admin.aiTranslation'), bar: 'w-10' },
             { label: t('admin.created'), bar: 'w-20' },
-            { className: 'text-right', shape: 'control', bar: 'w-24' },
+            { cell: 'actions', className: 'text-right', shape: 'control', bar: 'w-24' },
           ]}
         />
       ) : (
@@ -129,84 +133,64 @@ export function WorkspaceTable({
   onArchive: (w: Workspace, archived: boolean) => void
 }) {
   const { t, date, locale } = useI18n()
-  const name = (w: Workspace) => (
-    <>
-      {w.archived_at ? (
-        <span className="font-medium">{w.name}</span>
-      ) : (
-        <Link to="/w/$ws" params={{ ws: w.slug }} className="font-medium hover:underline">
-          {w.name}
-        </Link>
-      )}
-      <div>
-        <Mono className="text-muted">{w.slug}</Mono>
-      </div>
-    </>
-  )
-  const languages = (w: Workspace) =>
-    [w.default_language, ...w.languages.filter((l) => l !== w.default_language)].map((l) => languageName(l, locale)).join(', ')
-  const translation = (w: Workspace) => (
-    <Switch
-      checked={w.ai_translation}
-      disabled={toggling === w.id || !!w.archived_at}
-      onCheckedChange={(on) => onTranslate(w, on)}
-      aria-label={t('admin.aiTranslationFor', { name: w.name })}
-      aria-describedby="ai-translation-hint"
-    />
-  )
-  const actions = (w: Workspace) =>
-    w.archived_at ? (
-      <Button size="sm" variant="ghost" onClick={() => onArchive(w, false)}>
-        <RotateCcw />
-        {t('doc.restore')}
-      </Button>
-    ) : (
-      <Button size="sm" variant="ghost" onClick={() => onArchive(w, true)}>
-        <Archive />
-        {t('doc.archive')}
-      </Button>
-    )
   return (
-    <>
-      <ul className="divide-y divide-rule text-[13.5px] md:hidden" data-workspace-cards>
+    <Table>
+      <thead>
+        <tr role="row">
+          <Th>{t('settings.name')}</Th>
+          <Th>{t('settings.languages')}</Th>
+          <Th>{t('admin.aiTranslation')}</Th>
+          <Th>{t('admin.created')}</Th>
+          <Th />
+        </tr>
+      </thead>
+      <tbody>
         {workspaces.map((w) => (
-          <li key={w.id} className={cn('space-y-2 px-4 py-3', w.archived_at && 'opacity-55')}>
-            <div className="min-w-0 break-words">{name(w)}</div>
-            <dl className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-4 gap-y-1.5 text-[12.5px]">
-              <dt className="text-muted">{t('settings.languages')}</dt>
-              <dd>{languages(w)}</dd>
-              <dt className="text-muted">{t('admin.aiTranslation')}</dt>
-              <dd>{translation(w)}</dd>
-              <dt className="text-muted">{t('admin.created')}</dt>
-              <dd className="whitespace-nowrap">{date(w.created_at)}</dd>
-            </dl>
-            <div className="-mx-2 -mb-1">{actions(w)}</div>
-          </li>
+          <Tr key={w.id} className={w.archived_at ? 'opacity-55' : undefined}>
+            <Td cell="title">
+              {w.archived_at ? (
+                <span className="font-medium">{w.name}</span>
+              ) : (
+                <Link to="/w/$ws" params={{ ws: w.slug }} className="touch:inline-block tap font-medium hover:underline">
+                  {w.name}
+                </Link>
+              )}
+              <div>
+                <Mono className="text-muted">{w.slug}</Mono>
+              </div>
+            </Td>
+            <Td label={t('settings.languages')}>
+              {[w.default_language, ...w.languages.filter((l) => l !== w.default_language)].map((l) => languageName(l, locale)).join(', ')}
+            </Td>
+            <Td label={t('admin.aiTranslation')}>
+              <Switch
+                checked={w.ai_translation}
+                disabled={toggling === w.id || !!w.archived_at}
+                onCheckedChange={(on) => onTranslate(w, on)}
+                aria-label={t('admin.aiTranslationFor', { name: w.name })}
+                aria-describedby="ai-translation-hint"
+              />
+            </Td>
+            <Td label={t('admin.created')} className="whitespace-nowrap text-muted">
+              {date(w.created_at)}
+            </Td>
+            <Td cell="actions" className="text-right">
+              {w.archived_at ? (
+                <Button size="sm" variant="ghost" onClick={() => onArchive(w, false)}>
+                  <RotateCcw />
+                  {t('doc.restore')}
+                </Button>
+              ) : (
+                <Button size="sm" variant="ghost" onClick={() => onArchive(w, true)}>
+                  <Archive />
+                  {t('doc.archive')}
+                </Button>
+              )}
+            </Td>
+          </Tr>
         ))}
-      </ul>
-      <Table className="hidden md:block">
-        <thead>
-          <tr>
-            <Th>{t('settings.name')}</Th>
-            <Th>{t('settings.languages')}</Th>
-            <Th>{t('admin.aiTranslation')}</Th>
-            <Th>{t('admin.created')}</Th>
-            <Th />
-          </tr>
-        </thead>
-        <tbody>
-          {workspaces.map((w) => (
-            <Tr key={w.id} className={w.archived_at ? 'opacity-55' : undefined}>
-              <Td>{name(w)}</Td>
-              <Td>{languages(w)}</Td>
-              <Td>{translation(w)}</Td>
-              <Td className="whitespace-nowrap text-muted">{date(w.created_at)}</Td>
-              <Td className="text-right">{actions(w)}</Td>
-            </Tr>
-          ))}
-        </tbody>
-      </Table>
-    </>
+      </tbody>
+    </Table>
   )
 }
 
@@ -246,7 +230,7 @@ function CreateWorkspace({ open, onOpenChange }: { open: boolean; onOpenChange: 
       }
     >
       <form id="new-ws" onSubmit={submit} className="space-y-4">
-        <ErrorNote error={err} />
+        <ErrorNote reveal error={err} />
         <Field label={t('settings.name')}>{(id) => <Input id={id} required autoFocus value={name} placeholder={t('admin.workspaceNamePlaceholder')} onChange={(e) => setName(e.target.value)} />}</Field>
         <Field label={t('admin.slug')} hint={t('admin.slugHint')}>
           {(id) => <Input id={id} required className="font-mono" pattern="[a-z0-9]([a-z0-9\-]{0,38}[a-z0-9])?" value={slug} onChange={(e) => setSlug(e.target.value)} />}
@@ -293,14 +277,20 @@ function Users({ onLink }: { onLink: (email: string, url: string) => void }) {
           </Button>
         }
       />
-      {!q.data ? (
+      {q.isError && (
+        <div className="p-4">
+          <ErrorNote error={q.error} />
+        </div>
+      )}
+      {q.isError && !q.data ? null : !q.data ? (
         <TableSkeleton
           rows={3}
           columns={[
-            { label: t('team.member'), bar: 'w-32', sub: 'w-44' },
+            { label: t('team.member'), cell: 'title', bar: 'w-32', sub: 'w-44' },
             { label: t('admin.access'), shape: 'badge' },
             { label: t('team.lastSignIn'), bar: 'w-20' },
-            { shape: 'control', bar: 'w-8' },
+            { label: t('admin.created'), bar: 'w-20' },
+            { cell: 'actions', shape: 'control', bar: 'w-8' },
           ]}
         />
       ) : (
@@ -311,9 +301,6 @@ function Users({ onLink }: { onLink: (email: string, url: string) => void }) {
   )
 }
 
-/**
- * The people list. A table from the md breakpoint up; below it, one card per person, with the actions always in view.
- */
 export function PeopleTable({
   users,
   meId,
@@ -328,21 +315,6 @@ export function PeopleTable({
   onReset: (u: User) => void
 }) {
   const { t, date, relative } = useI18n()
-  const badges = (u: User) => (
-    <span className="flex flex-wrap gap-1.5">
-      {u.is_superadmin && <Badge tone="ink">{t('account.superadmin')}</Badge>}
-      {u.sso && <Badge>{t('account.sso')}</Badge>}
-      {u.disabled_at && <Badge tone="rose">{t('team.disabled')}</Badge>}
-      {!u.last_login_at && !u.has_password && !u.sso && <Badge tone="amber">{t('team.pending')}</Badge>}
-    </span>
-  )
-  const name = (u: User) => (
-    <>
-      <span className="font-medium">{u.name || u.email}</span>
-      {u.name && <div className="text-[12.5px] break-all text-muted">{u.email}</div>}
-    </>
-  )
-  const lastSignIn = (u: User) => (u.last_login_at ? relative(u.last_login_at) : t('dev.never'))
   const actions = (u: User) =>
     u.id !== meId && (
       <Menu>
@@ -384,45 +356,44 @@ export function PeopleTable({
       </Menu>
     )
   return (
-    <>
-      <ul className="divide-y divide-rule text-[13.5px] md:hidden" data-people-cards>
+    <Table>
+      <thead>
+        <tr role="row">
+          <Th>{t('team.member')}</Th>
+          <Th>{t('admin.access')}</Th>
+          <Th>{t('team.lastSignIn')}</Th>
+          <Th>{t('admin.created')}</Th>
+          <Th />
+        </tr>
+      </thead>
+      <tbody>
         {users.map((u) => (
-          <li key={u.id} className={cn('flex items-start justify-between gap-3 px-4 py-3', u.disabled_at && 'opacity-55')}>
-            <div className="min-w-0 flex-1 space-y-2">
-              <div className="min-w-0 break-words">{name(u)}</div>
-              {badges(u)}
-              <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-[12.5px]">
-                <dt className="text-muted">{t('team.lastSignIn')}</dt>
-                <dd className="whitespace-nowrap">{lastSignIn(u)}</dd>
-                <dt className="text-muted">{t('admin.created')}</dt>
-                <dd className="whitespace-nowrap">{date(u.created_at)}</dd>
-              </dl>
-            </div>
-            <div className="-my-1 -mr-2 shrink-0">{actions(u)}</div>
-          </li>
+          <Tr key={u.id} className={u.disabled_at ? 'opacity-55' : undefined}>
+            <Td cell="title">
+              <span className="font-medium">{u.name || u.email}</span>
+              {u.name && <div className="text-[12.5px] break-all text-muted">{u.email}</div>}
+            </Td>
+            <Td label={t('admin.access')}>
+              <span className="flex flex-wrap gap-1.5">
+                {u.is_superadmin && <Badge tone="ink">{t('account.superadmin')}</Badge>}
+                {u.sso && <Badge>{t('account.sso')}</Badge>}
+                {u.disabled_at && <Badge tone="rose">{t('team.disabled')}</Badge>}
+                {!u.last_login_at && !u.has_password && !u.sso && <Badge tone="amber">{t('team.pending')}</Badge>}
+              </span>
+            </Td>
+            <Td label={t('team.lastSignIn')} className="whitespace-nowrap text-muted">
+              {u.last_login_at ? relative(u.last_login_at) : t('dev.never')}
+            </Td>
+            <Td label={t('admin.created')} className="whitespace-nowrap text-muted">
+              {date(u.created_at)}
+            </Td>
+            <Td cell="actions" className="text-right">
+              {actions(u)}
+            </Td>
+          </Tr>
         ))}
-      </ul>
-      <Table className="hidden md:block">
-        <thead>
-          <tr>
-            <Th>{t('team.member')}</Th>
-            <Th>{t('admin.access')}</Th>
-            <Th>{t('team.lastSignIn')}</Th>
-            <Th />
-          </tr>
-        </thead>
-        <tbody>
-          {users.map((u) => (
-            <Tr key={u.id} className={u.disabled_at ? 'opacity-55' : undefined}>
-              <Td>{name(u)}</Td>
-              <Td>{badges(u)}</Td>
-              <Td className="whitespace-nowrap text-muted">{lastSignIn(u)}</Td>
-              <Td className="text-right">{actions(u)}</Td>
-            </Tr>
-          ))}
-        </tbody>
-      </Table>
-    </>
+      </tbody>
+    </Table>
   )
 }
 
@@ -463,10 +434,10 @@ function CreateUser({ open, onOpenChange, onCreated }: { open: boolean; onOpenCh
       }
     >
       <form id="new-user" onSubmit={submit} className="space-y-4">
-        <ErrorNote error={err} />
+        <ErrorNote reveal error={err} />
         <Field label={t('auth.email')}>{(id) => <Input id={id} type="email" required autoFocus value={email} onChange={(e) => setEmail(e.target.value)} />}</Field>
         <Field label={t('account.name')}>{(id) => <Input id={id} value={name} onChange={(e) => setName(e.target.value)} />}</Field>
-        <label className="flex items-center gap-2 text-[13.5px]">
+        <label className="flex items-center gap-2 text-[13.5px] touch:min-h-10">
           <input type="checkbox" className="size-4 accent-[var(--ink)]" checked={superadmin} onChange={(e) => setSuperadmin(e.target.checked)} />
           {t('admin.superadminCheckbox')}
         </label>

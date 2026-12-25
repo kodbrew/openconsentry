@@ -55,7 +55,7 @@ export function PublishDialog({
   langs: string[]
   onPublished: (n: number) => void
 }) {
-  const { t, locale, dateTime, relative, number } = useI18n()
+  const { t, tn, locale, dateTime, relative, number } = useI18n()
   const api = useWsApi()
   const qc = useQueryClient()
   const [when, setWhen] = useState<When>('now')
@@ -134,7 +134,7 @@ export function PublishDialog({
       else if (e instanceof ApiError && e.code === 'backdate_before_imports' && typeof e.details?.earliest === 'string')
         setErr(new Error(t('doc.pubBeforeImports', { when: dateTime(e.details.earliest) })))
       else if (e instanceof ApiError && e.code === 'effective_at_out_of_range') setErr(new Error(t('doc.pubYearOutOfRange')))
-      else if (isPlaceholderError(e)) setErr(new Error(phText(mapServerError(e, [])!.error, t, locale)))
+      else if (isPlaceholderError(e)) setErr(new Error(phText(mapServerError(e, [])!.error, { t, locale, number })))
       else setErr(e)
     } finally {
       setBusy(false)
@@ -166,7 +166,7 @@ export function PublishDialog({
       }
     >
       <div className="space-y-6 text-[13.5px]">
-        <ErrorNote error={err} />
+        <ErrorNote reveal error={err} />
 
         <Section n={1} title={t('doc.pubWhatChanged')}>
           <Textarea
@@ -197,7 +197,7 @@ export function PublishDialog({
                     {r.bodyMissing
                       ? t('doc.pubBodyMissing')
                       : r.written
-                        ? t('doc.words', { n: number(r.words) })
+                        ? tn('doc.words', r.words)
                         : r.lang === def
                           ? t('doc.pubDefaultMissing')
                           : t('doc.pubLangFallback', { lang: name(def) })}
@@ -209,7 +209,7 @@ export function PublishDialog({
         </Section>
 
         <Section n={3} title={t('doc.pubWhen')}>
-          <div role="radiogroup" className="grid gap-2 sm:grid-cols-2">
+          <div role="radiogroup" className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             <Choice
               checked={when === 'now'}
               disabled={!!scheduledBefore}
@@ -245,7 +245,7 @@ export function PublishDialog({
                         setDay(dateValue(d))
                         setTime('00:00')
                       }}
-                      className="h-9 rounded-md border border-rule-strong bg-sheet px-2.5 text-[12.5px] text-ink-2 hover:bg-wash"
+                      className="h-9 rounded-md border border-rule-strong bg-sheet px-2.5 text-[12.5px] text-ink-2 hover:bg-wash touch:h-10"
                     >
                       {o.label}
                     </button>
@@ -283,8 +283,8 @@ export function PublishDialog({
                   <span>
                     {current ? (
                       <>
-                        {t('doc.pubOnCurrent', { n: number(onCurrent), cur: current.number })}
-                        {onOlder > 0 && ' ' + t('doc.pubOnOlder', { n: number(onOlder) })}
+                        {tn('doc.pubOnCurrent', onCurrent, { cur: current.number })}
+                        {onOlder > 0 && ' ' + tn('doc.pubOnOlder', onOlder)}
                         {api.mode === 'test' && ' ' + t('doc.pubTestCounts')}
                       </>
                     ) : (

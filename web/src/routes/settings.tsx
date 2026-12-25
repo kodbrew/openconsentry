@@ -82,7 +82,7 @@ export function SettingsPage() {
         }
       />
       <SettingsTabs current="general" />
-      <ErrorNote error={err} />
+      <ErrorNote reveal error={err} />
       <Panel>
         <PanelHeader title={t('settings.general')} />
         <div className="space-y-4 p-4">
@@ -107,7 +107,7 @@ export function SettingsPage() {
                     <button
                       type="button"
                       aria-label={t('settings.removeLanguage', { lang: languageName(l, locale) })}
-                      className="rounded p-0.5 text-muted hover:bg-wash hover:text-ink"
+                      className="tap rounded p-0.5 text-muted hover:bg-wash hover:text-ink touch:px-3"
                       onClick={() => setLangs(langs.filter((x) => x !== l))}
                     >
                       <X className="size-3.5" />
@@ -158,11 +158,11 @@ export function SettingsPage() {
       <Panel>
         <PanelHeader title={t('settings.retention')} description={t('settings.retentionHint')} />
         <div className="space-y-3 p-4 text-[13.5px]">
-          <label className="flex items-center gap-2">
+          <label className="flex items-center gap-2 touch:min-h-10">
             <input type="radio" name="retain" className="accent-[var(--ink)]" checked={retain === 'forever'} disabled={!editable} onChange={() => setRetain('forever')} />
             {t('settings.retainForever')}
           </label>
-          <label className="flex flex-wrap items-center gap-2">
+          <label className="flex flex-wrap items-center gap-2 touch:min-h-10">
             <input type="radio" name="retain" className="accent-[var(--ink)]" checked={retain === 'days'} disabled={!editable} onChange={() => setRetain('days')} />
             {t('settings.retainFor')}
             <Input type="number" min={1} max={3650} className="h-8 w-24" value={days} disabled={!editable || retain !== 'days'} onChange={(e) => setDays(e.target.value)} />
@@ -196,7 +196,7 @@ export function SettingsTabs({ current }: { current: 'general' | 'appearance' })
       params={{ ws: ws.slug }}
       aria-current={current === id ? 'page' : undefined}
       className={cn(
-        '-mb-px border-b-2 px-1 pb-2 text-[13.5px] font-medium',
+        '-mb-px border-b-2 px-1 pb-2 text-[13.5px] font-medium touch:pt-2.5',
         current === id ? 'border-ink text-ink' : 'border-transparent text-muted hover:text-ink',
       )}
     >

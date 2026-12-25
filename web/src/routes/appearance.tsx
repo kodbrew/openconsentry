@@ -106,8 +106,9 @@ export function AppearancePage() {
         }
       />
       <SettingsTabs current="appearance" />
-      <ErrorNote error={err} />
-      <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_25rem]">
+      <ErrorNote error={q.error} />
+      <ErrorNote reveal error={err} />
+      <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1fr)_25rem]">
         <div className="min-w-0 space-y-6">
           {(['light', 'dark'] as const).map((m) => (
             <ModePanel
@@ -125,14 +126,14 @@ export function AppearancePage() {
             <div className="space-y-5 p-4">
               <Field label={t('appearance.radius')} hint={t('appearance.radiusHint')}>
                 {(id) => (
-                  <div className="flex items-center gap-3">
+                  <div className="flex flex-wrap items-center gap-3">
                     <input
                       id={id}
                       type="range"
                       min={0}
                       max={24}
                       step={1}
-                      className="w-64 accent-[var(--ink)]"
+                      className="w-52 accent-[var(--ink)] touch:h-10 sm:w-64"
                       disabled={!editable || !q.data}
                       value={form.corner_radius ?? OC_THEME.cornerRadius}
                       onChange={(e) => setForm((f) => ({ ...f, corner_radius: Number(e.target.value) }))}
@@ -175,7 +176,7 @@ export function AppearancePage() {
           </Panel>
           <p className="text-[12.5px] text-muted">{t('appearance.precedence')}</p>
         </div>
-        <Panel className="self-start xl:sticky xl:top-6">
+        <Panel className="self-start xl:sticky xl:top-[calc(var(--band)+5rem)]">
           <PanelHeader title={t('appearance.preview')} description={t('appearance.previewHint')} />
           <div className="space-y-3 p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -251,7 +252,7 @@ function ModePanel({
   return (
     <Panel>
       <PanelHeader title={mode === 'light' ? t('appearance.lightColors') : t('appearance.darkColors')} description={t('appearance.colorsHint')} />
-      <div className="grid gap-x-6 gap-y-4 p-4 sm:grid-cols-2">
+      <div className="grid grid-cols-1 gap-x-6 gap-y-4 p-4 sm:grid-cols-2">
         {tokenNames.map((k) => {
           const set = colors[k] ?? ''
           const bad = errors.has(`${mode}.${k}`)
@@ -264,7 +265,7 @@ function ModePanel({
                   <input
                     type="color"
                     aria-label={t('appearance.pick', { name: name(k) })}
-                    className="h-9 w-10 shrink-0 cursor-pointer rounded-md border border-rule-strong bg-sheet p-1 disabled:cursor-not-allowed"
+                    className="h-9 w-10 shrink-0 touch:h-10 cursor-pointer rounded-md border border-rule-strong bg-sheet p-1 disabled:cursor-not-allowed"
                     disabled={!editable}
                     value={shown.toLowerCase()}
                     onChange={(e) => onChange(k, e.target.value.toUpperCase())}

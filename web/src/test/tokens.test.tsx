@@ -185,21 +185,20 @@ describe('token list', () => {
         ]}
       />,
     )
-    // Each token is rendered twice: as a card (narrow screens) and as a table row.
-    expect(v).toContain('md:hidden')
-    expect(v).toContain('hidden md:block')
+    // Each token is rendered once, at every width.
+    expect(v.match(/<tr/g)).toHaveLength(4)
     expect(v).toContain('owner@example.org')
     expect(v).toContain('>CLI<')
     // "Never" is for last use only; no expiry has its own words.
-    expect(v.match(/>Never</g)).toHaveLength(6)
-    expect(v.match(/>No expiry</g)).toHaveLength(4)
-    expect(v.match(/>Active</g)).toHaveLength(2)
-    expect(v.match(/>Expired</g)).toHaveLength(2)
-    expect(v.match(/>Revoked</g)).toHaveLength(2)
+    expect(v.match(/>Never</g)).toHaveLength(3)
+    expect(v.match(/>No expiry</g)).toHaveLength(2)
+    expect(v.match(/>Active</g)).toHaveLength(1)
+    expect(v.match(/>Expired</g)).toHaveLength(1)
+    expect(v.match(/>Revoked</g)).toHaveLength(1)
     // Active and expired tokens can be revoked; a revoked one cannot.
-    expect(v.match(/>Revoke</g)).toHaveLength(4)
+    expect(v.match(/>Revoke</g)).toHaveLength(2)
     // Dates do not wrap.
-    expect(v).toMatch(/whitespace-nowrap[^"]*">10 Dec 2026</)
+    expect(v).toMatch(/whitespace-nowrap[^>]*><span[^>]*>Expires<\/span><div[^>]*>10 Dec 2026</)
   })
 
   it('tells the status', () => {
@@ -302,11 +301,11 @@ describe('rotate', () => {
   it('shows the old token as "Rotated → new name, expires date" and offers no second rotation', () => {
     const v = html(<TokenTable now={now} onRevoke={() => {}} onRotate={() => {}} tokens={[rotatedOld(), token({ id: 'fresh', name: 'fresh' })]} />)
     expect(v).toMatch(/Rotated → provisioner \(rotated\), expires 25 Dec 2026/)
-    expect(v.match(/data-rotated-to/g)).toHaveLength(2) // card and table row
-    expect(v.match(/>Rotating</g)).toHaveLength(2)
+    expect(v.match(/data-rotated-to/g)).toHaveLength(1)
+    expect(v.match(/>Rotating</g)).toHaveLength(1)
     // Only the active token can be rotated; both can still be revoked.
-    expect(v.match(/<\/svg>Rotate</g)).toHaveLength(2)
-    expect(v.match(/>Revoke</g)).toHaveLength(4)
+    expect(v.match(/<\/svg>Rotate</g)).toHaveLength(1)
+    expect(v.match(/>Revoke</g)).toHaveLength(2)
     expect(html(<TokenTable now={now} onRevoke={() => {}} tokens={[rotatedOld()]} />, 'tr')).toContain('Yenilendi → provisioner (rotated), bitiş')
   })
 

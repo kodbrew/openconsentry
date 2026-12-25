@@ -39,9 +39,9 @@ export function LanguageTabs({
             disabled={off}
             onClick={() => onChange(l)}
             className={cn(
-              'inline-flex h-7 shrink-0 items-center gap-1.5 rounded px-2.5 text-[13px] font-medium whitespace-nowrap transition-colors',
+              'inline-flex h-7 shrink-0 items-center gap-1.5 rounded px-2.5 text-[13px] font-medium whitespace-nowrap transition-colors touch:h-10',
               value === l ? 'bg-ink text-paper' : 'text-ink-2 hover:bg-wash',
-              off && 'opacity-45',
+              off && 'pointer-events-none opacity-45',
             )}
           >
             {filled && (
@@ -59,7 +59,7 @@ export function LanguageTabs({
         )
         const tip = off ? t('doc.langNotInVersion') : filled ? (has ? t('doc.langWritten') : t('doc.langEmpty')) : null
         return tip ? (
-          <Tip key={l} content={tip}>
+          <Tip key={l} content={tip} tap={off}>
             {off ? <span className="inline-flex">{tab}</span> : tab}
           </Tip>
         ) : (

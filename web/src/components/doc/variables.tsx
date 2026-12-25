@@ -32,13 +32,12 @@ import { Badge, Panel, PanelHeader, Segmented, Tip } from '@/components/ui/misc'
 
 /** A placeholder message in the panel's language. */
 export function PhMessage({ error }: { error: PhError }) {
-  const { t, locale } = useI18n()
-  return <>{phText(error, t, locale)}</>
+  return <>{phText(error, useI18n())}</>
 }
 
-export function phText(error: PhError, t: ReturnType<typeof useI18n>['t'], locale: 'en' | 'tr') {
+export function phText(error: PhError, { t, locale, number }: Pick<ReturnType<typeof useI18n>, 't' | 'locale' | 'number'>) {
   if ('text' in error) return error.text
-  const vars = { ...error.vars }
+  const vars = Object.fromEntries(Object.entries(error.vars ?? {}).map(([k, v]) => [k, typeof v === 'number' ? number(v) : v]))
   if (typeof vars.lang === 'string' && vars.lang) vars.lang = languageName(vars.lang, locale)
   return t(error.key, vars)
 }
@@ -253,7 +252,7 @@ export function VariablesSheet({
       <D.Portal>
         <D.Overlay className="fixed inset-0 z-40 bg-ink/30 backdrop-blur-[1px]" />
         <D.Content
-          className="fixed inset-y-0 right-0 z-50 flex w-full max-w-[36rem] flex-col border-l border-rule bg-sheet shadow-[0_24px_60px_-20px_rgb(14_18_34/0.35)]"
+          className="fixed inset-y-0 right-0 z-50 flex w-full max-w-[36rem] flex-col border-l border-rule bg-sheet shadow-[0_24px_60px_-20px_rgb(14_18_34/0.35)] short:overflow-y-auto"
           aria-describedby={undefined}
         >
           <div className="flex items-start justify-between gap-4 border-b border-rule px-5 py-4">
@@ -264,12 +263,12 @@ export function VariablesSheet({
               </D.Title>
               <p className="mt-1 text-[13px] text-muted">{frozen ? t('ph.frozenHint') : t('ph.sheetHint')}</p>
             </div>
-            <D.Close className="rounded p-1 text-muted hover:bg-wash hover:text-ink" aria-label={t('common.close')}>
+            <D.Close className="rounded p-1 text-muted hover:bg-wash hover:text-ink touch:-m-2 touch:p-3" aria-label={t('common.close')}>
               <X className="size-4" />
             </D.Close>
           </div>
 
-          <div className="flex-1 space-y-3 overflow-y-auto px-5 py-4">
+          <div className="flex-1 space-y-3 overflow-y-auto px-5 py-4 short:flex-none short:overflow-visible">
             {listError && (
               <p role="alert" className="rounded-md border border-rose/30 bg-rose-wash px-3 py-2 text-[13px] text-rose">
                 <PhMessage error={listError} />
@@ -377,9 +376,9 @@ export function ItemCard({
   const usedNote = used.length > 0 ? t('ph.usedIn', { langs: used.map((l) => languageName(l, locale)).join(', ') }) : t('ph.unused')
   return (
     <div className={cn('rounded-lg border bg-sheet', bad ? 'border-rose/50' : 'border-rule')} data-variable={f.name}>
-      <button type="button" onClick={onToggle} aria-expanded={open} className="flex w-full items-center gap-2 px-3.5 py-2.5 text-left">
+      <button type="button" onClick={onToggle} aria-expanded={open} className="flex w-full items-center gap-2 px-3.5 py-2.5 text-left max-sm:flex-wrap">
         <ChevronDown className={cn('size-4 shrink-0 text-muted transition-transform', !open && '-rotate-90')} />
-        <span className={cn('min-w-0 truncate font-mono text-[13px]', !f.name && 'text-muted')}>{f.name || t('ph.unnamed')}</span>
+        <span className={cn('min-w-0 truncate font-mono text-[13px] max-sm:flex-1 max-sm:basis-40', !f.name && 'text-muted')}>{f.name || t('ph.unnamed')}</span>
         {bad && <AlertTriangle className="size-3.5 shrink-0 text-rose" aria-label={t('ph.hasError')} />}
         <span className="ml-auto shrink-0">
           <TypeBadges item={{ name: f.name, type: f.type, required: f.required, personal: f.personal }} />
@@ -392,7 +391,7 @@ export function ItemCard({
       )}
       {open && (
         <div className="space-y-4 border-t border-rule px-3.5 py-3.5">
-          <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_10rem]">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-[minmax(0,1fr)_10rem]">
             <Field label={t('ph.name')} error={errors.name && <FieldError error={errors.name} />} hint={locked && !readOnly ? t('ph.nameLocked') : t('ph.nameHint')}>
               {(id) => (
                 <Input
@@ -421,7 +420,7 @@ export function ItemCard({
             </Field>
           </div>
 
-          <div className="grid gap-2.5 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
             <SwitchRow label={t('ph.required')} hint={t('ph.requiredHint')} checked={f.required} disabled={readOnly} onChange={(required) => set({ required })} />
             <SwitchRow label={t('ph.personal')} hint={t('ph.personalHint')} checked={f.personal} disabled={readOnly} onChange={(personal) => set({ personal })} />
           </div>
@@ -429,7 +428,7 @@ export function ItemCard({
           {labelLangs.length > 0 && (
             <div className="space-y-1.5">
               <p className="text-[13px] font-medium">{t('ph.labels')}</p>
-              <div className="grid gap-3 sm:grid-cols-2">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 {labelLangs.map((l) => {
                   const err = errors[`labels.${l}`]
                   return (
@@ -491,7 +490,7 @@ export function ItemCard({
                         set({ currencies, exampleCurrency: currencies.includes(f.exampleCurrency) ? f.exampleCurrency : (currencies[0] ?? '') })
                       }}
                       className={cn(
-                        'h-7 rounded border px-2 font-mono text-[12px] disabled:opacity-60',
+                        'h-7 rounded border px-2 font-mono text-[12px] disabled:opacity-60 touch:h-10',
                         on ? 'border-ink bg-ink text-paper' : 'border-rule-strong text-ink-2 hover:bg-wash',
                       )}
                     >
@@ -530,7 +529,7 @@ export function ItemCard({
             <span>{usedNote}</span>
             {!readOnly &&
               (locked ? (
-                <Tip content={t('ph.removeLocked')}>
+                <Tip tap content={t('ph.removeLocked')}>
                   <span>
                     <Button size="sm" variant="ghost" disabled>
                       <Trash2 />
@@ -590,7 +589,7 @@ function OptionsEditor({
           const labelErr = errors[`options.${j}.labels`]
           return (
             <div key={o.id} className="rounded-md bg-wash/60 p-1.5 sm:bg-transparent sm:p-0">
-              <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_2rem] gap-2 sm:grid-cols-[8rem_minmax(0,1fr)_minmax(0,1fr)_2rem]">
+              <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_2.5rem] gap-2 sm:grid-cols-[8rem_minmax(0,1fr)_minmax(0,1fr)_2rem]">
                 <Input
                   aria-label={t('ph.optionKey')}
                   value={o.key}
@@ -627,7 +626,7 @@ function OptionsEditor({
                     aria-label={t('ph.removeOption')}
                     disabled={f.options.length === 1}
                     onClick={() => onChange(f.options.filter((_, i) => i !== j))}
-                    className="order-2 grid h-8 place-items-center rounded text-muted hover:bg-wash hover:text-rose disabled:opacity-40 sm:order-none"
+                    className="order-2 grid h-8 touch:h-10 place-items-center rounded text-muted hover:bg-wash hover:text-rose disabled:opacity-40 sm:order-none"
                   >
                     <Trash2 className="size-3.5" />
                   </button>

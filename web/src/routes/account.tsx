@@ -62,7 +62,7 @@ export function AccountPage() {
         <Panel>
           <PanelHeader title={t('account.password')} description={t('account.passwordHint')} />
           <form onSubmit={savePw} className="space-y-4 p-4">
-            <ErrorNote error={err} />
+            <ErrorNote reveal error={err} />
             <Field label={t('account.currentPassword')}>
               {(id) => <Input id={id} type="password" autoComplete="current-password" required value={cur} onChange={(e) => setCur(e.target.value)} />}
             </Field>

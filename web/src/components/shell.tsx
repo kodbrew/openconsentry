@@ -165,7 +165,7 @@ function NavLink({ to, icon, children, exact }: { to: string; icon: ReactNode; c
     <Link
       to={to}
       className={cn(
-        'flex items-center gap-2.5 rounded-md px-2.5 py-1.5 text-[13.5px] text-ink-2 hover:bg-wash hover:text-ink [&_svg]:size-4 [&_svg]:text-muted',
+        'flex items-center gap-2.5 rounded-md px-2.5 py-1.5 text-[13.5px] text-ink-2 hover:bg-wash hover:text-ink touch:py-2.5 [&_svg]:size-4 [&_svg]:text-muted',
         active && 'bg-sheet font-medium text-ink shadow-[0_0_0_1px_var(--rule)] [&_svg]:text-ink',
       )}
     >
@@ -179,8 +179,8 @@ function Sidebar({ me, ws }: { me: Me; ws?: Workspace }) {
   const { t } = useI18n()
   const base = ws ? `/w/${ws.slug}` : ''
   return (
-    <div className="flex h-full flex-col gap-4 p-3">
-      <Link to="/" className="flex items-center gap-2 px-1.5 pt-1">
+    <div className="flex h-full flex-col gap-4 overflow-y-auto p-3">
+      <Link to="/" className="tap flex items-center gap-2 self-start px-1.5 pt-1">
         <Logo />
       </Link>
       <WorkspaceSwitcher me={me} current={ws} />
@@ -233,7 +233,7 @@ function Sidebar({ me, ws }: { me: Me; ws?: Workspace }) {
  * as consent and cannot be accepted with clickwrap.
  */
 function CategoryBanner({ ws }: { ws: Workspace }) {
-  const { t } = useI18n()
+  const { t, number } = useI18n()
   const path = useRouterState({ select: (s) => s.location.pathname })
   const q = useQuery({
     queryKey: ['documents', ws.slug, 'active'],
@@ -246,15 +246,15 @@ function CategoryBanner({ ws }: { ws: Workspace }) {
   return (
     <div className="mb-6 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border border-amber/30 bg-amber-wash px-4 py-3 text-[13.5px] text-ink">
       <Tags className="size-4 shrink-0 text-amber" />
-      <p className="min-w-0 flex-1">{t('category.banner')}</p>
+      <p className="min-w-0 flex-1 basis-52">{t('category.banner')}</p>
       {!onList && (
         <Link
           to="/w/$ws/documents"
           params={{ ws: ws.slug }}
           search={{ category: 'unconfirmed' }}
-          className="inline-flex items-center gap-1 font-medium whitespace-nowrap text-amber hover:underline"
+          className="tap inline-flex items-center gap-1 font-medium whitespace-nowrap text-amber hover:underline"
         >
-          {t('category.bannerAction', { n })}
+          {t('category.bannerAction', { n: number(n) })}
           <ArrowRight className="size-3.5" />
         </Link>
       )}
@@ -293,18 +293,14 @@ export function AppShell({ me }: { me: Me }) {
   const ctx: WorkspaceCtx | null = ws ? { ws, role: ws.role ?? 'viewer', mode, setMode, base: `/w/${ws.slug}` } : null
 
   return (
-    <div className="min-h-dvh">
+    // What sticks to the top of the page starts below the band.
+    <div className={cn('min-h-dvh', ctx && mode === 'test' ? '[--band:2.5rem] sm:[--band:1.5rem]' : '[--band:0px]')}>
       {ctx && mode === 'test' && (
-        <div className="test-band sticky top-0 z-30 flex h-6 items-center justify-center text-[12px] font-semibold text-white">
-          <span className="rounded bg-black/25 px-2">{t('mode.testBanner')}</span>
+        <div className="test-band sticky top-0 z-30 flex h-(--band) items-center justify-center px-4 text-center text-[12px] leading-tight font-semibold text-white">
+          <span className="rounded bg-black/25 px-2 max-sm:py-0.5">{t('mode.testBanner')}</span>
         </div>
       )}
-      <aside
-        className={cn(
-          'fixed bottom-0 left-0 z-20 hidden w-[248px] border-r border-rule bg-sidebar lg:block',
-          ctx && mode === 'test' ? 'top-6' : 'top-0',
-        )}
-      >
+      <aside className="fixed top-(--band) bottom-0 left-0 z-20 hidden w-[248px] border-r border-rule bg-sidebar lg:block">
         <Sidebar me={me} ws={ws} />
       </aside>
       <D.Root open={mobileOpen} onOpenChange={setMobileOpen}>
@@ -312,7 +308,7 @@ export function AppShell({ me }: { me: Me }) {
           <D.Overlay className="fixed inset-0 z-40 bg-ink/30 lg:hidden" />
           <D.Content className="fixed inset-y-0 left-0 z-50 w-[280px] border-r border-rule bg-sidebar lg:hidden">
             <D.Title className="sr-only">{t('nav.label')}</D.Title>
-            <D.Close className="absolute top-3 right-3 rounded p-1 text-muted hover:bg-wash" aria-label={t('common.close')}>
+            <D.Close className="absolute top-3 right-3 z-10 rounded p-1 text-muted hover:bg-wash touch:top-1 touch:right-1 touch:p-3" aria-label={t('common.close')}>
               <X className="size-4" />
             </D.Close>
             <Sidebar me={me} ws={ws} />
@@ -320,9 +316,9 @@ export function AppShell({ me }: { me: Me }) {
         </D.Portal>
       </D.Root>
       <div className="lg:pl-[248px]">
-        <header className="sticky top-0 z-10 flex h-14 items-center gap-3 border-b border-rule bg-paper/90 px-4 backdrop-blur lg:px-8">
+        <header className="sticky top-(--band) z-10 flex h-14 items-center gap-3 border-b border-rule bg-paper/90 px-4 backdrop-blur lg:px-8">
           <button
-            className="rounded-md p-1.5 text-ink-2 hover:bg-wash lg:hidden"
+            className="rounded-md p-1.5 text-ink-2 hover:bg-wash lg:hidden touch:-ml-2 touch:p-2.5"
             onClick={() => setMobileOpen(true)}
             aria-label={t('nav.open')}
           >
@@ -374,7 +370,7 @@ export function PageHeader({
     <div className="mb-6">
       {back && <div className="mb-3">{back}</div>}
       <div className="flex flex-wrap items-end justify-between gap-4">
-        <div className="min-w-0">
+        <div className="max-w-full min-w-0">
           <h1 className="text-[22px] leading-tight font-semibold tracking-[-0.01em]">{title}</h1>
           {description && <p className="mt-1.5 max-w-2xl text-[13.5px] text-muted">{description}</p>}
         </div>

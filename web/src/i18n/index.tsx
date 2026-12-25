@@ -65,7 +65,7 @@ export function I18nProvider({ children, locale: fixed }: { children: ReactNode;
       locale,
       setLocale,
       t,
-      tn: (key, n, vars) => t(`${key}.${plural.select(n) === 'one' ? 'one' : 'other'}`, { n, ...vars }),
+      tn: (key, n, vars) => t(`${key}.${plural.select(n) === 'one' ? 'one' : 'other'}`, { n: num.format(n), ...vars }),
       date: (iso) => (iso ? dateFmt.format(new Date(iso)) : '—'),
       dateTime: (iso) => (iso ? dtFmt.format(new Date(iso)) : '—'),
       relative: (iso) => {

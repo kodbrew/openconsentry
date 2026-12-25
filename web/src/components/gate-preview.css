@@ -25,6 +25,8 @@
 .ocp-docs { margin-top: 20px; display: flex; flex-direction: column; gap: 12px; }
 .ocp-card { background: var(--oc-surface); border: 1px solid var(--oc-divider); border-radius: var(--oc-r); padding: 16px 16px 8px; }
 .ocp-head { display: flex; gap: 8px; align-items: flex-start; justify-content: space-between; }
+/* A long word in a title wraps instead of pushing the badge out. */
+.ocp-head > :first-child { min-width: 0; }
 .ocp-dtitle { margin: 0; font-size: 17px; line-height: 24px; font-weight: 600; }
 .ocp-meta { margin-top: 2px; font-size: 12px; line-height: 16px; font-weight: 500; letter-spacing: 0.06em; text-transform: uppercase; color: var(--oc-secondary); display: flex; gap: 6px; flex-wrap: wrap; }
 .ocp-badge { flex: none; margin-top: 2px; display: inline-flex; align-items: center; height: 22px; padding: 0 7px; border-radius: var(--oc-rs); background: var(--oc-subtle); border: 1px solid var(--oc-divider); color: var(--oc-secondary); font-size: 12px; font-weight: 500; letter-spacing: 0.06em; text-transform: uppercase; white-space: nowrap; }

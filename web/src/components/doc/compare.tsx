@@ -121,7 +121,7 @@ export function Compare({
   initialTo: number
   liveDraft?: { number: number; contents: Record<string, Content> }
 }) {
-  const { t, number } = useI18n()
+  const { t, tn } = useI18n()
   const sorted = [...versions].sort((a, b) => b.number - a.number)
   const [fromN, setFromN] = useState(initialFrom)
   const [toN, setToN] = useState(initialTo)
@@ -174,16 +174,16 @@ export function Compare({
             <>
               <span className="inline-flex items-center gap-1.5">
                 <span className="inline-block size-2.5 rounded-sm bg-seal/70" />
-                {t('doc.wordsAdded', { n: number(added) })}
+                {tn('doc.wordsAdded', added)}
               </span>
               <span className="inline-flex items-center gap-1.5">
                 <span className="inline-block size-2.5 rounded-sm bg-rose/70" />
-                {t('doc.wordsRemoved', { n: number(removed) })}
+                {tn('doc.wordsRemoved', removed)}
               </span>
             </>
           ))}
         <span className="flex-1" />
-        <label className="inline-flex cursor-pointer items-center gap-2 text-ink-2">
+        <label className="inline-flex cursor-pointer items-center gap-2 text-ink-2 touch:min-h-10">
           <input type="checkbox" checked={onlyChanges} onChange={(e) => setOnlyChanges(e.target.checked)} className="accent-[var(--ink)]" />
           {t('doc.onlyChanges')}
         </label>
