@@ -90,7 +90,7 @@ export const pages: Record<string, Entry> = {
     url: '/login',
     heading: 'Sign in to OpenConsentry',
     cases: [
-      { name: 'single sign-on error', at: '?error=sso_unverified' },
+      { name: 'single sign-on error', at: '?error=sso_email_unverified' },
       {
         name: 'refused',
         overrides: { 'POST /api/auth/login': refused },
