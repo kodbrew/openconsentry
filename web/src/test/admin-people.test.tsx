@@ -35,6 +35,12 @@ describe('PeopleTable', () => {
     expect(html.match(/sam@example\.com/g)).toHaveLength(1)
   })
 
+  it('shows when each account was created, with the column and in a card', () => {
+    expect(html.match(/<th[^>]*>Created<\/th>/g)).toHaveLength(1)
+    expect(html.match(/>Created<\/span>/g)).toHaveLength(2)
+    expect(html.match(/1 Dec 2026/g)).toHaveLength(2)
+  })
+
   it('has the actions, but not on your own row', () => {
     expect(html.match(/aria-label="More actions"/g) ?? []).toHaveLength(1)
   })
