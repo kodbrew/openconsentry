@@ -13,6 +13,9 @@
   }
 }
 
+/* A screen too low for a dialog with a scrolling middle: a phone on its side, or with its keyboard open. */
+@custom-variant short (@media (height < 30rem));
+
 /* Gives a small control 40px to touch without changing how it looks, by an invisible area over it. */
 @utility tap {
   @variant touch {

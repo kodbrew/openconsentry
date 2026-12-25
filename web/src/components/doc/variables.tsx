@@ -253,7 +253,7 @@ export function VariablesSheet({
       <D.Portal>
         <D.Overlay className="fixed inset-0 z-40 bg-ink/30 backdrop-blur-[1px]" />
         <D.Content
-          className="fixed inset-y-0 right-0 z-50 flex w-full max-w-[36rem] flex-col border-l border-rule bg-sheet shadow-[0_24px_60px_-20px_rgb(14_18_34/0.35)]"
+          className="fixed inset-y-0 right-0 z-50 flex w-full max-w-[36rem] flex-col border-l border-rule bg-sheet shadow-[0_24px_60px_-20px_rgb(14_18_34/0.35)] short:overflow-y-auto"
           aria-describedby={undefined}
         >
           <div className="flex items-start justify-between gap-4 border-b border-rule px-5 py-4">
@@ -269,7 +269,7 @@ export function VariablesSheet({
             </D.Close>
           </div>
 
-          <div className="flex-1 space-y-3 overflow-y-auto px-5 py-4">
+          <div className="flex-1 space-y-3 overflow-y-auto px-5 py-4 short:flex-none short:overflow-visible">
             {listError && (
               <p role="alert" className="rounded-md border border-rose/30 bg-rose-wash px-3 py-2 text-[13px] text-rose">
                 <PhMessage error={listError} />
