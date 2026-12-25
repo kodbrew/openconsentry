@@ -22,7 +22,7 @@ export function inspect({ phone, touch }: { phone: boolean; touch: boolean }): s
   const scrolls = (el: Element) => /auto|scroll/.test(style(el).overflowX)
   const clips = (el: Element) => /hidden|clip/.test(style(el).overflowX)
   /** Hidden for the eye but not for a screen reader. */
-  const srOnly = (el: Element | null): boolean => !!el && (style(el).clipPath === 'inset(50%)' || srOnly(el.parentElement))
+  const srOnly = (el: Element | null): boolean => !!el && (style(el).clipPath === 'inset(50%)' || style(el).clip === 'rect(0px, 0px, 0px, 0px)' || srOnly(el.parentElement))
 
   const root = document.documentElement
   if (root.scrollWidth > root.clientWidth) out.add(`the page scrolls sideways: ${root.scrollWidth}px in ${root.clientWidth}px`)
@@ -131,6 +131,8 @@ export function unreachable(): string[] {
     // A select's own field, and a control that is hidden or off.
     if (el.closest('[aria-hidden=true]') || el.matches(':disabled') || el.getClientRects().length === 0) return []
     el.scrollIntoView({ block: 'center', inline: 'center' })
+    // A script can scroll a box that only hides what does not fit; a finger cannot.
+    for (let up = el.parentElement; up; up = up.parentElement) if (/hidden|clip/.test(getComputedStyle(up).overflowY)) up.scrollTop = 0
     const r = el.getBoundingClientRect()
     const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)
     return at && (el.contains(at) || el.closest('label')?.contains(at)) ? [] : [`cannot be reached: "${(el.getAttribute('aria-label') || el.textContent || el.id).trim().slice(0, 50)}"`]

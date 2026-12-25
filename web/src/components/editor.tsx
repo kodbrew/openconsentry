@@ -287,7 +287,7 @@ function LinkTool({ editor, active }: { editor: Editor; active: boolean }) {
           sideOffset={6}
           collisionPadding={8}
           align="start"
-          className="z-50 w-[min(22rem,calc(100vw-2rem))] rounded-md border border-rule bg-sheet p-3 shadow-lg shadow-ink/10"
+          className="z-50 max-h-(--radix-popover-content-available-height) w-[min(22rem,calc(100vw-2rem))] overflow-y-auto rounded-md border border-rule bg-sheet p-3 shadow-lg shadow-ink/10"
           onCloseAutoFocus={(e) => {
             e.preventDefault()
             editor.commands.focus()
