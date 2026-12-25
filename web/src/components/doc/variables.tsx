@@ -32,13 +32,12 @@ import { Badge, Panel, PanelHeader, Segmented, Tip } from '@/components/ui/misc'
 
 /** A placeholder message in the panel's language. */
 export function PhMessage({ error }: { error: PhError }) {
-  const { t, locale } = useI18n()
-  return <>{phText(error, t, locale)}</>
+  return <>{phText(error, useI18n())}</>
 }
 
-export function phText(error: PhError, t: ReturnType<typeof useI18n>['t'], locale: 'en' | 'tr') {
+export function phText(error: PhError, { t, locale, number }: Pick<ReturnType<typeof useI18n>, 't' | 'locale' | 'number'>) {
   if ('text' in error) return error.text
-  const vars = { ...error.vars }
+  const vars = Object.fromEntries(Object.entries(error.vars ?? {}).map(([k, v]) => [k, typeof v === 'number' ? number(v) : v]))
   if (typeof vars.lang === 'string' && vars.lang) vars.lang = languageName(vars.lang, locale)
   return t(error.key, vars)
 }

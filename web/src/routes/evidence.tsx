@@ -23,7 +23,7 @@ type EvSearch = { action?: string; document?: string; days?: number }
 const periods = [7, 30, 90, 365] as const
 
 export function EvidencePage() {
-  const { t, dateTime } = useI18n()
+  const { t, dateTime, number } = useI18n()
   const { base, role, ws } = useWorkspace()
   const api = useWsApi()
   const navigate = useNavigate()
@@ -66,7 +66,7 @@ export function EvidencePage() {
             { value: '', label: t('evidence.anyTime') },
             ...periods.map((d) => ({ value: String(d), label: t(d === 365 ? 'evidence.lastYear' : 'evidence.lastDays', { n: d }) })),
             // A period typed into the address that is not in the list still shows.
-            ...(search.days && !(periods as readonly number[]).includes(search.days) ? [{ value: String(search.days), label: t('evidence.lastDays', { n: search.days }) }] : []),
+            ...(search.days && !(periods as readonly number[]).includes(search.days) ? [{ value: String(search.days), label: t('evidence.lastDays', { n: number(search.days) }) }] : []),
           ]}
         />
         <Select

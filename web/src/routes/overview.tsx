@@ -20,7 +20,7 @@ interface Overview {
 }
 
 export function OverviewPage() {
-  const { t, number } = useI18n()
+  const { t, tn, number } = useI18n()
   const { ws } = useWorkspace()
   const api = useWsApi()
   const q = useQuery({ queryKey: ['overview', api.slug, api.mode], queryFn: () => get<Overview>(api.withMode('/overview')) })
@@ -35,7 +35,7 @@ export function OverviewPage() {
         <div className="flex items-start gap-3 rounded-lg border border-rose/30 bg-rose-wash px-4 py-3 text-[13.5px] text-rose">
           <AlertTriangle className="mt-0.5 size-4 shrink-0" />
           <div>
-            <p className="font-medium">{t('overview.misconfigured', { n: s.misconfigured_gates })}</p>
+            <p className="font-medium">{tn('overview.misconfigured', s.misconfigured_gates)}</p>
             <p className="mt-0.5 text-rose/90">{t('overview.misconfiguredHint')}</p>
             <Link to="/w/$ws/gates" params={{ ws: ws.slug }} className="tap mt-1 inline-block font-medium underline underline-offset-2">
               {t('overview.reviewGates')}
@@ -48,13 +48,13 @@ export function OverviewPage() {
         <Figure
           label={t('overview.documents')}
           value={s && number(s.published_documents)}
-          note={s && t('overview.drafts', { n: s.drafts })}
+          note={s && tn('overview.drafts', s.drafts)}
           link={<Link to="/w/$ws/documents" params={{ ws: ws.slug }} />}
         />
         <Figure
           label={t('overview.customers')}
           value={s && number(s.customers)}
-          note={s && t('overview.outdated', { n: s.customers_outdated })}
+          note={s && t('overview.outdated', { n: number(s.customers_outdated) })}
           warn={!!s && s.customers_outdated > 0}
           link={
             s && s.customers_outdated > 0 ? (
@@ -67,13 +67,13 @@ export function OverviewPage() {
         <Figure
           label={t('overview.decisions30')}
           value={s && number(s.events_30d)}
-          note={s && t('overview.split', { a: s.accepted_30d, d: s.declined_30d })}
+          note={s && t('overview.split', { a: number(s.accepted_30d), d: number(s.declined_30d) })}
           link={<Link to="/w/$ws/evidence" params={{ ws: ws.slug }} search={{ days: 30 }} />}
         />
         <Figure
           label={t('overview.withdrawn30')}
           value={s && number(s.withdrawn_30d)}
-          note={s && t('overview.gates', { n: s.gates })}
+          note={s && tn('overview.gates', s.gates)}
           link={<Link to="/w/$ws/evidence" params={{ ws: ws.slug }} search={{ action: 'withdrawn', days: 30 }} />}
         />
       </div>
@@ -243,7 +243,7 @@ function Activity({ days }: { days: Stats['daily'] }) {
                   key={d.day}
                   className={`flex h-full min-w-0 flex-1 flex-col justify-end rounded-t-[2px] ${hover === i ? 'bg-wash' : ''}`}
                   onMouseEnter={() => setHover(i)}
-                  title={`${date(d.day)} · ${t('overview.chartSplit', { a: d.accepted, d: d.declined })}`}
+                  title={`${date(d.day)} · ${t('overview.chartSplit', { a: number(d.accepted), d: number(d.declined) })}`}
                 >
                   {d.declined > 0 && <div className="rounded-t-[2px] bg-rose/70" style={{ height: `${(d.declined / max) * 100}%` }} />}
                   <div

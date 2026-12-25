@@ -607,7 +607,8 @@ function TextProblem({
   readOnly: boolean
   onVariables: (add?: string | boolean) => void
 }) {
-  const { t, locale } = useI18n()
+  const i18n = useI18n()
+  const { t } = i18n
   const forms = useMemo(() => (declaration?.items ?? []).map(toForm), [declaration])
   const m = mapServerError(error, forms)
   if (!m) return null
@@ -617,7 +618,7 @@ function TextProblem({
       <span className="flex min-w-0 items-start gap-2">
         <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
         <span>
-          <span className="font-medium">{t('ph.notSaved')}</span> {phText(m.error, t, locale)}
+          <span className="font-medium">{t('ph.notSaved')}</span> {phText(m.error, i18n)}
         </span>
       </span>
       {!readOnly && (

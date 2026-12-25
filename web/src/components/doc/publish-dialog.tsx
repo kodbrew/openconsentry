@@ -134,7 +134,7 @@ export function PublishDialog({
       else if (e instanceof ApiError && e.code === 'backdate_before_imports' && typeof e.details?.earliest === 'string')
         setErr(new Error(t('doc.pubBeforeImports', { when: dateTime(e.details.earliest) })))
       else if (e instanceof ApiError && e.code === 'effective_at_out_of_range') setErr(new Error(t('doc.pubYearOutOfRange')))
-      else if (isPlaceholderError(e)) setErr(new Error(phText(mapServerError(e, [])!.error, t, locale)))
+      else if (isPlaceholderError(e)) setErr(new Error(phText(mapServerError(e, [])!.error, { t, locale, number })))
       else setErr(e)
     } finally {
       setBusy(false)

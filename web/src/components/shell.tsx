@@ -233,7 +233,7 @@ function Sidebar({ me, ws }: { me: Me; ws?: Workspace }) {
  * as consent and cannot be accepted with clickwrap.
  */
 function CategoryBanner({ ws }: { ws: Workspace }) {
-  const { t } = useI18n()
+  const { t, number } = useI18n()
   const path = useRouterState({ select: (s) => s.location.pathname })
   const q = useQuery({
     queryKey: ['documents', ws.slug, 'active'],
@@ -254,7 +254,7 @@ function CategoryBanner({ ws }: { ws: Workspace }) {
           search={{ category: 'unconfirmed' }}
           className="tap inline-flex items-center gap-1 font-medium whitespace-nowrap text-amber hover:underline"
         >
-          {t('category.bannerAction', { n })}
+          {t('category.bannerAction', { n: number(n) })}
           <ArrowRight className="size-3.5" />
         </Link>
       )}
