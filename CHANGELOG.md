@@ -2,7 +2,7 @@
 
 Changes to the server. The SDKs keep their own changelogs under `sdk/`.
 
-## Unreleased
+## 0.4.0 (2026-12-25)
 
 ### Before you upgrade
 
@@ -18,6 +18,7 @@ Changes to the server. The SDKs keep their own changelogs under `sdk/`.
 - Panel: every page works on a phone. Table rows become labelled cards on a narrow screen, with every column; long names, addresses and hashes wrap instead of being cut; buttons, links and menu items are at least 40 px high on touch screens; fields no longer make iOS zoom in; dialogs and menus fit the screen, and on a very low one, such as a phone on its side with its keyboard open, the whole dialog scrolls. A document has a **Details** button that leads to its versions, variables and gates below the text.
 - Panel: on a laptop, long names and addresses wrap, so a table shows the state of each row without scrolling sideways. The state is now the column after the name in the lists of evidence, gates and tokens and in the overview's latest decisions.
 - Panel: the list of people shows when each account was created at every width; before, only a phone did.
+- Panel: the variables card shows each variable by its label in the panel's language, with its key under it; a variable without labels is shown by its key.
 - `Retry-After` of a rate limited render is the wait rounded up to whole seconds; before, a wait of exactly N seconds was announced as N + 1.
 
 ### Fixed
