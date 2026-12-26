@@ -52,6 +52,7 @@ Personal values are stored apart from the chain; the chain holds only their keye
 | Credential | Where | Can |
 |---|---|---|
 | Application key `oc_live_…`/`oc_test_…` | Your server | Everything for its workspace and mode, except import |
+| Limited key `oc_live_…`/`oc_test_…` | A server that needs only part of that, such as a checkout | Only what its [scopes](../reference/api.md#limited-keys) list |
 | Import key | A one-off migration script | Only import past decisions |
 | Client token `oc_ct_…` | The browser, for 15 minutes | Check and decide for one customer, from allowed origins |
 

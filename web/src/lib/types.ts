@@ -290,12 +290,25 @@ export interface Stats {
   daily: { day: string; accepted: number; declined: number }[]
 }
 
+/** What a limited key may do on /v1, in the server's order. */
+export const keyScopes = [
+  'documents:list',
+  'documents:render',
+  'consents:write',
+  'evidence:read',
+  'evidence:extend',
+  'customers:erase',
+] as const
+export type KeyScope = (typeof keyScopes)[number]
+
 export interface ApiKey {
   id: string
   mode: Mode
   name: string
-  /** app: used by applications; import: can only import past decisions. */
-  purpose: 'app' | 'import'
+  /** app: used by applications; import: can only import past decisions; scoped: only what its scopes open. */
+  purpose: 'app' | 'import' | 'scoped'
+  /** A scoped key's scopes; null for the others. */
+  scopes: KeyScope[] | null
   prefix: string
   created_at: string
   last_used_at: string | null

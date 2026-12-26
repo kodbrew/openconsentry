@@ -60,6 +60,29 @@ func (s *Server) listEvidence(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
+// getEvidence returns the stored evidence of one decision by its event id,
+// also after the customer was erased while a legal hold keeps it:
+// GET /v1/evidence/{event_id}.
+func (s *Server) getEvidence(w http.ResponseWriter, r *http.Request) error {
+	sc := scopeFrom(r.Context())
+	id, err := uuid.Parse(r.PathValue("event_id"))
+	if err != nil {
+		return store.ErrEvidenceNotFound()
+	}
+	ev, err := s.Store.EvidenceOfEvent(r.Context(), s.Store.Pool, sc.Workspace.ID, sc.Mode, id)
+	if err != nil {
+		return err
+	}
+	if ev.CustomerErasedAt != nil {
+		if err := s.auditHeldRead(r, "", 1, "event", []uuid.UUID{ev.EventID}); err != nil {
+			return err
+		}
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	httpx.JSON(w, http.StatusOK, ev)
+	return nil
+}
+
 // extendEvidence moves the legal hold of decisions' evidence later; it never
 // shortens one: POST /v1/evidence/extend.
 func (s *Server) extendEvidence(w http.ResponseWriter, r *http.Request) error {

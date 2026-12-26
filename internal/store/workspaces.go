@@ -377,13 +377,15 @@ func (s *Store) CountAdmins(ctx context.Context, q Q, workspaceID uuid.UUID) (in
 
 // APIKey is a workspace secret key (the secret itself is never stored).
 type APIKey struct {
-	ID          uuid.UUID  `json:"id"`
-	WorkspaceID uuid.UUID  `json:"workspace_id"`
-	Mode        Mode       `json:"mode"`
-	Name        string     `json:"name"`
-	Purpose     string     `json:"purpose"` // app | import
-	Prefix      string     `json:"prefix"`
-	CreatedBy   *uuid.UUID `json:"created_by"`
+	ID          uuid.UUID `json:"id"`
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	Mode        Mode      `json:"mode"`
+	Name        string    `json:"name"`
+	Purpose     string    `json:"purpose"` // app | import | scoped
+	// Scopes is what a scoped key may do; nil for the other purposes.
+	Scopes    []string   `json:"scopes"`
+	Prefix    string     `json:"prefix"`
+	CreatedBy *uuid.UUID `json:"created_by"`
 	// CreatedByToken is the management token that created the key, if one did.
 	CreatedByToken *uuid.UUID `json:"created_by_token"`
 	CreatedAt      time.Time  `json:"created_at"`
@@ -391,11 +393,11 @@ type APIKey struct {
 	RevokedAt      *time.Time `json:"revoked_at"`
 }
 
-const keyCols = `id, workspace_id, mode, name, purpose, prefix, created_by, created_by_token, created_at, last_used_at, revoked_at`
+const keyCols = `id, workspace_id, mode, name, purpose, scopes, prefix, created_by, created_by_token, created_at, last_used_at, revoked_at`
 
 func scanKey(r pgx.Row) (APIKey, error) {
 	var k APIKey
-	err := r.Scan(&k.ID, &k.WorkspaceID, &k.Mode, &k.Name, &k.Purpose, &k.Prefix, &k.CreatedBy, &k.CreatedByToken, &k.CreatedAt, &k.LastUsedAt, &k.RevokedAt)
+	err := r.Scan(&k.ID, &k.WorkspaceID, &k.Mode, &k.Name, &k.Purpose, &k.Scopes, &k.Prefix, &k.CreatedBy, &k.CreatedByToken, &k.CreatedAt, &k.LastUsedAt, &k.RevokedAt)
 	return k, err
 }
 
@@ -403,15 +405,30 @@ func scanKey(r pgx.Row) (APIKey, error) {
 const (
 	KeyApp    = "app"    // applications: checks, decisions, customers, client tokens
 	KeyImport = "import" // only POST /v1/import/events
+	KeyScoped = "scoped" // only what its scopes open
 )
 
-// CreateAPIKey stores a hashed key.
-func (s *Store) CreateAPIKey(ctx context.Context, q Q, workspaceID uuid.UUID, mode Mode, name, purpose, prefix string, hash []byte, by *Actor) (APIKey, error) {
+// CreateAPIKey stores a hashed key. scopes is for a scoped key only, and
+// giving it without a purpose makes one.
+func (s *Store) CreateAPIKey(ctx context.Context, q Q, workspaceID uuid.UUID, mode Mode, name, purpose string, scopes []string, prefix string, hash []byte, by *Actor) (APIKey, error) {
 	if purpose == "" {
 		purpose = KeyApp
+		if scopes != nil {
+			purpose = KeyScoped
+		}
 	}
-	if purpose != KeyApp && purpose != KeyImport {
-		return APIKey{}, apperr.Invalid("purpose must be app or import")
+	switch purpose {
+	case KeyApp, KeyImport:
+		if scopes != nil {
+			return APIKey{}, apperr.Invalid("scopes are for a scoped key; leave them out for purpose %s", purpose).With("field", "scopes")
+		}
+	case KeyScoped:
+		var err error
+		if scopes, err = normalizeKeyScopes(scopes); err != nil {
+			return APIKey{}, err
+		}
+	default:
+		return APIKey{}, apperr.Invalid("purpose must be app, import or scoped")
 	}
 	name = strings.TrimSpace(name)
 	if name == "" || len(name) > 80 {
@@ -420,8 +437,8 @@ func (s *Store) CreateAPIKey(ctx context.Context, q Q, workspaceID uuid.UUID, mo
 	if !mode.Valid() {
 		return APIKey{}, apperr.Invalid("mode must be live or test")
 	}
-	return scanKey(q.QueryRow(ctx, `INSERT INTO api_keys (workspace_id, mode, name, purpose, prefix, secret_hash, created_by, created_by_token)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING `+keyCols, workspaceID, mode, name, purpose, prefix, hash, by.user(), by.token()))
+	return scanKey(q.QueryRow(ctx, `INSERT INTO api_keys (workspace_id, mode, name, purpose, scopes, prefix, secret_hash, created_by, created_by_token)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING `+keyCols, workspaceID, mode, name, purpose, scopes, prefix, hash, by.user(), by.token()))
 }
 
 // ListAPIKeys returns a workspace's keys.
@@ -453,7 +470,7 @@ func (s *Store) RevokeAPIKey(ctx context.Context, q Q, workspaceID, id uuid.UUID
 
 // APIKeyByHash resolves an active key and its (non-archived) workspace.
 func (s *Store) APIKeyByHash(ctx context.Context, q Q, hash []byte) (APIKey, error) {
-	k, err := scanKey(q.QueryRow(ctx, `SELECT k.id, k.workspace_id, k.mode, k.name, k.purpose, k.prefix, k.created_by, k.created_by_token, k.created_at, k.last_used_at, k.revoked_at
+	k, err := scanKey(q.QueryRow(ctx, `SELECT k.id, k.workspace_id, k.mode, k.name, k.purpose, k.scopes, k.prefix, k.created_by, k.created_by_token, k.created_at, k.last_used_at, k.revoked_at
 		FROM api_keys k JOIN workspaces w ON w.id = k.workspace_id
 		WHERE k.secret_hash = $1 AND k.revoked_at IS NULL AND w.archived_at IS NULL`, hash))
 	return k, notFound(err, "api key")

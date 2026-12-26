@@ -507,6 +507,17 @@ export const pages: Record<string, Entry> = {
           await dialog(page, 'Key created')
         },
       },
+      {
+        name: 'new limited key',
+        act: async (page) => {
+          await opens('New key', 'New key')(page)
+          const d = page.getByRole('dialog')
+          await d.getByRole('radio', { name: 'Limited' }).click()
+          await expect(d.getByRole('button', { name: 'Create key' })).toBeDisabled()
+          await d.getByRole('checkbox', { name: /customers:erase/ }).check()
+          await expect(d.getByRole('button', { name: 'Create key' })).toBeEnabled()
+        },
+      },
       { name: 'revoke key', act: opens('Revoke', /^Revoke key/) },
       { name: 'curl', act: (page) => page.getByRole('radio', { name: 'curl' }).click() },
     ],

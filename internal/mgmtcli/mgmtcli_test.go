@@ -378,6 +378,10 @@ func TestShortCommands(t *testing.T) {
 			}},
 		{[]string{"key", "create", "--ws", "shop", "--mode", "live", "--name", "backend"}, []string{"createKey"},
 			func(t *testing.T, r []recorded) { wantJSON(t, r[0].body, `{"mode":"live","name":"backend"}`) }},
+		{[]string{"key", "create", "--ws", "shop", "--mode", "live", "--name", "pay", "--scopes", "documents:list, consents:write"}, []string{"createKey"},
+			func(t *testing.T, r []recorded) {
+				wantJSON(t, r[0].body, `{"mode":"live","name":"pay","purpose":"scoped","scopes":["documents:list","consents:write"]}`)
+			}},
 		{[]string{"key", "revoke", "--ws", "shop", "--id", "k1"}, []string{"revokeKey"}, nil},
 		{[]string{"audit", "list", "--ws", "shop", "--before", "42"}, []string{"listAudit"},
 			func(t *testing.T, r []recorded) {
@@ -555,5 +559,15 @@ func wantJSON(t *testing.T, got []byte, want string) {
 	wb, _ := json.Marshal(w)
 	if !bytes.Equal(gb, wb) {
 		t.Errorf("body %s, want %s", gb, wb)
+	}
+}
+
+// An empty --scopes, such as an unset variable, must not make a full key.
+func TestKeyCreateEmptyScopes(t *testing.T) {
+	f := newFake(t)
+	for _, v := range []string{"", " ", ","} {
+		if _, _, err := f.run(t, "", "key", "create", "--ws", "shop", "--mode", "live", "--scopes", v); err == nil || len(f.calls) != 0 {
+			t.Errorf("--scopes %q: err %v, calls %v", v, err, f.calls)
+		}
 	}
 }

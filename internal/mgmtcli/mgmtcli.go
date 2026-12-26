@@ -84,7 +84,7 @@ var Commands = []Command{
 	{Name: "gate apply", Usage: "gate apply --ws SLUG --file gate.json",
 		Calls: []Call{{"listGates", "read"}, {"createGate", "gates:write"}, {"updateGate", "gates:write"}}, run: gateApply},
 
-	{Name: "key create", Usage: "key create --ws SLUG --mode live|test [--name N]",
+	{Name: "key create", Usage: "key create --ws SLUG --mode live|test [--name N] [--scopes A,B]",
 		Calls: []Call{{"createKey", "keys:write"}}, run: keyCreate},
 	{Name: "key revoke", Usage: "key revoke --ws SLUG --id ID", Calls: []Call{{"revokeKey", "keys:write"}}, run: keyRevoke},
 

@@ -2,6 +2,20 @@
 
 Changes to the server. The SDKs keep their own changelogs under `sdk/`.
 
+## Unreleased (0.5.0)
+
+### Before you upgrade
+
+- Migration 0009 adds the column `scopes` to `api_keys` and changes two of its checks. It adds no table, so a runtime role that already has `SELECT, INSERT, UPDATE` on `api_keys` needs no new grant.
+- Create limited keys only once every server runs this version. An older server refuses them with 403 (it never treats one as a full key), so after a rollback they do not work until you upgrade again.
+
+### Added
+
+- [Limited keys](docs/reference/api.md#limited-keys) for `/v1`: an API key that can do only what its scopes list (`documents:list`, `documents:render`, `consents:write`, `evidence:read`, `evidence:extend`, `customers:erase`). Give one to a server that faces the internet, so that a leaked key cannot read evidence or erase customers. Everything a scope does not open is refused with 403 `insufficient_scope`, also routes added later, and `consents:write` does not accept `gate`. The scopes are fixed when the key is created. `customers:erase` erases only customers of the key's own workspace and mode. Create them in the panel (**Developers**), with `scopes` on `POST …/keys`, or with `openconsentry key create --scopes`. Existing keys work as before.
+- `GET /v1/evidence/{event_id}`: the evidence of one decision by its event id, also after the customer was erased while the document's retention keeps it.
+- `GET /v1/workspace` also returns the key's `mode` and `scopes` (`null` for a full key).
+- API keys in the management API carry `scopes`, and `purpose` can be `scoped`.
+
 ## 0.4.0 (2026-12-25)
 
 ### Before you upgrade

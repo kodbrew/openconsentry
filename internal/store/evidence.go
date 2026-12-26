@@ -176,6 +176,39 @@ type CustomerEvidence struct {
 	CustomerErasedAt *time.Time `json:"customer_erased_at"`
 }
 
+// customerEvidenceCols are the columns of a CustomerEvidence, of consent_events e and
+// event_evidence v, as scanCustomerEvidence reads them.
+const customerEvidenceCols = `e.id, e.seq, e.document_key, v.version_id, e.version_number, v.language, e.action, e.recorded_at,
+	v.rendered_html, encode(sha256(convert_to(v.rendered_html, 'UTF8')), 'hex'), v.placeholder_values::text,
+	v.retain_until, v.hold_basis, v.customer_erased_at`
+
+func scanCustomerEvidence(r pgx.Row) (CustomerEvidence, error) {
+	var x CustomerEvidence
+	var vals string
+	err := r.Scan(&x.EventID, &x.Seq, &x.Document, &x.VersionID, &x.VersionNumber, &x.Language, &x.Action, &x.RecordedAt,
+		&x.RenderedHTML, &x.RenderedSHA256, &vals, &x.RetainUntil, &x.RetentionBasis, &x.CustomerErasedAt)
+	x.PlaceholderValues = json.RawMessage(vals)
+	return x, err
+}
+
+// EvidenceOfEvent returns the stored evidence of one decision of a workspace
+// and mode, also after its customer was erased while a hold keeps it. An
+// event that is unknown here, has no evidence, or whose evidence is erased is
+// 404 evidence_not_found. It needs no tombstone key: the event id finds it.
+func (s *Store) EvidenceOfEvent(ctx context.Context, q Q, workspaceID uuid.UUID, mode Mode, eventID uuid.UUID) (CustomerEvidence, error) {
+	x, err := scanCustomerEvidence(q.QueryRow(ctx, `SELECT `+customerEvidenceCols+` FROM event_evidence v JOIN consent_events e ON e.id = v.event_id
+		WHERE v.event_id = $1 AND e.workspace_id = $2 AND e.mode = $3 AND v.erased_at IS NULL`, eventID, workspaceID, mode))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return CustomerEvidence{}, ErrEvidenceNotFound()
+	}
+	return x, err
+}
+
+// ErrEvidenceNotFound is the answer about an event without evidence here.
+func ErrEvidenceNotFound() error {
+	return apperr.New(http.StatusNotFound, "evidence_not_found", "no evidence for this event in this workspace and mode")
+}
+
 // MaxEvidencePage bounds a page of CustomerEvidenceOf.
 const MaxEvidencePage = 100
 
@@ -199,27 +232,17 @@ func (s *Store) CustomerEvidenceOf(ctx context.Context, q Q, workspaceID uuid.UU
 	if before <= 0 {
 		before = 1<<63 - 1
 	}
-	const cols = `e.id, e.seq, e.document_key, v.version_id, e.version_number, v.language, e.action, e.recorded_at,
-		v.rendered_html, encode(sha256(convert_to(v.rendered_html, 'UTF8')), 'hex'), v.placeholder_values::text,
-		v.retain_until, v.hold_basis, v.customer_erased_at`
 	rows, err := q.Query(ctx, `SELECT * FROM (
-		SELECT `+cols+` FROM customers c JOIN consent_events e ON e.customer_id = c.id JOIN event_evidence v ON v.event_id = e.id
+		SELECT `+customerEvidenceCols+` FROM customers c JOIN consent_events e ON e.customer_id = c.id JOIN event_evidence v ON v.event_id = e.id
 		WHERE c.workspace_id = $1 AND c.mode = $2 AND c.external_id = $3 AND e.seq < $5 AND v.erased_at IS NULL
 		UNION ALL
-		SELECT `+cols+` FROM event_evidence v JOIN consent_events e ON e.id = v.event_id
+		SELECT `+customerEvidenceCols+` FROM event_evidence v JOIN consent_events e ON e.id = v.event_id
 		WHERE v.subject_lookup = $4 AND e.workspace_id = $1 AND e.mode = $2 AND e.seq < $5 AND v.erased_at IS NULL
 	) x ORDER BY seq DESC LIMIT $6`, workspaceID, mode, externalID, lookup, before, limit+1)
 	if err != nil {
 		return nil, false, err
 	}
-	out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (CustomerEvidence, error) {
-		var x CustomerEvidence
-		var vals string
-		err := r.Scan(&x.EventID, &x.Seq, &x.Document, &x.VersionID, &x.VersionNumber, &x.Language, &x.Action, &x.RecordedAt,
-			&x.RenderedHTML, &x.RenderedSHA256, &vals, &x.RetainUntil, &x.RetentionBasis, &x.CustomerErasedAt)
-		x.PlaceholderValues = json.RawMessage(vals)
-		return x, err
-	})
+	out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (CustomerEvidence, error) { return scanCustomerEvidence(r) })
 	if err != nil {
 		return nil, false, err
 	}

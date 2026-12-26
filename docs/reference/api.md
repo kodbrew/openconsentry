@@ -7,6 +7,7 @@ Version 1. Every path starts with `/v1`. Bodies are JSON. Unknown fields are rej
 | Caller | Header | Scope |
 |---|---|---|
 | Your server | `Authorization: Bearer oc_live_…` or `oc_test_…` (an application key) | One workspace and one mode (live or test), chosen by the key |
+| A server that needs only part of the API | A [limited key](#limited-keys), also `oc_live_…` or `oc_test_…` | As an application key, but only the requests its scopes open |
 | A one-off migration | An import key (`oc_live_…`/`oc_test_…` created with use "Import") | Only `POST /v1/import/events`. Application keys cannot import, and import keys can do nothing else. |
 | A browser or mobile app | `Authorization: Bearer oc_ct_…` (client token) | One customer of that workspace and mode, for 15 minutes by default (`OC_CLIENT_TOKEN_TTL`), from allowed origins only |
 
@@ -15,6 +16,27 @@ Management tokens (`oc_mgmt_…`) are refused here with 401; they work only on t
 Secret keys are created in the panel (Developers) and shown once. Client tokens come from `POST /v1/client-tokens`. Revoking a key also kills the client tokens it issued.
 
 Live and test data are fully separate: customers, decisions and the evidence chain. Documents and gates are shared.
+
+### Limited keys
+
+A limited key can do only what its scopes list. Use one where a leaked key would hurt most, such as a server that faces the internet, and give each part of your system its own.
+
+| Scope | Opens |
+|---|---|
+| `documents:list` | `GET /v1/documents` |
+| `documents:render` | `POST /v1/documents/{key}/render` |
+| `consents:write` | `POST /v1/consents`, without `gate`: a receipt for a gate would tell the customer's standing on all of its documents. Withdrawals are not included |
+| `evidence:read` | `GET /v1/evidence`, `GET /v1/evidence/{event_id}`, `GET /v1/customers/{id}/events` |
+| `evidence:extend` | `POST /v1/evidence/extend` |
+| `customers:erase` | `DELETE /v1/customers/{id}` |
+
+- `GET /v1/workspace` is open to every limited key. Everything else is closed, including client tokens and routes added in later versions.
+- A refusal is 403 `insufficient_scope`; `details.required` names the missing scope, and is left out when no scope opens the route. An unknown or revoked key is 401, as always.
+- The scopes are chosen when the key is created and never change. To change them, create a new key, move your server to it, and revoke the old one.
+- Like every key, a limited key belongs to one workspace and one mode. `customers:erase` erases only customers of that workspace and mode; an id from anywhere else is answered like one that does not exist.
+- A limited key still speaks for your server: one with `consents:write` can record a decision for any customer id of its workspace, and one with `evidence:read` reads any customer's evidence. Keep it as secret as a full key.
+
+Create one in the panel (**Developers → New key → Limited**), with the [management API](./management-api), or with `openconsentry key create --scopes`.
 
 ## Errors
 
@@ -26,7 +48,7 @@ Live and test data are fully separate: customers, decisions and the evidence cha
 |---|---|
 | 400 | `invalid_request`; for [placeholders](#rendering-placeholders): `render_required`, `placeholder_missing`, `placeholder_unknown`, `placeholder_invalid`, `render_too_large` |
 | 401 | `unauthorized` |
-| 403 | `forbidden` (origin not allowed, wrong token type), `values_server_only` |
+| 403 | `forbidden` (origin not allowed, wrong token type), `insufficient_scope` (a [limited key](#limited-keys) on a request it may not make), `values_server_only` |
 | 404 | `not_found`, `render_not_found`, `evidence_not_found` |
 | 409 | `version_mismatch` (the shown version is no longer in effect), `idempotency_mismatch`, `render_used`, `render_customer_mismatch`, `gate_misconfigured`, `document_unpublished`, `document_archived`, `nothing_to_withdraw`, `import_conflict`, `import_in_progress`, `import_erased`, `evidence_erased`, `evidence_hold_ended` |
 | 410 | `render_expired` |
@@ -105,8 +127,11 @@ The response:
 
 ```json
 { "workspace": "shop", "name": "Shop", "default_language": "tr", "languages": ["tr", "en"],
-  "theme": { "light": { "accent": "#2563EB" }, "font_family": "Inter" } }
+  "theme": { "light": { "accent": "#2563EB" }, "font_family": "Inter" },
+  "mode": "live", "scopes": null }
 ```
+
+`mode` is the key's mode, `live` or `test`. `scopes` lists what a [limited key](#limited-keys) may do and is `null` for a full application key. A server can check both when it starts.
 
 ### Theme
 
@@ -307,7 +332,7 @@ A payment integration renders each document of the checkout window (`Idempotency
 
 ## Evidence
 
-The evidence of a decision recorded with a render (the text shown, byte for byte, and its values) can outlive the customer's erasure: each document has an [evidence retention](../system/privacy.md#evidence-retention), 10 years by default, frozen on each decision as `retain_until` when it is recorded. Both requests need an application key and see only its workspace and mode. They read the stored evidence; nothing is filled in again.
+The evidence of a decision recorded with a render (the text shown, byte for byte, and its values) can outlive the customer's erasure: each document has an [evidence retention](../system/privacy.md#evidence-retention), 10 years by default, frozen on each decision as `retain_until` when it is recorded. The requests need an application key, or a [limited key](#limited-keys) with the scope, and see only its workspace and mode. They read the stored evidence; nothing is filled in again.
 
 `GET /v1/evidence?customer=<id>` finds the evidence of a customer id: that of the customer with this id now, and that kept after customers with this id were erased. The lookup is by customer id, not by person: if your application gives an id that was once someone else's to a new user, the answer includes the earlier holder's kept evidence too. Newest first, at most `limit` (1–100, default 50) a page; for the next page pass `before` = the last entry's `seq`.
 
@@ -322,6 +347,11 @@ The evidence of a decision recorded with a render (the text shown, byte for byte
 - `retain_until` and `retention_basis` are null when the document kept none when the decision was recorded; `customer_erased_at` is set when the customer was erased and the retention kept this evidence.
 - Evidence already erased is not listed. Without the server's tombstone key the request is 503 `tombstone_key_missing`.
 - A request that returns evidence kept for an erased customer is in the audit log as `evidence.read`, with the event ids (never the customer id you sent).
+
+`GET /v1/evidence/{event_id}` returns the evidence of one decision, by the event id that `POST /v1/consents` returned: the same fields as an entry of the list. Store the event id with your order and you can show the contract as long as its evidence is kept, also after the customer was erased, without knowing their customer id and without the server's tombstone key.
+
+- 404 `evidence_not_found` when the event is unknown in this workspace and mode, when its decision was recorded without a render (its text is the published version), or when its evidence is erased.
+- Reading evidence kept for an erased customer is in the audit log as `evidence.read`, as for the list.
 
 `POST /v1/evidence/extend` makes holds longer, never shorter, for a dispute or a court order:
 

@@ -1,6 +1,7 @@
 package panel
 
 import (
+	"encoding/json"
 	"net/http"
 	"strconv"
 	"strings"
@@ -984,6 +985,9 @@ func (s *Server) createKey(w http.ResponseWriter, r *http.Request) error {
 		Name    string     `json:"name"`
 		Mode    store.Mode `json:"mode"`
 		Purpose string     `json:"purpose"`
+		// Kept raw: an explicit null must not pass for "left out", which
+		// would make a full key.
+		Scopes json.RawMessage `json:"scopes"`
 	}
 	if err := httpx.Decode(r, &b); err != nil {
 		return err
@@ -991,9 +995,15 @@ func (s *Server) createKey(w http.ResponseWriter, r *http.Request) error {
 	if !b.Mode.Valid() {
 		return apperr.Invalid("mode must be live or test")
 	}
+	var scopes []string
+	if b.Scopes != nil {
+		if err := json.Unmarshal(b.Scopes, &scopes); err != nil || len(scopes) == 0 {
+			return apperr.Invalid("scopes must list at least one scope").With("field", "scopes")
+		}
+	}
 	// An import key writes decisions into the evidence chain; only a person
 	// in the panel may create one.
-	if _, isToken := currentToken(r); isToken && b.Purpose != "" && b.Purpose != store.KeyApp {
+	if _, isToken := currentToken(r); isToken && b.Purpose == store.KeyImport {
 		return errCookieOnly("creating an import key")
 	}
 	secret, prefix := auth.NewAPIKey(string(b.Mode))
@@ -1003,10 +1013,14 @@ func (s *Server) createKey(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 		var err error
-		if k, err = s.Store.CreateAPIKey(r.Context(), tx, currentWS(r).ID, b.Mode, b.Name, b.Purpose, prefix, auth.HashToken(secret), actorRef(r)); err != nil {
+		if k, err = s.Store.CreateAPIKey(r.Context(), tx, currentWS(r).ID, b.Mode, b.Name, b.Purpose, scopes, prefix, auth.HashToken(secret), actorRef(r)); err != nil {
 			return err
 		}
-		return s.audit(r, tx, "api_key.created", k.Prefix, map[string]any{"name": k.Name, "mode": k.Mode, "purpose": k.Purpose})
+		d := map[string]any{"name": k.Name, "mode": k.Mode, "purpose": k.Purpose}
+		if k.Scopes != nil {
+			d["scopes"] = k.Scopes
+		}
+		return s.audit(r, tx, "api_key.created", k.Prefix, d)
 	})
 	if err != nil {
 		return err
