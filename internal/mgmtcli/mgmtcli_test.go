@@ -570,4 +570,8 @@ func TestKeyCreateEmptyScopes(t *testing.T) {
 			t.Errorf("--scopes %q: err %v, calls %v", v, err, f.calls)
 		}
 	}
+	// --name $NAME --scopes=… with NAME unset.
+	if _, _, err := f.run(t, "", "key", "create", "--ws", "shop", "--mode", "live", "--name", "--scopes=documents:list"); err == nil || len(f.calls) != 0 {
+		t.Errorf("scopes taken as the name: err %v, calls %v", err, f.calls)
+	}
 }

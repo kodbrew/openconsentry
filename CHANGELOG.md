@@ -6,7 +6,7 @@ Changes to the server. The SDKs keep their own changelogs under `sdk/`.
 
 ### Before you upgrade
 
-- Migration 0009 adds the column `scopes` to `api_keys` and changes two of its checks. It adds no table, so a runtime role that already has `SELECT, INSERT, UPDATE` on `api_keys` needs no new grant.
+- Migration 0009 adds the column `scopes` to `api_keys` and changes its checks. Do not run it during a database backup: it needs a short lock on `api_keys`, and gives up after 5 seconds instead of holding up requests; run it again then. It adds no table, so a runtime role that already has `SELECT, INSERT, UPDATE` on `api_keys` needs no new grant.
 - Create limited keys only once every server runs this version. An older server refuses them with 403 (it never treats one as a full key), so after a rollback they do not work until you upgrade again.
 
 ### Added

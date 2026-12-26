@@ -500,6 +500,13 @@ func (s *Server) record(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	if rec.Replayed && limitedTo(r.Context()) != nil {
+		// The first request may have been another key's, and a replay is
+		// matched without the IP and user agent: do not give them away.
+		for i := range rec.Events {
+			rec.Events[i].IP, rec.Events[i].UserAgent, rec.Events[i].NetworkKey = "", "", ""
+		}
+	}
 	s.logRecorded(r, rec)
 	s.receiptJSON(w, r, rec)
 	return nil
@@ -591,7 +598,12 @@ func (s *Server) customerEvents(w http.ResponseWriter, r *http.Request) error {
 	if evs == nil {
 		evs = []store.Event{}
 	}
-	httpx.JSON(w, 200, map[string]any{"customer": c, "events": evs})
+	var cust any = c
+	if limitedTo(r.Context()) != nil {
+		// evidence:read is about decisions, not the profile (display name, email).
+		cust = map[string]any{"id": c.ID, "external_id": c.ExternalID, "mode": c.Mode}
+	}
+	httpx.JSON(w, 200, map[string]any{"customer": cust, "events": evs})
 	return nil
 }
 

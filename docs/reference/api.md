@@ -25,8 +25,8 @@ A limited key can do only what its scopes list. Use one where a leaked key would
 |---|---|
 | `documents:list` | `GET /v1/documents` |
 | `documents:render` | `POST /v1/documents/{key}/render` |
-| `consents:write` | `POST /v1/consents`, without `gate`: a receipt for a gate would tell the customer's standing on all of its documents. Withdrawals are not included |
-| `evidence:read` | `GET /v1/evidence`, `GET /v1/evidence/{event_id}`, `GET /v1/customers/{id}/events` |
+| `consents:write` | `POST /v1/consents`, without `gate`: a receipt for a gate would tell the customer's standing on all of its documents. Withdrawals are not included, but a `decline` of a document accepted before ends that acceptance |
+| `evidence:read` | `GET /v1/evidence`, `GET /v1/evidence/{event_id}`, `GET /v1/customers/{id}/events`. The events hold the IP address and user agent of each decision; the customer's display name and email are left out for a limited key |
 | `evidence:extend` | `POST /v1/evidence/extend` |
 | `customers:erase` | `DELETE /v1/customers/{id}` |
 
@@ -34,6 +34,7 @@ A limited key can do only what its scopes list. Use one where a leaked key would
 - A refusal is 403 `insufficient_scope`; `details.required` names the missing scope, and is left out when no scope opens the route. An unknown or revoked key is 401, as always.
 - The scopes are chosen when the key is created and never change. To change them, create a new key, move your server to it, and revoke the old one.
 - Like every key, a limited key belongs to one workspace and one mode. `customers:erase` erases only customers of that workspace and mode; an id from anywhere else is answered like one that does not exist.
+- A limited key's replay of `POST /v1/consents` returns the events with `ip` and `user_agent` empty: another key may have recorded them. Replays are shared by all keys of the workspace and mode, so use idempotency keys nobody can guess, such as a random window id.
 - A limited key still speaks for your server: one with `consents:write` can record a decision for any customer id of its workspace, and one with `evidence:read` reads any customer's evidence. Keep it as secret as a full key.
 
 Create one in the panel (**Developers → New key → Limited**), with the [management API](./management-api), or with `openconsentry key create --scopes`.
@@ -350,7 +351,7 @@ The evidence of a decision recorded with a render (the text shown, byte for byte
 
 `GET /v1/evidence/{event_id}` returns the evidence of one decision, by the event id that `POST /v1/consents` returned: the same fields as an entry of the list. Store the event id with your order and you can show the contract as long as its evidence is kept, also after the customer was erased, without knowing their customer id and without the server's tombstone key.
 
-- 404 `evidence_not_found` when the event is unknown in this workspace and mode, when its decision was recorded without a render (its text is the published version), or when its evidence is erased.
+- 404 `evidence_not_found` when the event is unknown in this workspace and mode, when its decision was recorded without a render (its text is the published version), or when its evidence is erased or due for erasure.
 - Reading evidence kept for an erased customer is in the audit log as `evidence.read`, as for the list.
 
 `POST /v1/evidence/extend` makes holds longer, never shorter, for a dispute or a court order:

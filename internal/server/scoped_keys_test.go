@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -66,13 +67,29 @@ var v1Scopes = map[string]string{
 // Every /v1 route is in v1Scopes, so a route added later needs a decision
 // about limited keys, and every route answers each limited key accordingly.
 func TestScopedKeyRoutes(t *testing.T) {
-	src, err := os.ReadFile("../api/api.go")
-	if err != nil {
-		t.Fatal(err)
+	files, err := filepath.Glob("../api/*.go")
+	if err != nil || len(files) == 0 {
+		t.Fatal(files, err)
 	}
 	var inCode []string
-	for _, m := range regexp.MustCompile(`mux\.Handle\("([A-Z]+ /v1/[^"]*)"`).FindAllStringSubmatch(string(src), -1) {
-		inCode = append(inCode, m[1])
+	for _, f := range files {
+		if strings.HasSuffix(f, "_test.go") {
+			continue
+		}
+		src, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		registered := strings.Count(string(src), ".Handle(") + strings.Count(string(src), ".HandleFunc(")
+		found := regexp.MustCompile(`\.Handle(?:Func)?\("([^"]*)"`).FindAllStringSubmatch(string(src), -1)
+		if len(found) != registered {
+			t.Fatalf("%s registers a route whose pattern is not a literal", f)
+		}
+		for _, m := range found {
+			if m[1] != "/v1/" { // the 404 for everything else
+				inCode = append(inCode, m[1])
+			}
+		}
 	}
 	slices.Sort(inCode)
 	if want := slices.Sorted(maps.Keys(v1Scopes)); !slices.Equal(inCode, want) {
@@ -85,6 +102,25 @@ func TestScopedKeyRoutes(t *testing.T) {
 		keys[sc] = scopedKey(s.admin, "shop", "live", sc).Secret
 	}
 	keys["all"] = scopedKey(s.admin, "shop", "live", store.AllKeyScopes...).Secret
+	// Writes that would succeed with a full key are refused before the
+	// handler, and leave nothing behind.
+	valid := map[string]any{"PUT /v1/customers/squat": map[string]any{"display_name": "x"}, "POST /v1/client-tokens": map[string]any{"customer": "squat"}}
+	for route, body := range valid {
+		method, p, _ := strings.Cut(route, " ")
+		if r := tcall(s.e, keys["all"], method, p, body, nil); r.status != 403 {
+			t.Errorf("%s: %s", route, r)
+		}
+	}
+	var n int
+	if err := s.e.st.Pool.QueryRow(context.Background(), `SELECT (SELECT count(*) FROM customers) + (SELECT count(*) FROM client_tokens)`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("refused writes left %d rows (%v)", n, err)
+	}
+	for route, body := range valid {
+		method, p, _ := strings.Cut(route, " ")
+		if r := tcall(s.e, s.key, method, p, body, nil); r.status >= 300 {
+			t.Errorf("full key, %s: %s", route, r)
+		}
+	}
 	// Ids that do not exist, and empty bodies: past the scope check a
 	// request ends in a 200, 400 or 404, and nothing is written.
 	path := strings.NewReplacer("{key}", "sales", "{n}", "1", "{id}", "nobody", "{event_id}", uuid.NewString())
@@ -127,12 +163,6 @@ func TestScopedKeyRoutes(t *testing.T) {
 	}
 	if r := tcall(s.e, s.key, "POST", "/v1/import/events", map[string]any{}, nil); r.status != 403 || r.code != "forbidden" {
 		t.Errorf("a full key importing: %s", r)
-	}
-	// Refused before the handler: the refused writes left nothing behind.
-	var n int
-	if err := s.e.st.Pool.QueryRow(context.Background(), `SELECT (SELECT count(*) FROM customers) + (SELECT count(*) FROM consent_events)
-		+ (SELECT count(*) FROM client_tokens WHERE api_key_id IN (SELECT id FROM api_keys WHERE purpose = 'scoped'))`).Scan(&n); err != nil || n > 1 {
-		t.Fatalf("rows left: %d %v", n, err)
 	}
 	// A limited key is not a management credential either.
 	if r := tcall(s.e, keys["all"], "GET", "/api/v1/workspaces/shop/documents", nil, nil); r.status != 401 {
@@ -233,7 +263,8 @@ func TestScopedKeysPaymentFlow(t *testing.T) {
 		return r
 	}
 	rd := call(pay, "POST", "/v1/documents/sales/render", map[string]any{"values": salesValues, "customer": "c1"}, 201).json
-	body := map[string]any{"customer": "c1", "idempotency_key": "w1", "decisions": []any{accept("sales", rd)}}
+	body := map[string]any{"customer": "c1", "idempotency_key": "w1", "decisions": []any{accept("sales", rd)},
+		"ip": "203.0.113.7", "user_agent": "Secret/1"}
 	// A gate would bring the customer's standing in the receipt.
 	withGate := maps.Clone(body)
 	withGate["gate"] = "signup"
@@ -245,9 +276,21 @@ func TestScopedKeysPaymentFlow(t *testing.T) {
 		t.Fatalf("the receipt has a gate: %s", r)
 	}
 	id := r.json["events"].([]any)[0].(map[string]any)["id"].(string)
-	if r := call(pay, "POST", "/v1/consents", body, 200); r.json["replayed"] != true {
+	// Whoever repeats the request without knowing the IP and user agent is not
+	// told them; a full key is, as before.
+	guess := maps.Clone(body)
+	delete(guess, "ip")
+	delete(guess, "user_agent")
+	r = call(pay, "POST", "/v1/consents", guess, 200)
+	ev0 := r.json["events"].([]any)[0].(map[string]any)
+	if r.json["replayed"] != true || ev0["id"] != id || strings.Contains(string(r.raw), "203.0.113.7") || strings.Contains(string(r.raw), "Secret/1") ||
+		ev0["network_key"] != nil {
 		t.Fatalf("replay: %s", r)
 	}
+	if r := call(s.key, "POST", "/v1/consents", guess, 200); !strings.Contains(string(r.raw), "203.0.113.7") {
+		t.Fatalf("replay with a full key: %s", r)
+	}
+	s.api("PUT", "/v1/customers/c1", map[string]any{"display_name": "Ayşe Yılmaz", "email": "ayse@example.com"})
 	// A full key still gets the gate.
 	rd2 := s.mustRender("sales", map[string]any{"values": salesValues, "customer": "c9"})
 	full := map[string]any{"customer": "c9", "idempotency_key": "w9", "gate": "signup", "decisions": []any{accept("sales", rd2)}}
@@ -265,7 +308,13 @@ func TestScopedKeysPaymentFlow(t *testing.T) {
 	if ev := call(read, "GET", "/v1/evidence/"+id, nil, 200); ev.json["rendered_html"] != salesTR {
 		t.Fatalf("evidence: %s", ev)
 	}
-	call(read, "GET", "/v1/customers/c1/events", nil, 200)
+	evs := string(call(read, "GET", "/v1/customers/c1/events", nil, 200).raw)
+	if !strings.Contains(evs, id) || !strings.Contains(evs, "203.0.113.7") || strings.Contains(evs, "Yılmaz") || strings.Contains(evs, "ayse@") {
+		t.Fatalf("events for evidence:read: %s", evs)
+	}
+	if evs := string(call(s.key, "GET", "/v1/customers/c1/events", nil, 200).raw); !strings.Contains(evs, "ayse@example.com") {
+		t.Fatalf("events for a full key: %s", evs)
+	}
 	call(read, "DELETE", "/v1/customers/c1", nil, 403)
 	call(erase, "GET", "/v1/evidence/"+id, nil, 403)
 	until := time.Now().AddDate(20, 0, 0).UTC().Truncate(time.Second).Format(time.RFC3339)
@@ -289,15 +338,15 @@ func TestScopedKeyStaysInItsWorkspaceAndMode(t *testing.T) {
 		"another workspace": scopedKey(s.admin, "other", "live", store.AllKeyScopes...).Secret,
 		"another mode":      scopedKey(s.admin, "shop", "test", store.AllKeyScopes...).Secret,
 	} {
+		nobody := uuid.NewString()
 		same := func(method, known, unknown string, body, unknownBody any, status int) {
 			t.Helper()
 			a, b := tcall(s.e, key, method, known, body, nil), tcall(s.e, key, method, unknown, unknownBody, nil)
-			norm := func(r tresp) string { return strings.ReplaceAll(string(r.raw), id, "ID") }
-			if a.status != status || b.status != status || a.code != b.code || body == nil && norm(a) != norm(b) {
+			norm := func(r tresp) string { return strings.NewReplacer(id, "ID", nobody, "ID").Replace(string(r.raw)) }
+			if a.status != status || b.status != status || norm(a) != norm(b) {
 				t.Errorf("%s: %s %s tells a known id from an unknown one: %s / %s", name, method, known, a, b)
 			}
 		}
-		nobody := uuid.NewString()
 		same("GET", "/v1/evidence?customer=c1", "/v1/evidence?customer=nobody", nil, nil, 200)
 		same("GET", "/v1/evidence/"+id, "/v1/evidence/"+nobody, nil, nil, 404)
 		same("GET", "/v1/customers/c1/events", "/v1/customers/nobody/events", nil, nil, 404)
@@ -372,6 +421,32 @@ func TestEvidenceByEventID(t *testing.T) {
 	}
 	if r := get(noteID); r.status != 404 || r.code != "evidence_not_found" {
 		t.Fatalf("erased evidence: %s", r)
+	}
+	// A read that cannot be audited gives nothing away.
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := s.e.st.Pool.Exec(ctx, sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`CREATE FUNCTION no_audit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'audit is down'; END $$`)
+	exec(`CREATE TRIGGER no_audit BEFORE INSERT ON audit_log FOR EACH ROW EXECUTE FUNCTION no_audit()`)
+	if r := get(id); r.status != 500 || strings.Contains(string(r.raw), "1.490") {
+		t.Fatalf("unaudited read: %s", r)
+	}
+	exec(`DROP TRIGGER no_audit ON audit_log`)
+
+	// A server older than the evidence table erases the customer and leaves
+	// the evidence as it is until the hourly job.
+	kept := s.recordOne("sales", "c2", salesValues)
+	due := s.recordOne("note", "c2", map[string]any{"buyer": "Ayşe"})
+	exec(`UPDATE customers SET erased_at = now(), salt = NULL, external_id = 'erased:x' WHERE external_id = 'c2'`)
+	id = kept
+	if r := get(kept); r.status != 200 || r.json["customer_erased_at"] == nil || audited() != 1 {
+		t.Fatalf("erased by an old server: %s, audited %d times", r, audited())
+	}
+	if r := get(due); r.status != 404 {
+		t.Fatalf("erased by an old server, nothing keeps it: %s", r)
 	}
 	if r := tcall(s.e, "", "GET", "/v1/evidence/"+id, nil, nil); r.status != 401 {
 		t.Fatalf("no key: %s", r)

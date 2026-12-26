@@ -13,7 +13,7 @@ const shared: Row[] = [
     noteNarrow: ['one per language,', 'frozen when published'],
   },
   { items: ['gates', 'gate_documents'], note: ['required / optional'] },
-  { items: ['api_keys'], note: ['app | import'] },
+  { items: ['api_keys'], note: ['app | scoped | import'] },
   { items: ['members', 'users'] },
 ]
 const perMode: Row[] = [
@@ -92,7 +92,7 @@ const narrow = build(N, 54, 26, 44, 14, 38)
       <ul>
         <li>documents, each with versions, each with contents (one per language, frozen when published);</li>
         <li>gates, each with gate_documents (required or optional);</li>
-        <li>api_keys (app or import);</li>
+        <li>api_keys (app, scoped or import);</li>
         <li>members, linked to users;</li>
         <li>
           and, per mode (live or test): customers with customer_documents (current state, derived),

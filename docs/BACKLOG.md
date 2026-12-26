@@ -44,3 +44,9 @@ Known gaps that were reviewed and left for later. Each entry: what, risk, propos
 - **What:** `openconsentry tombstone-key replace --confirm` updates the stored fingerprint, but a server that is still running keeps the old key in memory and writes tombstones with it until it restarts; those tombstones are not recognised afterwards.
 - **Risk:** low; an operator procedure issue.
 - **Proposed fix:** the command and the docs say to stop every server first, or the server re-checks the fingerprint before writing tombstones.
+
+## Renders of a server key have no daily cap
+
+- **What:** a client token's customer can hold 50 unused renders and make 200 a day; a server key is limited only in rate (50 a second, bursts of 500). Unused renders keep their text for about a day.
+- **Risk:** low to medium. Whoever holds a leaked key with `documents:render` could fill the disk until the key is revoked.
+- **Proposed fix:** a cap on unused renders per limited key, once real volumes show what a safe number is.
