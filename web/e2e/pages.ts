@@ -512,10 +512,29 @@ export const pages: Record<string, Entry> = {
         act: async (page) => {
           await opens('New key', 'New key')(page)
           const d = page.getByRole('dialog')
+          // The name first: choosing must not send the form, which would make a full key.
+          await d.getByLabel('Name').fill('checkout')
+          await d.getByRole('radio', { name: 'Live' }).click()
           await d.getByRole('radio', { name: 'Limited' }).click()
           await expect(d.getByRole('button', { name: 'Create key' })).toBeDisabled()
           await d.getByRole('checkbox', { name: /customers:erase/ }).check()
           await expect(d.getByRole('button', { name: 'Create key' })).toBeEnabled()
+        },
+      },
+      {
+        name: 'limited key created',
+        act: async (page) => {
+          await opens('New key', 'New key')(page)
+          const d = page.getByRole('dialog')
+          await d.getByLabel('Name').fill('checkout')
+          await d.getByRole('radio', { name: 'Live' }).click()
+          await d.getByRole('radio', { name: 'Limited' }).click()
+          await d.getByRole('checkbox', { name: /consents:write/ }).check()
+          await d.getByRole('checkbox', { name: /documents:render/ }).check()
+          const sent = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/keys'))
+          await d.getByRole('button', { name: 'Create key' }).click()
+          expect((await sent).postDataJSON()).toEqual({ name: 'checkout', mode: 'live', purpose: 'scoped', scopes: ['documents:render', 'consents:write'] })
+          await dialog(page, 'Key created')
         },
       },
       { name: 'revoke key', act: opens('Revoke', /^Revoke key/) },

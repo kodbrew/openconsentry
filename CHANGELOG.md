@@ -16,6 +16,10 @@ Changes to the server. The SDKs keep their own changelogs under `sdk/`.
 - `GET /v1/workspace` also returns the key's `mode` and `scopes` (`null` for a full key).
 - API keys in the management API carry `scopes`, and `purpose` can be `scoped`.
 
+### Fixed
+
+- Panel: in a form that was already filled in, choosing one of a row of options (such as **Live**, or a key's type) also sent the form. In **New key**, a key was created as soon as its mode or type was chosen after the name; in **New token** and **Rotate**, choosing the expiry or the overlap did the same. Look through **Developers** and **Tokens** and revoke what you do not use.
+
 ## 0.4.0 (2026-12-25)
 
 ### Before you upgrade
