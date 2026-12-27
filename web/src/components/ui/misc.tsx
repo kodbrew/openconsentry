@@ -150,6 +150,7 @@ export function Segmented<T extends string>({
       {options.map((o) => (
         <button
           key={o.value}
+          type="button" // the default would submit the form it is in, before the choice counts
           role="radio"
           aria-checked={value === o.value}
           onClick={() => onChange(o.value)}

@@ -2,6 +2,25 @@
 
 Changes to the server. The SDKs keep their own changelogs under `sdk/`.
 
+## 0.5.0 (2026-12-27)
+
+### Before you upgrade
+
+- **Check your API keys if you created any in the panel.** In every version up to and including 0.4.0, the **New key** window could create a key without being asked to: choosing the mode or the type after typing the name created the key at once, with the choice that was set before. Look through **Developers** for keys nobody meant to create, and revoke the ones you do not use. The same happened in **New token** and **Rotate** (under **Tokens**) when choosing the expiry or the overlap. This version fixes it.
+- Migration 0009 adds the column `scopes` to `api_keys` and changes its checks. Do not run it during a database backup: it needs a short lock on `api_keys`, and gives up after 5 seconds instead of holding up requests; run it again then. With `OC_AUTO_MIGRATE` on, the server exits in that case, and each restart tries again. It adds no table, so a runtime role that already has `SELECT, INSERT, UPDATE` on `api_keys` needs no new grant.
+- Create limited keys only once every server runs this version. An older server refuses them with 403 (it never treats one as a full key), so after a rollback they do not work until you upgrade again.
+
+### Added
+
+- [Limited keys](docs/reference/api.md#limited-keys) for `/v1`: an API key that can do only what its scopes list (`documents:list`, `documents:render`, `consents:write`, `evidence:read`, `evidence:extend`, `customers:erase`). Give one to a server that faces the internet, so that a leaked key cannot read evidence or erase customers. Everything a scope does not open is refused with 403 `insufficient_scope`, also routes added later, and `consents:write` does not accept `gate`. The scopes are fixed when the key is created. `customers:erase` erases only customers of the key's own workspace and mode. Create them in the panel (**Developers**), with `scopes` on `POST …/keys`, or with `openconsentry key create --scopes`. Existing keys work as before.
+- `GET /v1/evidence/{event_id}`: the evidence of one decision by its event id, also after the customer was erased while the document's retention keeps it.
+- `GET /v1/workspace` also returns the key's `mode` and `scopes` (`null` for a full key).
+- API keys in the management API carry `scopes`, and `purpose` can be `scoped`.
+
+### Fixed
+
+- Panel: choosing one of a row of options (such as **Live**, or a key's type) no longer sends the form it is in. Up to 0.4.0 this could create an API key or a token, or rotate a token, before the form was finished; see "Before you upgrade".
+
 ## 0.4.0 (2026-12-25)
 
 ### Before you upgrade

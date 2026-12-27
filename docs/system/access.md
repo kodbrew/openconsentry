@@ -41,9 +41,11 @@ Each entry records its actor (a person, a [management token](#management-tokens)
 | Kind | Looks like | Can |
 |---|---|---|
 | **Application** | `oc_live_…` / `oc_test_…` | Check gates, record and withdraw decisions, read and erase customers, read documents, issue client tokens |
+| **Limited** | `oc_live_…` / `oc_test_…` | Only what its [scopes](../reference/api.md#limited-keys) list, for example fill in documents and record decisions, but not read or erase customers |
 | **Import** | `oc_live_…` / `oc_test_…` | Only `POST /v1/import/events` |
 
-- **Scope:** a key belongs to one workspace and one mode.
+- **Reach:** a key belongs to one workspace and one mode.
+- **Least privilege:** give a server that faces the internet a limited key. If it leaks, whoever holds it cannot read evidence or erase customers. A limited key's scopes are fixed when it is created.
 - **Storage:** it is shown once when created; only its hash is stored. Last use is recorded.
 - **Revoking:** revoking is immediate, and also kills the client tokens the key issued.
 - **When an admin leaves:** the remove-member dialog lists the keys that person created, so they can be rotated.

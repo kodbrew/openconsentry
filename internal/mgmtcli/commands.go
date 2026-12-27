@@ -3,6 +3,7 @@ package mgmtcli
 import (
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"net/url"
 	"os"
@@ -312,6 +313,7 @@ func keyCreate(s *session, args []string) error {
 	ws := fs.String("ws", "", "workspace slug")
 	mode := fs.String("mode", "", "live or test")
 	name := fs.String("name", "", "key name")
+	scopes := fs.String("scopes", "", "comma-separated scopes of a limited key; without it the key is a full application key")
 	if err := s.parse(fs, args); err != nil {
 		return err
 	}
@@ -321,14 +323,36 @@ func keyCreate(s *session, args []string) error {
 	if *mode != "live" && *mode != "test" {
 		return fmt.Errorf("--mode %q: use live or test", *mode)
 	}
+	if strings.HasPrefix(*name, "-") {
+		// --name $NAME --scopes=… with NAME unset takes the scopes as the
+		// name, and the key would be a full one.
+		return fmt.Errorf("--name %q looks like a flag: is the name missing?", *name)
+	}
 	body := map[string]any{"mode": *mode}
 	if *name != "" {
 		body["name"] = *name
+	}
+	limited, kind := false, "a full application key"
+	fs.Visit(func(f *flag.Flag) { limited = limited || f.Name == "scopes" })
+	if limited {
+		// An empty --scopes (an unset variable, say) must not make a full key.
+		var list []string
+		for _, sc := range strings.Split(*scopes, ",") {
+			if sc = strings.TrimSpace(sc); sc != "" {
+				list = append(list, sc)
+			}
+		}
+		if len(list) == 0 {
+			return errors.New("--scopes is empty: list at least one scope, or leave the flag out for a full key")
+		}
+		body["purpose"], body["scopes"] = "scoped", list
+		kind = "a key limited to " + strings.Join(list, ", ")
 	}
 	resp, err := s.call("createKey", map[string]string{"ws": *ws}, nil, body, nil)
 	if err != nil {
 		return err
 	}
+	fmt.Fprintf(s.io.Stderr, "Created %s.\n", kind)
 	fmt.Fprintln(s.io.Stderr, "The key's secret is shown once, under \"secret\"; store it now.")
 	return s.print(resp.Body)
 }

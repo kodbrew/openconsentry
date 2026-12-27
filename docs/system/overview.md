@@ -6,7 +6,7 @@ OpenConsentry is a single Go binary with the panel built in, plus a PostgreSQL d
 
 <SystemContext />
 
-- **Public API.** Your backend uses it with an application key: check gates, record decisions, read customers, issue client tokens. A separate import key can only import past decisions.
+- **Public API.** Your backend uses it with an application key: check gates, record decisions, read customers, issue client tokens. A limited key can do only what its scopes list, and a separate import key can only import past decisions.
 - **Client API.** Browsers and mobile apps use it with a short-lived client token that acts for exactly one customer.
 - **Panel.** People use it to write documents, build gates, look up customers and evidence, and manage the team. It uses cookie sessions with CSRF protection, and per-workspace roles.
 

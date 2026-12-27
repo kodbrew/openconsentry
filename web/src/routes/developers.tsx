@@ -5,7 +5,7 @@ import { KeyRound, Plus } from 'lucide-react'
 import { del, get, post } from '@/lib/api'
 import { useWsApi } from '@/lib/ws'
 import { can, useWorkspace } from '@/lib/session'
-import type { ApiKey, Gate, Mode } from '@/lib/types'
+import { keyScopes, type ApiKey, type Gate, type KeyScope, type Mode } from '@/lib/types'
 import { useI18n } from '@/i18n'
 import { PageHeader } from '@/components/shell'
 import { Table, TableSkeleton, Td, Th, Tr } from '@/components/table'
@@ -96,6 +96,14 @@ function Keys() {
                   {k.purpose === 'import' && (
                     <Badge className="ml-2">{t('dev.purpose.import')}</Badge>
                   )}
+                  {k.scopes && (
+                    <>
+                      <Badge className="ml-2">{t('dev.purpose.scoped')}</Badge>
+                      <div className="text-[12.5px] text-ink-2">
+                        <Mono>{k.scopes.join(', ')}</Mono>
+                      </div>
+                    </>
+                  )}
                   <div className="text-[12.5px] text-muted">{t('dev.created', { when: date(k.created_at) })}</div>
                 </Td>
                 <Td label={t('dev.mode')}>
@@ -154,13 +162,47 @@ function Keys() {
   )
 }
 
+const purposeHints = { app: 'dev.purposeAppHint', import: 'dev.purposeImportHint', scoped: 'dev.purposeScopedHint' } as const
+
+/** The scopes of a new limited key, chosen once: a key's scopes never change. */
+export function KeyScopes({ value, onChange }: { value: KeyScope[]; onChange: (v: KeyScope[]) => void }) {
+  const { t } = useI18n()
+  return (
+    <fieldset className="space-y-1.5">
+      <legend className="mb-1.5 text-[13px] font-medium">{t('dev.scopes')}</legend>
+      <ul className="divide-y divide-rule overflow-hidden rounded-md border border-rule">
+        {keyScopes.map((s) => (
+          <li key={s}>
+            <label className="flex cursor-pointer items-start gap-2.5 px-3 py-2 text-[13px]">
+              <input
+                type="checkbox"
+                className="mt-0.5 size-4 shrink-0 accent-[var(--ink)]"
+                checked={value.includes(s)}
+                onChange={(e) => onChange(keyScopes.filter((k) => (k === s ? e.target.checked : value.includes(k))))}
+              />
+              <span className="min-w-0">
+                <Mono className="text-ink">{s}</Mono>
+                <span className="block text-[12.5px] text-muted">{t(`dev.scope.${s}`)}</span>
+              </span>
+            </label>
+          </li>
+        ))}
+      </ul>
+      <p className={value.length === 0 ? 'text-[13px] text-rose' : 'text-[13px] text-muted'}>
+        {t(value.length === 0 ? 'dev.scopesNone' : 'dev.scopesHint')}
+      </p>
+    </fieldset>
+  )
+}
+
 function CreateKey({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
   const { t } = useI18n()
   const api = useWsApi()
   const qc = useQueryClient()
   const [name, setName] = useState('')
   const [mode, setMode] = useState<Mode>('test')
-  const [purpose, setPurpose] = useState<'app' | 'import'>('app')
+  const [purpose, setPurpose] = useState<ApiKey['purpose']>('app')
+  const [scopes, setScopes] = useState<KeyScope[]>([])
   const [secret, setSecret] = useState<string | null>(null)
   const [err, setErr] = useState<unknown>(null)
   const close = (o: boolean) => {
@@ -168,6 +210,7 @@ function CreateKey({ open, onOpenChange }: { open: boolean; onOpenChange: (o: bo
       setSecret(null)
       setName('')
       setPurpose('app')
+      setScopes([])
       setErr(null)
     }
     onOpenChange(o)
@@ -175,7 +218,7 @@ function CreateKey({ open, onOpenChange }: { open: boolean; onOpenChange: (o: bo
   const submit = async (e: FormEvent) => {
     e.preventDefault()
     try {
-      const r = await post<{ key: ApiKey; secret: string }>(api.path('/keys'), { name, mode, purpose })
+      const r = await post<{ key: ApiKey; secret: string }>(api.path('/keys'), { name, mode, purpose, ...(purpose === 'scoped' && { scopes }) })
       setSecret(r.secret)
       qc.invalidateQueries({ queryKey: ['keys', api.slug] })
     } catch (e) {
@@ -195,7 +238,7 @@ function CreateKey({ open, onOpenChange }: { open: boolean; onOpenChange: (o: bo
         ) : (
           <>
             <Button onClick={() => close(false)}>{t('common.cancel')}</Button>
-            <Button variant="primary" type="submit" form="new-key">
+            <Button variant="primary" type="submit" form="new-key" disabled={purpose === 'scoped' && scopes.length === 0}>
               {t('dev.createKey')}
             </Button>
           </>
@@ -229,11 +272,13 @@ function CreateKey({ open, onOpenChange }: { open: boolean; onOpenChange: (o: bo
               onChange={setPurpose}
               options={[
                 { value: 'app', label: t('dev.purpose.app') },
+                { value: 'scoped', label: t('dev.purpose.scoped') },
                 { value: 'import', label: t('dev.purpose.import') },
               ]}
             />
-            <p className="text-[13px] text-muted">{purpose === 'import' ? t('dev.purposeImportHint') : t('dev.purposeAppHint')}</p>
+            <p className="text-[13px] text-muted">{t(purposeHints[purpose])}</p>
           </div>
+          {purpose === 'scoped' && <KeyScopes value={scopes} onChange={setScopes} />}
         </form>
       )}
     </Dialog>

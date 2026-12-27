@@ -69,34 +69,54 @@ type ctxKey int
 const (
 	scopeKey ctxKey = iota
 	customerKey
+	keyScopesKey
 )
 
 func scopeFrom(ctx context.Context) consent.Scope { return ctx.Value(scopeKey).(consent.Scope) }
+
+// limitedTo returns the scopes of the request's key when it is a limited
+// key, and nil when it is a full one.
+func limitedTo(ctx context.Context) []string {
+	sc, _ := ctx.Value(keyScopesKey).([]string)
+	return sc
+}
+
+// What a route asks of a limited key, besides the scopes in store.
+const (
+	// noScope closes a route to limited keys. It is the zero value, so a
+	// route registered without a thought about them is closed.
+	noScope = ""
+	// anyScope opens a route to every limited key.
+	anyScope = "*"
+)
 
 // Routes registers the API on mux.
 func (s *Server) Routes(mux *http.ServeMux) {
 	s.renderKeys = newBuckets(renderKeyRate, renderKeyBurst, limiterMaxKeys)
 	s.renderClients = newBuckets(renderClientRate, renderClientBurst, limiterMaxKeys)
 	s.credentials, s.ips = newLimit(s.KeyRate), newLimit(s.IPRate)
-	key := func(h handler) http.Handler { return s.withKey(store.KeyApp, h) }
+	// key: application keys only. scoped: also limited keys with the scope.
+	key := func(h handler) http.Handler { return s.withKey(store.KeyApp, noScope, h) }
+	scoped := func(scope string, h handler) http.Handler { return s.withKey(store.KeyApp, scope, h) }
 	mux.Handle("GET /v1/health", s.perIP(http.HandlerFunc(s.health)))
-	mux.Handle("POST /v1/import/events", s.withKey(store.KeyImport, s.importEvents))
-	mux.Handle("GET /v1/documents", key(s.listDocuments))
+	mux.Handle("POST /v1/import/events", s.withKey(store.KeyImport, noScope, s.importEvents))
+	mux.Handle("GET /v1/documents", scoped(store.KeyScopeDocumentsList, s.listDocuments))
 	mux.Handle("GET /v1/documents/{key}", key(s.getDocument))
 	mux.Handle("GET /v1/documents/{key}/versions/{n}", key(s.getDocumentVersion))
-	mux.Handle("POST /v1/documents/{key}/render", key(s.render))
-	mux.Handle("GET /v1/workspace", key(s.getWorkspace))
+	mux.Handle("POST /v1/documents/{key}/render", scoped(store.KeyScopeDocumentsRender, s.render))
+	mux.Handle("GET /v1/workspace", scoped(anyScope, s.getWorkspace))
 	mux.Handle("GET /v1/gates", key(s.listGates))
 	mux.Handle("POST /v1/gates/{key}/check", key(s.checkGate))
-	mux.Handle("POST /v1/consents", key(s.record))
+	mux.Handle("POST /v1/consents", scoped(store.KeyScopeConsentsWrite, s.record))
 	mux.Handle("POST /v1/consents/withdraw", key(s.withdraw))
 	mux.Handle("GET /v1/customers/{id}", key(s.customerStatus))
 	mux.Handle("PUT /v1/customers/{id}", key(s.updateCustomer))
-	mux.Handle("DELETE /v1/customers/{id}", key(s.eraseCustomer))
-	mux.Handle("GET /v1/customers/{id}/events", key(s.customerEvents))
+	mux.Handle("DELETE /v1/customers/{id}", scoped(store.KeyScopeCustomersErase, s.eraseCustomer))
+	mux.Handle("GET /v1/customers/{id}/events", scoped(store.KeyScopeEvidenceRead, s.customerEvents))
 	mux.Handle("GET /v1/customers/{id}/export", key(s.customerExport))
-	mux.Handle("GET /v1/evidence", key(s.listEvidence))
-	mux.Handle("POST /v1/evidence/extend", key(s.extendEvidence))
+	mux.Handle("GET /v1/evidence", scoped(store.KeyScopeEvidenceRead, s.listEvidence))
+	mux.Handle("GET /v1/evidence/{event_id}", scoped(store.KeyScopeEvidenceRead, s.getEvidence))
+	mux.Handle("POST /v1/evidence/extend", scoped(store.KeyScopeEvidenceExtend, s.extendEvidence))
 	mux.Handle("POST /v1/client-tokens", key(s.createClientToken))
 
 	cl := s.withClientToken
@@ -165,8 +185,9 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, h handler) {
 // withKey authenticates a secret key of the given purpose. An import key
 // can do nothing but import, and an application key cannot import. The
 // client address's limit is checked first and the key's right after the
-// key is found.
-func (s *Server) withKey(purpose string, h handler) http.Handler {
+// key is found. scope is what the route asks of a limited key (KeyScoped),
+// which is refused here, before the handler, unless its list has it.
+func (s *Server) withKey(purpose, scope string, h handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !s.admitIP(w, r) {
 			return
@@ -184,7 +205,12 @@ func (s *Server) withKey(purpose string, h handler) http.Handler {
 		if !s.admitCredential(w, r, "key:"+k.ID.String(), "too many requests with this API key") {
 			return
 		}
-		if k.Purpose != purpose {
+		if k.Purpose == store.KeyScoped {
+			if err := allowScoped(k, scope); err != nil {
+				httpx.Error(w, r, s.Log, err)
+				return
+			}
+		} else if k.Purpose != purpose {
 			msg := "this key can only import past decisions (POST /v1/import/events)"
 			if purpose == store.KeyImport {
 				msg = "importing needs a key created for import"
@@ -199,8 +225,23 @@ func (s *Server) withKey(purpose string, h handler) http.Handler {
 		}
 		_ = s.Store.TouchAPIKey(r.Context(), s.Store.Pool, k.ID)
 		ctx := context.WithValue(r.Context(), scopeKey, consent.Scope{Workspace: ws, Mode: k.Mode, APIKeyID: k.ID})
+		if k.Purpose == store.KeyScoped {
+			ctx = context.WithValue(ctx, keyScopesKey, k.Scopes)
+		}
 		s.serve(w, r.WithContext(ctx), h)
 	})
+}
+
+// allowScoped refuses a limited key on a route that asks for scope, unless
+// the key has it.
+func allowScoped(k store.APIKey, scope string) error {
+	switch {
+	case scope == noScope:
+		return apperr.New(http.StatusForbidden, "insufficient_scope", "this route is closed to limited keys, whatever their scopes")
+	case scope == anyScope || slices.Contains(k.Scopes, scope):
+		return nil
+	}
+	return apperr.New(http.StatusForbidden, "insufficient_scope", "this route needs the %s scope", scope).With("required", scope)
 }
 
 func (s *Server) allowOrigin(w http.ResponseWriter, r *http.Request, ws store.Workspace) error {
@@ -409,10 +450,13 @@ func (s *Server) listGates(w http.ResponseWriter, r *http.Request) error {
 // getWorkspace describes the key's workspace: its languages and the theme of
 // the SDKs' consent screens.
 func (s *Server) getWorkspace(w http.ResponseWriter, r *http.Request) error {
-	ws := scopeFrom(r.Context()).Workspace
+	sc := scopeFrom(r.Context())
+	ws := sc.Workspace
 	httpx.JSON(w, 200, map[string]any{
 		"workspace": ws.Slug, "name": ws.Name, "default_language": ws.DefaultLanguage, "languages": ws.Languages,
 		"theme": ws.Appearance,
+		// The key's mode, and its scopes when it is a limited key.
+		"mode": sc.Mode, "scopes": limitedTo(r.Context()),
 	})
 	return nil
 }
@@ -446,9 +490,22 @@ func (s *Server) record(w http.ResponseWriter, r *http.Request) error {
 	if in.IdempotencyKey, err = idempotencyKey(r, in.IdempotencyKey); err != nil {
 		return err
 	}
+	// A receipt for a gate carries the customer's standing on all of the
+	// gate's documents, which consents:write does not open.
+	if in.Gate != "" && limitedTo(r.Context()) != nil {
+		return apperr.New(http.StatusForbidden, "insufficient_scope", "a limited key records decisions without a gate; leave gate out").
+			With("field", "gate")
+	}
 	rec, err := s.Consent.Record(r.Context(), scopeFrom(r.Context()), in, "api")
 	if err != nil {
 		return err
+	}
+	if rec.Replayed && limitedTo(r.Context()) != nil {
+		// The first request may have been another key's, and a replay is
+		// matched without the IP and user agent: do not give them away.
+		for i := range rec.Events {
+			rec.Events[i].IP, rec.Events[i].UserAgent, rec.Events[i].NetworkKey = "", "", ""
+		}
 	}
 	s.logRecorded(r, rec)
 	s.receiptJSON(w, r, rec)
@@ -541,7 +598,12 @@ func (s *Server) customerEvents(w http.ResponseWriter, r *http.Request) error {
 	if evs == nil {
 		evs = []store.Event{}
 	}
-	httpx.JSON(w, 200, map[string]any{"customer": c, "events": evs})
+	var cust any = c
+	if limitedTo(r.Context()) != nil {
+		// evidence:read is about decisions, not the profile (display name, email).
+		cust = map[string]any{"id": c.ID, "external_id": c.ExternalID, "mode": c.Mode}
+	}
+	httpx.JSON(w, 200, map[string]any{"customer": cust, "events": evs})
 	return nil
 }
 

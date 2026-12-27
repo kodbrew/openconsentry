@@ -44,3 +44,21 @@ Known gaps that were reviewed and left for later. Each entry: what, risk, propos
 - **What:** `openconsentry tombstone-key replace --confirm` updates the stored fingerprint, but a server that is still running keeps the old key in memory and writes tombstones with it until it restarts; those tombstones are not recognised afterwards.
 - **Risk:** low; an operator procedure issue.
 - **Proposed fix:** the command and the docs say to stop every server first, or the server re-checks the fingerprint before writing tombstones.
+
+## Renders of a server key have no daily cap
+
+- **What:** a client token's customer can hold 50 unused renders and make 200 a day; a server key is limited only in rate (50 a second, bursts of 500). Unused renders keep their text for about a day.
+- **Risk:** low to medium. Whoever holds a leaked key with `documents:render` could fill the disk until the key is revoked.
+- **Proposed fix:** a cap on unused renders per limited key, once real volumes show what a safe number is.
+
+## Nobody is told when a workspace renders far more than usual
+
+- **What:** renders are not counted per workspace and day, so unusual growth of `document_renders` shows only as disk use.
+- **Risk:** low to medium; it is the early warning for the missing cap above.
+- **Proposed fix (next release):** an hourly job logs each workspace's number of renders and their stored size for the last 24 hours, and warns when they are far above that workspace's usual day. The counts also show what a safe cap is.
+
+## Extending evidence of a customer an older server erased
+
+- **What:** while servers older than 0.3.0 and newer ones run on one database, an erasure by the older server does not mark the evidence rows. `GET /v1/evidence/{event_id}` reads the erasure from the customer, but `POST /v1/evidence/extend` looks only at the evidence row, so it can extend evidence whose document keeps nothing after an erasure.
+- **Risk:** low; it needs mixed versions, an erasure in that window and an extension before the hourly job runs.
+- **Proposed fix:** read the erasure from `customers` in `ExtendEvidence` as well, and treat "erased and no running retention" as ended.

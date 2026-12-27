@@ -356,8 +356,19 @@ export const emptyStats: Stats = {
 }
 
 export const keys: ApiKey[] = [
-  { id: id(50), mode: 'live', name: long.name, purpose: 'import', prefix: 'oc_live_9f2c41e0', created_at: day, last_used_at: day, revoked_at: null },
-  { id: id(51), mode: 'test', name: 'Old key', purpose: 'app', prefix: 'oc_test_4be19a07', created_at: day, last_used_at: null, revoked_at: day },
+  { id: id(50), mode: 'live', name: long.name, purpose: 'import', scopes: null, prefix: 'oc_live_9f2c41e0', created_at: day, last_used_at: day, revoked_at: null },
+  {
+    id: id(52),
+    mode: 'live',
+    name: long.name,
+    purpose: 'scoped',
+    scopes: ['documents:list', 'documents:render', 'consents:write', 'evidence:read', 'evidence:extend', 'customers:erase'],
+    prefix: 'oc_live_77ab03d2',
+    created_at: day,
+    last_used_at: day,
+    revoked_at: null,
+  },
+  { id: id(51), mode: 'test', name: 'Old key', purpose: 'app', scopes: null, prefix: 'oc_test_4be19a07', created_at: day, last_used_at: null, revoked_at: day },
 ]
 
 export const tokens: MgmtToken[] = [

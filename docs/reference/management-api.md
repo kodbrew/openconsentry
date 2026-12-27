@@ -122,7 +122,7 @@ A token holds an explicit list of scopes, never a role, so a scope added in a la
 | `audit:read` | admin | `GET …/audit` |
 | `workspaces:write` | instance administrator; instance tokens only | Creating workspaces, `PATCH /api/v1/workspaces/{ws}`, archiving and restoring |
 
-**`keys:write` reaches customer data through `/v1`.** A token with it can create an application key, and an application key reads and erases customer data on `/v1` (`GET /v1/customers/{id}`, `…/export`, `DELETE …`). Treat `keys:write` like access to that data, and give it only to the provisioning job that hands keys to applications. Tokens can create application keys only; an import key (`"purpose": "import"`) needs a person in the panel.
+**`keys:write` reaches customer data through `/v1`.** A token with it can create an application key, and an application key reads and erases customer data on `/v1` (`GET /v1/customers/{id}`, `…/export`, `DELETE …`). Treat `keys:write` like access to that data, and give it only to the provisioning job that hands keys to applications. To hand out less, create a [limited key](./api.md#limited-keys) by sending `scopes`, for example `{"name": "checkout", "mode": "live", "scopes": ["documents:render", "consents:write"]}`. That narrows the key, not the token: the token can still create a full one. Tokens can create application and limited keys; an import key (`"purpose": "import"`) needs a person in the panel.
 
 ### Closed to tokens
 
@@ -266,14 +266,14 @@ For the common steps. Each sends the operations named here and nothing else:
 | `draft save --ws S --doc ID --lang tr --html-file F [--title T] [--summary S]` | `startDraft`, `getDocumentVersion`, `saveDraft` | `documents:write`, `read` |
 | `draft publish --ws S --doc ID [--effective-at T]` | `getDocument`, `publishDraft` | `read`, `documents:publish` |
 | `gate apply --ws S --file gate.json` | `listGates`, then `createGate` or `updateGate` | `read`, `gates:write` |
-| `key create --ws S --mode live\|test [--name N]` | `createKey` | `keys:write` |
+| `key create --ws S --mode live\|test [--name N] [--scopes A,B]` | `createKey` | `keys:write` |
 | `key revoke --ws S --id ID` | `revokeKey` | `keys:write` |
 | `audit list --ws S [--before ENTRY_ID]` | `listAudit` | `audit:read` |
 
 - `draft save` handles the revision for you: it opens the draft (or takes the open one), reads its texts and revision, replaces the one language and saves. The other languages and their titles stay as they are. `--title` is needed only for a language the draft does not have yet. A `409 stale_revision` means someone saved the draft in between; run the command again.
 - `draft publish` publishes the open draft at its current revision. `--effective-at` (RFC 3339) schedules it, or backdates it when in the past.
 - `gate apply` takes the body of `POST …/gates` (`key`, `name`, `description`, `documents`, `require_scroll_to_end`). When a gate with that `key` exists it replaces it, otherwise it creates it, so the same file can be applied again.
-- `key create` prints the key's `secret` once.
+- `key create` prints the key's `secret` once. `--scopes documents:render,consents:write` makes a [limited key](./api.md#limited-keys); without the flag it is a full application key.
 
 The provisioning example above, with the command line:
 
