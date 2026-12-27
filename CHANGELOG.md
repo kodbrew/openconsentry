@@ -2,11 +2,12 @@
 
 Changes to the server. The SDKs keep their own changelogs under `sdk/`.
 
-## Unreleased (0.5.0)
+## 0.5.0 (2026-12-27)
 
 ### Before you upgrade
 
-- Migration 0009 adds the column `scopes` to `api_keys` and changes its checks. Do not run it during a database backup: it needs a short lock on `api_keys`, and gives up after 5 seconds instead of holding up requests; run it again then. It adds no table, so a runtime role that already has `SELECT, INSERT, UPDATE` on `api_keys` needs no new grant.
+- **Check your API keys if you created any in the panel.** In every version up to and including 0.4.0, the **New key** window could create a key without being asked to: choosing the mode or the type after typing the name created the key at once, with the choice that was set before. Look through **Developers** for keys nobody meant to create, and revoke the ones you do not use. The same happened in **New token** and **Rotate** (under **Tokens**) when choosing the expiry or the overlap. This version fixes it.
+- Migration 0009 adds the column `scopes` to `api_keys` and changes its checks. Do not run it during a database backup: it needs a short lock on `api_keys`, and gives up after 5 seconds instead of holding up requests; run it again then. With `OC_AUTO_MIGRATE` on, the server exits in that case, and each restart tries again. It adds no table, so a runtime role that already has `SELECT, INSERT, UPDATE` on `api_keys` needs no new grant.
 - Create limited keys only once every server runs this version. An older server refuses them with 403 (it never treats one as a full key), so after a rollback they do not work until you upgrade again.
 
 ### Added
@@ -18,7 +19,7 @@ Changes to the server. The SDKs keep their own changelogs under `sdk/`.
 
 ### Fixed
 
-- Panel: in a form that was already filled in, choosing one of a row of options (such as **Live**, or a key's type) also sent the form. In **New key**, a key was created as soon as its mode or type was chosen after the name; in **New token** and **Rotate**, choosing the expiry or the overlap did the same. Look through **Developers** and **Tokens** and revoke what you do not use.
+- Panel: choosing one of a row of options (such as **Live**, or a key's type) no longer sends the form it is in. Up to 0.4.0 this could create an API key or a token, or rotate a token, before the form was finished; see "Before you upgrade".
 
 ## 0.4.0 (2026-12-25)
 

@@ -329,7 +329,7 @@ A decision names its render with `render_id`; `version_id` and `sha256` may be l
 
 The event's `language` is the render's, its `sha256` is the template's (the version's text in that language), and it carries `rendered_hash` and `values_hash`. In the same transaction the stored text, values, version and language are copied into the decision's evidence and the render is marked used.
 
-A payment integration renders each document of the checkout window (`Idempotency-Key: <window>:<document>`), shows them, then records them in one request (`Idempotency-Key: <window>`). It fails closed on a timeout or error, re-renders after `render_expired` or `render_used`, and stops on any other 4xx.
+A payment integration renders each document of the checkout window (`Idempotency-Key: <window>:<document>`), shows them, then records them in one request (`Idempotency-Key: <window>`). `<window>` is a random id made for this checkout, not a counter or an order number. It fails closed on a timeout or error, re-renders after `render_expired` or `render_used`, and stops on any other 4xx.
 
 ## Evidence
 
